@@ -55,13 +55,12 @@ type Command int
 type Action int
 
 // Directive は、次に現れた 1 つの文への指示です。Reached は文が届いたとき、Held はサーバーの応答を受け取って
-// 保留したとき、Delivered は保留した応答を渡し終えたときに閉じられます。nil のチャネルは閉じません。
+// 保留したときに閉じられます。nil のチャネルは閉じません。
 type Directive struct {
-	Action    Action
-	Reached   chan struct{}
-	Held      chan struct{}
-	Release   chan struct{}
-	Delivered chan struct{}
+	Action  Action
+	Reached chan struct{}
+	Held    chan struct{}
+	Release chan struct{}
 }
 
 // RelayEvent は、中継を通った 1 つの文の記録です。
@@ -422,9 +421,8 @@ func (p *pump) serverToClient() {
 	for {
 		n, err := p.server.Read(buf)
 		if n > 0 {
-			var d *Directive
 			select {
-			case d = <-p.hold:
+			case d := <-p.hold:
 				signal(d.Held)
 				select {
 				case <-d.Release:
@@ -435,9 +433,6 @@ func (p *pump) serverToClient() {
 			}
 			if _, werr := p.client.Write(buf[:n]); werr != nil {
 				return
-			}
-			if d != nil {
-				signal(d.Delivered)
 			}
 		}
 		if err != nil {
