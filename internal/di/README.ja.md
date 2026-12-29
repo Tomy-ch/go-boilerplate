@@ -131,7 +131,8 @@ infrastructure）を共有し、異なるのは DI グラフがどの外側モ�
   fx イベントを構造化ロガー（`NewFxEventLogger`）へ流します。
 - **Job**（`NewJobCore`）— 共通の登録 + `JobModule` +
   `RealtimeCleanupModule`。`RunJob` は `job.State` を populate し、
-  アプリを起動して（hook 経由で選択されたジョブを実行し）停止します。
+  開始関数（アプリを起動すると、選択されたジョブがフック経由で実行される）と停止関数を返す。
+  どちらも CLI が呼ぶ。
 - **Worker**（`NewWorkerCore`）— 共通の登録 +
   `WorkerModule`。`RunWorker` は `worker.State` を populate し、
   worker engine を detached background runner として実行します。

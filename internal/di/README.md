@@ -126,8 +126,9 @@ The `cmd/*` subcommand loads the configuration once and passes it in as `cfg`. P
   (`MiddlewareModule` / `Module` / `HookModule`). `fx.WithLogger` routes fx
   events through the structured logger (`NewFxEventLogger`).
 - **Job** (`NewJobCore`) — the common options + `JobModule` +
-  `RealtimeCleanupModule`. `RunJob` populates `job.State`,
-  starts the app (which runs the selected job via its hook), and shuts down.
+  `RealtimeCleanupModule`. `RunJob` populates `job.State` and returns a start
+  function (starting the app runs the selected job via its hook) and a stop
+  function; the CLI calls both.
 - **Worker** (`NewWorkerCore`) — the common options +
   `WorkerModule`. `RunWorker` populates `worker.State` and runs the
   worker engine as a detached background runner.
