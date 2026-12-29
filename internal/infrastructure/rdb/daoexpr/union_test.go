@@ -120,7 +120,6 @@ func Test_union_Build(t *testing.T) {
 	t.Parallel()
 
 	testDB := testkit.NewTestDB(t)
-	txm := testkit.NewTestTransactionRunner(t)
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
@@ -159,13 +158,12 @@ func Test_union_Build(t *testing.T) {
 		t.Run("エラーになった文は、DBに送らない", func(t *testing.T) {
 			t.Parallel()
 
-			txm.WithinTx(func(ctx context.Context) {
-				sample.Create(ctx, t, testDB, sample.Row{ID: 1, Name: "a"})
-				_, err := sample.IDs(sample.Read(ctx, testDB, sample.Named("a"), union{rows: sample.Read(ctx, testDB, sample.FailsOnBuild())}))
-				require.ErrorIs(t, err, sample.ErrClause)
-				// 誤った文を送っていれば、トランザクションが中断していて読めない。
-				assert.Equal(t, []int64{1}, sample.Find(ctx, t, testDB, EqAny(sample.Name, []string{"a"})))
-			})
+			var queries []testkit.ObservedQuery
+			observed := testkit.NewObservedTestDB(t, func(q testkit.ObservedQuery) { queries = append(queries, q) })
+			rows := sample.Read(t.Context(), observed, sample.FailsOnBuild())
+			_, err := sample.IDs(sample.Read(t.Context(), observed, sample.Named("a"), union{rows: rows}))
+			require.ErrorIs(t, err, sample.ErrClause)
+			assert.Empty(t, queries)
 		})
 
 		t.Run("渡した問い合わせが前から持つエラーを伝える", func(t *testing.T) {

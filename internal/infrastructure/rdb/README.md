@@ -216,8 +216,8 @@ or the DAO, which golangci-lint checks. On top of the forms the tool allows, cod
   `Where`. Each side has only a `Select` of one column, of the same database type, and a `Where` that a function which builds
   conditions does not fill. No subquery inside either side locks rows. `rows` uses no column of the outer table and selects a
   column that does not allow `NULL`. Use one `Union` in a query, not in a subquery or in a file that ends a query with `Count`
-  or uses a function that builds conditions or an order. End the query with `Scan` into a slice of structs whose field is
-  tagged with the column name of the outer side. The order is not set.
+  or has or uses a function that builds conditions or an order. End the query with `Scan` into a slice of structs whose field
+  is tagged with the name that the `Select` of the outer side gives the column. The order is not set.
 - Leave transactions to `driver`, and call no function of the `gorm` package.
 - Use only generated types as table models.
 - Use one of the two DAOs, `system` or `app`, in a file.

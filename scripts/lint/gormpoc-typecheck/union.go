@@ -31,8 +31,8 @@ func (c *checker) union(e ast.Expr) bool {
 	return true
 }
 
-// unitable は、o が 1 回の Select と、Where と、clauses 回の Clauses だけで、中の副問い合わせで行をロックしないかを返します。
-// 中の副問い合わせのエラーは、GORM が捨てるので、Union が送る前に気づけません。
+// unitable は、o が、Union の片側に書ける操作かを返します。
+// 中の副問い合わせで部品の関数か行のロックを使うと断るのは、その組み立てのエラーを GORM が捨て、誤った文を送るからです。
 func (o *operation) unitable(clauses int) bool {
 	counts := map[string]int{}
 	for _, s := range o.steps {
