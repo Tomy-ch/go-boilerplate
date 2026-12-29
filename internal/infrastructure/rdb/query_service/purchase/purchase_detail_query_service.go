@@ -24,25 +24,26 @@ type (
 	}
 
 	purchaseDetailRow struct {
-		ID                  uuid.UUID        `gorm:"column:id"`
-		Code                string           `gorm:"column:code"`
-		UserID              uuid.UUID        `gorm:"column:user_id"`
-		StatusID            uuid.UUID        `gorm:"column:status_id"`
-		StatusCode          int16            `gorm:"column:status_code"`
-		StatusName          string           `gorm:"column:status_name"`
-		SubtotalAmount      int64            `gorm:"column:subtotal_amount"`
-		TaxAmount           int64            `gorm:"column:tax_amount"`
-		ShippingFee         int64            `gorm:"column:shipping_fee"`
-		TotalAmount         int64            `gorm:"column:total_amount"`
-		OrderedAt           time.Time        `gorm:"column:ordered_at"`
-		PaidAt              *time.Time       `gorm:"column:paid_at"`
-		CanceledAt          *time.Time       `gorm:"column:canceled_at"`
-		DiscountAmount      int64            `gorm:"column:discount_amount"`
-		CouponID            *uuid.UUID       `gorm:"column:coupon_id"`
-		CouponDiscountKind  *int16           `gorm:"column:coupon_discount_kind"`
-		CouponDiscountValue *decimal.Decimal `gorm:"column:coupon_discount_value"`
-		CouponScopeKind     *int16           `gorm:"column:coupon_scope_kind"`
-		CouponScopeTargetID *uuid.UUID       `gorm:"column:coupon_scope_target_id"`
+		ID                      uuid.UUID        `gorm:"column:id"`
+		Code                    string           `gorm:"column:code"`
+		UserID                  uuid.UUID        `gorm:"column:user_id"`
+		StatusID                uuid.UUID        `gorm:"column:status_id"`
+		StatusCode              int16            `gorm:"column:status_code"`
+		StatusName              string           `gorm:"column:status_name"`
+		SubtotalAmount          int64            `gorm:"column:subtotal_amount"`
+		TaxAmount               int64            `gorm:"column:tax_amount"`
+		ShippingFee             int64            `gorm:"column:shipping_fee"`
+		TotalAmount             int64            `gorm:"column:total_amount"`
+		OrderedAt               time.Time        `gorm:"column:ordered_at"`
+		PaidAt                  *time.Time       `gorm:"column:paid_at"`
+		CanceledAt              *time.Time       `gorm:"column:canceled_at"`
+		DiscountAmount          int64            `gorm:"column:discount_amount"`
+		CouponID                *uuid.UUID       `gorm:"column:coupon_id"`
+		CouponDiscountKind      *int16           `gorm:"column:coupon_discount_kind"`
+		CouponDiscountValue     *decimal.Decimal `gorm:"column:coupon_discount_value"`
+		CouponDiscountMaxAmount *int64           `gorm:"column:coupon_discount_max_amount"`
+		CouponScopeKind         *int16           `gorm:"column:coupon_scope_kind"`
+		CouponScopeTargetID     *uuid.UUID       `gorm:"column:coupon_scope_target_id"`
 	}
 
 	purchaseDetailItemRow struct {
@@ -79,6 +80,7 @@ func (s *service) FindDetailByUserAndCode(ctx context.Context, userID uuid.UUID,
 			q.Purchase.SubtotalAmount, q.Purchase.TaxAmount, q.Purchase.ShippingFee, q.Purchase.TotalAmount,
 			q.Purchase.OrderedAt, q.Purchase.PaidAt, q.Purchase.CanceledAt, q.Purchase.DiscountAmount,
 			q.Coupon.ID.As("coupon_id"), q.Coupon.DiscountKind.As("coupon_discount_kind"), q.Coupon.DiscountValue.As("coupon_discount_value"),
+			q.Coupon.DiscountMaxAmount.As("coupon_discount_max_amount"),
 			q.Coupon.ScopeKind.As("coupon_scope_kind"), q.Coupon.ScopeTargetID.As("coupon_scope_target_id"),
 		).
 		Join(q.PurchaseStatus, q.Purchase.StatusID.EqCol(q.PurchaseStatus.ID)).
@@ -138,11 +140,12 @@ func toAppliedCoupon(row *purchaseDetailRow) *query.AppliedCouponReadModel {
 	}
 
 	return &query.AppliedCouponReadModel{
-		ID:            *row.CouponID,
-		DiscountKind:  int(*row.CouponDiscountKind),
-		DiscountValue: *row.CouponDiscountValue,
-		ScopeKind:     int(*row.CouponScopeKind),
-		ScopeTargetID: row.CouponScopeTargetID,
+		ID:                *row.CouponID,
+		DiscountKind:      int(*row.CouponDiscountKind),
+		DiscountValue:     *row.CouponDiscountValue,
+		DiscountMaxAmount: row.CouponDiscountMaxAmount,
+		ScopeKind:         int(*row.CouponScopeKind),
+		ScopeTargetID:     row.CouponScopeTargetID,
 	}
 }
 
