@@ -80,7 +80,7 @@ func (r *run) routePermanent(ctx context.Context, d delivery, cause error) error
 	return nil
 }
 
-// safeFail は、per-message recover（A6）付きで FailureHandler へ退避します。panic は退避の失敗として返します。
+// safeFail は、per-message recover（A6）付きで FailureHandler へ退避します。
 func (r *run) safeFail(ctx context.Context, m worker.Message, cause error) (err error) {
 	defer func() {
 		if rec := recover(); rec != nil {

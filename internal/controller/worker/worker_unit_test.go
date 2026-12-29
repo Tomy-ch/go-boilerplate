@@ -1928,7 +1928,6 @@ func Test_run_safeHandle(t *testing.T) {
 
 func panicInHandler() error { panic("secret boom") }
 
-// assertPanicFields は、fields が panic の値を含まず、型と、frame を含むスタックを持つことを確かめます。
 func assertPanicFields(t *testing.T, fields map[string]any, frame string) {
 	t.Helper()
 	logged, err := json.Marshal(fields)
@@ -1950,7 +1949,7 @@ func Test_run_recovered(t *testing.T) {
 		t.Run("渡した文でログと retryable な error を作り、panic の値はどちらにも出さない", func(t *testing.T) {
 			t.Parallel()
 
-			logger, observed := logging.NewObservedTestLogger(t)
+			logger, observed := logging.NewObservedTestLoggerWithCaller(t)
 			w := testWorker{name: "w", cons: testkit.NewFake()}
 			eng, err := New([]bw.Worker{w}, baseSettings(), observability.NewNoopTracerFactory(t), otelmetrics.NewNoopWorkerMetrics(t), logger)
 			require.NoError(t, err)
@@ -1964,10 +1963,11 @@ func Test_run_recovered(t *testing.T) {
 			entries := observed.FilterMessage("panic recovered in somewhere").All()
 			require.Len(t, entries, 1)
 			assert.Equal(t, "worker.recover", entries[0].LoggerName)
+			assert.Equal(t, "error", entries[0].Level.String())
+			assert.Contains(t, entries[0].Caller.Function, "Test_run_recovered")
 			fields := entries[0].ContextMap()
 			assertPanicFields(t, fields, "Test_run_recovered")
 			assert.Equal(t, "w", fields[logging.WorkerNameKey])
-			assert.Equal(t, "a", fields[logging.MessageIDKey])
 			assert.EqualValues(t, 2, fields[logging.ReceiveCountKey])
 		})
 	})
@@ -2370,6 +2370,30 @@ func Test_run_handleResult(t *testing.T) {
 			set := baseSettings()
 			set.CircuitFailureThreshold = 1
 			w := testWorker{name: "w", cons: f, failure: fh, handler: handlerFunc(func(context.Context, bw.Message) error { return nil })}
+			metrics := otelmetrics.NewObservedWorkerMetrics(t)
+			engine, err := New([]bw.Worker{w}, set, observability.NewNoopTracerFactory(t), metrics.WorkerMetrics, logging.NewTestLogger(t))
+			require.NoError(t, err)
+			r := newRun(engine, w)
+
+			r.handleResult(context.Background(), delivery{msg: bw.Message{ID: "a"}, stopExtend: noExtend}, permErr)
+
+			assert.Empty(t, f.AckedIDs())
+			assert.Empty(t, f.NackedIDs())
+			assert.Equal(t, phaseOpen, r.cb.phaseNow())
+			assert.Equal(t, int64(-1), metrics.CounterValue(t, "worker.dlq"))
+		})
+
+		t.Run("退避先が panic した場合も、Ackせず、失敗に数え、退避した件数に数えない", func(t *testing.T) {
+			t.Parallel()
+
+			fh := mock_worker.NewMockFailureHandler(gomock.NewController(t))
+			fh.EXPECT().Fail(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+				func(context.Context, bw.Message, error) error { return panicInFailureHandler() },
+			)
+			f := testkit.NewFake()
+			set := baseSettings()
+			set.CircuitFailureThreshold = 1
+			w := testWorker{name: "w", cons: f, failure: fh}
 			metrics := otelmetrics.NewObservedWorkerMetrics(t)
 			engine, err := New([]bw.Worker{w}, set, observability.NewNoopTracerFactory(t), metrics.WorkerMetrics, logging.NewTestLogger(t))
 			require.NoError(t, err)

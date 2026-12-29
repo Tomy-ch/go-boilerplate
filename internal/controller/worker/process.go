@@ -110,10 +110,10 @@ func (r *run) safeHandle(ctx context.Context, m worker.Message) (err error) {
 	return r.handler.Handle(ctx, m)
 }
 
-// recovered は、回収した panic を msg の文でログへ残し、retryable な error へ変えます。
-// panic の値は秘匿情報を含み得るため、ログにも error にも載せません。
+// recovered は、recover で受け取った rec をログへ残し、代わりに返す retryable な error を作ります。
+// ログの呼び出し元は、この関数を呼んだ所になります。
 func (r *run) recovered(ctx context.Context, m worker.Message, rec any, msg string) error {
-	r.e.log.Named("worker.recover").Error(
+	r.e.log.Named("worker.recover").CallerSkip(1).Error(
 		ctx,
 		msg,
 		append(
