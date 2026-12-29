@@ -165,6 +165,7 @@ methods:
 - identity_registrar     # boundary/auth.IdentityRegistrar（外部アイデンティティと内部ユーザーの結び付け）
 - domain/service/membership        # EnsureWithdrawable（退会可否の判定）
 - outbox_emit       # usecase/outbox.EmitUsecase（退会イベントの発行）
+- user_purge_command_service # usecase/user/command.CommandService（退会済みユーザーの物理削除）
 ```
 
 ## Workflow
@@ -413,7 +414,7 @@ steps:
       - purchase_repository.FindUserIDsWithPurchases で、購入を持つ候補を特定する
       - inquiry_repository.FindUserIDsWithInquiries で、問い合わせの履歴がある候補を特定する（照会にはどちらも候補の全体を渡す）
       - どちらかに当てはまる候補を対象から外し、理由別の件数と、重複を除いた合計をスキップ件数に計上
-      - dryRun でなければ user_repository.PurgeByIDs で残りを物理削除し、削除件数を加算（dryRun では対象件数のみ加算）
+      - dryRun でなければ user_purge_command_service.PurgeWithdrawnUsers で残りを物理削除し、削除件数を加算（dryRun では対象件数のみ加算）
       - 取得件数が batchSize に満たなければ終了。満ちていれば境界を「取得した候補の末尾 ID」へ進めて次バッチへ
   - 累計の PurgeResult を返す
 calls:
@@ -422,7 +423,7 @@ calls:
   - user_repository.FindDeletedBefore
   - purchase_repository.FindUserIDsWithPurchases
   - inquiry_repository.FindUserIDsWithInquiries
-  - user_repository.PurgeByIDs
+  - user_purge_command_service.PurgeWithdrawnUsers
 errors:
   - 各 Repository のエラーを伝播。失敗したバッチはロールバックされるが、それ以前にコミットされた
     バッチの物理削除は取り消せないため、エラー時もそこまでの累計を PurgeResult に含めて返す
@@ -441,6 +442,25 @@ notes:
 退会の前に始まった要求が保持期間を過ぎてもまだ走っているときに限られる。カートを消す文が始まる時点で確定していた
 カートは、同じバッチで消える。ユーザーを消す時点で参照が残っていれば、参照制約でそのバッチがロールバックされ、
 次の実行では履歴のある候補として除外されるか、カートごと消える。
+
+## Command Service
+
+```yaml
+- name: PurgeWithdrawnUsers
+  package: internal/usecase/user/command
+  signature: PurgeWithdrawnUsers(ctx context.Context, ids []uuid.UUID) (int64, error)
+  behavior: |
+    指定した ID のうち退会済みのユーザーを、従属データごと物理削除し、削除したユーザーの件数を返す。
+    渡された ctx のトランザクション内で実行する。ids が空の場合は何も削除せず 0 を返す。
+    従属データには、受け取り記録・発行済みのクーポン・カート（明細ごと）を含む。どれも利用者を参照するため、
+    先に消さないと物理削除そのものが参照制約で止まり、以降のバッチが前進できなくなる。
+    クーポンと受け取り記録は 1 人に何件でもあり、持ち主の条件でしか決まらないため、CommandService が担う
+    （ADR-0114 の branch 3b）。
+  invariants:
+    - 退会していないユーザーは、従属データを含めて削除しない。保持期間の判定は usecase の責務だが、
+      「生きているユーザーを不可逆に消さない」ことは呼び手を問わないので、永続化側の最終防壁として持つ
+    - 受け取り記録はクーポンを参照するため、クーポンより先に消す
+```
 
 ## GET ロール（me）
 

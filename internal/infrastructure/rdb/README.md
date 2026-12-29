@@ -404,9 +404,9 @@ and the write ordering follows
 [ADR-0036 (ordered-pessimistic-row-locks)](../../../docs/adr/0036-ordered-pessimistic-row-locks.md).
 
 <!-- sample-api:replace-begin -->
-The category carries two implementations, and the pair is what makes the criterion readable. A write
-whose target rows can be named by identity is lockable and therefore decomposes into a usecase composed
-of Repository calls, which is why the purchase flow does not use one.
+The category carries three implementations, and the first two are what make the criterion readable. A
+write whose target rows can be named by identity is lockable and therefore decomposes into a usecase
+composed of Repository calls, which is why the purchase flow does not use one.
 
 `command_service/product` issues replacement coupons when a product is discontinued. Its recipients are
 defined by a predicate over cart rows, cannot be enumerated before the write, and have no upper bound;
@@ -433,6 +433,10 @@ aggregates cannot exist before the recipients are read. The rule the shape rule 
 the same: each method reads the recipients and then builds every row through the Domain constructor, so
 no row reaches the database without satisfying the aggregate's invariants. Round trips stay at two and
 do not grow with the number of coupons.
+
+`command_service/user` physically removes withdrawn users with the rows that reference them. A user can
+own any number of coupons and claim records, and only the owner fixes which rows go, so they are removed
+as a set (branch 3b). It takes user IDs rather than an aggregate because it builds no row.
 <!-- sample-api:replace-with -->
 <!-- = The category carries no implementation until a write meets the criterion. -->
 <!-- sample-api:replace-end -->
@@ -442,13 +446,14 @@ the Usecase owns the boundary, nested under `idempotency.Run`) and does **not** 
 (that is a Usecase responsibility, `system_cqrs` category). Its methods take the decided Domain
 aggregate and normalize every sqlc error with `pgerror.NormalizeError`.
 
-**One exception to "take the decided aggregate", and only this one.** When the rows to write are
-defined by a predicate with no upper bound, the aggregates cannot exist before the write reads which
-ones to build — so the method takes the issuing conditions instead, and builds every aggregate
-through its Domain constructor after reading them. What the shape rule protects is that no row
-reaches the database unvalidated, and that is what the constructor call preserves; taking the
-aggregate is the usual way to get it, not the property itself. A method that could name its rows by
-identity does not qualify — it decomposes into Repository calls and never reaches this package.
+**One exception to "take the decided aggregate" for a method that inserts or updates rows, and only
+this one.** When the rows to write are defined by a predicate with no upper bound, the aggregates
+cannot exist before the write reads which ones to build — so the method takes the issuing conditions
+instead, and builds every aggregate through its Domain constructor after reading them. What the shape
+rule protects is that no row reaches the database unvalidated, and that is what the constructor call
+preserves; taking the aggregate is the usual way to get it, not the property itself. A method that
+could name its rows by identity does not qualify — it decomposes into Repository calls and never
+reaches this package.
 
 **What may live here.** Only a write that cannot be expressed as loading an aggregate and saving it:
 a relative update, a set-based operation, or one that obtains atomicity without taking a lock.
