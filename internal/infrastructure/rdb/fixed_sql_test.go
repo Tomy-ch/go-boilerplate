@@ -271,6 +271,7 @@ func (s *source) received(call *ast.CallExpr) (received, string) {
 		case *types.Slice:
 			to = t.Elem()
 			continue
+		default:
 		}
 		break
 	}
@@ -287,6 +288,7 @@ func (s *source) received(call *ast.CallExpr) (received, string) {
 			return received{single: true}, ""
 		}
 		return received{columns: columns}, problem
+	default:
 	}
 	return received{}, "受ける型が、構造体でも 1 つの値でもない: " + to.String()
 }
