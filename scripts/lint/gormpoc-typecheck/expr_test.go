@@ -587,7 +587,7 @@ func Test_checker_isInlined(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("公開した型の、直接書く値", declared(strings.Replace(inlining(`"? = '"+string(v)+"'"`), "v inlined", "v string", 1), "expr"))
+		t.Run("公開した型の、直接書く値", declared("type Public string\n"+strings.Replace(inlining(`"? = '"+string(v)+"'"`), "v inlined", "v Public", 1), "expr"))
 	})
 }
 

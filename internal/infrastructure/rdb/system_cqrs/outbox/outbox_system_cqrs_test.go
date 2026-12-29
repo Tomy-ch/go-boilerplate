@@ -191,8 +191,8 @@ func insertFailed(ctx context.Context, t *testing.T, s *store) *model.Outbox {
 func txNow(ctx context.Context, t *testing.T, s *store) time.Time {
 	t.Helper()
 
-	var now time.Time
-	require.NoError(t, driver.New(ctx, s.db).QueryRow(ctx, "SELECT NOW()").Scan(&now))
+	now, err := testkit.TransactionTime(ctx, s.db)
+	require.NoError(t, err)
 	return now
 }
 
@@ -472,24 +472,13 @@ func Test_store_ClaimPending(t *testing.T) {
 			require.ErrorIs(t, err, apperror.ErrCanceled)
 		})
 
-		t.Run("limit が負なら、全件を返さずエラーにする", func(t *testing.T) {
-			t.Parallel()
-
-			txm.WithinTx(func(ctx context.Context) {
-				insertRow(ctx, t, s, emitParams())
-
-				msgs, err := s.ClaimPending(ctx, outboxbndry.ChannelHTTP, -1)
-				require.ErrorIs(t, err, apperror.ErrInternal)
-				assert.Nil(t, msgs)
-			})
-		})
-
 		t.Run("limit が負なら、SQL を送らずにエラーにする", func(t *testing.T) {
 			t.Parallel()
 
 			queries := observeStore(t, func(ctx context.Context, s *store) error {
-				_, err := s.ClaimPending(ctx, outboxbndry.ChannelHTTP, -1)
+				msgs, err := s.ClaimPending(ctx, outboxbndry.ChannelHTTP, -1)
 				require.ErrorIs(t, err, apperror.ErrInternal)
+				assert.Nil(t, msgs)
 				return nil
 			})
 			assert.Empty(t, queries)
@@ -1033,6 +1022,7 @@ func Test_store_ReplayDead(t *testing.T) {
 					require.Equal(t, statusDead, dead.Status)
 					require.Equal(t, int32(1), dead.Attempts)
 					require.NotNil(t, dead.LastError)
+					require.False(t, row.NextAttemptAt.Equal(dead.NextAttemptAt))
 				}
 				published := insertPublished(ctx, t, s, time.Date(2020, time.January, 1, 0, 0, 0, 0, time.UTC))
 				publishedBefore := readRow(ctx, t, s, published)
@@ -1219,26 +1209,13 @@ func Test_store_DeletePublished(t *testing.T) {
 			require.ErrorIs(t, err, apperror.ErrCanceled)
 		})
 
-		t.Run("limit が負なら、全件を消さずエラーにする", func(t *testing.T) {
-			t.Parallel()
-
-			txm.WithinTx(func(ctx context.Context) {
-				cutoff := time.Date(1900, time.January, 1, 0, 0, 0, 0, time.UTC)
-				ids := []uuid.UUID{insertPublished(ctx, t, s, cutoff.Add(-time.Hour))}
-
-				deleted, err := s.DeletePublished(ctx, cutoff, -1)
-				require.ErrorIs(t, err, apperror.ErrInternal)
-				assert.Zero(t, deleted)
-				assert.Equal(t, ids, remaining(ctx, t, s, ids))
-			})
-		})
-
 		t.Run("limit が負なら、SQL を送らずにエラーにする", func(t *testing.T) {
 			t.Parallel()
 
 			queries := observeStore(t, func(ctx context.Context, s *store) error {
-				_, err := s.DeletePublished(ctx, time.Now(), -1)
+				deleted, err := s.DeletePublished(ctx, time.Now(), -1)
 				require.ErrorIs(t, err, apperror.ErrInternal)
+				assert.Zero(t, deleted)
 				return nil
 			})
 			assert.Empty(t, queries)
