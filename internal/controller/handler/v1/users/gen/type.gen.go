@@ -62,7 +62,9 @@ type PaginationMetadataResponse struct {
 	// Example: 0
 	Offset int `json:"offset"`
 
-	// Total 全件数
+	// Total 条件に一致する全件数の目安です。一覧とは別に数えるため、その間にデータが変わると、
+	// 同じ応答の一覧と合わないことがあります（一覧に項目があっても 0 になり得ます）。
+	//
 	//
 	// Example: 100
 	Total int64 `json:"total"`
@@ -235,7 +237,9 @@ type UsersResponse struct {
 	// Example: 0
 	Offset int `json:"offset"`
 
-	// Total 全件数
+	// Total 条件に一致する全件数の目安です。一覧とは別に数えるため、その間にデータが変わると、
+	// 同じ応答の一覧と合わないことがあります（一覧に項目があっても 0 になり得ます）。
+	//
 	//
 	// Example: 100
 	Total int64          `json:"total"`

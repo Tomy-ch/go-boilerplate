@@ -12,5 +12,7 @@ properties:
   total:
     type: integer
     format: int32
-    description: キャンペーンの総件数
+    description: |
+      キャンペーンの総件数の目安です。一覧を読んだ後に数えるため、その間にキャンペーンが増えると、
+      同じ応答の一覧と合わないことがあります。
     example: 12
