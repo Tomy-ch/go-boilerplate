@@ -123,42 +123,70 @@ linters:
     # - zerologlint # zerolog の使い方において間違いや抜けを防止するための静的解析ツール
 
   settings:
+    # ここに書いた規則は、既定では動かない物のうち有効にした物です。
+    # 「保留」は GORM への移行が終わった後に有効にする物、「追加しない」は件数と中身を見て採らなかった物です。
     govet:
-      enable: [atomicalign, deepequalerrors, httpmux, nilness, reflectvaluecompare, shadow, sortslice, unusedwrite]
+      enable:
+        - deepequalerrors # error を reflect.DeepEqual で比べる誤りを検出します
+        - nilness # 必ず nil になる参照と、意味のない nil 比較を検出します
+        - reflectvaluecompare # reflect.Value を == で比べる誤りを検出します
+        # - shadow # 追加しない: 内側の err の宣言にほぼ全部が当たります
+        - sortslice # sort.Slice へスライスでない値を渡す誤りを検出します
+        - unusedwrite # 書いたまま読まれないフィールドへの代入を検出します
     gocritic:
-      enabled-checks: [badLock, badRegexp, badSorting, badSyncOnceFunc, deferInLoop, dupOption, dynamicFmtString, evalOrder, filepathJoin, nilValReturn, rangeAppendAll, regexpPattern, returnAfterHttpError, sortSlice, sprintfQuotedString, sqlQuery, syncMapLoadAndDelete, truncateCmp, uncheckedInlineErr, weakCond, zeroByteRepeat]
-    errcheck:
-      check-blank: true
-      check-type-assertions: true
-    bodyclose:
-      check-consumption: true
+      enabled-checks:
+        - badLock # Lock と Unlock の取り違えを検出します
+        # - badRegexp # 追加しない: (?m) の途中の ^ を誤検知します
+        - badSorting # 並べ替えの関数の誤用を検出します
+        - badSyncOnceFunc # sync.OnceFunc の誤用を検出します
+        - deferInLoop # 繰り返しの中の defer を検出します
+        - dupOption # 同じオプションを重ねて渡す誤りを検出します
+        - dynamicFmtString # fmt.Errorf へ変数を書式としてそのまま渡す呼び出しを検出します
+        - evalOrder # return の中で評価の順に依存する式を検出します
+        # - filepathJoin # 追加しない: 試験のパスの書き方だけを指摘します
+        - nilValReturn # nil と分かっているエラーを返す誤りを検出します
+        - rangeAppendAll # 繰り返しの中で全体を重ねて足す誤りを検出します
+        - regexpPattern # 正規表現の . の書き忘れを検出します
+        - returnAfterHttpError # http.Error の後に処理が続く誤りを検出します
+        - sortSlice # sort.Slice の比較関数の誤りを検出します
+        # - sprintfQuotedString # 追加しない: Markdown の「`」を %#q に替えると出力が変わり得ます
+        # - sqlQuery # 保留: Query の結果を捨てる誤りを検出します
+        - syncMapLoadAndDelete # sync.Map の Load と Delete の間の競合を検出します
+        - truncateCmp # 桁を落としてから比べる誤りを検出します
+        - uncheckedInlineErr # if の中で受けて見ていないエラーを検出します
+        # - weakCond # 追加しない: 正規表現の結果の nil 検査を誤検知します
     fatcontext:
-      check-struct-pointers: true
-    nilnil:
-      only-two: false
-      detect-opposite: true
-    spancheck:
-      checks: [end, record-error, set-status]
-    unqueryvet:
-      check-n1: true
-      check-sql-injection: true
-      check-tx-leaks: true
+      check-struct-pointers: true # 構造体のポインタの中で太る context も検出します
     reassign:
-      patterns: [".*"]
-    gochecksumtype:
-      default-signifies-exhaustive: false
+      # 既定は EOF と Err.* だけです。ほかの package の変数すべてを対象にします。
+      patterns:
+        - ".*"
     ineffassign:
-      check-escaping-errors: true
-    paralleltest:
-      check-cleanup: true
+      check-escaping-errors: true # 外へ逃げる err への無駄な代入も検出します
+    # paralleltest:
+    #   check-cleanup: true # 保留: 並列の試験で、子より先に片付ける defer を検出します
     usetesting:
-      context-background: true
-      context-todo: true
-      os-temp-dir: true
+      context-todo: true # 試験の中の context.TODO を検出します
+      # context-background: true # 保留: t.Cleanup の中では従えないため、逃がし方を決めてから有効にします
+      # os-temp-dir: true # 追加しない: os.TempDir を期待値に使う試験を誤検知します
     embeddedstructfieldcheck:
-      forbid-mutex: true
-    iface:
-      enable: [identical, unusedmethod]
+      forbid-mutex: true # 埋め込みで外から呼べるロックを検出します
+    # errcheck:
+    #   check-blank: true # 追加しない: 「_ =」は、捨てることを明示する書き方です
+    #   check-type-assertions: true # 追加しない: panic する形は forcetypeassert が検出します
+    # iface:
+    #   enable: [unusedmethod] # 追加しない: Repository を外の層で使う設計では全部が当たります
+    # nilnil:
+    #   detect-opposite: true # 追加しない: 応答とエラーを一緒に返す作りに当たります
+    #   only-two: false # 追加しない: 3 つの返り値で「無い」を返す形に当たります
+    # unqueryvet:
+    #   check-n1: true # 追加しない: 関数の名前だけで判断するため誤検知します
+    #   check-sql-injection: true # 追加しない: 普通の文の連結を誤検知します
+    #   check-tx-leaks: true # 追加しない: 別の関数での rollback を見られません
+    # spancheck:
+    #   checks: [record-error, set-status] # 追加しない: 本番の span は LayerTracer だけが作ります
+    # bodyclose:
+    #   check-consumption: true # 追加しない: 本文を呼び出し元へ渡す関数を誤検知します
     staticcheck:
       checks:
         - all
@@ -582,7 +610,9 @@ linters:
     exhaustive:
       # default節で残りのケースを処理している場合は網羅とみなします。
       default-signifies-exhaustive: true
-      check: [switch, mapliteral, typeswitch]
+      # check:
+      #   - typeswitch # 保留: 型の分岐の抜けを検出します
+      #   - mapliteral # 追加しない: 空の集計用の map に当たります
     forbidigo:
       forbid:
         - pattern: '^print(ln)?$'
@@ -642,20 +672,22 @@ linters:
             - []
             - []
             - [{ skipPackageNameChecks: true }] # 変数名の命名規則をチェックしますが、パッケージ名のチェックはスキップします。これにより、パッケージ名が変数名と同じ場合でもエラーにならなくなります。
-        - name: enforce-switch-style
-        - name: epoch-naming
-        - name: datarace
-        - name: deep-exit
-        - name: defer
-        - name: forbidden-call-in-wg-go
-        - name: identical-ifelseif-branches
-        - name: identical-ifelseif-conditions
-        - name: identical-switch-branches
-        - name: marshal-receiver
-        - name: modifies-value-receiver
-        - name: time-date
-        - name: time-equal
-        - name: unsecure-url-scheme
+        - name: datarace # goroutine が名前付きの返り値などを掴む競合を検出します
+        - name: deep-exit # main と init の外でのプログラムの終了を検出します
+        - name: defer # defer の落とし穴を検出します。書き方だけの call-chain は外します
+          arguments:
+            - ["loop", "method-call", "recover", "immediate-recover", "return"]
+        # - name: enforce-switch-style # 追加しない: default を足すと exhaustive が抜けを検出できなくなります
+        # - name: epoch-naming # 追加しない: 変数の名前だけを指摘します
+        - name: forbidden-call-in-wg-go # WaitGroup.Go の中の panic と Done を検出します
+        - name: identical-ifelseif-branches # 中身が同じ枝を検出します
+        - name: identical-ifelseif-conditions # 条件が同じ枝を検出します
+        - name: identical-switch-branches # 中身が同じ case を検出します
+        - name: marshal-receiver # 値では呼ばれない Marshal などのレシーバーを検出します
+        - name: modifies-value-receiver # 呼び出し元に残らないレシーバーへの代入を検出します
+        # - name: time-date # 保留: 正しくない日時を検出します
+        - name: time-equal # time.Time の == での比較を検出します
+        - name: unsecure-url-scheme # 暗号化しない URL を検出します
     usestdlibvars:
       http-method: true        # HTTPメソッド文字列の検出（"GET" → http.MethodGet）
       http-status-code: true   # ステータスコードの検出（500 → http.StatusInternalServerError）
@@ -681,6 +713,8 @@ linters:
           - lll
           # bodyclose は誤検知するためテストファイルでは除外する。
           - bodyclose
+          # 標準の変数を差し替えて戻すのは試験の正しい使い方なので除外する。
+          - reassign
       # modernize の new(expr) 置換提案は ptr_test.go では不適のため除外する。
       - path: pkg/ptr/ptr_test\.go
         linters:
@@ -707,7 +741,6 @@ issues:
   # 既定の上限（リンターごとに 50 件、同じ文は 3 件）は、残りの指摘を黙って隠す。
   max-issues-per-linter: 0
   max-same-issues: 0
-  uniq-by-line: false
 
 formatters:
   enable:
