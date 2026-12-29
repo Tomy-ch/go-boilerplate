@@ -72,7 +72,7 @@ func runWeekly(ctx context.Context, opts weeklyOptions, env environment, out io.
 	}
 
 	if opts.publishDrafts != nil {
-		answer, err := os.ReadFile(*opts.publishDrafts) //nolint:gosec // --publish-drafts で明示された提案ファイルを読み込みます。
+		answer, err := os.ReadFile(*opts.publishDrafts)
 		if err != nil {
 			return err
 		}

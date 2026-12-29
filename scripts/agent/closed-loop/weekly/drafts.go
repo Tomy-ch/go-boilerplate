@@ -24,6 +24,18 @@ const (
 
 var draftMarker = regexp.MustCompile("^<!-- closed-loop-draft:([0-9a-f]{64}):([1-9][0-9]*):([1-9][0-9]*) -->$")
 
+var (
+	errDraftInput       = xerrors.New("統合案の入力に公開用の検査を通らない内容があります")
+	errDraftAnswerSize  = xerrors.New("統合案が長すぎます")
+	errDraftMismatch    = xerrors.New("作成済みの統合案と今回の計画が一致しません")
+	errUnknownSource    = xerrors.New("元 Issue の状態が変わったか、統合案に対象外の番号があります")
+	errDraftTitleSize   = xerrors.New("統合案の題名が長すぎます")
+	errDraftBodySize    = xerrors.New("統合案の本文が長すぎます")
+	errDraftMarker      = xerrors.New("既存の統合案の識別子が不正です")
+	errDraftIndex       = xerrors.New("既存の統合案の番号が不正です")
+	errDraftMarkerClash = xerrors.New("既存の統合案の識別子が重複または不一致です")
+)
+
 // DraftPrompt は、既存の統合案に含まれない Feedback Issue から提案用の入力を組み立てます。
 // 対象がなければ空文字列を返します。
 func (g GitHub) DraftPrompt(ctx context.Context) (string, error) {
@@ -43,7 +55,7 @@ func (g GitHub) DraftPrompt(ctx context.Context) (string, error) {
 
 	prompt := Prompt(targets)
 	if reading.LooksSecret(prompt) {
-		return "", xerrors.New("統合案の入力に公開用の検査を通らない内容があります")
+		return "", errDraftInput
 	}
 
 	return prompt, nil
@@ -54,7 +66,7 @@ func (g GitHub) DraftPrompt(ctx context.Context) (string, error) {
 func (g GitHub) PublishDrafts(ctx context.Context, answer string) ([]int, error) {
 	answer = strings.TrimSpace(answer)
 	if len(answer) > maxDraftAnswerBytes {
-		return nil, xerrors.New("統合案が長すぎます")
+		return nil, errDraftAnswerSize
 	}
 
 	batch := fmt.Sprintf("%x", sha256.Sum256([]byte(answer)))
@@ -75,32 +87,14 @@ func (g GitHub) PublishDrafts(ctx context.Context, answer string) ([]int, error)
 		return nil, err
 	}
 
-	for i, block := range splitConcerns(answer) {
-		if !slices.Equal(unique(block.sources), unique(concerns[i].Sources)) {
-			return nil, xerrors.New("元 Issue の状態が変わったか、統合案に対象外の番号があります")
-		}
-		if utf8.RuneCountInString(concerns[i].Title) > maxDraftTitleRunes {
-			return nil, xerrors.New("統合案の題名が長すぎます")
-		}
-	}
-
-	var sources []int
-	for _, concern := range concerns {
-		sources = append(sources, concern.Sources...)
-	}
-	sources = unique(sources)
-
-	bodies := make([]string, len(concerns))
-	for i, concern := range concerns {
-		bodies[i] = draftBody(batch, i+1, len(concerns), sources, concern)
-		if len(bodies[i]) > maxDraftBodyBytes {
-			return nil, xerrors.New("統合案の本文が長すぎます")
-		}
+	bodies, err := draftBodies(answer, batch, concerns)
+	if err != nil {
+		return nil, err
 	}
 
 	for index, item := range existing {
 		if index > len(bodies) || !sameBody(item.Body, bodies[index-1]) {
-			return nil, xerrors.New("作成済みの統合案と今回の計画が一致しません")
+			return nil, errDraftMismatch
 		}
 	}
 
@@ -122,6 +116,33 @@ func (g GitHub) PublishDrafts(ctx context.Context, answer string) ([]int, error)
 	}
 
 	return numbers, nil
+}
+
+func draftBodies(answer, batch string, concerns []Concern) ([]string, error) {
+	for i, block := range splitConcerns(answer) {
+		if !slices.Equal(unique(block.sources), unique(concerns[i].Sources)) {
+			return nil, errUnknownSource
+		}
+		if utf8.RuneCountInString(concerns[i].Title) > maxDraftTitleRunes {
+			return nil, errDraftTitleSize
+		}
+	}
+
+	var sources []int
+	for _, concern := range concerns {
+		sources = append(sources, concern.Sources...)
+	}
+	sources = unique(sources)
+
+	bodies := make([]string, len(concerns))
+	for i, concern := range concerns {
+		bodies[i] = draftBody(batch, i+1, len(concerns), sources, concern)
+		if len(bodies[i]) > maxDraftBodyBytes {
+			return nil, errDraftBodySize
+		}
+	}
+
+	return bodies, nil
 }
 
 func (g GitHub) draftInputs(ctx context.Context) ([]Issue, []Issue, error) {
@@ -185,13 +206,13 @@ func existingDrafts(integrations []Issue, current string) (map[int]Issue, error)
 
 		marker := draftMarker.FindStringSubmatch(strings.TrimSuffix(line, "\r"))
 		if marker == nil {
-			return nil, xerrors.New("既存の統合案の識別子が不正です")
+			return nil, errDraftMarker
 		}
 
 		index, indexErr := strconv.Atoi(marker[2])
 		total, totalErr := strconv.Atoi(marker[3])
 		if indexErr != nil || totalErr != nil || index > total {
-			return nil, xerrors.New("既存の統合案の番号が不正です")
+			return nil, errDraftIndex
 		}
 
 		state, found := batches[marker[1]]
@@ -201,7 +222,7 @@ func existingDrafts(integrations []Issue, current string) (map[int]Issue, error)
 		}
 
 		if _, duplicate := state.items[index]; duplicate || state.total != total {
-			return nil, xerrors.New("既存の統合案の識別子が重複または不一致です")
+			return nil, errDraftMarkerClash
 		}
 
 		state.items[index] = item
