@@ -41,8 +41,8 @@ type productRows struct {
 	images  []model.ProductImage
 }
 
-// tx を 2 本同時に生かす必要があるため testkit.WithinTx（tx 1 本 + ロールバック）では表現できません。
-// 保持役へ実際にロックを取らせる必要から、検証用商品は後始末で物理削除します。
+// 保持役の tx が行ロックを持つ間に、別の接続で読みます。両方から見えるよう商品を先に確定するので、
+// testkit.WithinTx（tx 1 本 + ロールバック）では表現できず、後始末で物理削除します。
 func Test_findByIDsDoesNotWaitForRowLocks(t *testing.T) {
 	t.Parallel()
 

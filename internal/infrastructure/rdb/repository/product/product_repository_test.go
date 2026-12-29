@@ -91,7 +91,6 @@ func rowLockedTables(ctx context.Context, t *testing.T, db driver.DatabaseDriver
 	return tables
 }
 
-// takeProductRow は、日時を UTC にそろえて返します。
 func takeProductRow(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id uuid.UUID) model.Product {
 	t.Helper()
 	q := query.Use(driver.Gorm(ctx, db))
@@ -155,7 +154,6 @@ func requireTransactionTime(ctx context.Context, t *testing.T, db driver.Databas
 	return now.UTC()
 }
 
-// assertDistinctRow は、更新日時の値を除く全部の列を検証します。
 func assertDistinctRow(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id uuid.UUID, version int32) {
 	t.Helper()
 	columns, err := testkit.ColumnNames(ctx, db, model.TableNameProduct)
