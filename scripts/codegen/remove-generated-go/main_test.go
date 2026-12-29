@@ -3,8 +3,10 @@ package main
 import (
 	"bytes"
 	"context"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -45,6 +47,15 @@ func writeFile(t *testing.T, root, rel, source string) {
 	require.NoError(t, os.WriteFile(target, []byte(source), 0o600))
 }
 
+func sourceFile(t *testing.T, source string) string {
+	t.Helper()
+
+	root := t.TempDir()
+	writeFile(t, root, "sample.go", source)
+
+	return filepath.Join(root, "sample.go")
+}
+
 func newRepository(t *testing.T, files map[string]string) string {
 	t.Helper()
 
@@ -65,106 +76,176 @@ func newRepository(t *testing.T, files map[string]string) string {
 func Test_run(t *testing.T) {
 	t.Parallel()
 
-	t.Run("正常系: 追跡中の生成物だけを消し、手書き・DAO・testdata・追跡していないファイルは残す", func(t *testing.T) {
+	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		root := newRepository(t, map[string]string{
-			"a/mock/mock_a.gen.go": generatedSource,
-			"b/値_ctx_test.go":      generatedSource,
-			"a/hand.go":            handSource,
-			"a/note.txt":           generatedSource,
-			"a/testdata/x/copy.go": generatedSource,
-			"internal/infrastructure/rdb/dao/gen/query/q.gen.go": generatedSource,
+		t.Run("追跡中の生成物だけを消し、手書き・DAO・testdata・追跡していないファイルは残す", func(t *testing.T) {
+			t.Parallel()
+
+			root := newRepository(t, map[string]string{
+				"a/mock/mock_a.gen.go": generatedSource,
+				"b/値_ctx_test.go":      generatedSource,
+				"a/hand.go":            handSource,
+				"a/note.txt":           generatedSource,
+				"a/testdata/x/copy.go": generatedSource,
+				"internal/infrastructure/rdb/dao/gen/query/q.gen.go": generatedSource,
+			})
+			writeFile(t, root, "vendor/lib/lib.go", generatedSource)
+
+			var stdout bytes.Buffer
+
+			require.NoError(t, run(t.Context(), isolatedGit{}, root, &stdout))
+
+			assert.Equal(t, "生成物を 2 本消しました\n", stdout.String())
+			assert.NoFileExists(t, filepath.Join(root, "a/mock/mock_a.gen.go"))
+			assert.NoFileExists(t, filepath.Join(root, "b/値_ctx_test.go"))
+			assert.FileExists(t, filepath.Join(root, "a/hand.go"))
+			assert.FileExists(t, filepath.Join(root, "a/note.txt"))
+			assert.FileExists(t, filepath.Join(root, "a/testdata/x/copy.go"))
+			assert.FileExists(t, filepath.Join(root, "internal/infrastructure/rdb/dao/gen/query/q.gen.go"))
+			assert.FileExists(t, filepath.Join(root, "vendor/lib/lib.go"))
 		})
-		writeFile(t, root, "vendor/lib/lib.go", generatedSource)
 
-		var stdout bytes.Buffer
+		t.Run("出力先を変えて作り直すと、前の出力だけが削除の差分になる", func(t *testing.T) {
+			t.Parallel()
 
-		require.NoError(t, run(t.Context(), isolatedGit{}, root, &stdout))
+			root := newRepository(t, map[string]string{"a/kept.gen.go": generatedSource, "a/old.gen.go": generatedSource})
 
-		assert.Equal(t, "生成物を 2 本消しました\n", stdout.String())
-		assert.NoFileExists(t, filepath.Join(root, "a/mock/mock_a.gen.go"))
-		assert.NoFileExists(t, filepath.Join(root, "b/値_ctx_test.go"))
+			require.NoError(t, run(t.Context(), isolatedGit{}, root, &bytes.Buffer{}))
+			writeFile(t, root, "a/kept.gen.go", generatedSource)
+			writeFile(t, root, "a/new.gen.go", generatedSource+"var moved int\n")
 
-		for _, kept := range []string{
-			"a/hand.go", "a/note.txt", "a/testdata/x/copy.go",
-			"internal/infrastructure/rdb/dao/gen/query/q.gen.go", "vendor/lib/lib.go",
-		} {
-			assert.FileExists(t, filepath.Join(root, filepath.FromSlash(kept)))
-		}
+			got, err := isolatedGit{}.Output(t.Context(), root, nil, "git", []string{"status", "--porcelain", "-z"})
+			require.NoError(t, err)
+
+			assert.ElementsMatch(t, []string{"A  a/kept.gen.go", "AD a/old.gen.go", "?? a/new.gen.go"},
+				strings.Split(strings.TrimSuffix(string(got), "\x00"), "\x00"))
+		})
 	})
 
-	t.Run("異常系: 生成物が 1 つも無ければ失敗する", func(t *testing.T) {
+	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		root := newRepository(t, map[string]string{"a/hand.go": handSource})
+		t.Run("Go のファイルが 1 つも無ければ、errNone を返す", func(t *testing.T) {
+			t.Parallel()
 
-		require.ErrorIs(t, run(t.Context(), isolatedGit{}, root, &bytes.Buffer{}), errNone)
-	})
+			root := newRepository(t, map[string]string{"a/note.txt": generatedSource})
 
-	t.Run("異常系: 読めない Go が在れば、何も消さずに失敗する", func(t *testing.T) {
-		t.Parallel()
+			require.ErrorIs(t, run(t.Context(), isolatedGit{}, root, &bytes.Buffer{}), errNone)
+		})
 
-		root := newRepository(t, map[string]string{"a/a.gen.go": generatedSource, "b/broken.go": "not go"})
+		t.Run("手書きの Go しか無ければ、errNone を返す", func(t *testing.T) {
+			t.Parallel()
 
-		require.ErrorContains(t, run(t.Context(), isolatedGit{}, root, &bytes.Buffer{}), "b/broken.go")
-		assert.FileExists(t, filepath.Join(root, "a/a.gen.go"))
-	})
+			root := newRepository(t, map[string]string{"a/hand.go": handSource})
 
-	t.Run("異常系: git のリポジトリでなければ失敗する", func(t *testing.T) {
-		t.Parallel()
+			require.ErrorIs(t, run(t.Context(), isolatedGit{}, root, &bytes.Buffer{}), errNone)
+		})
 
-		require.ErrorContains(t, run(t.Context(), isolatedGit{}, t.TempDir(), &bytes.Buffer{}), "列挙できません")
-	})
+		t.Run("読めない Go が在れば、パスを示し、何も消さずに失敗する", func(t *testing.T) {
+			t.Parallel()
 
-	t.Run("異常系: 結果を書き出せなければ失敗する", func(t *testing.T) {
-		t.Parallel()
+			root := newRepository(t, map[string]string{"a/a.gen.go": generatedSource, "b/broken.go": "not go"})
 
-		root := newRepository(t, map[string]string{"a/a.gen.go": generatedSource})
+			err := run(t.Context(), isolatedGit{}, root, &bytes.Buffer{})
+			require.ErrorIs(t, err, errNotGo)
+			require.ErrorContains(t, err, "b/broken.go")
+			assert.FileExists(t, filepath.Join(root, "a/a.gen.go"))
+		})
 
-		require.ErrorIs(t, run(t.Context(), isolatedGit{}, root, failingWriter{}), errWrite)
+		t.Run("生成物を消せなければ、消したと書かずに失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			root := newRepository(t, map[string]string{"a/a.gen.go": generatedSource})
+			require.NoError(t, os.Chmod(filepath.Join(root, "a"), 0o500)) //nolint:gosec // 書き込みだけを拒むディレクトリを作る
+			t.Cleanup(func() {
+				_ = os.Chmod(filepath.Join(root, "a"), 0o700) //nolint:gosec // 一時ディレクトリの後片付けができるように戻す
+			})
+
+			var stdout bytes.Buffer
+
+			require.ErrorIs(t, run(t.Context(), isolatedGit{}, root, &stdout), fs.ErrPermission)
+			assert.Empty(t, stdout.String())
+		})
+
+		t.Run("git のリポジトリでなければ、errList を返す", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, run(t.Context(), isolatedGit{}, t.TempDir(), &bytes.Buffer{}), errList)
+		})
+
+		t.Run("結果を書き出せなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			root := newRepository(t, map[string]string{"a/a.gen.go": generatedSource})
+
+			require.ErrorIs(t, run(t.Context(), isolatedGit{}, root, failingWriter{}), errWrite)
+		})
 	})
 }
 
 func Test_isGenerated(t *testing.T) {
 	t.Parallel()
 
-	root := t.TempDir()
-	writeFile(t, root, "generated.go", generatedSource)
-	writeFile(t, root, "hand.go", handSource)
-	writeFile(t, root, "broken.go", "not go")
-
-	t.Run("正常系: 印が package の行より前に在るものだけを生成物とみなす", func(t *testing.T) {
+	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		got, err := isGenerated(filepath.Join(root, "generated.go"))
-		require.NoError(t, err)
-		assert.True(t, got)
+		t.Run("package の行より前に印が在れば、生成物とみなす", func(t *testing.T) {
+			t.Parallel()
 
-		got, err = isGenerated(filepath.Join(root, "hand.go"))
-		require.NoError(t, err)
-		assert.False(t, got)
+			got, err := isGenerated(sourceFile(t, generatedSource))
+			require.NoError(t, err)
+			assert.True(t, got)
+		})
+
+		t.Run("package の行より後が壊れていても、生成物とみなす", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := isGenerated(sourceFile(t, generatedSource+"func {"))
+			require.NoError(t, err)
+			assert.True(t, got)
+		})
+
+		t.Run("印が package の行より後に在れば、生成物とみなさない", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := isGenerated(sourceFile(t, handSource))
+			require.NoError(t, err)
+			assert.False(t, got)
+		})
+
+		t.Run("package の行より前の説明文に印の文が混ざるだけなら、生成物とみなさない", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := isGenerated(sourceFile(t, "// 例: Code generated by sample. DO NOT EDIT.\n\npackage sample\n"))
+			require.NoError(t, err)
+			assert.False(t, got)
+		})
+
+		t.Run("作業ツリーに無いファイルなら、生成物とみなさない", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := isGenerated(filepath.Join(t.TempDir(), "missing.go"))
+			require.NoError(t, err)
+			assert.False(t, got)
+		})
 	})
 
-	t.Run("正常系: 作業ツリーに無いファイルは対象にしない", func(t *testing.T) {
+	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		got, err := isGenerated(filepath.Join(root, "missing.go"))
-		require.NoError(t, err)
-		assert.False(t, got)
-	})
+		t.Run("Go として読めなければ、errNotGo を返す", func(t *testing.T) {
+			t.Parallel()
 
-	t.Run("異常系: Go として読めなければ失敗する", func(t *testing.T) {
-		t.Parallel()
+			_, err := isGenerated(sourceFile(t, "not go"))
+			require.ErrorIs(t, err, errNotGo)
+		})
 
-		_, err := isGenerated(filepath.Join(root, "broken.go"))
-		require.ErrorContains(t, err, "Go として読めません")
-	})
+		t.Run("ファイルとして開けなければ失敗する", func(t *testing.T) {
+			t.Parallel()
 
-	t.Run("異常系: ファイルを開けなければ失敗する", func(t *testing.T) {
-		t.Parallel()
-
-		_, err := isGenerated(root)
-		require.ErrorContains(t, err, "読めません")
+			_, err := isGenerated(t.TempDir())
+			require.ErrorContains(t, err, "読めません")
+		})
 	})
 }
