@@ -246,6 +246,15 @@ jobs:
           echo "exit_code=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
           exit 0
 
+      # The coverage run above leaves `internal/apperror` out, and no other step tests it.
+      - name: Test the packages left out of coverage
+        if: always()
+        run: make go-test-apperror-ci
+
+      - name: Coverage gate of the DAO check
+        if: always()
+        run: make go-dao-typecheck-cover-ci
+
       # The raw `-json` stream and the raw evidence stay on the runner.
       - name: Run tx ownership PoC tests
         id: txpoc-test
@@ -320,7 +329,7 @@ jobs:
           GORMPOC_DB_NAME_TEST: ${{ env.DB }}
         run: |
           set +e
-          make gormpoc-typecheck-ci gormpoc-typecheck-cover-ci
+          make gormpoc-typecheck-ci
           echo "exit_code=$?" >> "$GITHUB_OUTPUT"
           exit 0
 
@@ -374,7 +383,7 @@ jobs:
         run: |
           failed=0
           if [ "${TYPECHECK_CODE-}" != "0" ]; then
-            echo "PostgreSQL feature PoC DAO: not type-checked, or the checker is below its coverage threshold (exit '${TYPECHECK_CODE-}')"
+            echo "PostgreSQL feature PoC DAO: not type-checked (exit '${TYPECHECK_CODE-}')"
             failed=1
           fi
           if [ "${TEST_CODE-}" != "0" ]; then

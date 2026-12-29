@@ -1,10 +1,9 @@
 ## tx 所有権 PoC（#1830）と PostgreSQL 固有機能の PoC（#1832）の検査
 .PHONY: gen-gormpoc ## PoC の DAO を、所有しているスロットの test データベースから逆生成する
 .PHONY: gen-gormpoc-ci ## CI用: PoC の DAO を逆生成して上書きする（接続先は GORMPOC_DB_TEST / GORMPOC_DB_NAME_TEST）
-.PHONY: go-test-txpoc-ci ## CI用: PoC の実測テスト、通常のカバレッジ対象から外れる apperror のテスト、dbguard のテストを実行
+.PHONY: go-test-txpoc-ci ## CI用: PoC の実測テストと dbguard のテストを実行
 .PHONY: txpoc-evidence-verify-ci ## CI用: PoC の生の証跡を期待値と照合し、許可した項目だけを検査済みの JSON に写す
 .PHONY: gormpoc-typecheck-ci ## CI用: PostgreSQL 固有機能の PoC の DAO の書き方を型まで調べ、負例のビルドと検査の結果を実測テストの前に書く
-.PHONY: gormpoc-typecheck-cover-ci ## CI用: DAO の書き方の検査だけのカバレッジが、scripts の下限以上かを検証
 .PHONY: go-test-pgpoc-ci ## CI用: PostgreSQL 固有機能の PoC の実測テストを実行
 .PHONY: pgpoc-verify-ci ## CI用: PostgreSQL 固有機能の PoC の記録を期待値と照合し、区分を付けた JSON を書く
 .PHONY: go-test-auditpoc-ci ## CI用: SQL の記録の仕組み（#1831）を確かめ、結果を AUDITPOC_RAW_DIR に、照合に使う記録を AUDITPOC_RECORDS_DIR に書く
@@ -46,7 +45,7 @@ go-test-txpoc-ci:
 	go test -race -count=1 -json -run '^TestTxPoC' \
 		./internal/infrastructure/rdb/txpoc/ ./internal/di/module/ \
 		-args -txpoc.evidence-dir=$(abspath $(TXPOC_RAW_DIR)) > $(TXPOC_RAW_DIR)/../go-test.json
-	go test -race -count=1 ./internal/apperror/... ./internal/infrastructure/rdb/gormpoc/dbguard/...
+	go test -race -count=1 ./internal/infrastructure/rdb/gormpoc/dbguard/...
 
 txpoc-evidence-verify-ci:
 	@mkdir -p $(dir $(TXPOC_VERIFIED))
@@ -56,7 +55,7 @@ TYPECHECK_MODULE := go-boilerplate
 TYPECHECK_DAO := internal/infrastructure/rdb/txpoc
 TYPECHECK_NEG := $(TYPECHECK_DAO)/testdata/pgneg
 TYPECHECK_GEN := internal/infrastructure/rdb/gormpoc/gen
-TYPECHECK_SELF := scripts/lint/gormpoc-typecheck
+TYPECHECK_CMD = go run ./scripts/lint/gormpoc-typecheck
 TYPECHECK_CHECKS := $(addsuffix .go, \
 	n04_column_reassigned n04_column_variable n04_compare_columns n04_dao_replaced n04_empty_not_in \
 	n04_expression_type n04_helper_function n04_interface_call n04_method_variable n04_on_conflict_form \
@@ -66,10 +65,7 @@ TYPECHECK_CHECKS := $(addsuffix .go, \
 TYPECHECK_SAMPLES := $(addprefix $(TYPECHECK_NEG)/check/,$(TYPECHECK_CHECKS)) $(addprefix $(TYPECHECK_NEG)/, \
 	n01/control/f.go n01/eq/f.go n01/uuiddecimal/f.go n01/value/f.go n02/f.go \
 	scope/missingfile/dao.go scope/missingfile/excluded.go scope/nooperation/dao.go scope/nooperation/idle.go \
-	scope/otherfile/dao.go scope/otherfile/other.go scope/untagged/dao.go) \
-	$(addprefix $(TYPECHECK_SELF)/testdata/,bad/bad.go good/good.go idle/idle.go idle/external_test.go \
-	outside/dao.go outside/other_test.go)
-TYPECHECK_CMD = go run ./$(TYPECHECK_SELF)
+	scope/otherfile/dao.go scope/otherfile/other.go scope/untagged/dao.go)
 TYPECHECK_PG_CMD = $(TYPECHECK_CMD) -query $(TYPECHECK_MODULE)/$(TYPECHECK_GEN)/pg/query
 TYPECHECK_NEG_CMD = $(TYPECHECK_PG_CMD) -list $(PGPOC_BUILD_DIR)/neg.json
 
@@ -118,12 +114,6 @@ gormpoc-typecheck-ci:
 	$(TYPECHECK_PG_CMD) -imports $(PGPOC_BUILD_DIR)/imports.json \
 		-list $(PGPOC_BUILD_DIR)/dao.json -target $(TYPECHECK_MODULE)/$(TYPECHECK_DAO) \
 		-out $(PGPOC_BUILD_DIR)/dao-files.json -files pg_dao_test.go,pg_clause_test.go
-
-# scripts 全体の合計では、この検査だけの低下が隠れる。
-gormpoc-typecheck-cover-ci:
-	@mkdir -p $(dir $(PGPOC_BUILD_DIR))
-	go test ./scripts/lint/gormpoc-typecheck -count=1 -covermode=atomic -coverprofile=$(PGPOC_BUILD_DIR)-coverage.out
-	go run ./scripts/lint/cover-gate -profile $(PGPOC_BUILD_DIR)-coverage.out -threshold $(SCRIPTS_COVERAGE_THRESHOLD)
 
 go-test-pgpoc-ci:
 	@rm -rf $(PGPOC_RAW_DIR) && mkdir -p $(PGPOC_RAW_DIR) $(dir $(PGPOC_TEST_LOG))
