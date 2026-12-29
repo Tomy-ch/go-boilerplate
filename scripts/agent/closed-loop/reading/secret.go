@@ -29,6 +29,9 @@ var secretPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?:` + foldASCII("token") + `|` + foldASCII("secret") + `|` + foldASCII("credential") + `|` +
 		foldASCII("password") + `|` + foldASCII("passwd") + `|` + foldASCII("api") + `[_-]?` + foldASCII("key") + `)` +
 		assigned + `[A-Za-z0-9_\-.+/]{12,}`),
+	regexp.MustCompile(`--(?:[A-Za-z0-9]+-)*(?:` + foldASCII("token") + `|` + foldASCII("secret") + `|` + foldASCII("password") + `|` +
+		foldASCII("passwd") + `|` + foldASCII("api") + `-?` + foldASCII("key") + `)["']?[,` + spaces + `]+["']?[A-Za-z0-9_\-.+/]{12,}`),
+	regexp.MustCompile(`["'](?:-u|--(?:proxy-)?user)["'][,` + spaces + `]+["'][^"':/]+:[^"']{6}`),
 	// 短い語なので、cwd のような無関係な語に当たらないよう前を区切る。
 	regexp.MustCompile(`(?:^|[` + spaces + `_\-.])(?:` + foldASCII("pass") + `|` + foldASCII("pwd") + `)` +
 		assigned + `[A-Za-z0-9_\-.+/]{8,}`),
@@ -36,7 +39,7 @@ var secretPatterns = []*regexp.Regexp{
 }
 
 var (
-	credentialOption = regexp.MustCompile(`(?:^|[^A-Za-z0-9_-])(?:-u[` + spaces + `]*=?|--user(?:[` + spaces + `]+|=|["'\\]))`)
+	credentialOption = regexp.MustCompile(`(?:^|[^A-Za-z0-9_-])(?:-u[` + spaces + `]*=?|--(?:proxy-)?user(?:[` + spaces + `]+|=|["'\\]))`)
 	quotedValue      = regexp.MustCompile(`^(?:"([^"\\\n\r]*)"|'([^'\\\n\r]*)')`)
 	plainValue       = regexp.MustCompile(`^[^"'\\` + spaces + `]*`)
 	loginValue       = regexp.MustCompile(`^[^:/]+:.{6}`)
