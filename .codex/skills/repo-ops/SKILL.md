@@ -183,8 +183,8 @@ leak into generated code — but two consequences remain:
 - It still talks to the shared Postgres via `docker compose exec database`, so the infra must be up
   (§1); otherwise it dies with a connection error.
 - **A worktree holding no slot owns no database, so the target fails there.** Run
-  `make slot-acquire` first. Each owner has its own throwaway database, so two checkouts can
-  generate at the same time (`docs/maintenance/db-worktree-pool.md`).
+  `make slot-acquire` first. Each owner has its own throwaway database, so two checkouts
+  never rebuild each other's database (`docs/maintenance/db-worktree-pool.md`).
 
 ## 4. `git` refuses a generated directory — it became root-owned
 

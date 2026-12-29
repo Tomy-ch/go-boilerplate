@@ -141,7 +141,7 @@ git add database/gen docs/db-schema internal/infrastructure/rdb/dao/gen
 `dump-schema` はもう自分の `local` データベースをダンプしない。専用の使い捨てデータベース（`gen_schema`。スロットを持つ間は `gen_schema_wt<N>`）を削除し、*このブランチの* migration から作り直してダンプする。よって作業用 DB の残骸テーブルが生成コードへ漏れることは無くなったが、次の2点は残る:
 
 - 実体は `docker compose exec database` 経由で共有 Postgres を叩くので、インフラ起動は依然必須（§1）。落ちていれば接続エラーで死ぬ。
-- **スロットを持たない worktree はデータベースを所有しないので、そこではこのターゲットが失敗する。** 先に `make slot-acquire` を実行する。使い捨てのデータベースは所有者ごとに別なので、2 つの checkout が同時に生成してもよい（`docs/maintenance/db-worktree-pool.md`）。
+- **スロットを持たない worktree はデータベースを所有しないので、そこではこのターゲットが失敗する。** 先に `make slot-acquire` を実行する。使い捨てのデータベースは所有者ごとに別なので、2 つの checkout が互いのデータベースを作り直すことはない（`docs/maintenance/db-worktree-pool.md`）。
 
 ## 4. `git` が生成ディレクトリを拒否する — root 所有になっている
 
