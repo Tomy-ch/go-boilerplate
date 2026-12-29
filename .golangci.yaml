@@ -127,7 +127,9 @@ linters:
     # 「保留」は GORM への移行が終わった後に有効にする物、「追加しない」は件数と中身を見て採らなかった物です。
     govet:
       enable:
+        # - atomicalign # 追加しない: 32 bit の環境だけの検査で、ここでは働きません
         - deepequalerrors # error を reflect.DeepEqual で比べる誤りを検出します
+        # - httpmux # 追加しない: 古い Go だけの検査で、ここでは働きません
         - nilness # 必ず nil になる参照と、意味のない nil 比較を検出します
         - reflectvaluecompare # reflect.Value を == で比べる誤りを検出します
         # - shadow # 追加しない: 内側の err の宣言にほぼ全部が当たります
@@ -146,7 +148,7 @@ linters:
         # - filepathJoin # 追加しない: 試験のパスの書き方だけを指摘します
         - nilValReturn # nil と分かっているエラーを返す誤りを検出します
         - rangeAppendAll # 繰り返しの中で全体を重ねて足す誤りを検出します
-        - regexpPattern # 正規表現の . の書き忘れを検出します
+        - regexpPattern # 正規表現の中のドメイン名で、. のエスケープ漏れを検出します
         - returnAfterHttpError # http.Error の後に処理が続く誤りを検出します
         - sortSlice # sort.Slice の比較関数の誤りを検出します
         # - sprintfQuotedString # 追加しない: Markdown の「`」を %#q に替えると出力が変わり得ます
@@ -155,6 +157,7 @@ linters:
         - truncateCmp # 桁を落としてから比べる誤りを検出します
         - uncheckedInlineErr # if の中で受けて見ていないエラーを検出します
         # - weakCond # 追加しない: 正規表現の結果の nil 検査を誤検知します
+        # - zeroByteRepeat # 追加しない: 速さだけを指摘します
     fatcontext:
       check-struct-pointers: true # 構造体のポインタの中で太る context も検出します
     reassign:
@@ -175,16 +178,18 @@ linters:
     #   check-blank: true # 追加しない: 「_ =」は、捨てることを明示する書き方です
     #   check-type-assertions: true # 追加しない: panic する形は forcetypeassert が検出します
     # iface:
-    #   enable: [unusedmethod] # 追加しない: Repository を外の層で使う設計では全部が当たります
+    #   enable: [identical, unusedmethod] # 追加しない: Repository を外の層で使う設計では全部が当たります
     # nilnil:
     #   detect-opposite: true # 追加しない: 応答とエラーを一緒に返す作りに当たります
     #   only-two: false # 追加しない: 3 つの返り値で「無い」を返す形に当たります
     # unqueryvet:
-    #   check-n1: true # 追加しない: 関数の名前だけで判断するため誤検知します
+    #   check-n1: true # 追加しない: 繰り返しの中の呼び出しを名前などから推定するため、DB を使わない呼び出しも誤検知します
     #   check-sql-injection: true # 追加しない: 普通の文の連結を誤検知します
     #   check-tx-leaks: true # 追加しない: 別の関数での rollback を見られません
     # spancheck:
-    #   checks: [record-error, set-status] # 追加しない: 本番の span は LayerTracer だけが作ります
+    #   checks: [end, record-error, set-status] # 追加しない: アプリが直接始める本番の span は LayerTracer だけが作ります
+    # gochecksumtype:
+    #   default-signifies-exhaustive: false # 追加しない: default で網羅とみなす exhaustive の方針と逆になります
     # bodyclose:
     #   check-consumption: true # 追加しない: 本文を呼び出し元へ渡す関数を誤検知します
     staticcheck:
@@ -610,9 +615,10 @@ linters:
     exhaustive:
       # default節で残りのケースを処理している場合は網羅とみなします。
       default-signifies-exhaustive: true
-      # check:
-      #   - typeswitch # 保留: 型の分岐の抜けを検出します
-      #   - mapliteral # 追加しない: 空の集計用の map に当たります
+      check:
+        - switch
+        # - typeswitch # 保留: 型の分岐の抜けを検出します
+        # - mapliteral # 追加しない: 空の集計用の map に当たります
     forbidigo:
       forbid:
         - pattern: '^print(ln)?$'
