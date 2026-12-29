@@ -34,28 +34,12 @@ central sequence generator.
 All entity primary keys use **UUIDv7**, generated via `pkg/uuid.New()`, which wraps
 `github.com/google/uuid.NewV7()`.
 
-The `sqlc.yaml` type override maps the PostgreSQL `uuid` column type to `pkg/uuid.UUID`
-for both non-nullable and nullable columns:
+The DAO generator (`internal/infrastructure/rdb/dao/generator/`) maps the PostgreSQL `uuid` column type
+to `pkg/uuid.UUID`, and to a pointer to it where the column is nullable.
 
-```yaml
-overrides:
-  - db_type: uuid
-    go_type:
-      import: go-boilerplate/pkg/uuid
-      package: uuid
-      type: UUID
-  - db_type: uuid
-    nullable: true
-    go_type:
-      import: go-boilerplate/pkg/uuid
-      package: uuid
-      type: UUID
-      pointer: true
-```
-
-This eliminates per-field UUID conversion throughout the codebase: sqlc-generated code
-uses `pkg/uuid.UUID` directly, so QueryService and Repository implementations can pass
-generated row fields to domain constructors without an intermediate conversion step.
+This eliminates per-field UUID conversion throughout the codebase: the generated models use
+`pkg/uuid.UUID` directly, so QueryService and Repository implementations can pass
+their fields to domain constructors without an intermediate conversion step.
 
 ## Consequences
 
@@ -67,7 +51,7 @@ generated row fields to domain constructors without an intermediate conversion s
   self-contained.
 - No central sequence generator is required; UUIDv7 generation is independent on every
   process and host.
-- The sqlc type override eliminates per-field UUID conversion across QueryService and
+- The generator's type mapping eliminates per-field UUID conversion across QueryService and
   Repository, removing a repeated conversion step and the opportunity for conversion bugs.
 - IDs are monotonically increasing within a millisecond, giving approximate insertion-order
   sortability for free.
@@ -111,6 +95,6 @@ monotonically increasing in the string representation). Rejected.
 
 - Source: [`pkg/uuid/README.md`](../../pkg/uuid/README.md) — wraps `github.com/google/uuid`;
   generates UUIDv7.
-- Source: [`sqlc.yaml`](../../sqlc.yaml) — `uuid` type override to `pkg/uuid.UUID`.
-- Related: [ADR-0027](0027-sqlc-type-safe-sql.md) (sqlc type overrides are the mechanism
-  that wires this UUID type into generated code).
+- Source: `internal/infrastructure/rdb/dao/generator/` — maps `uuid` columns to `pkg/uuid.UUID`.
+- Related: [ADR-0027](0027-gorm-gen-dao.md) (`uuid` columns are generated with this
+  repository's type).

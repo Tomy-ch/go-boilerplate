@@ -236,5 +236,5 @@ reverse. Two independently written copies of one rule diverge silently the first
   § "Relationship to CQRS" and § "When to Use QS Over Repository".
 - Source: [`docs/rules.md`](../rules.md) § "Repository / QueryService Rules".
 - DI registration: [`internal/di/module/persistence.go`](../../internal/di/module/persistence.go).
-- Related: [ADR-0033](0033-system-cqrs-dml-category.md) (system_cqrs as a fourth, non-CQRS
+- Related: [ADR-0033](0033-system-cqrs-category.md) (system_cqrs as a fourth, non-CQRS
   category).

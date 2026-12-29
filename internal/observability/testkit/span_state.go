@@ -8,7 +8,6 @@ import (
 	"go.opentelemetry.io/otel/baggage"
 	metricnoop "go.opentelemetry.io/otel/metric/noop"
 	"go.opentelemetry.io/otel/propagation"
-	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/trace"
 	tracenoop "go.opentelemetry.io/otel/trace/noop"
 )
@@ -33,17 +32,6 @@ func SpanIDsOf(ctx context.Context) (string, string) {
 	sc := trace.SpanContextFromContext(ctx)
 
 	return sc.TraceID().String(), sc.SpanID().String()
-}
-
-// ParentSpanIDOf は、ctx が持つ span に記録された親の SpanID を 16 進表記で返します。
-// 親が無いとき、または span が記録中でなく親を読めないときは空文字を返します。
-func ParentSpanIDOf(ctx context.Context) string {
-	span, ok := trace.SpanFromContext(ctx).(sdktrace.ReadOnlySpan)
-	if !ok || !span.Parent().IsValid() {
-		return ""
-	}
-
-	return span.Parent().SpanID().String()
 }
 
 // BaggageOf は、ctx が持つ Baggage を W3C のヘッダー表記で返します。

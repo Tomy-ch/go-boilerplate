@@ -214,7 +214,7 @@ the claim predicate's head-of-line semantics: the two things the rest of this de
   (the feature adapter and the outbox routing respectively); each phase's tests pin its half of the
   chain.
 
-[ADR-0033]: 0033-system-cqrs-dml-category.md
+[ADR-0033]: 0033-system-cqrs-category.md
 [ADR-0037]: 0037-uuidv7-identifiers.md
 [ADR-0054]: 0054-transactional-outbox.md
 [ADR-0056]: 0056-skip-locked-outbox-relay.md

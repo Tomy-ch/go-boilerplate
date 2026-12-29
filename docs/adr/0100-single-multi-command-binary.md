@@ -14,7 +14,7 @@ accepted
 ## Context
 
 A Go API scaffold needs to ship multiple operational roles: HTTP server, database migrations
-(up and down), seeding, schema dump, DML merge, job dispatch, background worker, and outbox
+(up and down), seeding, schema dump, job dispatch, background worker, and outbox
 relay. Each role could be distributed as a separate binary, but that multiplies build
 artifacts, complicates image distribution, and duplicates shared initialization code.
 
@@ -28,7 +28,6 @@ as a Cobra subcommand registered in `registerCommands`:
 - `db-seed` — data seeding
 - `fix-collation` — collation repair utility
 - `dump-schema` — schema dump
-- `merge-dml` — DML merge
 - `job` — application job dispatch
 - `worker` — background worker
 - `outbox-relay` — transactional outbox relay

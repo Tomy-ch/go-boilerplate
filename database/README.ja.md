@@ -2,16 +2,15 @@
 
 `database/` は、**データベース関連のすべての成果物**を格納するディレクトリです。
 
-マイグレーション、sqlc 用 DML、シードデータ、および生成物を管理します。
+マイグレーション、シードデータ、運用 SQL、および生成したスキーマダンプを管理します。
 
 ## サブディレクトリの役割
 
 |ディレクトリ|内容|生成コマンド|編集|
 |---|---|---|---|
 |`migrations/`|スキーマ定義（CREATE TABLE 等）|`make new-migrate-<name>`|手動作成|
-|`dml/`|sqlc 用クエリ（SELECT / INSERT 等）|—|手動作成|
 |`seed/`|開発・テスト用の初期データ|—|手動作成|
-|`gen/`|`dml/` から merge-dml で生成された SQL + スキーマダンプ|`make gen-query`|**編集禁止**|
+|`gen/`|マイグレーション適用後のデータベースのスキーマダンプ|`make gen-query`|**編集禁止**|
 |`maintenance/`|migration の系列外で手動実行する運用 SQL|—|手動|
 
 ## データのライフサイクル
@@ -19,21 +18,20 @@
 ```mermaid
 flowchart LR
     migrations["migrations/"]
-    dml["dml/"]
+    db["使い捨てデータベース"]
     gen["gen/"]
-    sqlc["sqlc (Go コード生成)"]
-    infra["internal/infrastructure/rdb/sqlc/gen/"]
+    page["docs/db-schema/"]
+    dao["internal/infrastructure/rdb/dao/gen/"]
 
-    migrations -->|"スキーマ定義"| gen
-    dml -->|"merge-dml"| gen
-    gen -->|"sqlc generate"| sqlc
-    sqlc --> infra
+    migrations -->|"適用"| db
+    db -->|"dump-schema"| gen
+    db -->|"gen-db-schema"| page
+    db -->|"gen-dao"| dao
 ```
 
-1. `migrations/` でスキーマを定義・適用
-2. `dml/` にクエリを記述
-3. `make gen-query` で `gen/` に SQL をマージし、sqlc で Go コードを生成し、`docs/db-schema/` のスキーマのページを更新
-4. 生成コードは `internal/infrastructure/rdb/sqlc/gen/` に配置
+1. `migrations/` でスキーマを定義
+2. `make gen-query` を実行。マイグレーションを使い捨てデータベースへ適用し、スキーマダンプを `gen/` に、スキーマのページを `docs/db-schema/` に、model と DAO を `internal/infrastructure/rdb/dao/gen/` に書き出す
+3. `internal/infrastructure/rdb/` に、DAO を使ってクエリを Go で記述
 
 ## 関連コマンド
 
@@ -42,11 +40,10 @@ flowchart LR
 |`make db-migrate-up DB=<name>`|マイグレーション適用|
 |`make db-migrate-down DB=<name>`|マイグレーションロールバック|
 |`make new-migrate-<name>`|新規マイグレーションファイル生成|
-|`make gen-query`|DML マージ + sqlc コード生成 + DB スキーマのページ|
+|`make gen-query`|スキーマダンプ + DB スキーマのページ + DAO の生成|
 |`make db-seed`|シードデータ投入|
 
 ## 詳細
 
 - [migrations/README.ja.md](migrations/README.ja.md) — マイグレーションのルールと命名規則
-- [dml/README.ja.md](dml/README.ja.md) — sqlc DML の構成と記法
 - [seed/README.ja.md](seed/README.ja.md) — シードデータの目的と注意点

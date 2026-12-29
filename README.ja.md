@@ -5,7 +5,7 @@
 
 **Golang × Echo × OpenAPI × PostgreSQL × オニオンアーキテクチャ** で構築したバックエンド基盤プロジェクトです。
 
-広く使われる OSS — `uber/fx`（DI）・`sqlc`（型安全 SQL）・`golang-migrate`（マイグレーション）・
+広く使われる OSS — `uber/fx`（DI）・GORM Gen（型付きのクエリ）・`golang-migrate`（マイグレーション）・
 `oapi-codegen`（OpenAPI コード生成）・OpenTelemetry — を統合し、**契約駆動・型安全・レイヤード**な
 バックエンドに、本番運用で必要となる関心事（バックグラウンド処理・信頼性・可観測性）をあらかじめ配線しています。
 
@@ -157,7 +157,7 @@ GitHub の *Use this template* でリポジトリを作成し、自分のもの�
 
 | ステップ | コマンド | 補足 |
 | --- | --- | --- |
-| 生成 | `make gen` | OpenAPI → サーバコード / モック、SQL → 型安全な Go、続いてドキュメント。生成ファイルは手編集せず、CI が再生成して差分で落とします。 |
+| 生成 | `make gen` | OpenAPI → サーバコード / モック、マイグレーション適用後のスキーマ → model と DAO、続いてドキュメント。生成ファイルは手編集せず、CI が再生成して差分で落とします。 |
 | 自動修正 | `make go-fix` | Go の整形と lint 自動修正。Markdown / SQL は `make md-fix` / `make sql-fix`。 |
 | 静的解析 | `make go-lint` | golangci-lint。レイヤ境界をビルドエラーにする depguard ルールを含みます。 |
 | テスト | `make go-test` | カバレッジ付きの Go テスト。先に `make db-init` が必要です（マイグレーション**とシード**を前提とします）。 |
@@ -165,7 +165,7 @@ GitHub の *Use this template* でリポジトリを作成し、自分のもの�
 レビューに頼らず機械的に検査されるもの:
 
 - **レイヤ境界** — depguard が禁止インポートを弾き、`internal/architest` が構造上の規則を通常のテストとして表明します
-- **契約優先** — 入力は OpenAPI 定義と SQL ファイルであり、コミットされた生成物が再生成結果と食い違えば CI が落ちます
+- **契約優先** — 入力は OpenAPI 定義と SQL マイグレーションであり、コミットされた生成物が再生成結果と食い違えば CI が落ちます
 - **コミットの衛生** — lefthook が止めるのは、push の後では直すのが手遅れになるもの（コミットメッセージ、秘密情報、固定していない action、通信制限の無いジョブ）だけです。ほかの検査はすべて CI で走ります（[ADR-0089](docs/adr/0089-local-hooks-irreversible-only.ja.md)）
 
 規約: [docs/development-flow.md](docs/development-flow.md) ·
@@ -285,7 +285,7 @@ model）と `CommandService`（読み込み・変更・保存の形では表現�
 ### 契約・データ・ツール
 
 - [openapi/README.md](openapi/README.md) — API 契約（OpenAPI ファースト）
-- [database/README.md](database/README.md) — マイグレーション & SQL（sqlc）
+- [database/README.md](database/README.md) — マイグレーション・シードデータ・運用 SQL・スキーマダンプ
 - [storage/README.md](storage/README.md) — オブジェクトストレージのシード内容（ディレクトリ構造 = キー構造）
 - [env/README.md](env/README.md) — 環境変数（環境別にバイナリ埋め込み）
 - [.makefiles/README.md](.makefiles/README.md) — すべての `make` ターゲット
@@ -303,7 +303,7 @@ model）と `CommandService`（読み込み・変更・保存の形では表現�
 - `internal/` — アプリケーション本体。オニオンの層で配置する。層とその依存方向は自身の README が述べる
 - `pkg/` — このアプリケーションの存在を知らないユーティリティ。だからフレームワーク非依存で再利用できる
 - `openapi/` — API 契約。これを提供するコードより先に書く
-- `database/` — マイグレーションと、コード生成が読む SQL
+- `database/` — マイグレーション・シードデータ・運用 SQL と、スキーマダンプ
 - `storage/` — バケットへ投入するオブジェクト。ディレクトリ構造がそのままキー構造になる
 - `env/` — 環境ごとの変数。バイナリへ埋め込まれる
 - `docker/` — イメージまたはサービスごとに 1 ディレクトリ
@@ -331,7 +331,7 @@ model）と `CommandService`（読み込み・変更・保存の形では表現�
 | オブジェクトストレージ | S3 互換（AWS SDK v2・ローカルは Garage） |
 | メッセージキュー | SQS 互換（AWS SDK v2・ローカルは ElasticMQ） |
 | 認証 | JWT / JWKS 検証（golang-jwt・go-jose） |
-| クエリ | sqlc |
+| クエリ | GORM Gen（型付きの DAO） |
 | マイグレーション | golang-migrate |
 | ロギング | zap（otelzap 経由で OpenTelemetry へ） |
 | 可観測性 | OpenTelemetry（OTLP）/ Prometheus |
