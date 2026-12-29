@@ -46,9 +46,13 @@ func Test_checker_union(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("検索のあるファイルに書く", produces(unites(unionRows, "", "")+"\n_, "+outbox("Count()"), "union"))
 		t.Run("Where より前に書く", produces(unites(unionRows, "Where(q.Outbox.ID.Eq(1)).", ""), "union"))
 		t.Run("DAO の操作でないものを渡す", produces(unites("nil", "", ""), "position"))
-		t.Run("渡す問い合わせで、外側の表を使う", produces(unites(unionRows+".Where(q.RealtimeStreamSequence.StreamID.EqCol(q.Outbox.AggregateID))", "", ""), "union"))
+		t.Run(
+			"渡す問い合わせで、外側の表を使う",
+			produces(unites(unionRows+".Where(q.RealtimeStreamSequence.StreamID.EqCol(q.Outbox.AggregateID))", "", ""), "union"),
+		)
 		t.Run("副問い合わせの中に書く", produces("_, "+outbox("Where(gen.Exists(q.RealtimeStreamSequence.WithContext(ctx)."+
 			"Select(q.RealtimeStreamSequence.StreamID).Where(q.RealtimeStreamSequence.StreamID.Eq(name)).Clauses(daoexpr.Union("+
 			"q.Outbox.WithContext(ctx).Select(q.Outbox.AggregateID).Where(q.Outbox.ID.Eq(1)))))).Find()"), "union"))
@@ -75,7 +79,10 @@ func Test_checker_finishUnion(t *testing.T) {
 		), "union"))
 		t.Run("Distinct で列を選ぶ", produces(unites(unionRows, "Select(", "Distinct("), "distinct,union"))
 		t.Run("Find で終える", produces("_, "+outbox("Select(q.Outbox.AggregateID)."+filter+".Clauses(daoexpr.Union("+unionRows+")).Find()"), "union"))
-		t.Run("件数で終える", produces("_, "+outbox("Select(q.Outbox.AggregateID)."+filter+".Clauses(daoexpr.Union("+unionRows+")).Count()"), "count,union"))
+		t.Run(
+			"件数で終える",
+			produces("_, "+outbox("Select(q.Outbox.AggregateID)."+filter+".Clauses(daoexpr.Union("+unionRows+")).Count()"), "union,count,union"),
+		)
 		t.Run("書き込みで終える", produces("_, "+outbox("Select(q.Outbox.AggregateID)."+filter+".Clauses(daoexpr.Union("+unionRows+")).Delete()"), "union"))
 		t.Run("1 行だけ受け取る", produces(unites(unionRows, "var got []struct", "var got struct"), "scan"))
 		t.Run("渡す問い合わせに Limit がある", produces(unites(unionRows+".Order(q.RealtimeStreamSequence.StreamID).Limit(1)", "", ""), "union"))
@@ -84,10 +91,14 @@ func Test_checker_finishUnion(t *testing.T) {
 			"q.RealtimeStreamSequence.WithContext(ctx).Select(q.RealtimeStreamSequence.StreamID)", "", "",
 		), "empty"))
 		t.Run("渡す問い合わせで、すべての列を選ぶ", produces(unites(
-			"q.RealtimeStreamSequence.WithContext(ctx).Select(q.RealtimeStreamSequence.ALL).Where(q.RealtimeStreamSequence.StreamID.Eq(name))", "", "",
+			"q.RealtimeStreamSequence.WithContext(ctx).Select(q.RealtimeStreamSequence.ALL).Where(q.RealtimeStreamSequence.StreamID.Eq(name))",
+			"",
+			"",
 		), "scan"))
 		t.Run("渡す問い合わせで、型の違う列を選ぶ", produces(unites(
-			"q.RealtimeStreamSequence.WithContext(ctx).Select(q.RealtimeStreamSequence.LastSequence).Where(q.RealtimeStreamSequence.StreamID.Eq(name))", "", "",
+			"q.RealtimeStreamSequence.WithContext(ctx).Select(q.RealtimeStreamSequence.LastSequence).Where(q.RealtimeStreamSequence.StreamID.Eq(name))",
+			"",
+			"",
 		), "col-type"))
 		t.Run("件数と一緒に使う", produces("var got []struct{ N int64 `gorm:\"column:n\"` }\n"+outbox(
 			"Select(q.Outbox.ID.Count().As(\"n\"))."+filter+".Clauses(daoexpr.Union("+unionRows+")).Scan(&got)",
@@ -97,24 +108,29 @@ func Test_checker_finishUnion(t *testing.T) {
 		), "nil"))
 		t.Run("Where を、空になり得る部品の関数で作る", selects(
 			readRows+"o.ID.Eq(1)).Select(o.AggregateID).Clauses(daoexpr.Union(q.Outbox.WithContext(ctx).Select(q.Outbox.AggregateID).Where(p(q, id)...))).Find()",
-			"union,empty",
+			"union,union,empty",
 		))
 	})
 }
 
-func Test_checker_clauseDecl_union(t *testing.T) {
+func Test_checker_isBuiltSQL(t *testing.T) {
 	t.Parallel()
+
+	const build = unionType + "func (u union) Build(b clause.Builder) { _, _ = b.WriteString("
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("決めた文字列と、エラーを足す操作だけを使う", declared(unionType+"func (u union) Build(b clause.Builder) { _, _ = b.WriteString(\"UNION \"); b.AddVar(b, u.rows) }\n"+
-			"func (union) ModifyStatement(s *gorm.Statement) { _ = s.AddError(nil) }", ""))
+		t.Run("GORM が組んだ SQL を書く", declared(build+"u.rows.Statement.SQL.String()) }", ""))
+		t.Run("決めた文字列を書く", declared(build+"\"UNION \") }", ""))
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("決めていない文字列を書く", declared(unionType+"func (u union) Build(b clause.Builder) { _, _ = b.WriteString(\"UNION ALL \") }", "expr"))
+		t.Run("決めていない文字列を書く", declared(build+"\"UNION ALL \") }", "expr"))
+		t.Run("GORM の文のほかの項目を書く", declared(build+"u.rows.Statement.Table) }", "expr"))
+		t.Run("GORM の文でない型の SQL を書く", declared("type held struct{ SQL strings.Builder }\n"+build+"(&held{}).SQL.String()) }", "expr"))
+		t.Run("ほかの部品にだけ許したメソッドを呼ぶ", declared(unionType+"func (u union) Build(b clause.Builder) { b.WriteQuoted(u.rows) }", "expr"))
 	})
 }

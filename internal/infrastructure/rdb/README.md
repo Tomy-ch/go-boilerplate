@@ -215,7 +215,8 @@ or the DAO, which golangci-lint checks. On top of the forms the tool allows, cod
 - To read the values of one column from two queries, each value once, pass `daoexpr.Union(rows)` to `Clauses` after the
   `Where`. Each side has only a `Select` of one column, of the same database type, and a `Where` that a function which builds
   conditions does not fill. `rows` uses no column of the outer table and selects a column that does not allow `NULL`. Use one `Union`
-  in a query, not in a subquery, and end the query with `Scan` into a slice. The order is not set.
+  in a query, not in a subquery or in a file that
+  ends a query with `Count` or has a function that builds conditions or an order. End the query with `Scan` into a slice. The order is not set.
 - Leave transactions to `driver`, and call no function of the `gorm` package.
 - Use only generated types as table models.
 - Use one of the two DAOs, `system` or `app`, in a file.

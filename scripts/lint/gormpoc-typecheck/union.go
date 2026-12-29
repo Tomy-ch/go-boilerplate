@@ -19,8 +19,8 @@ func (c *checker) union(e ast.Expr) bool {
 	if call == nil {
 		return false
 	}
-	if c.op.outer != nil || !slices.Contains(c.op.steps, "Where") {
-		c.report(e.Pos(), ruleUnion, "Union を、副問い合わせに書いているか、Where より前に書いている")
+	if c.search || c.op.outer != nil || !slices.Contains(c.op.steps, "Where") {
+		c.report(e.Pos(), ruleUnion, "Union を、検索のあるファイルか副問い合わせに書いているか、Where より前に書いている")
 	}
 	outer := *c.op
 	sub := c.subquery(call.Args[0])

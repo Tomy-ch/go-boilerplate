@@ -138,9 +138,13 @@ func Test_operation_outputs(t *testing.T) {
 		), "empty"))
 		t.Run("Exists の並びの部品の関数だけで、書き込む表の列を使う", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, "empty", productRules(t, "func by(q *query.Query) []field.Expr {\nvar out []field.Expr\nout = append(out, q.Outbox.ID)\nreturn out\n}\n"+
-				"func f(ctx context.Context, db *gorm.DB) {\nq := query.Use(db)\n_, "+
-				outbox("Where(gen.Exists(q.RealtimeStreamSequence.WithContext(ctx).Order(by(q)...))).Delete()")+"\n}\n"))
+			assert.Equal(
+				t,
+				"empty",
+				productRules(t, "func by(q *query.Query) []field.Expr {\nvar out []field.Expr\nout = append(out, q.Outbox.ID)\nreturn out\n}\n"+
+					"func f(ctx context.Context, db *gorm.DB) {\nq := query.Use(db)\n_, "+
+					outbox("Where(gen.Exists(q.RealtimeStreamSequence.WithContext(ctx).Order(by(q)...))).Delete()")+"\n}\n"),
+			)
 		})
 	})
 }
@@ -174,7 +178,7 @@ func Test_checker_keepOpen(t *testing.T) {
 	})
 }
 
-func Test_checker_clauseTexts(t *testing.T) {
+func Test_checker_clausePartOf(t *testing.T) {
 	t.Parallel()
 
 	t.Run("異常系", func(t *testing.T) {
@@ -198,7 +202,10 @@ func Test_checker_clauseCall(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("slices の、決めていない関数を呼ぶ", declared(lateralType+"func (l lateral) ModifyStatement(*gorm.Statement) { slices.Sort([]string{l.name}) }", "expr"))
+		t.Run(
+			"slices の、決めていない関数を呼ぶ",
+			declared(lateralType+"func (l lateral) ModifyStatement(*gorm.Statement) { slices.Sort([]string{l.name}) }", "expr"),
+		)
 		t.Run("メソッドでない関数を呼ぶ", declared(lateralType+"func AddVar() {}\nfunc (l lateral) Build(clause.Builder) { AddVar() }", "expr"))
 	})
 }

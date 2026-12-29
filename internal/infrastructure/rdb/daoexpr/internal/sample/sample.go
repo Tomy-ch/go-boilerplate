@@ -10,6 +10,7 @@ import (
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/pkg/decimal"
 	"go-boilerplate/pkg/uuid"
+	"go-boilerplate/pkg/xerrors"
 
 	"github.com/stretchr/testify/require"
 	"gorm.io/gen"
@@ -33,6 +34,9 @@ const (
 )
 
 var (
+	// ErrClause は、FailsOnAdd と FailsOnBuild の句が足すエラーです。
+	ErrClause = xerrors.New("clause failed")
+
 	// Name は、NULL の無い文字列の列です。
 	Name = field.NewString(tableName, "name")
 	// Ref は、NULL になり得る UUID の列です。
@@ -59,7 +63,10 @@ type Row struct {
 type Join = func(rows interface{ UnderlyingDB() *gorm.DB }, as interface{ Alias() string }) clause.Expression
 
 // Union は、rows の行を合わせる句を返す関数です。
-type Union = func(rows interface{ UnderlyingDB() *gorm.DB }) clause.Expression
+type Union = func(rows interface {
+	gen.SubQuery
+	UnderlyingDB() *gorm.DB
+}) clause.Expression
 
 // written は、句が書いた SQL を溜めます。引数は ? で書きます。
 type written struct{ strings.Builder }
@@ -159,20 +166,50 @@ func Unite(ctx context.Context, t *testing.T, db driver.DatabaseDriver, union Un
 	return names
 }
 
-// WhereSQL は、条件 before の後に parts を足し、最後に条件 after を足した WHERE の中身と、足す間のエラーを返します。before が空なら、最初の条件を付けません。
-func WhereSQL(before, after string, parts ...clause.Interface) (string, error) {
-	s := &gorm.Statement{DB: &gorm.DB{Config: &gorm.Config{}}, Clauses: map[string]clause.Clause{}}
-	add := func(sql string) { s.AddClause(clause.Where{Exprs: []clause.Expression{clause.Expr{SQL: sql}}}) }
-	if before != "" {
-		add(before)
+// Named は、Name が name の行だけにする条件の句を返します。
+func Named(name string) clause.Where {
+	return clause.Where{Exprs: []clause.Expression{Name.Eq(name)}}
+}
+
+// failing は、付けるときか、文に書くときにエラーになる句です。
+type failing struct{ onAdd bool }
+
+// ModifyStatement は、onAdd ならエラーを足します。
+func (f failing) ModifyStatement(s *gorm.Statement) {
+	if f.onAdd {
+		_ = s.AddError(ErrClause)
 	}
-	for _, part := range parts {
-		s.AddClause(part)
+}
+
+// Build は、エラーを足します。
+func (failing) Build(b clause.Builder) { _ = b.AddError(ErrClause) }
+
+// FailsOnAdd は、問い合わせに付けるときに ErrClause になる句を返します。
+func FailsOnAdd() clause.Expression { return failing{onAdd: true} }
+
+// FailsOnBuild は、文に書くときに ErrClause になる条件の句を返します。
+func FailsOnBuild() clause.Expression {
+	return clause.Where{Exprs: []clause.Expression{failing{}}}
+}
+
+// Read は、clauses を前から順に付けて見本の表を読む問い合わせを、文にせずに返します。
+func Read(ctx context.Context, db driver.DatabaseDriver, clauses ...clause.Expression) *gorm.DB {
+	read := driver.Gorm(driver.WithQueryName(ctx, "sample.read"), db).Model(&Row{})
+	for _, c := range clauses {
+		read = read.Clauses(c)
 	}
-	add(after)
-	var w written
-	s.Clauses["WHERE"].Build(&w)
-	return w.String(), s.Error
+	return read
+}
+
+// Built は、rows を、送らずに文にします。
+func Built(rows *gorm.DB) *gorm.DB {
+	return rows.Session(&gorm.Session{DryRun: true}).Find(&[]Row{})
+}
+
+// Text は、rows を送らずに文にし、SQL と引数と、付けるときか文にするときのエラーを返します。
+func Text(rows *gorm.DB) (string, []any, error) {
+	built := Built(rows)
+	return built.Statement.SQL.String(), built.Statement.Vars, built.Error
 }
 
 // JoinSQL は、結合が 1 つある同じ FROM に joins を別々に足し、できた FROM の中身をそれぞれ返します。clause.Interface でない句は足しません。

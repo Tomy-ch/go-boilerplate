@@ -9,15 +9,33 @@ import (
 
 const joinLateral = "JoinLateral"
 
-var (
-	clauseParts = map[string][]string{
-		"lateral": {"JOIN LATERAL", "INNER JOIN LATERAL (", ") AS ", " ON TRUE"},
-		"union":   {"UNION", "UNION "},
-	}
-	clauseCalls = []string{"Alias", "Name", "UnderlyingDB", "AddClause", "AddError", "WriteString", "WriteQuoted", "AddVar"}
-)
+var clauseParts = map[string]*clausePart{
+	"lateral": {
+		texts: []string{"JOIN LATERAL", "INNER JOIN LATERAL (", ") AS ", " ON TRUE"},
+		calls: []string{"Alias", "Name", "UnderlyingDB", "AddClause", "WriteString", "WriteQuoted", "AddVar", "slices.Clip"},
+	},
+	"union": {
+		texts: []string{"UNION", "UNION "},
+		calls: []string{
+			"Name",
+			"UnderlyingDB",
+			"AddError",
+			"WriteString",
+			"Session",
+			"Callback",
+			"Query",
+			"Execute",
+			"Len",
+			"String",
+			"slices.Clone",
+		},
+	},
+}
 
-func (c *checker) clauseTexts(fn *ast.FuncDecl) []string {
+// clausePart は、句を返す部品 1 つの中に書ける文字列と、呼べるものです。
+type clausePart struct{ texts, calls []string }
+
+func (c *checker) clausePartOf(fn *ast.FuncDecl) *clausePart {
 	def, ok := c.info.Defs[fn.Name].(*types.Func)
 	if !ok || !c.isExpr(c.pkg) || fn.Body == nil {
 		return nil
@@ -38,8 +56,8 @@ func (c *checker) clauseTexts(fn *ast.FuncDecl) []string {
 }
 
 func (c *checker) clauseDecl(fn *ast.FuncDecl) bool {
-	texts := c.clauseTexts(fn)
-	if texts == nil {
+	known := c.clausePartOf(fn)
+	if known == nil {
 		return false
 	}
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
@@ -47,14 +65,14 @@ func (c *checker) clauseDecl(fn *ast.FuncDecl) bool {
 		if !ok {
 			return true
 		}
-		if v := c.info.Types[e].Value; v != nil && v.Kind() == constant.String && !slices.Contains(texts, constant.StringVal(v)) {
+		if v := c.info.Types[e].Value; v != nil && v.Kind() == constant.String && !slices.Contains(known.texts, constant.StringVal(v)) {
 			c.report(e.Pos(), ruleExpr, "句を返す部品に書けない文字列")
 		}
 		call, ok := e.(*ast.CallExpr)
 		if !ok || c.info.Types[call.Fun].IsBuiltin() {
 			return true
 		}
-		if !c.clauseCall(call) {
+		if !c.clauseCall(call, known.calls) {
 			c.report(e.Pos(), ruleExpr, "句を返す部品で呼べないもの: "+types.ExprString(call.Fun))
 		}
 		return true
@@ -62,13 +80,13 @@ func (c *checker) clauseDecl(fn *ast.FuncDecl) bool {
 	return true
 }
 
-// clauseCall は、call が句を返す部品で呼べるものなら真を返します。文字列をそのまま SQL に書く WriteString には、定数だけを渡せます。
-func (c *checker) clauseCall(call *ast.CallExpr) bool {
+// clauseCall は、call が句を返す部品で呼べるものなら真を返します。文字列をそのまま SQL に書く WriteString には、定数か、GORM が組んだ SQL だけを渡せます。
+func (c *checker) clauseCall(call *ast.CallExpr, calls []string) bool {
 	called := c.function(call)
-	if isIn(called, "slices") && called.Name() == "Clip" {
-		return true
+	if isIn(called, "slices") {
+		return slices.Contains(calls, "slices."+called.Name())
 	}
-	if called == nil || called.Signature().Recv() == nil || !slices.Contains(clauseCalls, called.Name()) {
+	if called == nil || called.Signature().Recv() == nil || !slices.Contains(calls, called.Name()) {
 		return false
 	}
 	if n, ok := deref(called.Signature().Recv().Type()).(*types.Named); ok && n.Obj().Pkg() == c.pkg {
@@ -76,11 +94,25 @@ func (c *checker) clauseCall(call *ast.CallExpr) bool {
 	}
 	switch called.Name() {
 	case "WriteString":
-		return c.info.Types[call.Args[0]].Value != nil
+		return c.info.Types[call.Args[0]].Value != nil || c.isBuiltSQL(call.Args[0])
 	case "AddClause":
 		return isClause(c.typeOf(call.Args[0]), "From")
 	}
 	return true
+}
+
+// isBuiltSQL は、e が、GORM の文の SQL.String() かを返します。
+func (c *checker) isBuiltSQL(e ast.Expr) bool {
+	call, ok := ast.Unparen(e).(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	method, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
+	if !ok || method.Sel.Name != "String" {
+		return false
+	}
+	sql, ok := ast.Unparen(method.X).(*ast.SelectorExpr)
+	return ok && sql.Sel.Name == "SQL" && isNamed(deref(c.typeOf(sql.X)), gormPath, "Statement")
 }
 
 // exprPart は、e が daoexpr の name の呼び出しなら、その呼び出しを返します。

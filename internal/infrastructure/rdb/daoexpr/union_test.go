@@ -27,7 +27,14 @@ func TestUnion(t *testing.T) {
 				sample.Create(ctx, t, testDB,
 					sample.Row{ID: 1, Name: "left"}, sample.Row{ID: 2, Name: "both"}, sample.Row{ID: 3, Name: "both"},
 					sample.Row{ID: 4, Name: "right"}, sample.Row{ID: 5, Name: "other"})
-				got := sample.Unite(ctx, t, testDB, Union, EqAny(sample.Name, []string{"left", "both"}), EqAny(sample.Name, []string{"both", "right"}))
+				got := sample.Unite(
+					ctx,
+					t,
+					testDB,
+					Union,
+					EqAny(sample.Name, []string{"left", "both"}),
+					EqAny(sample.Name, []string{"both", "right"}),
+				)
 				assert.ElementsMatch(t, []string{"left", "both", "right"}, got)
 			})
 		})
@@ -65,15 +72,25 @@ func Test_union_MergeClause(t *testing.T) {
 func Test_union_ModifyStatement(t *testing.T) {
 	t.Parallel()
 
+	testDB := testkit.NewTestDB(t)
+
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
 		t.Run("後から足した条件も、UNIONの前に入る", func(t *testing.T) {
 			t.Parallel()
 
-			got, err := sample.WhereSQL("first", "later", union{})
+			_, vars, err := sample.Text(
+				sample.Read(
+					t.Context(),
+					testDB,
+					sample.Named("a"),
+					union{rows: sample.Read(t.Context(), testDB, sample.Named("c"))},
+					sample.Named("b"),
+				),
+			)
 			require.NoError(t, err)
-			assert.Equal(t, "WHERE first AND later UNION ?", got)
+			assert.Equal(t, []any{"a", "b", "c"}, vars)
 		})
 	})
 
@@ -83,14 +100,17 @@ func Test_union_ModifyStatement(t *testing.T) {
 		t.Run("条件より前に渡すとエラーになる", func(t *testing.T) {
 			t.Parallel()
 
-			_, err := sample.WhereSQL("", "later", union{})
+			_, _, err := sample.Text(
+				sample.Read(t.Context(), testDB, union{rows: sample.Read(t.Context(), testDB, sample.Named("c"))}, sample.Named("a")),
+			)
 			require.ErrorIs(t, err, errUnion)
 		})
 
 		t.Run("2回渡すとエラーになる", func(t *testing.T) {
 			t.Parallel()
 
-			_, err := sample.WhereSQL("first", "later", union{}, union{})
+			rows := union{rows: sample.Read(t.Context(), testDB, sample.Named("c"))}
+			_, _, err := sample.Text(sample.Read(t.Context(), testDB, sample.Named("a"), rows, rows))
 			require.ErrorIs(t, err, errUnion)
 		})
 	})
@@ -99,15 +119,48 @@ func Test_union_ModifyStatement(t *testing.T) {
 func Test_union_Build(t *testing.T) {
 	t.Parallel()
 
+	testDB := testkit.NewTestDB(t)
+
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("問い合わせを、かっこで囲まずに引数で渡す", func(t *testing.T) {
+		t.Run("引数の番号を続きにして、かっこで囲まずに書く", func(t *testing.T) {
 			t.Parallel()
 
-			got, err := sample.WhereSQL("first", "later", union{})
+			sql, _, err := sample.Text(
+				sample.Read(t.Context(), testDB, sample.Named("a"), union{rows: sample.Read(t.Context(), testDB, sample.Named("b"))}),
+			)
 			require.NoError(t, err)
-			assert.Contains(t, got, " UNION ?")
+			assert.Equal(t, `SELECT * FROM "samples" WHERE "samples"."name" = $1 UNION SELECT * FROM "samples" WHERE "samples"."name" = $2`, sql)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("渡した問い合わせが、既に文になっていればエラーになる", func(t *testing.T) {
+			t.Parallel()
+
+			_, _, err := sample.Text(
+				sample.Read(t.Context(), testDB, sample.Named("a"), union{rows: sample.Built(sample.Read(t.Context(), testDB, sample.Named("a")))}),
+			)
+			require.ErrorIs(t, err, errUnion)
+		})
+
+		t.Run("渡した問い合わせを文にするときのエラーを伝える", func(t *testing.T) {
+			t.Parallel()
+
+			rows := sample.Read(t.Context(), testDB, sample.FailsOnBuild())
+			_, _, err := sample.Text(sample.Read(t.Context(), testDB, sample.Named("a"), union{rows: rows}))
+			require.ErrorIs(t, err, sample.ErrClause)
+		})
+
+		t.Run("渡した問い合わせが前から持つエラーを伝える", func(t *testing.T) {
+			t.Parallel()
+
+			rows := sample.Read(t.Context(), testDB, sample.Named("a"), sample.FailsOnAdd())
+			_, _, err := sample.Text(sample.Read(t.Context(), testDB, sample.Named("a"), union{rows: rows}))
+			require.ErrorIs(t, err, sample.ErrClause)
 		})
 	})
 }

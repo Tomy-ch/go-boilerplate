@@ -163,7 +163,7 @@ func (c *checker) models(f *ast.File) {
 	ast.Inspect(f, func(n ast.Node) bool {
 		switch n := n.(type) {
 		case *ast.FuncDecl:
-			if c.clauseTexts(n) != nil {
+			if c.clausePartOf(n) != nil {
 				return false
 			}
 			if fn, ok := c.info.Defs[n.Name].(*types.Func); ok && n.Name.Name == "TableName" && namesTable(fn.Signature()) {
