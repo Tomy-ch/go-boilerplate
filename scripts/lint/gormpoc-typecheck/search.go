@@ -73,6 +73,7 @@ type (
 		clauses    int
 		union      *united
 		valued     *valueSource
+		byColumn   bool
 		nested     bool       // 中の副問い合わせに、部品の関数か行のロックがある
 		open       []ast.Expr // 書き込みで断る副問い合わせ。入れ子の中のものも含む
 	}
@@ -335,6 +336,7 @@ func (c *checker) finish(name *ast.Ident) {
 	c.finishLeftJoin(name)
 	c.finishUnion(name)
 	c.finishValueFrom(name)
+	c.finishByColumn(name)
 	c.finishAlias(name.Pos(), name.Name)
 	reads := slices.Contains(readers, name.Name)
 	if !reads {

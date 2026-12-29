@@ -196,6 +196,70 @@ func TestInsert(t *testing.T) {
 	})
 }
 
+func TestInsertColumns(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+	txm := testkit.NewTestTransactionRunner(t)
+	seven := int64(7)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("渡した列だけを登録する", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				Create(ctx, t, testDB, Row{ID: 1, Name: "a"})
+				require.NoError(t, InsertColumns(ctx, testDB, clause.Insert{}, []Row{{ID: 2, Name: "b", Amount: &seven}}, "id", "amount"))
+				assert.Equal(t, []Row{{ID: 1, Name: "a"}, {ID: 2, Amount: &seven}}, Rows(ctx, t, testDB))
+			})
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("渡した句のエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, InsertColumns(t.Context(), testDB, FailsOnAdd(), []Row{{ID: 1}}, "id"), ErrClause)
+		})
+	})
+}
+
+func TestWriteValues(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("渡した列と行を渡し、書いたSQLと引数を返す", func(t *testing.T) {
+			t.Parallel()
+
+			write := func(c clause.Clause, b clause.Builder) { c.Expression.Build(b) }
+			sql, vars, err := WriteValues(t.Context(), testDB, write, []string{"id", "name"}, [][]any{{1, "a"}})
+			require.NoError(t, err)
+			assert.Equal(t, `("id","name") VALUES ($1,$2)`, sql)
+			assert.Equal(t, []any{1, "a"}, vars)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("書くときのエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			write := func(_ clause.Clause, b clause.Builder) { failing{}.Build(b) }
+			_, _, err := WriteValues(t.Context(), testDB, write, []string{"id"}, [][]any{{1}})
+			require.ErrorIs(t, err, ErrClause)
+		})
+	})
+}
+
 func TestInsertFrom(t *testing.T) {
 	t.Parallel()
 

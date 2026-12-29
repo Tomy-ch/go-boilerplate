@@ -25,7 +25,7 @@ const (
 	// 表を作る文は DAO で書けないので、SQL で書きます。
 	createSQL = `CREATE TEMPORARY TABLE samples (
     id BIGINT PRIMARY KEY,
-    name TEXT NOT NULL,
+    name TEXT NOT NULL DEFAULT '',
     ref UUID,
     amount BIGINT,
     price NUMERIC,
@@ -51,12 +51,12 @@ var (
 
 // Row は、見本の表の 1 行です。
 type Row struct {
-	ID       int64            `gorm:"column:id;primaryKey;autoIncrement:false"`
-	Name     string           `gorm:"column:name"`
-	Ref      *uuid.UUID       `gorm:"column:ref"`
-	Amount   *int64           `gorm:"column:amount"`
-	Price    *decimal.Decimal `gorm:"column:price"`
-	Quantity *int32           `gorm:"column:quantity"`
+	ID       int64            `gorm:"column:id;primaryKey;autoIncrement:false;type:bigint"`
+	Name     string           `gorm:"column:name;type:text"`
+	Ref      *uuid.UUID       `gorm:"column:ref;type:uuid"`
+	Amount   *int64           `gorm:"column:amount;type:bigint"`
+	Price    *decimal.Decimal `gorm:"column:price;type:numeric"`
+	Quantity *int32           `gorm:"column:quantity;type:integer"`
 }
 
 // Join は、rows の行を as の別名で結合する句を返す関数です。
@@ -194,6 +194,27 @@ func Insert(ctx context.Context, db driver.DatabaseDriver, rows []Row, clauses .
 func InsertFrom(ctx context.Context, t *testing.T, db driver.DatabaseDriver, from ValueFrom, condition field.Expr, row Row) error {
 	t.Helper()
 	return Insert(ctx, db, []Row{row}, from(Amount, values(ctx, t, db, condition, Amount)))
+}
+
+// InsertColumns は、clause を付けて、rows の columns だけを登録します。
+func InsertColumns(ctx context.Context, db driver.DatabaseDriver, clause clause.Expression, rows []Row, columns ...string) error {
+	return driver.Gorm(driver.WithQueryName(ctx, "sample.insert"), db).Clauses(clause).Select(columns).Create(&rows).Error
+}
+
+// WriteValues は、columns と rows の VALUES を write に渡し、書かれた SQL と引数と、エラーを返します。
+func WriteValues(
+	ctx context.Context, db driver.DatabaseDriver, write func(clause.Clause, clause.Builder), columns []string, rows [][]any,
+) (string, []any, error) {
+	insert := driver.Gorm(driver.WithQueryName(ctx, "sample.insert"), db).Model(&Row{})
+	if err := insert.Statement.Parse(&Row{}); err != nil {
+		return "", nil, err
+	}
+	values := clause.Values{Columns: make([]clause.Column, len(columns)), Values: rows}
+	for i, name := range columns {
+		values.Columns[i].Name = name
+	}
+	write(clause.Clause{Expression: values}, insert.Statement)
+	return insert.Statement.SQL.String(), insert.Statement.Vars, insert.Statement.DB.Error
 }
 
 // Named は、Name が name の行だけにする条件の句を返します。

@@ -18,6 +18,14 @@ var clauseParts = map[string]*clausePart{
 		texts: []string{"UNION", "UNION "},
 		calls: []string{"Name", "UnderlyingDB", "AddError", "WriteString", "AddVar"},
 	},
+	"byColumn": {
+		texts: []string{
+			"INSERT BY COLUMN", "(", ",", ") SELECT * FROM UNNEST(", ")",
+			"uuid", "smallint", "bigint", "numeric", "timestamp with time zone",
+			"::uuid[]", "::smallint[]", "::bigint[]", "::numeric[]", "::timestamptz[]",
+		},
+		calls: []string{"Name", "AddError", "WriteString", "WriteQuoted", "AddVar", "LookUpField"},
+	},
 	"subquery": {
 		calls: []string{"AddError", "WriteString", "Session", "Callback", "Query", "Execute", "Len", "String", "slices.Clone"},
 	},
