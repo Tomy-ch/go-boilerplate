@@ -110,18 +110,21 @@ func Test_usecase_SetItem(t *testing.T) {
 			const resentSessionToken = "resent-session-token-for-tests-000000000000"
 
 			ctrl := gomock.NewController(t)
-			var created, saved []*cart.Cart
+			type cartRecord struct {
+				id    uuid.UUID
+				token string
+			}
+			var created, updated []cartRecord
+			record := func(records *[]cartRecord) func(context.Context, *cart.Cart) error {
+				return func(_ context.Context, c *cart.Cart) error {
+					require.NotNil(t, c.SessionToken())
+					*records = append(*records, cartRecord{id: c.ID(), token: c.SessionToken().Value()})
+					return nil
+				}
+			}
 			cartRepo := mock_cart.NewMockRepository(ctrl)
-			cartRepo.EXPECT().Create(gomock.Any(), gomock.Any()).
-				DoAndReturn(func(_ context.Context, c *cart.Cart) error {
-					created = append(created, c)
-					return nil
-				}).Times(2)
-			cartRepo.EXPECT().Update(gomock.Any(), gomock.Any()).
-				DoAndReturn(func(_ context.Context, c *cart.Cart) error {
-					saved = append(saved, c)
-					return nil
-				}).Times(2)
+			cartRepo.EXPECT().Create(gomock.Any(), gomock.Any()).DoAndReturn(record(&created)).Times(2)
+			cartRepo.EXPECT().Update(gomock.Any(), gomock.Any()).DoAndReturn(record(&updated)).Times(2)
 
 			productRepo := mock_product.NewMockRepository(ctrl)
 			productRepo.EXPECT().FindPublishedByID(gomock.Any(), productID).
@@ -149,15 +152,10 @@ func Test_usecase_SetItem(t *testing.T) {
 			assert.Equal(t, resentSessionToken, *resent.SessionToken)
 
 			require.Len(t, created, 2)
-			assert.NotEqual(t, created[0].ID(), created[1].ID())
-			require.NotNil(t, created[0].SessionToken())
-			require.NotNil(t, created[1].SessionToken())
-			assert.Equal(t, issuedSessionToken, created[0].SessionToken().Value())
-			assert.Equal(t, resentSessionToken, created[1].SessionToken().Value())
-
-			require.Len(t, saved, 2)
-			assert.Equal(t, created[0].ID(), saved[0].ID())
-			assert.Equal(t, created[1].ID(), saved[1].ID())
+			assert.NotEqual(t, created[0].id, created[1].id)
+			assert.Equal(t, issuedSessionToken, created[0].token)
+			assert.Equal(t, resentSessionToken, created[1].token)
+			assert.Equal(t, created, updated)
 		})
 
 		t.Run("作成が競合しても勝った側のカートへ設定する", func(t *testing.T) {
