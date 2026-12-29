@@ -53,6 +53,7 @@ type (
 		used     []usage
 		steps    []string
 		selected []selected
+		ordered  []ast.Expr
 		omitted  []*column
 		hasPart  bool
 		loose    bool // Where に、空になり得る部品の関数を展開した

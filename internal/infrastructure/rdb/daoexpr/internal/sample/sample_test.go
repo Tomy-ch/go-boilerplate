@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
+	"go-boilerplate/pkg/uuid"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -76,6 +77,49 @@ func TestFind(t *testing.T) {
 	})
 }
 
+func TestRows(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+	txm := testkit.NewTestTransactionRunner(t)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("すべての行を、IDの小さい順に返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				ref, err := uuid.New()
+				require.NoError(t, err)
+				Create(ctx, t, testDB, Row{ID: 2, Name: "b", Ref: &ref}, Row{ID: 1, Name: "a"})
+				assert.Equal(t, []Row{{ID: 1, Name: "a"}, {ID: 2, Name: "b", Ref: &ref}}, Rows(ctx, t, testDB))
+			})
+		})
+	})
+}
+
+func TestUpdate(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+	txm := testkit.NewTestTransactionRunner(t)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("すべての行を更新する", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				Create(ctx, t, testDB, Row{ID: 1, Name: "a"}, Row{ID: 2, Name: "b"})
+				Update(ctx, t, testDB, Name.Value("c"))
+				assert.Equal(t, []Row{{ID: 1, Name: "c"}, {ID: 2, Name: "c"}}, Rows(ctx, t, testDB))
+			})
+		})
+	})
+}
+
 func TestBind(t *testing.T) {
 	t.Parallel()
 
@@ -106,6 +150,24 @@ func Test_where(t *testing.T) {
 			got := where(t.Context(), t, testDB, Name.Eq("a"))
 			require.NoError(t, got.Error)
 			assert.Contains(t, got.Statement.Clauses, "WHERE")
+		})
+	})
+}
+
+func Test_do(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("見本の表を、条件を付けて扱う", func(t *testing.T) {
+			t.Parallel()
+
+			got := do(t.Context(), t, testDB, Name.Eq("a"))
+			assert.Equal(t, tableName, got.TableName())
+			assert.Contains(t, got.UnderlyingDB().Statement.Clauses, "WHERE")
 		})
 	})
 }

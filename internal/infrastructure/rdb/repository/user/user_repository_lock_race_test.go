@@ -9,6 +9,7 @@ import (
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/domain/user"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/infrastructure/system"
@@ -22,6 +23,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm/clause"
 )
 
 const raceTestTimeout = time.Minute
@@ -477,7 +479,7 @@ func runWhileHolding(ctx context.Context, t *testing.T, testDB driver.DatabaseDr
 			return err
 		}
 		contenderErr = contenderTx.Do(ctx, func(txCtx context.Context) error {
-			if _, err := driver.New(txCtx, testDB).Exec(txCtx, "SET LOCAL lock_timeout = '500ms'"); err != nil {
+			if err := testkit.SetLocal(txCtx, testDB, testkit.LocalSetting{Name: "lock_timeout", Value: "500ms"}); err != nil {
 				return err
 			}
 			return contender(txCtx)
@@ -535,26 +537,33 @@ func Test_lockStrength(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
 			defer cancel()
 			id := createRaceUser(ctx, t, testDB, repo, "race-cart-delete", "race.cart@example.com")
-			db := driver.New(ctx, testDB)
 			t.Cleanup(func() {
 				cleanupCtx, cleanupCancel := context.WithTimeout(context.WithoutCancel(ctx), raceTestTimeout)
 				defer cleanupCancel()
-				_, err := driver.New(cleanupCtx, testDB).Exec(cleanupCtx, "DELETE FROM carts WHERE user_id = $1", id)
+				q := query.Use(driver.Gorm(cleanupCtx, testDB))
+				_, err := q.Cart.WithContext(driver.WithQueryName(cleanupCtx, "test.delete_carts")).Where(q.Cart.UserID.Eq(id)).Delete()
 				require.NoError(t, err)
 			})
-			_, err := db.Exec(ctx, "UPDATE users SET deleted_at = NOW() WHERE id = $1", id)
+			q := query.Use(driver.Gorm(ctx, testDB))
+			_, err := q.User.WithContext(driver.WithQueryName(ctx, "test.delete_user_logically")).
+				Where(q.User.ID.Eq(id)).
+				UpdateSimple(q.User.DeletedAt.Value(time.Now()))
 			require.NoError(t, err)
-			insertPurgeCart(ctx, t, db, &id, "0000000000f4")
+			createCartRow(ctx, t, testDB, id)
 
 			var deletedCarts int64
 			require.NoError(t, runWhileHolding(ctx, t, testDB,
 				func(txCtx context.Context) error {
-					tag, err := driver.New(txCtx, testDB).Exec(txCtx, deleteCartsByUserIDsSQL, []uuid.UUID{id})
-					deletedCarts = tag.RowsAffected()
+					var err error
+					deletedCarts, err = repo.purgeCarts(txCtx, []uuid.UUID{id})
 					return err
 				},
 				func(txCtx context.Context) error {
-					_, err := driver.New(txCtx, testDB).Exec(txCtx, "SELECT id FROM users WHERE id = $1 FOR UPDATE", id)
+					q := query.Use(driver.Gorm(txCtx, testDB))
+					_, err := q.User.WithContext(driver.WithQueryName(txCtx, "test.lock_user")).
+						Where(q.User.ID.Eq(id)).
+						Clauses(clause.Locking{Strength: "UPDATE"}).
+						Take()
 					return err
 				},
 			))

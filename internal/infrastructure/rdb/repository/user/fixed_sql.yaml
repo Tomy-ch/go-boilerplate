@@ -1,6 +1,0 @@
-- name: user.purge_carts
-  sql: deleteCartsByUserIDsSQL
-  function: repository.purgeDependents
-  owner: user
-  purpose: カートを ID の順にロックしてから消す（ADR-0036）。DAO の検査は、並べ替えとロックの付いた副問い合わせを許さない
-  test: Test_repository_purgeDependents
