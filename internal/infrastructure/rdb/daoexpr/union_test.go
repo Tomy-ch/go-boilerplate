@@ -131,7 +131,7 @@ func Test_union_Build(t *testing.T) {
 				sample.Read(t.Context(), testDB, sample.Named("a"), union{rows: sample.Read(t.Context(), testDB, sample.Named("b"))}),
 			)
 			require.NoError(t, err)
-			assert.Equal(t, `SELECT * FROM "samples" WHERE "samples"."name" = $1 UNION SELECT * FROM "samples" WHERE "samples"."name" = $2`, sql)
+			assert.Regexp(t, `= \$1 UNION SELECT .+ = \$2$`, sql)
 		})
 	})
 

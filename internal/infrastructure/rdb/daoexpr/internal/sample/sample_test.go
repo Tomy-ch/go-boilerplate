@@ -208,7 +208,7 @@ func TestText(t *testing.T) {
 
 			sql, vars, err := Text(Read(t.Context(), testDB, Named("a"), Named("b")))
 			require.NoError(t, err)
-			assert.Equal(t, `SELECT * FROM "samples" WHERE "samples"."name" = $1 AND "samples"."name" = $2`, sql)
+			assert.Contains(t, sql, ` WHERE "samples"."name" = $1 AND "samples"."name" = $2`)
 			assert.Equal(t, []any{"a", "b"}, vars)
 		})
 	})

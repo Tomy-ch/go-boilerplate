@@ -68,6 +68,9 @@ type Union = func(rows interface {
 	UnderlyingDB() *gorm.DB
 }) clause.Expression
 
+// failing は、付けるときか、文に書くときにエラーになる句です。
+type failing struct{ onAdd bool }
+
 // written は、句が書いた SQL を溜めます。引数は ? で書きます。
 type written struct{ strings.Builder }
 
@@ -170,9 +173,6 @@ func Unite(ctx context.Context, t *testing.T, db driver.DatabaseDriver, union Un
 func Named(name string) clause.Where {
 	return clause.Where{Exprs: []clause.Expression{Name.Eq(name)}}
 }
-
-// failing は、付けるときか、文に書くときにエラーになる句です。
-type failing struct{ onAdd bool }
 
 // ModifyStatement は、onAdd ならエラーを足します。
 func (f failing) ModifyStatement(s *gorm.Statement) {
