@@ -30,6 +30,7 @@ import (
 	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
+	"go-boilerplate/pkg/xerrors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -38,6 +39,14 @@ import (
 
 // testCreatedAt は、テスト用の商品の登録日時です。公開日時と取り違えを検出できるよう異なる値にします。
 var testCreatedAt = time.Date(2025, time.December, 31, 23, 59, 58, 0, time.UTC)
+
+// newTestAuthn は、テスト用の認証主体（Authn）を返します。
+func newTestAuthn(t *testing.T) *auth.Authn {
+	t.Helper()
+	authn, err := auth.New("subject-1", auth.IssuerMock, nil, nil)
+	require.NoError(t, err)
+	return authn
+}
 
 // mustPrice は、テスト用に十進文字列から非負の money.Price を構築します。
 func mustPrice(t *testing.T, s string) money.Price {
@@ -355,18 +364,21 @@ func Test_usecase_UploadProductImage(t *testing.T) {
 		t.Run("認可が拒否された場合は権限エラーを返す", func(t *testing.T) {
 			t.Parallel()
 
+			authn := newTestAuthn(t)
+			denied := xerrors.Wrap(authz.ErrForbidden, "denied")
 			ctrl := gomock.NewController(t)
 			lt := observability.NewMockUsecaseLayerTracer(t)
 			authorizer := mock_authz.NewMockAuthorizer(ctrl)
 			authorizer.EXPECT().
-				Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
-				Return(authz.ErrForbidden)
+				Authorize(gomock.Any(), authn, authz.ActionProductImageUpload, authz.NewResource("product", nil)).
+				Return(denied)
 
 			u := &usecase{tracer: lt, authorizer: authorizer, maxUploadBytes: 1024}
-			_, err := u.UploadProductImage(context.Background(), &auth.Authn{},
+			actual, err := u.UploadProductImage(context.Background(), authn,
 				UploadProductImageParams{ContentType: "image/png", Data: pngData})
 
-			require.ErrorIs(t, err, apperror.ErrPermissionDenied)
+			require.ErrorIs(t, err, denied)
+			assert.Empty(t, actual)
 		})
 
 		t.Run("空データは検証エラー(422)を返す", func(t *testing.T) {
@@ -702,6 +714,27 @@ func Test_usecase_CountProducts(t *testing.T) {
 			assert.Empty(t, actual)
 		})
 
+		t.Run("未公開を含める指定を認可が拒否した場合、数えずに拒否する", func(t *testing.T) {
+			t.Parallel()
+
+			authn := newTestAuthn(t)
+			denied := xerrors.Wrap(authz.ErrForbidden, "denied")
+			ctrl := gomock.NewController(t)
+			authorizer := mock_authz.NewMockAuthorizer(ctrl)
+			authorizer.EXPECT().
+				Authorize(gomock.Any(), authn, authz.ActionProductReadUnpublished, authz.NewResource("product", nil)).
+				Return(denied)
+
+			u := &usecase{
+				tracer:     observability.NewMockUsecaseLayerTracer(t),
+				repo:       mock_product.NewMockRepository(ctrl),
+				authorizer: authorizer,
+			}
+			actual, err := u.CountProducts(context.Background(), authn, CountProductsParams{IncludeUnpublished: true})
+			require.ErrorIs(t, err, denied)
+			assert.Empty(t, actual)
+		})
+
 		t.Run("Repositoryのエラーを伝播する", func(t *testing.T) {
 			t.Parallel()
 
@@ -962,10 +995,13 @@ func Test_usecase_ListProducts(t *testing.T) {
 		t.Run("未公開を含める指定を認可が拒否した場合、Repositoryを呼ばない", func(t *testing.T) {
 			t.Parallel()
 
+			authn := newTestAuthn(t)
+			denied := xerrors.Wrap(authz.ErrForbidden, "denied")
 			ctrl := gomock.NewController(t)
 			authorizer := mock_authz.NewMockAuthorizer(ctrl)
-			authorizer.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
-				Return(apperror.ErrPermissionDenied)
+			authorizer.EXPECT().
+				Authorize(gomock.Any(), authn, authz.ActionProductReadUnpublished, authz.NewResource("product", nil)).
+				Return(denied)
 			repo := mock_product.NewMockRepository(ctrl)
 			repo.EXPECT().FindAllList(gomock.Any(), gomock.Any()).Times(0)
 			repo.EXPECT().FindPublishedList(gomock.Any(), gomock.Any()).Times(0)
@@ -973,10 +1009,11 @@ func Test_usecase_ListProducts(t *testing.T) {
 			u := &usecase{
 				tracer: observability.NewMockUsecaseLayerTracer(t), repo: repo, authorizer: authorizer,
 			}
-			_, err := u.ListProducts(context.Background(), &auth.Authn{}, ListProductsParams{
+			actual, err := u.ListProducts(context.Background(), authn, ListProductsParams{
 				Cursor: newDefaultCursor(t), IncludeUnpublished: true,
 			})
-			require.ErrorIs(t, err, apperror.ErrPermissionDenied)
+			require.ErrorIs(t, err, denied)
+			assert.Empty(t, actual)
 		})
 
 		t.Run("cursorがnilの場合、ErrInvalidArgumentを返す", func(t *testing.T) {
@@ -1100,10 +1137,13 @@ func Test_usecase_GetProduct(t *testing.T) {
 		t.Run("未公開を含める指定を認可が拒否した場合、商品を引かずに拒否する", func(t *testing.T) {
 			t.Parallel()
 
+			authn := newTestAuthn(t)
+			denied := xerrors.Wrap(authz.ErrForbidden, "denied")
 			ctrl := gomock.NewController(t)
 			authorizer := mock_authz.NewMockAuthorizer(ctrl)
-			authorizer.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
-				Return(apperror.ErrPermissionDenied)
+			authorizer.EXPECT().
+				Authorize(gomock.Any(), authn, authz.ActionProductReadUnpublished, authz.NewResource("product", nil)).
+				Return(denied)
 			repo := mock_product.NewMockRepository(ctrl)
 			repo.EXPECT().FindByID(gomock.Any(), gomock.Any()).Times(0)
 			repo.EXPECT().FindPublishedByID(gomock.Any(), gomock.Any()).Times(0)
@@ -1111,9 +1151,10 @@ func Test_usecase_GetProduct(t *testing.T) {
 			u := &usecase{
 				tracer: observability.NewMockUsecaseLayerTracer(t), repo: repo, authorizer: authorizer,
 			}
-			_, err := u.GetProduct(context.Background(), &auth.Authn{},
+			actual, err := u.GetProduct(context.Background(), authn,
 				GetProductParams{ID: uuidtestkit.NewTestFromSalt(t, "get_all_denied"), IncludeUnpublished: true})
-			require.ErrorIs(t, err, apperror.ErrPermissionDenied)
+			require.ErrorIs(t, err, denied)
+			assert.Empty(t, actual)
 		})
 	})
 
@@ -1490,13 +1531,16 @@ func Test_usecase_authorizeUnpublishedRead(t *testing.T) {
 		t.Run("Authorizerが拒否した場合、その理由をそのまま返す", func(t *testing.T) {
 			t.Parallel()
 
+			authn := newTestAuthn(t)
+			denied := xerrors.Wrap(authz.ErrForbidden, "denied")
 			authorizer := mock_authz.NewMockAuthorizer(gomock.NewController(t))
-			authorizer.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
-				Return(apperror.ErrPermissionDenied)
+			authorizer.EXPECT().
+				Authorize(gomock.Any(), authn, authz.ActionProductReadUnpublished, authz.NewResource("product", nil)).
+				Return(denied)
 
 			u := &usecase{authorizer: authorizer}
 			require.ErrorIs(t,
-				u.authorizeUnpublishedRead(context.Background(), &auth.Authn{}, true), apperror.ErrPermissionDenied)
+				u.authorizeUnpublishedRead(context.Background(), authn, true), denied)
 		})
 	})
 }

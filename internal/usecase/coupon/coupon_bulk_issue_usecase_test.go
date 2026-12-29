@@ -16,6 +16,7 @@ import (
 	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
+	"go-boilerplate/pkg/xerrors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -270,16 +271,19 @@ func Test_usecase_IssuePromotionalCoupons(t *testing.T) {
 		t.Run("認可に失敗した場合、書き込みを行わずエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
+			authn, _ := newTestAuthn(t)
+			denied := xerrors.Wrap(authz.ErrForbidden, "denied")
 			u, deps := newTestUsecase(t)
 
 			deps.authorizer.EXPECT().
-				Authorize(gomock.Any(), gomock.Any(), authz.ActionCouponBulkIssue, gomock.Any()).
-				Return(authz.ErrForbidden)
+				Authorize(gomock.Any(), authn, authz.ActionCouponBulkIssue, authz.NewResource("coupon", nil)).
+				Return(denied)
 			// 値引きの組み立て・トランザクション・発行のいずれも行わないことを、EXPECT を置かないことで表す。
 
-			_, err := u.IssuePromotionalCoupons(t.Context(), &auth.Authn{}, newBulkIssueParams(t))
+			actual, err := u.IssuePromotionalCoupons(t.Context(), authn, newBulkIssueParams(t))
 
-			require.ErrorIs(t, err, authz.ErrForbidden)
+			require.ErrorIs(t, err, denied)
+			assert.Empty(t, actual)
 		})
 
 		t.Run("定額の値引きが上限を超える場合、書き込みを行わず検証エラーを返す", func(t *testing.T) {

@@ -155,8 +155,9 @@ func Test_usecase_GetUser(t *testing.T) {
 			userRepo := mock_user.NewMockRepository(ctrl)
 
 			uc := &usecase{tracer: lt, authorizer: newDenyAuthorizer(ctrl, authn, authz.ActionUserGet, &id), userRepo: userRepo}
-			_, err := uc.GetUser(ctx, authn, id)
-			require.ErrorIs(t, err, apperror.ErrPermissionDenied)
+			actual, err := uc.GetUser(ctx, authn, id)
+			require.ErrorIs(t, err, authz.ErrForbidden)
+			assert.Empty(t, actual)
 		})
 
 		t.Run("ユーザー取得でエラー", func(t *testing.T) {
@@ -315,8 +316,9 @@ func Test_usecase_UpdateUser(t *testing.T) {
 			userRepo := mock_user.NewMockRepository(ctrl)
 
 			uc := &usecase{tracer: lt, txm: txm, authorizer: newDenyAuthorizer(ctrl, authn, authz.ActionUserUpdate, &id), userRepo: userRepo}
-			_, err := uc.UpdateUser(ctx, authn, id, newUpdateDTO(prefName))
-			require.ErrorIs(t, err, apperror.ErrPermissionDenied)
+			actual, err := uc.UpdateUser(ctx, authn, id, newUpdateDTO(prefName))
+			require.ErrorIs(t, err, authz.ErrForbidden)
+			assert.Empty(t, actual)
 		})
 
 		t.Run("都道府県解決でエラー", func(t *testing.T) {
@@ -512,8 +514,9 @@ func Test_usecase_UpdateUserPartially(t *testing.T) {
 			userRepo := mock_user.NewMockRepository(ctrl)
 
 			uc := &usecase{tracer: lt, txm: txm, authorizer: newDenyAuthorizer(ctrl, authn, authz.ActionUserUpdate, &id), userRepo: userRepo}
-			_, err := uc.UpdateUserPartially(ctx, authn, id, &PatchParamsDTO{FirstName: new("X")})
-			require.ErrorIs(t, err, apperror.ErrPermissionDenied)
+			actual, err := uc.UpdateUserPartially(ctx, authn, id, &PatchParamsDTO{FirstName: new("X")})
+			require.ErrorIs(t, err, authz.ErrForbidden)
+			assert.Empty(t, actual)
 		})
 
 		t.Run("都道府県解決でエラー", func(t *testing.T) {

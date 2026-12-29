@@ -216,16 +216,21 @@ func Test_usecase_ListInquiries(t *testing.T) {
 
 		t.Run("管理者でなければ読まない", func(t *testing.T) {
 			t.Parallel()
+
+			authn := newTestAuthn(t)
+			denied := xerrors.Wrap(authz.ErrForbidden, "denied")
 			u, d := newTestUsecase(t)
 
-			d.authz.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
-				Return(apperror.ErrPermissionDenied)
+			d.authz.EXPECT().
+				Authorize(gomock.Any(), authn, authz.ActionInquiryList, authz.NewResource("inquiry", nil)).
+				Return(denied)
 
-			_, err := u.ListInquiries(context.Background(), newTestAuthn(t), ListInquiriesParams{
+			actual, err := u.ListInquiries(context.Background(), authn, ListInquiriesParams{
 				Cursor: newFirstPageCursor(t, 10),
 			})
 
-			require.ErrorIs(t, err, apperror.ErrPermissionDenied)
+			require.ErrorIs(t, err, denied)
+			assert.Empty(t, actual)
 		})
 
 		t.Run("カーソルがnilなら、位置も一覧も読まずErrInvalidArgumentを返す", func(t *testing.T) {
@@ -357,14 +362,19 @@ func Test_usecase_GetInquiryHistory(t *testing.T) {
 
 		t.Run("管理者でなければ読まない", func(t *testing.T) {
 			t.Parallel()
+
+			authn := newTestAuthn(t)
+			denied := xerrors.Wrap(authz.ErrForbidden, "denied")
 			u, d := newTestUsecase(t)
 
-			d.authz.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
-				Return(apperror.ErrPermissionDenied)
+			d.authz.EXPECT().
+				Authorize(gomock.Any(), authn, authz.ActionInquiryReadAll, authz.NewResource("inquiry", nil)).
+				Return(denied)
 
-			_, err := u.GetInquiryHistory(context.Background(), newTestAuthn(t), OperatorHistoryParams{})
+			actual, err := u.GetInquiryHistory(context.Background(), authn, OperatorHistoryParams{})
 
-			require.ErrorIs(t, err, apperror.ErrPermissionDenied)
+			require.ErrorIs(t, err, denied)
+			assert.Empty(t, actual)
 		})
 	})
 }
@@ -431,14 +441,19 @@ func Test_usecase_Reply(t *testing.T) {
 
 		t.Run("管理者でなければ、内部IDが未解決でも認可のエラーを返して追加しない", func(t *testing.T) {
 			t.Parallel()
+
+			authn := newTestAuthn(t)
+			denied := xerrors.Wrap(authz.ErrForbidden, "denied")
 			u, d := newTestUsecase(t)
 
-			d.authz.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
-				Return(apperror.ErrPermissionDenied)
+			d.authz.EXPECT().
+				Authorize(gomock.Any(), authn, authz.ActionInquiryReply, authz.NewResource("inquiry", nil)).
+				Return(denied)
 
-			_, err := u.Reply(context.Background(), newTestAuthn(t), ReplyParams{Body: "確認します"})
+			actual, err := u.Reply(context.Background(), authn, ReplyParams{Body: "確認します"})
 
-			require.ErrorIs(t, err, apperror.ErrPermissionDenied)
+			require.ErrorIs(t, err, denied)
+			assert.Empty(t, actual)
 		})
 
 		t.Run("問い合わせが無ければ採番せずNotFoundを返す", func(t *testing.T) {

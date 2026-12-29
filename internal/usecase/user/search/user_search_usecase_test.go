@@ -31,10 +31,10 @@ func newAllowAuthorizer(ctrl *gomock.Controller) *mock_authz.MockAuthorizer {
 	return a
 }
 
-// newDenyAuthorizer は、Authorize が常に拒否（ErrForbidden）を返す Authorizer モックを返します。
-func newDenyAuthorizer(ctrl *gomock.Controller) *mock_authz.MockAuthorizer {
+// newDenyAuthorizer は、authn によるユーザーの列挙を拒否（ErrForbidden）する Authorizer モックを返します。
+func newDenyAuthorizer(ctrl *gomock.Controller, authn *authbd.Authn) *mock_authz.MockAuthorizer {
 	a := mock_authz.NewMockAuthorizer(ctrl)
-	a.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(authz.ErrForbidden)
+	a.EXPECT().Authorize(gomock.Any(), authn, authz.ActionUserList, authz.NewResource("user", nil)).Return(authz.ErrForbidden)
 	return a
 }
 
@@ -295,9 +295,10 @@ func Test_usecase_ListUsersByKeywordWithTotal(t *testing.T) {
 			t.Parallel()
 			ctrl := gomock.NewController(t)
 
-			u := &usecase{tracer: lt, authorizer: newDenyAuthorizer(ctrl)}
+			authn := newTestAuthn(t)
+			u := &usecase{tracer: lt, authorizer: newDenyAuthorizer(ctrl, authn)}
 
-			actual, err := u.ListUsersByKeywordWithTotal(ctx, newTestAuthn(t), nil, nil)
+			actual, err := u.ListUsersByKeywordWithTotal(ctx, authn, nil, nil)
 			require.ErrorIs(t, err, authz.ErrForbidden)
 			require.Nil(t, actual)
 		})
@@ -311,14 +312,15 @@ func Test_usecase_ListUsersByKeywordWithTotal(t *testing.T) {
 			p, err := paging.NewPageFrom1Based(&page, &perPage)
 			require.NoError(t, err)
 
+			authn := newTestAuthn(t)
 			u := &usecase{
 				tracer:     lt,
-				authorizer: newDenyAuthorizer(ctrl),
+				authorizer: newDenyAuthorizer(ctrl, authn),
 				userRepo:   mock_user.NewMockRepository(ctrl),
 				pftRepo:    mock_prefecture.NewMockRepository(ctrl),
 			}
 
-			actual, err := u.ListUsersByKeywordWithTotal(ctx, newTestAuthn(t), &SearchParams{}, p)
+			actual, err := u.ListUsersByKeywordWithTotal(ctx, authn, &SearchParams{}, p)
 			require.Nil(t, actual)
 			require.ErrorIs(t, err, authz.ErrForbidden)
 		})
@@ -534,7 +536,7 @@ func Test_usecase_authorizeUserCollection(t *testing.T) {
 			t.Parallel()
 			ctrl := gomock.NewController(t)
 
-			u := &usecase{authorizer: newDenyAuthorizer(ctrl)}
+			u := &usecase{authorizer: newDenyAuthorizer(ctrl, authn)}
 
 			require.ErrorIs(t, u.authorizeUserCollection(ctx, authn), authz.ErrForbidden)
 		})

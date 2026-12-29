@@ -173,16 +173,18 @@ func Test_usecase_IssueCoupon(t *testing.T) {
 		t.Run("認可されない場合は発行せずエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
+			authn, _ := newTestAuthn(t)
+			denied := xerrors.Wrap(authz.ErrForbidden, "denied")
 			u, deps := newTestUsecase(t)
 
-			authn, _ := newTestAuthn(t)
 			deps.authorizer.EXPECT().
 				Authorize(gomock.Any(), authn, authz.ActionCouponIssue, authz.NewResource("coupon", nil)).
-				Return(apperror.ErrPermissionDenied)
+				Return(denied)
 
-			_, err := u.IssueCoupon(t.Context(), authn, newIssueParams(t, recipientID))
+			actual, err := u.IssueCoupon(t.Context(), authn, newIssueParams(t, recipientID))
 
-			require.ErrorIs(t, err, apperror.ErrPermissionDenied)
+			require.ErrorIs(t, err, denied)
+			assert.Empty(t, actual)
 		})
 
 		t.Run("値引きの種別が未知の場合は検証エラーを返す", func(t *testing.T) {

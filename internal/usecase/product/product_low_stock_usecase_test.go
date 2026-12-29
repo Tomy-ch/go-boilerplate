@@ -13,6 +13,7 @@ import (
 	mock_authz "go-boilerplate/internal/usecase/boundary/authz/mock"
 	"go-boilerplate/pkg/ptr"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
+	"go-boilerplate/pkg/xerrors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -194,14 +195,17 @@ func Test_usecase_ListLowStockProducts(t *testing.T) {
 		t.Run("認可が拒否された場合、ErrForbiddenを伝播しリポジトリを呼ばない", func(t *testing.T) {
 			t.Parallel()
 
+			authn := newTestAuthn(t)
+			denied := xerrors.Wrap(authz.ErrForbidden, "denied")
 			u, deps := newLowStockTestUsecase(t)
-			deps.authorizer.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
-				Return(authz.ErrForbidden)
+			deps.authorizer.EXPECT().
+				Authorize(gomock.Any(), authn, authz.ActionProductListLowStock, authz.NewResource("product", nil)).
+				Return(denied)
 			deps.repo.EXPECT().FindAllLowStock(gomock.Any(), gomock.Any()).Times(0)
 
-			actual, err := u.ListLowStockProducts(context.Background(), &auth.Authn{}, ListLowStockProductsParams{})
-			require.ErrorIs(t, err, authz.ErrForbidden)
-			assert.Empty(t, actual.Items)
+			actual, err := u.ListLowStockProducts(context.Background(), authn, ListLowStockProductsParams{})
+			require.ErrorIs(t, err, denied)
+			assert.Empty(t, actual)
 		})
 
 		t.Run("リポジトリがエラーを返した場合、そのまま伝播する", func(t *testing.T) {
