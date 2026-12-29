@@ -2,8 +2,7 @@
 
 > `/v1/carts/me`（カート参照・投入・削除・ログイン時マージ）の usecase spec。
 > カートの主体は認証済みユーザーとゲストセッションの 2 種類あり、その解決を担うのがこの層。
-> 購入への接続（カート → 購入確定）は本 usecase ではなく合成層
-> [`internal/usecase/checkout`](../../../internal/usecase/checkout) が担う（後述の Notes）。
+> カートから購入を作る経路は、このサンプルに入れない（後述の Notes）。
 
 ## Overview
 
@@ -356,12 +355,8 @@ errors:
 
 ## Notes
 
-- **checkout への接続はこの usecase が持たない。** 業務ユースケース同士が直接呼び合うと連鎖ができて
-  業務操作の境界が追跡できなくなるため、カートから購入を作る経路は合成層
-  [`internal/usecase/checkout`](../../../internal/usecase/checkout) が担う。checkout は cart Repository から
-  明細を読み、purchase へ渡し、成立後に同一 tx でカートを空にして `cart.checkedOut.v1` を outbox へ発行する
-  （その Workflow は checkout 側の spec が持つ）。この接続は未実装で、採否は決まっていない。今の購入は明細を
-  直接受け取り、カートを変えない。cart usecase は自分から購入を知らない。
+- **カートから購入を作る経路は、このサンプルに入れない。** 購入（`POST /v1/purchases`）は明細を直接受け取る。
+  カートを読まず、購入が成立してもカートを変えない（[`docs/spec/usecase/checkout.md`](./checkout.md)）。
 - **カートは在庫を押さえない。** 売り越しの禁止は購入成立時に商品行を悲観ロックして行われる
   （[`docs/spec/domain/purchase.md`](../domain/purchase.md)）。本 usecase の再評価は拘束力を持たず、
   表示から購入までの間に在庫が尽きることは正常な結末として扱う。
