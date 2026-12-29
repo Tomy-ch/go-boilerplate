@@ -259,6 +259,7 @@
         "docker/schemacrawler/**",
         "docs/db-schema/**",
         "internal/infrastructure/rdb/dao/**",
+        "internal/infrastructure/rdb/driver/**",
         "scripts/app/dao-gen/**",
         "scripts/workflow/gen-diff-report/**",
         "env/.env",

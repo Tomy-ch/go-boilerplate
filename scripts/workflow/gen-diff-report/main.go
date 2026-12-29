@@ -22,6 +22,10 @@ const fileMode = 0o600
 var (
 	errNoOut = xerrors.New("-out に本文の書き出し先を指定してください")
 	errNoEnv = xerrors.New("環境変数が必要です")
+
+	errPattern = xerrors.New("正規表現として読めません")
+	errDrift   = xerrors.New("作り直した差分を読めません")
+	errChanged = xerrors.New("PR の差分を読めません")
 )
 
 type rules struct {
@@ -31,7 +35,7 @@ type rules struct {
 	note       string
 
 	source    *regexp.Regexp
-	generated *regexp.Regexp // source に当たっても、手で書いたものとみなさないパス
+	generated *regexp.Regexp // source にも当たるパスは、こちらを優先する
 	generator *regexp.Regexp
 }
 
@@ -77,7 +81,11 @@ func run(ctx context.Context, git exec.Runner, getenv func(string) string, args 
 		if err != nil {
 			why = causeUnknown
 
-			if _, err := fmt.Fprintf(stdout, "::warning::could not read what this PR changed; the cause is reported as unknown: %v\n", err); err != nil {
+			if _, err := fmt.Fprintf(
+				stdout,
+				"::warning::could not read what this PR changed; the cause is reported as unknown: %q\n",
+				err.Error(),
+			); err != nil {
 				return xerrors.Wrap(err, "警告を書き出せません")
 			}
 		} else {
@@ -111,7 +119,7 @@ func readRules(getenv func(string) string) (rules, error) {
 
 		compiled, err := regexp.Compile(value)
 		if err != nil {
-			return rules{}, xerrors.Wrap(err, name+" を正規表現として読めません")
+			return rules{}, xerrors.Wrap(errPattern, name)
 		}
 
 		*target = compiled
@@ -124,7 +132,7 @@ func readRules(getenv func(string) string) (rules, error) {
 func readDrift(ctx context.Context, git exec.Runner) ([]drift, error) {
 	listed, err := git.Output(ctx, "", nil, "git", []string{"diff", "--cached", "--name-status", "--no-renames", "-z"})
 	if err != nil {
-		return nil, xerrors.Wrap(err, "作り直した差分を読めません")
+		return nil, xerrors.Join(errDrift, err)
 	}
 
 	var found []drift
@@ -145,7 +153,7 @@ func readChanged(ctx context.Context, git exec.Runner, base, head string) ([]str
 
 	listed, err := git.Output(ctx, "", nil, "git", []string{"diff", "--name-only", "--no-renames", "-z", base + "..." + head, "--"})
 	if err != nil {
-		return nil, xerrors.Wrap(err, "PR の差分を読めません")
+		return nil, xerrors.Join(errChanged, err)
 	}
 
 	return splitNull(listed), nil

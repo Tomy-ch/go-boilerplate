@@ -121,7 +121,6 @@ jobs:
           git add -A
           files="$(git diff --cached --name-only)"
           if [ -n "$files" ]; then
-            printf "%s\n" "$files"
             echo "has_diff=true" >> "$GITHUB_OUTPUT"
           else
             echo "has_diff=false" >> "$GITHUB_OUTPUT"
@@ -140,7 +139,7 @@ jobs:
           COMMAND: make gen-go-code
           SOURCE: '\.go$|^openapi/.+\.yaml$'
           GENERATED: '\.gen\.go$|/mock/.+\.go$|^internal/controller/ctxhelper/.+_ctx(_test)?\.go$'
-          GENERATOR: '\.tpl$|^go\.(mod|sum)$|^mise\.toml$|^makefile$|^\.makefiles/.+\.mk$|^\.github/(actions/setup-mise/|workflows/gen-go-artifacts-check\.yaml$)'
+          GENERATOR: '\.tpl$|^go\.(mod|sum)$|^mise(\.tool)?\.toml$|^makefile$|^\.makefiles/.+\.mk$|^\.github/(actions/setup-mise/|workflows/gen-go-artifacts-check\.yaml$)'
         run: go run ./scripts/workflow/gen-diff-report -out /tmp/gen-go-comment.md
 
       - name: Comment generated artifacts result on PR

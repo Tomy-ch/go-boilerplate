@@ -14,7 +14,7 @@ This directory contains GitHub Actions workflow definitions for CI/CD. Workflows
 
 The `gen-*-artifacts-check` workflows protect the invariant "the committed generated output is reproducible from the generator". That invariant breaks in two directions — the generator inputs change without the output being regenerated, and the output is edited directly — so each workflow's `pull_request.paths` must list **both the inputs and the generated output**. Watching only the inputs makes the check structurally blind to a PR that touches the output alone, which lets the broken artifact reach the base branch and turns the next unrelated PR red instead.
 
-A file that no generator writes any more breaks the invariant too, and regenerating over it leaves no difference. `gen-go-artifacts-check.yaml` and `gen-db-artifacts-check.yaml` therefore delete the generated Go files before they generate, so such a file shows up as a deletion. The local `make gen-go-code` does not delete anything.
+A file that no generator writes any more breaks the invariant too, and regenerating over it leaves no difference. `gen-go-artifacts-check.yaml` and `gen-db-artifacts-check.yaml` therefore delete the generated Go files before they generate, so such a file shows up as a deletion. No generator may therefore read what another one writes. The local `make gen-go-code` does not delete anything.
 
 The list of differences alone decides the verdict. `scripts/workflow/gen-diff-report` then names the likely cause from what the PR changed since its branch was cut, and writes the comment. If it fails, the verdict stays the same, and the comment says that no result was produced.
 

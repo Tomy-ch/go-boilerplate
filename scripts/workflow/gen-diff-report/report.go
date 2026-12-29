@@ -33,7 +33,9 @@ func classify(want rules, changed []string, drifted []drift) cause {
 		return causeSource
 	case slices.ContainsFunc(changed, want.generator.MatchString):
 		return causeGenerator
-	case slices.ContainsFunc(drifted, func(item drift) bool { return slices.Contains(changed, item.path) }):
+	case slices.ContainsFunc(drifted, func(item drift) bool {
+		return want.generated.MatchString(item.path) && slices.Contains(changed, item.path)
+	}):
 		return causeArtifact
 	default:
 		return causeOutside
@@ -55,7 +57,10 @@ func describe(want rules, why cause, drifted []drift) (string, string) {
 	}
 
 	if slices.ContainsFunc(drifted, func(item drift) bool { return item.status == "D" }) {
-		paragraphs = append(paragraphs, "A file marked `D` is committed, but no generator writes it any more. Delete it, or restore what generated it.")
+		paragraphs = append(
+			paragraphs,
+			"A file marked `D` is committed, but no generator writes it any more. Delete it, or restore what generated it.",
+		)
 	}
 
 	return fill(title), strings.Join(append(paragraphs, fencedList(drifted)), "\n\n") + "\n"

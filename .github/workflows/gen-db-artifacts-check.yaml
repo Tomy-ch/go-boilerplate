@@ -20,6 +20,7 @@ on:
       - 'docker/schemacrawler/**'
       - 'docs/db-schema/**'
       - 'internal/infrastructure/rdb/dao/**'
+      - 'internal/infrastructure/rdb/driver/**'
       - 'scripts/app/dao-gen/**'
       - 'scripts/workflow/gen-diff-report/**'
       - 'env/.env'
@@ -211,7 +212,6 @@ jobs:
           git add -A
           files="$(git diff --cached --name-only)"
           if [ -n "$files" ]; then
-            printf "%s\n" "$files"
             echo "has_diff=true" >> "$GITHUB_OUTPUT"
           else
             echo "has_diff=false" >> "$GITHUB_OUTPUT"
@@ -230,7 +230,7 @@ jobs:
           NOTE: If only `docs/db-schema/` is listed below, `make gen-db-schema` is enough.
           SOURCE: '^(database|docker/database)/.*\.sql$'
           GENERATED: '^(database/gen/|docs/db-schema/|internal/infrastructure/rdb/dao/gen/)'
-          GENERATOR: '^(docker/schemacrawler/|\.github/actions/setup-postgres/|\.github/workflows/gen-db-artifacts-check\.yaml$|env/\.env(\.ci)?$|\.makefiles/.*\.mk$|makefile$|go\.(mod|sum)$|embed\.go$|cmd/(dump_schema|migrate)\.go$|internal/cli/(dumpschema|migrate)/|internal/infrastructure/rdb/dao/generator/|scripts/app/dao-gen/)'
+          GENERATOR: '^(docker/schemacrawler/|\.github/actions/setup-postgres/|\.github/workflows/gen-db-artifacts-check\.yaml$|env/\.env(\.ci)?$|\.makefiles/.*\.mk$|makefile$|go\.(mod|sum)$|embed\.go$|cmd/(dump_schema|migrate)\.go$|internal/cli/(dumpschema|migrate)/|internal/infrastructure/rdb/(dao/generator|driver)/|scripts/app/dao-gen/)'
         run: go run ./scripts/workflow/gen-diff-report -out /tmp/gen-db-comment.md
 
       - name: Comment generated artifacts result on PR

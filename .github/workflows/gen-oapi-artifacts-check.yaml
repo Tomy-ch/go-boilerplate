@@ -117,7 +117,6 @@ jobs:
           git add -A
           files="$(git diff --cached --name-only)"
           if [ -n "$files" ]; then
-            printf "%s\n" "$files"
             echo "has_diff=true" >> "$GITHUB_OUTPUT"
           else
             echo "has_diff=false" >> "$GITHUB_OUTPUT"
@@ -136,7 +135,7 @@ jobs:
           COMMAND: make gen-bundle-oapi && make gen-api-docs
           SOURCE: '^openapi/'
           GENERATED: '^(openapi/openapi\.gen\.yaml|docs/openapi/index\.html)$'
-          GENERATOR: '^(redocly\.yaml|mise\.toml|makefile)$|^\.makefiles/.+\.mk$|^\.github/(actions/setup-mise/|workflows/gen-oapi-artifacts-check\.yaml$)'
+          GENERATOR: '^(redocly\.yaml|mise(\.tool)?\.toml|makefile)$|^\.makefiles/.+\.mk$|^\.github/(actions/setup-mise/|workflows/gen-oapi-artifacts-check\.yaml$)'
         run: go run ./scripts/workflow/gen-diff-report -out /tmp/gen-oapi-comment.md
 
       - name: Comment generated artifacts result on PR
