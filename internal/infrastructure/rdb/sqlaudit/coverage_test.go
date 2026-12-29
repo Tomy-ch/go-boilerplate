@@ -85,7 +85,8 @@ func TestSpec_checkConditions(t *testing.T) {
 
 		t.Run("ケースの側が挙げていないなら ErrInvalidSpec を返す", func(t *testing.T) {
 			t.Parallel()
-			require.ErrorIs(t, specWithTables([]Condition{audited, {ID: "C-2", Status: ConditionCovered, Audit: []string{"Q"}}}, nil).checkConditions(), ErrInvalidSpec)
+			unclaimed := Condition{ID: "C-2", Status: ConditionCovered, Audit: []string{"Q"}}
+			require.ErrorIs(t, specWithTables([]Condition{audited, unclaimed}, nil).checkConditions(), ErrInvalidSpec)
 		})
 
 		t.Run("在りもしないケースを挙げるなら ErrInvalidSpec を返す", func(t *testing.T) {

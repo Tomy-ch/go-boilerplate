@@ -320,7 +320,8 @@ func (e *auditEnv) versions(t *testing.T) map[string]string {
 	versions := map[string]string{"go": strings.TrimPrefix(info.GoVersion, "go"), "postgresql": server}
 	for _, dep := range info.Deps {
 		if name, ok := modules[dep.Path]; ok {
-			require.True(t, dep.Replace == nil, name)
+			replaced := dep.Replace != nil
+			require.False(t, replaced, name)
 			versions[name] = dep.Version
 		}
 	}

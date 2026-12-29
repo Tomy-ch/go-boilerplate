@@ -376,7 +376,8 @@ func auditBulkIssue(t *testing.T) {
 func auditPurchaseCreate(t *testing.T) {
 	t.Parallel()
 	env := newAuditEnv(t, "Q09", envOptions{tables: []string{"purchases", "purchase_details", "purchase_statuses"}})
-	copyStatuses := "INSERT INTO " + env.table("purchase_statuses") + " SELECT statuses.* FROM public.purchase_statuses AS statuses"
+	copyStatuses := "INSERT INTO " + env.table("purchase_statuses") +
+		" (id, name, code, sort_key) SELECT id, name, code, sort_key FROM public.purchase_statuses"
 	_, err := env.admin.Exec(context.Background(), copyStatuses)
 	require.NoError(t, err)
 	repo := purchaserepo.New(env.measured, env.tracerFactory())

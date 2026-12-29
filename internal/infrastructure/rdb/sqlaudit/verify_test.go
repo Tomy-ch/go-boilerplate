@@ -145,7 +145,10 @@ func negativeCases() []negativeCase {
 			t.Helper()
 			e := &r.Events[eventAt(t, *r, 2, 0, KindReached)]
 			e.Kind, e.Evidence = reachedByLog, ""
-		}, []Violation{{Reason: ReasonEventMismatch, OpSeq: 2, Detail: reachedByLog + ".evidence"}}},
+		}, []Violation{
+			{Reason: ReasonEventMismatch, OpSeq: 2, Detail: reachedByLog + ".evidence"},
+			{Reason: ReasonEventMismatch, OpSeq: 2, Detail: reachedByLog + ".kind"},
+		}},
 		{"結果に証拠の文字列を紛れ込ませれば失敗する", 0, func(t *testing.T, r *Record) {
 			t.Helper()
 			r.Events[eventAt(t, *r, 2, 0, KindResult)].Evidence = "leaked-value"
