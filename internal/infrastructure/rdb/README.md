@@ -197,8 +197,9 @@ or the DAO, which golangci-lint checks. On top of the forms the tool allows, cod
   since the sum of no rows is `NULL`. Do not use these in a subquery or in a condition. A `Join` that repeats a row
   repeats it in the result; the tool does not check this.
 - In a query with one of these or with `Group`, every other selected or ordered column is in `Group`, or its table's
-  primary key is. Write the `Order` columns there, not in a part function, and do not lock rows.
-- With `LeftJoin`, receive the joined table's columns in pointer fields, end the query with `Scan`, and write that
+  primary key is. Write the `Order` columns there, not in a part function, and do not lock rows. End a query with
+  `Group` with `Scan`, and do not use it in a subquery.
+- With `LeftJoin`, receive the joined table's columns in pointer fields, and a `Count` of one in an `int64`; end the query with `Scan`, and write that
   table's conditions in the `LeftJoin` itself. The tool rejects its columns in a `Where`, a `Not` or a later `Join`,
   because such a condition can drop the rows that have no match. Do not use it in a subquery or with a row lock.
 - Leave transactions to `driver`, and call no function of the `gorm` package.

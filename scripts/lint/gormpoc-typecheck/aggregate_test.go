@@ -15,12 +15,10 @@ const (
 
 const selectStream = "Select(q.RealtimeStreamSequence.StreamID)"
 
-// counted は、Outbox の操作 rest の結果を、受け取る変数の宣言 row の rows へ読む文です。
 func counted(row, rest string) string {
 	return row + outbox(rest+".Scan(&rows)")
 }
 
-// leftJoined は、採番の表を LeftJoin した Outbox の操作 rest の結果を、型 streamID の列だけで受け取る文です。
 func leftJoined(streamID, rest string) string {
 	return "var rows []struct{ StreamID " + streamID + " `gorm:\"column:stream_id\"` }\n" + outbox(
 		"LeftJoin(q.RealtimeStreamSequence, q.RealtimeStreamSequence.StreamID.EqCol(q.Outbox.OrderingKey))."+rest+".Scan(&rows)",
