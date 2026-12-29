@@ -310,7 +310,7 @@ func (c *checker) exists(e ast.Expr) bool {
 	from := len(c.op.used)
 	sub := c.subquery(call.Args[0])
 	c.keepOpen(call.Args[0], sub)
-	if sub != nil && c.product && !sub.narrowedBy(c.op.used[from:]) {
+	if sub != nil && c.product && !slices.ContainsFunc(c.op.used[from:], func(u usage) bool { return !u.output }) {
 		c.op.open = append(c.op.open, call.Args[0])
 	}
 	return true

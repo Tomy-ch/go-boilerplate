@@ -114,7 +114,7 @@ func Test_checker_lateral(t *testing.T) {
 	})
 }
 
-func Test_operation_narrowedBy(t *testing.T) {
+func Test_operation_outputs(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
@@ -133,6 +133,15 @@ func Test_operation_narrowedBy(t *testing.T) {
 		t.Run("Order だけで外側の列を使う Exists で、書き込みの行を選ぶ", produces("_, "+outbox(
 			"Where(gen.Exists(q.RealtimeStreamSequence.WithContext(ctx).Order(q.Outbox.ID))).Delete()",
 		), "empty"))
+		t.Run("入れ子の Exists の Select だけで、書き込む表の列を使う", produces("s, u := q.RealtimeStreamSequence.As(\"s\"), q.Outbox.As(\"u\")\n_, "+outbox(
+			"Where(gen.Exists(s.WithContext(ctx).Where(gen.Exists(u.WithContext(ctx).Select(q.Outbox.ID).Where(u.AggregateID.EqCol(s.StreamID)))))).Delete()",
+		), "empty"))
+		t.Run("Exists の並びの部品の関数だけで、書き込む表の列を使う", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, "empty", productRules(t, "func by(q *query.Query) []field.Expr {\nvar out []field.Expr\nout = append(out, q.Outbox.ID)\nreturn out\n}\n"+
+				"func f(ctx context.Context, db *gorm.DB) {\nq := query.Use(db)\n_, "+
+				outbox("Where(gen.Exists(q.RealtimeStreamSequence.WithContext(ctx).Order(by(q)...))).Delete()")+"\n}\n"))
+		})
 	})
 }
 
@@ -189,6 +198,7 @@ func Test_checker_clauseCall(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("slices の、決めていない関数を呼ぶ", declared(lateralType+"func (l lateral) ModifyStatement(*gorm.Statement) { slices.Sort([]string{l.name}) }", "expr"))
 		t.Run("メソッドでない関数を呼ぶ", declared(lateralType+"func AddVar() {}\nfunc (l lateral) Build(clause.Builder) { AddVar() }", "expr"))
 	})
 }
@@ -202,7 +212,7 @@ func Test_checker_clauseDecl(t *testing.T) {
 		t.Run(
 			"FROM に結合を足す",
 			declared(
-				lateralType+"func (l lateral) ModifyStatement(s *gorm.Statement) { var from clause.From; from.Joins = append(from.Joins, clause.Join{}); s.AddClause(from) }",
+				lateralType+"func (l lateral) ModifyStatement(s *gorm.Statement) { var from clause.From; from.Joins = append(slices.Clip(from.Joins), clause.Join{}); s.AddClause(from) }",
 				"",
 			),
 		)
