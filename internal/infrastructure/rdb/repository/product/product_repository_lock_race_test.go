@@ -256,7 +256,9 @@ func Test_lockByIDsLeavesOtherProductsUnlocked(t *testing.T) {
 		// txCtx ではなく ctx を渡し、別の tx でロックを取る。
 		return txManager.Do(ctx, func(otherCtx context.Context) error {
 			others, lockErr := repo.LockByIDs(otherCtx, []uuid.UUID{otherID})
-			assert.Len(t, others, 1)
+			if assert.Len(t, others, 1) {
+				assert.Equal(t, otherID, others[0].ID())
+			}
 
 			return lockErr
 		})

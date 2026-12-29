@@ -1168,20 +1168,22 @@ func Test_txManager_commit(t *testing.T) {
 			assert.False(t, isRetryableAttempt(err))
 		})
 
-		t.Run("応答の前に接続が切れたエラーは、結果不明にして再試行しない", func(t *testing.T) {
+		t.Run("接続が使えないというエラーは、結果不明にして再試行しない", func(t *testing.T) {
 			t.Parallel()
-			for name, lost := range map[string]error{
-				"接続が使えない": sqldriver.ErrBadConn,
-				"応答を読めない": &net.OpError{Op: "read", Net: "tcp", Err: net.ErrClosed},
-			} {
-				t.Run(name, func(t *testing.T) {
-					t.Parallel()
-					err := commit(lost)
-					require.ErrorIs(t, err, apperror.ErrOutcomeUnknown)
-					require.ErrorIs(t, err, lost)
-					assert.False(t, isRetryableAttempt(err))
-				})
-			}
+			lost := sqldriver.ErrBadConn
+			err := commit(lost)
+			require.ErrorIs(t, err, apperror.ErrOutcomeUnknown)
+			require.ErrorIs(t, err, lost)
+			assert.False(t, isRetryableAttempt(err))
+		})
+
+		t.Run("応答を読めない通信のエラーは、結果不明にして再試行しない", func(t *testing.T) {
+			t.Parallel()
+			lost := &net.OpError{Op: "read", Net: "tcp", Err: net.ErrClosed}
+			err := commit(lost)
+			require.ErrorIs(t, err, apperror.ErrOutcomeUnknown)
+			require.ErrorIs(t, err, lost)
+			assert.False(t, isRetryableAttempt(err))
 		})
 
 		t.Run("送る前に自分の期限で止めたら、取り消しではなく期限切れにする", func(t *testing.T) {

@@ -139,6 +139,11 @@ func TestNewMeasuredDB(t *testing.T) {
 			assert.Equal(t, timeZone, setting)
 			assert.Equal(t, "client", source)
 
+			const wantTimeouts = "lock_timeout=3257 client,statement_timeout=7501 client"
+			var timeouts string
+			require.NoError(t, db.QueryRow(t.Context(), timeoutSettingsSQL).Scan(&timeouts))
+			assert.Equal(t, wantTimeouts, timeouts)
+
 			sqlDB, err := OpenSharedSQLDB(db)
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
@@ -147,10 +152,8 @@ func TestNewMeasuredDB(t *testing.T) {
 			defer func() { require.NoError(t, tx.Rollback()) }()
 			require.NoError(t, tx.QueryRowContext(t.Context(), "SHOW TimeZone").Scan(&setting))
 			assert.Equal(t, timeZone, setting)
-
-			var timeouts string
 			require.NoError(t, tx.QueryRowContext(t.Context(), timeoutSettingsSQL).Scan(&timeouts))
-			assert.Equal(t, "lock_timeout=3257 client,statement_timeout=7501 client", timeouts)
+			assert.Equal(t, wantTimeouts, timeouts)
 		})
 
 		t.Run("StatementLog を渡すと実行した文の記録が接続に届く", func(t *testing.T) {

@@ -280,6 +280,20 @@ func Test_createIsolatedSchema(t *testing.T) {
 			require.ErrorContains(t, err, "failed to copy table no_such_table")
 			assert.False(t, schemaExists(t, name))
 		})
+
+		t.Run("同じ名前のスキーマが既にあれば失敗し、そのスキーマを残す", func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			db := NewTestDB(t)
+			const name = "txpoc_create_twice"
+			t.Cleanup(func() { require.NoError(t, dropIsolatedSchema(ctx, db, name)) })
+			require.NoError(t, createIsolatedSchema(ctx, db, name, nil))
+
+			err := createIsolatedSchema(ctx, db, name, nil)
+
+			require.ErrorContains(t, err, "failed to create schema")
+			assert.True(t, schemaExists(t, name))
+		})
 	})
 }
 

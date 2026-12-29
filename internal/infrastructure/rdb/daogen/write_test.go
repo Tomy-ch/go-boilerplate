@@ -32,12 +32,26 @@ func TestWrite(t *testing.T) {
 			}, slices.Collect(maps.Keys(got)))
 		})
 
+		t.Run("前に生成したファイルを、今の表の形で書き直す", func(t *testing.T) {
+			t.Parallel()
+			db := newSchema(t, "CREATE TABLE a (id uuid PRIMARY KEY)")
+			dir := newOutputModule(t)
+			require.NoError(t, Write(db, dir, []string{"a"}))
+			require.NoError(t, db.Exec("ALTER TABLE a ADD COLUMN added int").Error)
+
+			require.NoError(t, Write(db, dir, []string{"a"}))
+
+			got := outputs(t, dir)
+			assert.Contains(t, got["model/a.gen.go"], "column:added")
+			assert.Contains(t, got["query/a.gen.go"], `"added"`)
+		})
+
 		t.Run("値を落とさない型と、DB の決める値に合うタグにする", func(t *testing.T) {
 			t.Parallel()
 			db := newSchema(t, `CREATE TABLE a (
 	id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, key uuid DEFAULT gen_random_uuid() NOT NULL, amount numeric,
 	small smallint NOT NULL, raw bytea, body jsonb DEFAULT '{}' NOT NULL, created_at timestamptz DEFAULT now() NOT NULL,
-	twice int GENERATED ALWAYS AS (1 + 1) STORED
+	name varchar(255) NOT NULL, twice int GENERATED ALWAYS AS (1 + 1) STORED
 )`)
 			dir := newOutputModule(t)
 
@@ -52,6 +66,7 @@ func TestWrite(t *testing.T) {
 				`Raw *[]byte ` + "`" + `gorm:"column:raw;type:bytea"`,
 				`Body string ` + "`" + `gorm:"column:body;type:jsonb;not null"`,
 				`CreatedAt time.Time ` + "`" + `gorm:"column:created_at;type:timestamp with time zone;not null;autoCreateTime:false"`,
+				`Name string ` + "`" + `gorm:"column:name;type:character varying(255);not null"`,
 				`Twice *int32 ` + "`" + `gorm:"column:twice;type:integer;->"`,
 			} {
 				assert.Contains(t, strings.Join(strings.Fields(got["model/a.gen.go"]), " "), want)
