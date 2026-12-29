@@ -271,7 +271,7 @@ func TestInsertFrom(t *testing.T) {
 		t.Run("Amountと、条件に合う行のAmountを選ぶ問い合わせを渡す", func(t *testing.T) {
 			t.Parallel()
 
-			var column string
+			var column, sql string
 			var vars []any
 			from := func(c field.IColumnName, rows interface {
 				gen.SubQuery
@@ -279,11 +279,14 @@ func TestInsertFrom(t *testing.T) {
 			},
 			) clause.Expression {
 				column = c.ColumnName().String()
-				_, vars, _ = Text(rows.UnderlyingDB())
+				var err error
+				sql, vars, err = Text(rows.UnderlyingDB())
+				require.NoError(t, err)
 				return FailsOnAdd()
 			}
 			require.ErrorIs(t, InsertFrom(t.Context(), t, testDB, from, Name.Eq("a"), Row{ID: 1}), ErrClause)
 			assert.Equal(t, "amount", column)
+			assert.Contains(t, sql, `SELECT "samples"."amount" FROM`)
 			assert.Equal(t, []any{"a"}, vars)
 		})
 	})

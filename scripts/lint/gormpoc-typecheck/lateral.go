@@ -63,6 +63,9 @@ func (c *checker) clauseDecl(fn *ast.FuncDecl) bool {
 		return false
 	}
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		if assign, ok := n.(*ast.AssignStmt); ok && slices.ContainsFunc(assign.Lhs, c.isExprSQL) {
+			c.report(n.Pos(), ruleExpr, "句を返す部品で、clause.Expr の SQL を後から替えている")
+		}
 		e, ok := n.(ast.Expr)
 		if !ok {
 			return true
@@ -90,7 +93,18 @@ func (c *checker) isPart(t types.Type) bool {
 	return ok && n.Obj().Pkg() == c.pkg && clauseParts[n.Obj().Name()] != nil
 }
 
-// fixedText は、clause.Expr の lit に項目の名前を付けて書いてあり、SQL が定数かを返します。
+func (c *checker) isExprSQL(e ast.Expr) bool {
+	sel, ok := ast.Unparen(e).(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "SQL" {
+		return false
+	}
+	t := c.typeOf(sel.X)
+	if p, ok := t.(*types.Pointer); ok {
+		t = p.Elem()
+	}
+	return isNamed(t, clausePath, "Expr")
+}
+
 func (c *checker) fixedText(lit *ast.CompositeLit) bool {
 	return !slices.ContainsFunc(lit.Elts, func(e ast.Expr) bool {
 		kv, ok := e.(*ast.KeyValueExpr)
