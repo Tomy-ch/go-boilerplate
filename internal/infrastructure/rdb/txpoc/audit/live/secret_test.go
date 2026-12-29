@@ -49,7 +49,6 @@ func TestAuditPoCSecret(t *testing.T) {
 	})
 }
 
-// canaries は、サーバーのログへ文とエラーを出さない接続からだけ、検査用の値を渡します。
 func (e *liveEnv) canaries(t *testing.T, prefix string) canaries {
 	t.Helper()
 	require.True(t, e.quiet, "検査用の値は、サーバーのログを抑えた接続だけに流す")

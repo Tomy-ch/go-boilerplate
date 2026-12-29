@@ -27,10 +27,6 @@ const (
 	testStatusError     = "error"
 )
 
-// TestTracedDB_QueryMetricsInstrumentation は、実 DB を用いた黒箱テストで、
-// recorder（生成モック MockQueryRecorder）にクエリ属性が記録されること、
-// および成功/失敗で status / error_class が適切に分類されることを検証する。
-// ラベルに SQL 本文やテーブル名が混入しないことも併せて確認する。
 func TestTracedDB_QueryMetricsInstrumentation(t *testing.T) {
 	t.Parallel()
 
@@ -66,11 +62,9 @@ func TestTracedDB_QueryMetricsInstrumentation(t *testing.T) {
 
 	ctx := driver.WithQueryName(context.Background(), "test.select_one")
 
-	// 正常クエリ。
 	_, err = db.Exec(ctx, "SELECT 1")
 	require.NoError(t, err)
 
-	// 失敗クエリ。
 	_, err = db.Exec(ctx, "SELECT 1 FROM no_such_table_for_test")
 	require.Error(t, err)
 
@@ -78,7 +72,6 @@ func TestTracedDB_QueryMetricsInstrumentation(t *testing.T) {
 
 	var sawSuccess, sawError bool
 	for _, attrs := range observed {
-		// query_name / operation は明示名・固定 enum のみで、SQL 本文やテーブル名は混入しない。
 		assert.Equal(t, "test.select_one", attrs.QueryName)
 		assert.Equal(t, testOperationSelect, attrs.Operation)
 		assert.NotContains(t, attrs.QueryName, "SELECT")

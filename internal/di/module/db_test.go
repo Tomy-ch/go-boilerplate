@@ -75,7 +75,6 @@ func TestDatabaseModule_Composes(t *testing.T) {
 func TestDatabaseModule(t *testing.T) {
 	t.Parallel()
 
-	// DatabaseModule は config / logging / pgx tracer を外から受け取る。
 	dbDeps := func(t *testing.T) []fx.Option {
 		t.Helper()
 
@@ -112,7 +111,6 @@ func TestDatabaseModule(t *testing.T) {
 				collector *metrics.PoolStatsCollector
 			)
 
-			// tx.Manager は clock.Sleeper を要求するため、clock substrate も併せて配線する。
 			opts := append(dbDeps(t), clockModule(), DatabaseModule(), fx.Populate(&db, &txm, &collector))
 			require.NoError(t, fx.ValidateApp(opts...))
 		})

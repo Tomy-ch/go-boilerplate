@@ -246,7 +246,6 @@ jobs:
           echo "exit_code=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
           exit 0
 
-      # The coverage run above leaves `internal/apperror` out, and no other step tests it.
       - name: Test the packages left out of coverage
         if: always()
         run: make go-test-apperror-ci

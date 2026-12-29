@@ -129,7 +129,7 @@
       ]}]
     },
     {
-      "id": "A07b", "note": "COMMIT に 23505 が返る。文の結果は失敗、確定の判断は不明", "p1": ["R-06"],
+      "id": "A07b", "note": "COMMIT に 23505 が返る。文の結果は失敗、確定の判断は不明",
       "subCases": [{"id": "main", "decision": "unknown", "ops": [
         {"opSeq": 1, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "begin", "shape": "begin", "evidence": ["statementLog"], "outcome": "ok", "tx": "txBegin"},
         {"opSeq": 2, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "commitProbeInsert", "evidence": ["statementLog"], "outcome": "ok", "rowsAffected": 1},
@@ -394,7 +394,7 @@
   "corrections": [
     {
       "id": "A07b",
-      "reason": "製品の Manager は、COMMIT に返った 40001 を確定していないと判断して再試行する。文の失敗と確定の不明を分けて残す目的を保つため、返すエラーを、確定の判断が不明になる 23505 に替える"
+      "reason": "製品の Manager は、COMMIT に返った 40001 を確定していないと判断して再試行する。文の失敗と確定の不明を分けて残す目的を保つため、返すエラーを、確定の判断が不明になる 23505 に替える。COMMIT の 40001 を結果不明とする R-06 との対応は、製品が再試行する（#2398 の決定）ので外す"
     },
     {
       "id": "N11",

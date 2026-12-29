@@ -378,7 +378,6 @@ func TestNewTransactionManager(t *testing.T) {
 		t.Run("設定値が0以下の場合は既定値へフォールバックする", func(t *testing.T) {
 			t.Parallel()
 
-			// ゼロ値の DatabaseConfig は各リトライ設定が 0 のため、既定値へフォールバックする。
 			manager := NewTransactionManager(db, config.DatabaseConfig{}, testLogger, system.NewSleeper())
 			require.NotNil(t, manager)
 
@@ -983,7 +982,6 @@ func Test_txManager_doOnce(t *testing.T) {
 
 			r := newRelayedTx(t)
 
-			// Goexit は呼び出し goroutine を終了させるため、別 goroutine で実行して後始末だけを観測する。
 			done := make(chan struct{})
 			go func() {
 				defer close(done)

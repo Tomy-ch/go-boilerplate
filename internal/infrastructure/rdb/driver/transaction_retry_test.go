@@ -30,7 +30,6 @@ import (
 func Test_txManager_Do(t *testing.T) {
 	t.Parallel()
 
-	// 接続の取得で生 SQLSTATE を注入し、tx を mock せずにリトライ挙動を検証する。
 	retryablePgErr := &pgconn.PgError{Code: "40001"}    // serialization_failure
 	nonRetryablePgErr := &pgconn.PgError{Code: "23505"} // unique_violation
 
@@ -445,13 +444,13 @@ func Test_txManager_Do(t *testing.T) {
 
 			m := driver.NewTransactionManager(goexitDB, dbCfg, logging.NewTestLogger(t), system.NewSleeper())
 
-			// runtime.Goexit で testify の FailNow と同じ中断を再現する。
 			before := goexitDB.Stats().AcquiredConns()
 
 			done := make(chan struct{})
 			go func() {
 				defer close(done)
 				_ = m.Do(context.Background(), func(_ context.Context) error {
+					// runtime.Goexit で testify の FailNow と同じ中断を再現する。
 					runtime.Goexit()
 					return nil
 				})

@@ -402,7 +402,6 @@ func (c *tapConn) setForwarding() {
 	c.tap.forwarding++
 }
 
-// settleForwarding は、送れたデータを転送として残し、待たせていた応答の終わりを処理します。
 func (c *tapConn) settleForwarding(sent bool) {
 	c.tap.mu.Lock()
 	defer c.tap.mu.Unlock()
