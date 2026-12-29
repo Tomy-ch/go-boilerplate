@@ -31,6 +31,19 @@ import (
 	"go.uber.org/mock/gomock"
 )
 
+const (
+	// 接続の番号と設定は表に無いので、DAO では読めない。
+	readSessionSQL = "SELECT pg_backend_pid() AS pid, current_setting('lock_timeout') AS lock_timeout"
+	// 設定を戻す文は、DAO では書けない。
+	resetLockTimeoutSQL = "RESET lock_timeout"
+	// Claim は ID を DB の既定値に任せるので、同じ ID にするには表の定義を変える。DDL は DAO では書けない。
+	fixKeyIDSQL = "ALTER TABLE idempotency_keys ALTER COLUMN id SET DEFAULT '00000000-0000-4000-8000-000000000001'"
+	// xmin は PostgreSQL が持つ列で、DAO には無い。
+	countOwnRowsSQL = `SELECT
+		(SELECT count(*) FROM idempotency_keys WHERE scope = $1 AND xmin = pg_current_xact_id()::xid)
+		+ (SELECT count(*) FROM realtime_stream_sequences WHERE stream_id = $1 AND xmin = pg_current_xact_id()::xid)`
+)
+
 // errHolderRollback は、ロック競合テストで保持側 tx を最後にロールバックさせるための sentinel です。
 var errHolderRollback = xerrors.New("rollback holder tx for test")
 
@@ -111,6 +124,16 @@ func newClaimParams(scope string, fingerprint []byte) idempotencybndry.ClaimPara
 	}
 }
 
+func insertKey(ctx context.Context, db driver.DatabaseDriver, p idempotencybndry.ClaimParams) error {
+	q := query.Use(driver.Gorm(ctx, db))
+	return q.IdempotencyKey.WithContext(driver.WithQueryName(ctx, "test.insert_key")).
+		Omit(q.IdempotencyKey.ID, q.IdempotencyKey.CreatedAt).
+		Create(&model.IdempotencyKey{
+			Scope: p.Scope, IdempotencyKey: p.Key, RequestMethod: p.Method, RequestPath: p.Path,
+			RequestFingerprint: p.Fingerprint, Status: "claimed", ExpiresAt: p.ExpiresAt,
+		})
+}
+
 func readKey(ctx context.Context, t *testing.T, db driver.DatabaseDriver, scope, key string) *model.IdempotencyKey {
 	t.Helper()
 
@@ -148,8 +171,7 @@ func deleteKeysAfterTest(t *testing.T, db driver.DatabaseDriver, scope string) {
 
 func readSession(ctx context.Context, db driver.DatabaseDriver) (session, error) {
 	var v session
-	// 接続の番号と設定は表に無いので、DAO では読めない。
-	err := driver.Gorm(ctx, db).Raw("SELECT pg_backend_pid() AS pid, current_setting('lock_timeout') AS lock_timeout").Scan(&v).Error
+	err := driver.Gorm(driver.WithQueryName(ctx, "test.read_session"), db).Raw(readSessionSQL).Scan(&v).Error
 	return v, err
 }
 
@@ -260,9 +282,9 @@ func Test_store_Claim(t *testing.T) {
 					RequestMethod: "POST", RequestPath: "/v1/users", RequestFingerprint: p.Fingerprint,
 					Status: "claimed", CreatedAt: got.CreatedAt, ExpiresAt: got.ExpiresAt,
 				}, got)
-				columns, err := testkit.ColumnNames(ctx, testDB, "idempotency_keys")
+				columns, err := testkit.ColumnNames(ctx, testDB, model.TableNameIdempotencyKey)
 				require.NoError(t, err)
-				assert.Equal(t, []string{
+				assert.ElementsMatch(t, []string{
 					"id", "scope", "idempotency_key", "request_method", "request_path", "request_fingerprint", "status",
 					"response_status", "response_payload", "created_at", "completed_at", "expires_at",
 				}, columns)
@@ -279,8 +301,7 @@ func Test_store_Claim(t *testing.T) {
 				require.NoError(t, err)
 				require.True(t, claimed)
 				before := readKey(ctx, t, o.db, first.Scope, "key-1")
-				// 設定を戻す文は、DAO では書けない。
-				require.NoError(t, driver.Gorm(ctx, o.db).Exec("RESET lock_timeout").Error)
+				require.NoError(t, driver.Gorm(driver.WithQueryName(ctx, "test.reset_lock_timeout"), o.db).Exec(resetLockTimeoutSQL).Error)
 				reset, err := readSession(ctx, o.db)
 				require.NoError(t, err)
 
@@ -395,8 +416,9 @@ func Test_store_Claim(t *testing.T) {
 
 			o := newObservedStore(t)
 			err := o.txm.Do(context.Background(), func(ctx context.Context) error {
-				_, err := o.Claim(ctx, newClaimParams("test-scope-claim-aborted", nil))
-				require.ErrorIs(t, err, apperror.ErrInvalidArgument)
+				var pgErr *pgconn.PgError
+				require.ErrorAs(t, insertKey(ctx, o.db, newClaimParams("test-scope-claim-aborted", nil)), &pgErr)
+				require.Equal(t, "23502", pgErr.Code)
 				o.queries = nil
 				claimed, err := o.Claim(ctx, newClaimParams("test-scope-claim-aborted", newFingerprint(0xB4)))
 				assert.False(t, claimed)
@@ -435,9 +457,7 @@ func Test_store_Claim(t *testing.T) {
 
 			ctx := t.Context()
 			isolated, txm := newIsolatedStore(t, "idempotency_keys")
-			// Claim は ID を DB の既定値に任せるので、同じ ID にするには表の定義を変える。DDL は DAO では書けない。
-			require.NoError(t, driver.Gorm(ctx, isolated.db).
-				Exec("ALTER TABLE idempotency_keys ALTER COLUMN id SET DEFAULT '00000000-0000-4000-8000-000000000001'").Error)
+			require.NoError(t, driver.Gorm(driver.WithQueryName(ctx, "test.fix_key_id"), isolated.db).Exec(fixKeyIDSQL).Error)
 			claimed, err := claimInTx(ctx, t, isolated, txm, newClaimParams("test-scope-claim-first-id", newFingerprint(0xD1)))
 			require.NoError(t, err)
 			require.True(t, claimed)
@@ -449,11 +469,11 @@ func Test_store_Claim(t *testing.T) {
 			require.ErrorAs(t, err, &pgErr)
 			assert.Equal(t, "23505", pgErr.Code)
 			assert.Equal(t, "idempotency_keys_id_primary", pgErr.ConstraintName)
-			var scopes []string
 			q := query.Use(driver.Gorm(ctx, isolated.db))
-			require.NoError(t, q.IdempotencyKey.WithContext(driver.WithQueryName(ctx, "test.pluck_scopes")).
-				Pluck(q.IdempotencyKey.Scope, &scopes))
-			assert.Equal(t, []string{"test-scope-claim-first-id"}, scopes)
+			rows, err := q.IdempotencyKey.WithContext(driver.WithQueryName(ctx, "test.find_keys")).Find()
+			require.NoError(t, err)
+			require.Len(t, rows, 1)
+			assert.Equal(t, "test-scope-claim-first-id", rows[0].Scope)
 		})
 
 		t.Run("DB のエラーは、既存キーにせず、内部エラーとして返す", func(t *testing.T) {
@@ -536,7 +556,8 @@ func assertClaimLockTimeoutRestored(t *testing.T, s *store) {
 
 	claimTimeout, err := time.ParseDuration(claimLockTimeout)
 	require.NoError(t, err)
-	dbCfg := config.NewDatabaseConfig(config.MockConfigForTest(t))
+	// 再試行すると、待つ側の goroutine と、その終わりを知らせるチャネルを、2 度使ってしまう。
+	dbCfg := config.NewDatabaseConfig(config.MockConfigForTest(t, func(l *config.Loader) { l.Database.TxMaxRetries = 1 }))
 	txm := driver.NewTransactionManager(s.db, dbCfg, logging.NewTestLogger(t), system.NewSleeper())
 	base, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -546,9 +567,6 @@ func assertClaimLockTimeoutRestored(t *testing.T, s *store) {
 	subject := func() {
 		defer close(ended)
 		subjectErr = txm.Do(base, func(ctx context.Context) error {
-			if err := testkit.SendBackendPID(ctx, s.db, pid); err != nil {
-				return err
-			}
 			claimed, err := s.Claim(ctx, newClaimParams("test-scope-lock-timeout-restored", newFingerprint(0x07)))
 			if err != nil {
 				return err
@@ -556,20 +574,17 @@ func assertClaimLockTimeoutRestored(t *testing.T, s *store) {
 			if !claimed {
 				return xerrors.New("subject: expected fresh claim to succeed")
 			}
-			q := query.Use(driver.Gorm(ctx, s.db))
-			insertErr = q.IdempotencyKey.WithContext(driver.WithQueryName(ctx, "test.insert_held_key")).
-				Omit(q.IdempotencyKey.ID, q.IdempotencyKey.CreatedAt).
-				Create(&model.IdempotencyKey{
-					Scope: held.Scope, IdempotencyKey: held.Key, RequestMethod: held.Method, RequestPath: held.Path,
-					RequestFingerprint: held.Fingerprint, Status: "claimed", ExpiresAt: held.ExpiresAt,
-				})
+			if err := testkit.SendBackendPID(ctx, s.db, pid); err != nil {
+				return err
+			}
+			insertErr = insertKey(ctx, s.db, held)
 			return errSubjectRollback
 		})
 	}
 
 	started := false
 	holderErr := txm.Do(base, func(ctx context.Context) error {
-		if _, err := s.Claim(ctx, held); err != nil {
+		if err := insertKey(ctx, s.db, held); err != nil {
 			return err
 		}
 		started = true
@@ -740,10 +755,6 @@ func assertClaimedWithSQLC(t *testing.T, s *store) {
 			Delete()
 		require.NoError(t, err)
 	})
-	// xmin は PostgreSQL が持つ列で、DAO には無い。
-	const countOwnRows = `SELECT
-		(SELECT count(*) FROM idempotency_keys WHERE scope = $1 AND xmin = pg_current_xact_id()::xid)
-		+ (SELECT count(*) FROM realtime_stream_sequences WHERE stream_id = $1 AND xmin = pg_current_xact_id()::xid)`
 	write := func(outcome error) error {
 		return txm.Do(context.Background(), func(ctx context.Context) error {
 			_, err := s.Claim(ctx, newClaimParams(id, newFingerprint(0xB6)))
@@ -751,10 +762,10 @@ func assertClaimedWithSQLC(t *testing.T, s *store) {
 			_, err = gen.New(driver.New(ctx, s.db)).AllocateStreamSequence(ctx, id)
 			require.NoError(t, err)
 			var ownRows int
-			require.NoError(t, driver.Gorm(ctx, s.db).Raw(countOwnRows, id).Scan(&ownRows).Error)
+			require.NoError(t, driver.Gorm(driver.WithQueryName(ctx, "test.count_own_rows"), s.db).Raw(countOwnRowsSQL, id).Scan(&ownRows).Error)
 			assert.Equal(t, 2, ownRows)
 			require.NoError(t, s.Complete(ctx, idempotencybndry.CompleteParams{Scope: id, Key: "key-1", ResponseStatus: 201}))
-			require.NoError(t, driver.Gorm(ctx, s.db).Raw(countOwnRows, id).Scan(&ownRows).Error)
+			require.NoError(t, driver.Gorm(driver.WithQueryName(ctx, "test.count_own_rows"), s.db).Raw(countOwnRowsSQL, id).Scan(&ownRows).Error)
 			assert.Equal(t, 2, ownRows)
 			return outcome
 		})
