@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"go-boilerplate/internal/apperror"
-	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/repository/user/userfixture"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
@@ -35,17 +34,6 @@ func insertPurgeUser(ctx context.Context, t *testing.T, db driver.DatabaseDriver
 	return userfixture.InsertUser(ctx, t, db, userfixture.User{
 		ID: parseUUID(t, id), FirstName: "Purge", Email: "purge-" + id + "@example.com", DeletedAt: deletedAt,
 	})
-}
-
-func countCoupons(ctx context.Context, t *testing.T, db driver.DatabaseDriver, userID uuid.UUID) int64 {
-	t.Helper()
-
-	q := query.Use(driver.Gorm(ctx, db))
-	count, err := q.Coupon.WithContext(driver.WithQueryName(ctx, "user.test_count_coupons")).
-		Where(q.Coupon.UserID.Eq(userID)).
-		Count()
-	require.NoError(t, err)
-	return count
 }
 
 func Test_repository_FindDeletedBefore(t *testing.T) {

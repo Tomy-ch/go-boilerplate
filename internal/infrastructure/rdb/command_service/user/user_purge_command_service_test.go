@@ -573,6 +573,75 @@ func Test_commandService_PurgeWithdrawnUsers(t *testing.T) {
 			})
 		})
 
+		t.Run("クーポンと受け取り記録を複数持つユーザーも、すべて消して削除する", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				targetID := insertPurgeUser(ctx, t, testDB, target, &deletedAt)
+				insertPurgeUserDependents(ctx, t, testDB, targetID, "eeeeeeee-2222-4000-8000-000000000031")
+				secondCouponID := couponfixture.InsertCoupon(ctx, t, testDB, couponfixture.Coupon{
+					ID: parseUUID(t, "eeeeeeee-3333-4000-8000-000000000032"), UserID: targetID, DiscountKind: 2,
+					DiscountValue: decimaltestkit.MustParse(t, "0.10"), ScopeKind: 2,
+					ScopeTargetID: new(parseUUID(t, seedPurgeCategoryID)),
+				})
+				q := query.Use(driver.Gorm(ctx, testDB))
+				first, err := q.CampaignClaim.WithContext(driver.WithQueryName(ctx, "user.test_take_campaign_claim")).
+					Where(q.CampaignClaim.UserID.Eq(targetID)).
+					Take()
+				require.NoError(t, err)
+				require.NoError(t, q.CampaignClaim.WithContext(driver.WithQueryName(ctx, "user.test_insert_campaign_claim")).
+					Omit(q.CampaignClaim.CreatedAt, q.CampaignClaim.UpdatedAt).
+					Create(&model.CampaignClaim{
+						ID: parseUUID(t, "eeeeeeee-7777-4000-8000-000000000032"), CampaignID: first.CampaignID,
+						UserID: targetID, CouponID: secondCouponID, ClaimedAt: first.ClaimedAt,
+					}))
+				require.Equal(t, int64(2), countCoupons(ctx, t, testDB, targetID))
+				require.Equal(t, int64(2), countClaims(ctx, t, testDB, targetID))
+
+				got, err := svc.PurgeWithdrawnUsers(ctx, []uuid.UUID{targetID})
+				require.NoError(t, err)
+
+				assert.Equal(t, int64(1), got)
+				assert.Zero(t, countUsers(ctx, t, testDB, targetID))
+				assert.Zero(t, countCoupons(ctx, t, testDB, targetID))
+				assert.Zero(t, countClaims(ctx, t, testDB, targetID))
+			})
+		})
+
+		t.Run("期限切れのカートも消して、ユーザーを削除する", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				targetID := insertPurgeUser(ctx, t, testDB, target, &deletedAt)
+				cartID := insertPurgeUserDependents(ctx, t, testDB, targetID, "eeeeeeee-2222-4000-8000-000000000033")
+				q := query.Use(driver.Gorm(ctx, testDB))
+				updated, err := q.Cart.WithContext(driver.WithQueryName(ctx, "user.test_expire_cart")).
+					Where(q.Cart.ID.Eq(cartID)).
+					UpdateSimple(q.Cart.ExpiresAt.Value(deletedAt))
+				require.NoError(t, err)
+				require.Equal(t, int64(1), updated.RowsAffected)
+
+				got, err := svc.PurgeWithdrawnUsers(ctx, []uuid.UUID{targetID})
+				require.NoError(t, err)
+
+				assert.Equal(t, int64(1), got)
+				assert.Zero(t, countUsers(ctx, t, testDB, targetID))
+				assert.Zero(t, countCarts(ctx, t, testDB, cartID))
+			})
+		})
+
+		t.Run("対象が空なら、キャンセル済みのコンテキストでも0件を返す", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+
+			got, err := svc.PurgeWithdrawnUsers(ctx, nil)
+
+			require.NoError(t, err)
+			assert.Zero(t, got)
+		})
+
 		t.Run("対象が空なら何も削除せず0件を返す", func(t *testing.T) {
 			t.Parallel()
 
@@ -594,7 +663,7 @@ func Test_commandService_PurgeWithdrawnUsers(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("従属データが残る参照を持つユーザーは削除できずエラーを返す", func(t *testing.T) {
+		t.Run("従属データが残る参照を持つユーザーは削除できず、0件とエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
@@ -603,8 +672,9 @@ func Test_commandService_PurgeWithdrawnUsers(t *testing.T) {
 					UserID: targetID, SubtotalAmount: 1000, TaxAmount: 100, TotalAmount: 1100,
 				})
 
-				_, err := svc.PurgeWithdrawnUsers(ctx, []uuid.UUID{targetID})
+				got, err := svc.PurgeWithdrawnUsers(ctx, []uuid.UUID{targetID})
 
+				assert.Zero(t, got)
 				require.ErrorIs(t, err, apperror.ErrInvalidArgument)
 			})
 		})

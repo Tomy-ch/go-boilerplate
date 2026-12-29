@@ -315,6 +315,30 @@ func Test_purgeUsecase_PurgeDeleted(t *testing.T) {
 			assert.Equal(t, PurgeResult{Purged: 1, Skipped: 3, SkippedWithPurchases: 2, SkippedWithInquiries: 2}, got)
 		})
 
+		t.Run("dryRunでも、バッチが満ちる限り反復して合計件数を返す", func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			uc, userRepo, purchaseRepo, inquiryRepo, _ := newUsecase(t, ctrl, now)
+
+			gomock.InOrder(
+				userRepo.EXPECT().FindDeletedBefore(gomock.Any(), cutoff, nil, int32(2)).
+					Return([]uuid.UUID{id1, id2}, nil),
+				userRepo.EXPECT().FindDeletedBefore(gomock.Any(), cutoff, &id2, int32(2)).
+					Return([]uuid.UUID{id3}, nil),
+			)
+			purchaseRepo.EXPECT().FindUserIDsWithPurchases(gomock.Any(), []uuid.UUID{id1, id2}).
+				Return([]uuid.UUID{id1}, nil)
+			purchaseRepo.EXPECT().FindUserIDsWithPurchases(gomock.Any(), []uuid.UUID{id3}).Return(nil, nil)
+			inquiryRepo.EXPECT().FindUserIDsWithInquiries(gomock.Any(), []uuid.UUID{id1, id2}).Return(nil, nil)
+			inquiryRepo.EXPECT().FindUserIDsWithInquiries(gomock.Any(), []uuid.UUID{id3}).Return(nil, nil)
+
+			got, err := uc.PurgeDeleted(context.Background(), retention, 2, true)
+
+			require.NoError(t, err)
+			assert.Equal(t, PurgeResult{Purged: 2, Skipped: 1, SkippedWithPurchases: 1}, got)
+		})
+
 		t.Run("候補が1件も無ければ何も削除せずゼロ件を返す", func(t *testing.T) {
 			t.Parallel()
 
@@ -385,11 +409,19 @@ func Test_purgeUsecase_PurgeDeleted(t *testing.T) {
 			assert.Equal(t, PurgeResult{}, got)
 		})
 
-		t.Run("物理削除の失敗はゼロ値とエラーを返す", func(t *testing.T) {
+		t.Run("物理削除の失敗はトランザクションにも伝え、ゼロ値とエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
 			ctrl := gomock.NewController(t)
 			uc, userRepo, purchaseRepo, inquiryRepo, purgeCmd := newUsecase(t, ctrl, now)
+			txm := mock_tx.NewMockManager(ctrl)
+			uc.txm = txm
+			var txErr error
+			txm.EXPECT().Do(gomock.Any(), gomock.Any()).
+				DoAndReturn(func(ctx context.Context, fn func(context.Context) error) error {
+					txErr = fn(ctx)
+					return txErr
+				})
 
 			userRepo.EXPECT().FindDeletedBefore(gomock.Any(), cutoff, nil, int32(2)).
 				Return([]uuid.UUID{id1}, nil)
@@ -402,6 +434,7 @@ func Test_purgeUsecase_PurgeDeleted(t *testing.T) {
 
 			got, err := uc.PurgeDeleted(context.Background(), retention, 2, false)
 
+			require.ErrorIs(t, txErr, testkit.ExpectedDBError())
 			require.ErrorIs(t, err, testkit.ExpectedDBError())
 			assert.Equal(t, PurgeResult{}, got)
 		})
