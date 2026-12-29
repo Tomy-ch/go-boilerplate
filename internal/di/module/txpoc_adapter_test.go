@@ -14,6 +14,7 @@ import (
 	"go-boilerplate/internal/controller/error/response"
 	controllerworker "go-boilerplate/internal/controller/worker"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
+	"go-boilerplate/internal/infrastructure/rdb/testkit/pgrelay"
 	"go-boilerplate/internal/infrastructure/rdb/txpoc"
 	"go-boilerplate/internal/infrastructure/rdb/txpoc/evidence"
 	"go-boilerplate/internal/logging"
@@ -40,7 +41,7 @@ type txpocWorker struct {
 }
 
 type txpocAdapterEnv struct {
-	relay *txpoc.Relay
+	relay *pgrelay.Relay
 	mgr   *txpoc.Manager
 }
 
@@ -91,7 +92,7 @@ func newTxpocAdapterEnv(t *testing.T) *txpocAdapterEnv {
 		_ = adminDB.Close()
 	})
 
-	relay, err := txpoc.StartRelay(ctx, net.JoinHostPort(dbCfg.Host(), strconv.Itoa(dbCfg.Port())))
+	relay, err := pgrelay.StartRelay(ctx, net.JoinHostPort(dbCfg.Host(), strconv.Itoa(dbCfg.Port())))
 	require.NoError(t, err)
 	measured, err := driver.NewMeasuredDB(dbCfg, osCfg, connCfg, driver.MeasurementOptions{
 		Schema: schema, ApplicationName: schema, RelayAddr: relay.Addr(),
@@ -181,7 +182,7 @@ func TestTxPoCAdapter(t *testing.T) {
 		t.Run("A-01 COMMIT を破棄して切断した結果不明は、再試行せず正規化にも戻さずに上位層へ届く", func(t *testing.T) {
 			t.Parallel()
 			env := newTxpocAdapterEnv(t)
-			env.relay.Expect(txpoc.CommandCommit, &txpoc.Directive{Action: txpoc.ActionDrop})
+			env.relay.Expect(pgrelay.CommandCommit, &pgrelay.Directive{Action: pgrelay.ActionDrop})
 
 			err := env.mgr.Do(context.Background(), txpocInsert)
 

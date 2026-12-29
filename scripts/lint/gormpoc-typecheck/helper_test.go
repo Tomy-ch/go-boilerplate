@@ -24,7 +24,7 @@ import (
 const (
 	fixtureRoot = "go-boilerplate/scripts/lint/gormpoc-typecheck/testdata/"
 	rdbPath     = "go-boilerplate/internal/infrastructure/rdb"
-	queryPath   = "go-boilerplate/internal/infrastructure/rdb/gormpoc/gen/pg/query"
+	queryPath   = "go-boilerplate/scripts/lint/gormpoc-typecheck/testdata/dao/pg/query"
 )
 
 // snippetHead は、断片の前に置く宣言です。o と p は、別の表の別名です。
@@ -35,9 +35,9 @@ import (
 	"fmt"
 	"math"
 	"time"
-	legacy "go-boilerplate/internal/infrastructure/rdb/gormpoc/gen/query"
-	"go-boilerplate/internal/infrastructure/rdb/gormpoc/gen/pg/model"
-	"go-boilerplate/internal/infrastructure/rdb/gormpoc/gen/pg/query"
+	legacy "go-boilerplate/scripts/lint/gormpoc-typecheck/testdata/dao/query"
+	"go-boilerplate/scripts/lint/gormpoc-typecheck/testdata/dao/pg/model"
+	"go-boilerplate/scripts/lint/gormpoc-typecheck/testdata/dao/pg/query"
 	"go-boilerplate/pkg/uuid"
 	"gorm.io/gen"
 	"gorm.io/gen/field"

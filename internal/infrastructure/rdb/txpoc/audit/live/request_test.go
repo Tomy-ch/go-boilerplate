@@ -1,4 +1,4 @@
-package txpoc_test
+package live_test
 
 import (
 	"context"
@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"go-boilerplate/internal/infrastructure/rdb/driver"
-	"go-boilerplate/internal/infrastructure/rdb/gormpoc/gen/query"
 	"go-boilerplate/internal/infrastructure/rdb/txpoc/audit"
 
 	"github.com/stretchr/testify/require"
@@ -64,11 +63,11 @@ func auditConcurrentRequests(t *testing.T) {
 				case <-ctx.Done():
 					return ctx.Err()
 				}
-				if err := insertOutboxInTx(ctx, requests[i].key); err != nil {
+				if err := env.insertOutboxInTx(ctx, requests[i].key); err != nil {
 					return err
 				}
 				if i < retriedRequests && attempt == 1 {
-					return execInTx(ctx, "DO $$ BEGIN RAISE EXCEPTION 'txpoc injected' USING ERRCODE = '40001'; END $$")
+					return env.execInTx(ctx, "DO $$ BEGIN RAISE EXCEPTION 'txpoc injected' USING ERRCODE = '40001'; END $$")
 				}
 				return nil
 			})
@@ -97,8 +96,8 @@ func auditConcurrentRequests(t *testing.T) {
 	env.verify(t, records...)
 }
 
-func readTwo(ctx context.Context, key string) (int64, error) {
-	tx, err := ctxTx(ctx)
+func (e *auditEnv) readTwo(ctx context.Context, key string) (int64, error) {
+	tx, err := e.ctxTx(ctx)
 	if err != nil {
 		return 0, err
 	}
@@ -124,15 +123,15 @@ func auditCounts(t *testing.T) {
 	ctx, sec := env.section(context.Background(), t, mainSection)
 
 	err := env.mgr.Do(ctx, func(ctx context.Context) error {
-		if _, err := txOf(t, ctx).ExecContext(ctx, "UPDATE outbox SET attempts = attempts + 1 WHERE aggregate_id = $1", key); err != nil {
+		if _, err := env.txOf(t, ctx).ExecContext(ctx, "UPDATE outbox SET attempts = attempts + 1 WHERE aggregate_id = $1", key); err != nil {
 			return err
 		}
-		n, err := readTwo(ctx, key)
+		n, err := env.readTwo(ctx, key)
 		if err != nil {
 			return err
 		}
 		sec.SetRowsReturned(n)
-		if err := insertIdempotencyKey(ctx, txOf(t, ctx), key); err != nil {
+		if err := insertIdempotencyKey(ctx, env.txOf(t, ctx), key); err != nil {
 			return err
 		}
 		sec.SetBusinessCount(1)
@@ -154,12 +153,12 @@ func auditQueryNames(t *testing.T) {
 	before := len(env.names.snapshot())
 
 	err := env.mgr.Do(ctx, func(ctx context.Context) error {
-		db, err := gormTx(ctx)
+		db, err := env.gormTx(ctx)
 		if err != nil {
 			return err
 		}
 		named := driver.WithQueryName(ctx, "auditpoc.outbox.create")
-		if err := query.Use(db).Outbox.WithContext(named).Create(newOutboxModel(key, "http")); err != nil {
+		if err := env.insertOutboxByGORM(named, key); err != nil {
 			return err
 		}
 		var got []string

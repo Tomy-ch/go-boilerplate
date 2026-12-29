@@ -104,6 +104,9 @@ func NewIsolatedSchema(t *testing.T, tables ...string) IsolatedSchema {
 	return IsolatedSchema{name: name}
 }
 
+// Name は、スキーマの名前です。Open を使わずに接続を作るときと、スキーマに表を足すときに使います。
+func (s IsolatedSchema) Name() string { return s.name }
+
 // Open は、このスキーマだけを検索経路に持つ、専用の接続の DB を作ります。
 // observe は、BEGIN・COMMIT・ROLLBACK も含む文が終わるたびに、文を実行した goroutine で呼ばれます。
 // 接続を作るときの検査と同じ文（SELECT current_schemas(false)）だけは渡しません。

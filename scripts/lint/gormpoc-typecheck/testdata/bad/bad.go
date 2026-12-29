@@ -4,9 +4,9 @@ import (
 	"context"
 	"database/sql/driver"
 
-	"go-boilerplate/internal/infrastructure/rdb/gormpoc/gen/pg/model"
-	"go-boilerplate/internal/infrastructure/rdb/gormpoc/gen/pg/query"
-	legacy "go-boilerplate/internal/infrastructure/rdb/gormpoc/gen/query"
+	"go-boilerplate/scripts/lint/gormpoc-typecheck/testdata/dao/pg/model"
+	"go-boilerplate/scripts/lint/gormpoc-typecheck/testdata/dao/pg/query"
+	legacy "go-boilerplate/scripts/lint/gormpoc-typecheck/testdata/dao/query"
 
 	"gorm.io/gen"
 	"gorm.io/gen/field"

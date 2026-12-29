@@ -9,6 +9,7 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
+	"go-boilerplate/internal/infrastructure/rdb/testkit/pgrelay"
 	"go-boilerplate/internal/infrastructure/rdb/txpoc"
 	"go-boilerplate/pkg/backoff"
 	"go-boilerplate/pkg/xerrors"
@@ -166,7 +167,7 @@ func TestTxPoCCancelEdges(t *testing.T) {
 			t.Parallel()
 			env := newPocEnv(t, envOptions{})
 			d := newDirective()
-			d.Action = txpoc.ActionHoldRequest
+			d.Action = pgrelay.ActionHoldRequest
 			env.relay.Expect(commandCommit, d)
 			t.Cleanup(func() { closeOnce(d.Release) })
 			var pid int32
@@ -198,7 +199,7 @@ func TestTxPoCCancelEdges(t *testing.T) {
 			t.Parallel()
 			env := newPocEnv(t, envOptions{})
 			d := newDirective()
-			d.Action = txpoc.ActionHoldRequest
+			d.Action = pgrelay.ActionHoldRequest
 			env.relay.Expect(commandRollback, d)
 			t.Cleanup(func() { closeOnce(d.Release) })
 			var pid int32
@@ -353,7 +354,7 @@ func TestTxPoCPoolEdges(t *testing.T) {
 		t.Run("P-05 閉じた専有接続での文は送られずに ErrBadConn になる", func(t *testing.T) {
 			t.Parallel()
 			env := newPocEnv(t, envOptions{})
-			var sent []txpoc.RelayEvent
+			var sent []pgrelay.RelayEvent
 
 			err := env.mgr.Do(context.Background(), func(ctx context.Context) error {
 				var pid int32
@@ -368,7 +369,7 @@ func TestTxPoCPoolEdges(t *testing.T) {
 				}, 5*time.Second, 20*time.Millisecond)
 				// 中継の記録は別の goroutine なので、1 つ目の文の記録が済んでから基準を取る。
 				recorded := make(chan struct{})
-				env.relay.Expect(txpoc.CommandOther, &txpoc.Directive{Action: txpoc.ActionForward, Reached: recorded})
+				env.relay.Expect(pgrelay.CommandOther, &pgrelay.Directive{Action: pgrelay.ActionForward, Reached: recorded})
 				_, _ = txOf(t, ctx).ExecContext(ctx, "SELECT 1")
 				waitClosed(t, recorded, "1 つ目の文の記録")
 				before := len(env.relay.Events())

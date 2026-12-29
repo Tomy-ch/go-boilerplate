@@ -1,4 +1,8 @@
-package txpoc
+// Package pgrelay は、テストの接続と PostgreSQL の間に入り、選んだ文を止めるか、接続ごと切る中継です。
+//
+// COMMIT の応答だけが届かない、のような、サーバーの側からは作れない失敗を作るために使います。driver の内部のテストからも
+// 使えるよう、driver を import しません。
+package pgrelay
 
 import (
 	"context"
@@ -93,6 +97,7 @@ type Relay struct {
 	nextConn       int
 	conns          map[net.Conn]struct{}
 	closed         bool
+	done           chan struct{}
 
 	wg sync.WaitGroup
 }
@@ -108,6 +113,7 @@ type pump struct {
 	client net.Conn
 	server net.Conn
 	hold   chan *Directive
+	batch  []byte
 }
 
 // StartRelay は、ループバックの空きポートで待ち受け、upstream へ中継する Relay を起動します。
@@ -123,6 +129,7 @@ func StartRelay(ctx context.Context, upstream string) (*Relay, error) {
 		directives:    map[Command][]*Directive{},
 		forwardCancel: true,
 		conns:         map[net.Conn]struct{}{},
+		done:          make(chan struct{}),
 	}
 	r.wg.Add(1)
 	go r.acceptLoop()
@@ -177,10 +184,13 @@ func (r *Relay) Counts() RelayCounts {
 	return c
 }
 
-// Close は、待ち受けと中継中の接続をすべて閉じ、中継の処理が終わるまで待ちます。
+// Close は、待ち受けと中継中の接続をすべて閉じ、中継の処理が終わるまで待ちます。止めている文と応答は、Release を待たずに捨てます。
 func (r *Relay) Close() error {
 	err := r.ln.Close()
 	r.mu.Lock()
+	if !r.closed {
+		close(r.done)
+	}
 	r.closed = true
 	for c := range r.conns {
 		_ = c.Close()
@@ -262,7 +272,6 @@ func (r *Relay) serve(client net.Conn) {
 	done := make(chan struct{})
 	go func() {
 		p.serverToClient()
-		// 上流が閉じたことをクライアントへ伝える。伝えないと、上流が閉じるのを待つクライアントが待ち続ける。
 		if c, ok := client.(interface{ CloseWrite() error }); ok {
 			_ = c.CloseWrite()
 		}
@@ -324,7 +333,11 @@ func (p *pump) clientToServer() {
 	}()
 	for {
 		f, ok := nextFrame(frames, gone)
-		if !ok || !p.forward(f, gone) {
+		if !ok {
+			p.flush()
+			return
+		}
+		if !p.forward(f, gone) {
 			return
 		}
 	}
@@ -352,6 +365,9 @@ func (p *pump) forward(f clientFrame, gone <-chan struct{}) bool {
 	}
 	if d != nil {
 		signal(d.Reached)
+		if !p.flush() {
+			return false
+		}
 		switch d.Action {
 		case ActionDrop:
 			return false
@@ -360,14 +376,45 @@ func (p *pump) forward(f clientFrame, gone <-chan struct{}) bool {
 			case <-d.Release:
 			case <-gone:
 				return false
+			case <-p.relay.done:
+				return false
 			}
 		case ActionHoldResponse:
-			p.hold <- d
+			select {
+			case p.hold <- d:
+			case <-p.relay.done:
+				return false
+			}
 		case ActionForward:
 		}
 	}
-	_, err := p.server.Write(f.msg)
+	p.batch = append(p.batch, f.msg...)
+	if d == nil && continuesBatch(f.typ) {
+		return true
+	}
+	return p.flush()
+}
+
+// flush は、溜めたメッセージを 1 回で書きます。
+// Execute と Sync を分けて書くと、サーバーが Sync を読む前に接続を終わらせたとき、接続がリセットされ、
+// 送り切れていない行とエラーの応答が失われます。
+func (p *pump) flush() bool {
+	if len(p.batch) == 0 {
+		return true
+	}
+	_, err := p.server.Write(p.batch)
+	p.batch = nil
 	return err == nil
+}
+
+// continuesBatch は、typ が、後に Sync か Flush が続く拡張問合せのメッセージかを返します。
+func continuesBatch(typ byte) bool {
+	switch typ {
+	case 'P', 'B', 'D', 'E', 'C':
+		return true
+	default:
+		return false
+	}
 }
 
 func (p *pump) serverToClient() {
@@ -379,7 +426,11 @@ func (p *pump) serverToClient() {
 			select {
 			case d = <-p.hold:
 				signal(d.Held)
-				<-d.Release
+				select {
+				case <-d.Release:
+				case <-p.relay.done:
+					return
+				}
 			default:
 			}
 			if _, werr := p.client.Write(buf[:n]); werr != nil {
