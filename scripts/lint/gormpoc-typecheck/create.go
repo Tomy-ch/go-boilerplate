@@ -115,6 +115,7 @@ func (c *checker) created(call *ast.CallExpr, name *ast.Ident, t *table) {
 		return
 	}
 	c.createdFrom(call, t)
+	c.sentByColumn(name, t)
 	for _, row := range call.Args {
 		if missing := c.unset(row, t); len(missing) > 0 {
 			c.report(row.Pos(), ruleDefault, "DB に既定値のある列を、書いても外してもいない: "+strings.Join(missing, ", "))

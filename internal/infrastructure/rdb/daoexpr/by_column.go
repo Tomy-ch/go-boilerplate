@@ -40,7 +40,7 @@ func (i byColumn) ModifyStatement(s *gorm.Statement) {
 func (byColumn) build(c clause.Clause, b clause.Builder) {
 	values, _ := c.Expression.(clause.Values)
 	s, ok := b.(*gorm.Statement)
-	if !ok || s.Schema == nil || len(values.Values) == 0 {
+	if !ok || s.Schema == nil || len(values.Columns) == 0 || len(values.Values) == 0 {
 		_ = b.AddError(errByColumn)
 		return
 	}

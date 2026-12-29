@@ -332,7 +332,7 @@ func TestInsertCoupons(t *testing.T) {
 			})
 		})
 
-		t.Run("既にあるIDのクーポンを渡すとErrConflictを返し、前からの行を変えない", func(t *testing.T) {
+		t.Run("既にあるIDのクーポンを新しいクーポンに混ぜるとErrConflictを返し、1枚も登録せず前からの行も変えない", func(t *testing.T) {
 			t.Parallel()
 
 			e := newIsolatedCoupons(t, 2, ignoreStatements)
@@ -345,9 +345,10 @@ func TestInsertCoupons(t *testing.T) {
 			again, err := domaincoupon.New(existing.ID(), flatAttributes(t, e.userIDs[1]))
 			require.NoError(t, err)
 
-			_, err = InsertCoupons(ctx, e.db, domaincoupon.Coupons{again})
+			got, err := InsertCoupons(ctx, e.db, domaincoupon.Coupons{newCoupon(t, flatAttributes(t, e.userIDs[1])), again})
 
 			require.ErrorIs(t, err, apperror.ErrConflict)
+			assert.Zero(t, got)
 			assert.Equal(t, before, e.couponJSON(ctx, t, existing.ID()))
 			assert.Equal(t, 1, e.countCoupons(ctx, t, e.outside))
 		})

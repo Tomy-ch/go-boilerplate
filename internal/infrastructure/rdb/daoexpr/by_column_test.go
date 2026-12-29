@@ -124,6 +124,20 @@ func Test_byColumn_build(t *testing.T) {
 			require.ErrorIs(t, err, errByColumn)
 		})
 
+		t.Run("値が列より多い行があれば、捨てずにエラーにする", func(t *testing.T) {
+			t.Parallel()
+
+			_, _, err := sample.WriteValues(t.Context(), testDB, byColumn{}.build, []string{"id", "amount"}, [][]any{{1, 10}, {2, 20, 30}})
+			require.ErrorIs(t, err, errByColumn)
+		})
+
+		t.Run("列が無ければエラーになる", func(t *testing.T) {
+			t.Parallel()
+
+			_, _, err := sample.WriteValues(t.Context(), testDB, byColumn{}.build, nil, [][]any{{}, {}})
+			require.ErrorIs(t, err, errByColumn)
+		})
+
 		t.Run("行が無ければエラーになる", func(t *testing.T) {
 			t.Parallel()
 
