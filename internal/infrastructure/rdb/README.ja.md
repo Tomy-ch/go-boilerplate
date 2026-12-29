@@ -175,6 +175,8 @@ DAO の使い方は `make go-dao-typecheck-ci` が検査します。GORM と DAO
 - 結合した列を読むときは、`Select` で選び（必要なら英字・数字・`_` で 63 文字までの定数の `As` で名付け）、同じ列と型だけを持ち、タグが `gorm:"column:..."` だけの構造体へ
   `Scan(&rows)` の形で読む。
   `ALL` を受け取るには、生成されたモデルを、公開された名前のまま埋め込む。
+- 重複を除いて読むときは、`Select` の代わりに 1 つの `Distinct` に列を書き、`Scan` で終える。ほかには `Join` と `Where` だけを使い、
+  副問い合わせでは使わない。
 - トランザクションは `driver` に任せる。`gorm` パッケージの関数も呼ばない。
 - 表のモデルには、生成された型だけを使う。
 - 1 つのファイルで使う DAO は、`system` か `app` のどちらか 1 つにする。
@@ -187,13 +189,17 @@ DAO の使い方は `make go-dao-typecheck-ci` が検査します。GORM と DAO
 |関数|SQL|
 |---|---|
 |`ILikeAny(column, patterns)`|`column ILIKE ANY(patterns)`。一覧は、長さによらず 1 つの引数で送る。空か nil なら、どの行にも当たらない|
+|`EqAny(column, values)`|`column = ANY(values)`。列の型は問わず、値はその型の一覧にする。一覧は 1 つの引数で送るので、長さに上限の無い一覧では `In` の代わりに使う（PostgreSQL の引数は 65,535 個まで）。空か nil なら、どの行にも当たらない|
 |`ValueOrNull(column, value)`|`UpdateSimple` の中の `column = value`。`value` が nil なら `column = NULL`|
 
 関数は、最初に使う問い合わせと一緒に足します。`ValueOrNull` のほかの、式を返す関数の中身は 1 文だけで、定数の SQL の文字列、列の引数の `RawExpr()`、
 ほかの引数を渡した `field.NewUnsafeFieldRaw` を返します。SQL の文字列は受け取らず、SQL の中に表や列の名前も書きません。
-列はどれも、`field.String` のような決まった型の引数で受け取ります。道具が SQL の中の名前に気づくのは、表の名前が付いているときだけです。
+列はどれも、`field.String` のような決まった型か、`field.Expr` を埋め込んで `Eq(T) field.Expr` だけを持つ interface の引数で受け取ります。
+`T` は、値の型にも使う型引数です。道具が SQL の中の名前に気づくのは、表の名前が付いているときだけです。
 SQL の中の文字列は、`'pending'` のような、英小文字と `_` だけの定数にします。
 GORM は、ふつうのスライスを要素ごとの引数に開くので、一覧はこのパッケージの `array` 型に変えて渡します。
+このパッケージには、このシステムの表・列・業務の語を書きません。関数の試験は、`sample.Find` の引数に関数をそのまま書いて、
+`daoexpr/internal/sample` の表で行います。その関数を使う問い合わせの試験は、本物の表で行います。
 
 ### 固定の SQL
 

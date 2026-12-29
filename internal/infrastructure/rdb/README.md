@@ -184,6 +184,8 @@ or the DAO, which golangci-lint checks. On top of the forms the tool allows, cod
 - To read joined columns, `Select` them, naming a column with a constant `As` of up to 63 letters, digits and
   `_` where needed, and `Scan(&rows)` into a struct that has exactly those columns, with the same types and only a `gorm:"column:..."` tag. Embed the
   generated model under its exported name to receive `ALL`.
+- To read rows without duplicates, name the columns in one `Distinct` in place of `Select`, and end the query with `Scan`. Use
+  only `Join` and `Where` with it, and not in a subquery.
 - Leave transactions to `driver`, and call no function of the `gorm` package.
 - Use only generated types as table models.
 - Use one of the two DAOs, `system` or `app`, in a file.
@@ -196,13 +198,16 @@ Use it before you write fixed SQL.
 |Function|SQL|
 |---|---|
 |`ILikeAny(column, patterns)`|`column ILIKE ANY(patterns)`. The list is one argument however long it is; an empty or nil list matches no row|
+|`EqAny(column, values)`|`column = ANY(values)`, for a column of any type and values of that type. The list is one argument, so use it in place of `In` for a list without an upper bound: PostgreSQL accepts at most 65,535 arguments. An empty or nil list matches no row|
 |`ValueOrNull(column, value)`|In an `UpdateSimple`, `column = value`, or `column = NULL` if `value` is nil|
 
 Add a function together with the first query that uses it. A function that returns an expression, other than `ValueOrNull`, is one statement: it returns
 `field.NewUnsafeFieldRaw` with a constant SQL string, the `RawExpr()` of its column parameters, and its other parameters. It never
-takes SQL text, and its SQL names no table or column: take each column as a parameter of its own type, such as `field.String`.
-The tool finds a name in the SQL only when a table qualifies it. A string in the SQL is a constant of lowercase letters and
+takes SQL text, and its SQL names no table or column: take each column as a parameter of its own type, such as `field.String`,
+or of an interface that embeds `field.Expr` and has only `Eq(T) field.Expr`, where `T` is a type parameter that also types the values. The tool finds a name in the SQL only when a table qualifies it. A string in the SQL is a constant of lowercase letters and
 `_`, such as `'pending'`. GORM opens a plain slice into one argument per element, so convert a list to the package's `array` type.
+Name no table, column or business term of this system in the package. Test a function on the table of `daoexpr/internal/sample`, by writing
+it as an argument of `sample.Find`; test the query that uses it on the real table.
 
 ### Fixed SQL
 

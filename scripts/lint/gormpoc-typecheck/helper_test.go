@@ -100,7 +100,7 @@ func newSnippetImporter() (*snippetImporter, error) {
 	if err != nil {
 		return nil, err
 	}
-	exprs, err := goList("-export", rdbPath+exprDir)
+	exprs, err := goList("-export", rdbPath+exprDir, rdbPath+exprDir+sampleDir)
 	if err != nil {
 		return nil, err
 	}

@@ -3,8 +3,8 @@
 
 DAO_TYPECHECK_RDB := go-boilerplate/internal/infrastructure/rdb
 DAO_TYPECHECK_TOOLS := go-boilerplate/scripts/app
-# 生成物・接続を作る側・試作・生成の道具だけを除く。DAO を使う側のパッケージは足さない。
-DAO_TYPECHECK_SKIP := $(DAO_TYPECHECK_RDB)/dao/gen,$(DAO_TYPECHECK_RDB)/daogen,$(DAO_TYPECHECK_RDB)/driver,$(DAO_TYPECHECK_RDB)/testkit,$(DAO_TYPECHECK_RDB)/gormpoc,$(DAO_TYPECHECK_RDB)/txpoc,$(DAO_TYPECHECK_TOOLS)/dao-gen,$(DAO_TYPECHECK_TOOLS)/gormgen
+# 生成物・接続を作る側・試作・生成の道具・部品の試験の見本だけを除く。DAO を使う側のパッケージは足さない。
+DAO_TYPECHECK_SKIP := $(DAO_TYPECHECK_RDB)/dao/gen,$(DAO_TYPECHECK_RDB)/daogen,$(DAO_TYPECHECK_RDB)/daoexpr/internal/sample,$(DAO_TYPECHECK_RDB)/driver,$(DAO_TYPECHECK_RDB)/testkit,$(DAO_TYPECHECK_RDB)/gormpoc,$(DAO_TYPECHECK_RDB)/txpoc,$(DAO_TYPECHECK_TOOLS)/dao-gen,$(DAO_TYPECHECK_TOOLS)/gormgen
 # DAO の操作が 1 つも見つからないと失敗する。検査の対象が外れたことに気づくため。
 DAO_TYPECHECK_FLAGS ?=
 

@@ -3,6 +3,7 @@ package driver_test
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	sqldriver "database/sql/driver"
 	"slices"
 	"sync"
@@ -15,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	gomock "go.uber.org/mock/gomock"
+	"gorm.io/gorm"
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/config"
@@ -136,8 +138,38 @@ func newDAOEnv(t *testing.T, tracer pgx.QueryTracer, edits ...func(*config.Loade
 
 	return daoEnv{
 		db: db,
-		m:  driver.NewTransactionManager(db, dbCfg, logging.NewTestLogger(t), clocktestkit.NewNoopSleeper(t)),
+		m:  driver.NewTransactionManager(newLender(t, db), dbCfg, logging.NewTestLogger(t), clocktestkit.NewNoopSleeper(t)),
 	}
+}
+
+// newLender は、Manager に貸した接続を覚え、返っていなければ試験を失敗させてから返します。残すと、db を閉じる所で止まります。
+func newLender(t *testing.T, db driver.DatabaseDriver) driver.DatabaseDriver {
+	t.Helper()
+
+	var (
+		mu    sync.Mutex
+		conns []*sql.Conn
+	)
+	lender := mock_driver.NewMockDatabaseDriver(gomock.NewController(t))
+	lender.EXPECT().Conn(gomock.Any()).DoAndReturn(func(ctx context.Context) (*sql.Conn, error) {
+		conn, err := db.Conn(ctx)
+		if conn != nil {
+			mu.Lock()
+			defer mu.Unlock()
+			conns = append(conns, conn)
+		}
+		return conn, err
+	}).AnyTimes()
+	t.Cleanup(func() {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, conn := range conns {
+			if err := conn.Close(); !xerrors.Is(err, sql.ErrConnDone) {
+				t.Errorf("借りた接続が戻らなかった: %v", err)
+			}
+		}
+	})
+	return lender
 }
 
 // restoreClaimConstraint は、古い DAO の文が名前で指す一意制約を、写した表でも元と同じ名前に戻します。
@@ -253,7 +285,9 @@ func (e daoEnv) cancelWhileSleeping(t *testing.T, run func(ctx context.Context, 
 	return <-done
 }
 
-func (e daoEnv) runInterrupted(t *testing.T, interrupt interruption, insert func(ctx context.Context) error) interruptedErrors {
+func (e daoEnv) runInterrupted(
+	t *testing.T, sql string, interrupt interruption, run func(ctx context.Context) error,
+) interruptedErrors {
 	t.Helper()
 
 	request := &manualContext{done: make(chan struct{})}
@@ -263,8 +297,8 @@ func (e daoEnv) runInterrupted(t *testing.T, interrupt interruption, insert func
 	)
 	aliveAtSend := false
 	got.tx = e.m.Do(request, func(ctx context.Context) error {
-		got.dao = insert(context.WithValue(ctx, interruptKey{}, func(sql string, conn *pgx.Conn) {
-			interrupted = append(interrupted, sql)
+		got.dao = run(context.WithValue(ctx, interruptKey{}, func(sent string, conn *pgx.Conn) {
+			interrupted = append(interrupted, sent)
 			if len(interrupted) == 1 {
 				aliveAtSend = ctx.Err() == nil
 				interrupt(request.end, conn)
@@ -273,7 +307,7 @@ func (e daoEnv) runInterrupted(t *testing.T, interrupt interruption, insert func
 		return got.dao
 	})
 	require.Len(t, interrupted, 1)
-	require.Contains(t, interrupted[0], "INSERT INTO")
+	require.Contains(t, interrupted[0], sql)
 	require.True(t, aliveAtSend)
 	return got
 }
@@ -317,6 +351,33 @@ func TestGormWithSQLC(t *testing.T) {
 		t.Run("DB が文を実行している間に取り消すと、どちらも ErrCanceled になる", cancelsAlike)
 		t.Run("期限が切れると、どちらも ErrUnavailable になる", expiresAlike)
 		t.Run("tx の中で文を送る直前に要求を取り消すと、どちらも ErrCanceled になり、書き込まない", cancelsBeforeSendAlike)
+		t.Run("検索を送る直前に要求を取り消すと、ErrBadConn に取り消しの理由が残る", func(t *testing.T) {
+			t.Parallel()
+			requireCancelReasonKept(t, "SELECT", func(o *gorm.DB) error { return o.Take(&model.Outbox{}).Error })
+		})
+		t.Run("更新を送る直前に要求を取り消すと、ErrBadConn に取り消しの理由が残る", func(t *testing.T) {
+			t.Parallel()
+			requireCancelReasonKept(t, "UPDATE", func(o *gorm.DB) error {
+				return o.Where("aggregate_id = ?", "a").Update("event_type", "test.v2").Error
+			})
+		})
+		t.Run("削除を送る直前に要求を取り消すと、ErrBadConn に取り消しの理由が残る", func(t *testing.T) {
+			t.Parallel()
+			requireCancelReasonKept(t, "DELETE", func(o *gorm.DB) error {
+				return o.Where("aggregate_id = ?", "a").Delete(&model.Outbox{}).Error
+			})
+		})
+		t.Run("固定の SQL の読み取りを送る直前に要求を取り消すと、ErrBadConn に取り消しの理由が残る", func(t *testing.T) {
+			t.Parallel()
+			requireCancelReasonKept(t, "SELECT 1", func(o *gorm.DB) error {
+				var n int
+				return o.Raw("SELECT 1").Scan(&n).Error
+			})
+		})
+		t.Run("固定の SQL の実行を送る直前に要求を取り消すと、ErrBadConn に取り消しの理由が残る", func(t *testing.T) {
+			t.Parallel()
+			requireCancelReasonKept(t, "SELECT 1", func(o *gorm.DB) error { return o.Exec("SELECT 1").Error })
+		})
 		t.Run("tx の中で文を送る直前に要求の期限が切れると、どちらも ErrUnavailable になり、書き込まない", expiresBeforeSendAlike)
 		t.Run("tx の中で文を送る直前に接続が切れると、ctx が生きていれば ErrUnavailable になる", losesConnectionBeforeSend)
 	})
@@ -521,10 +582,10 @@ func cancelsBeforeSendAlike(t *testing.T) {
 
 	env := newDAOEnv(t, interruptingTracer{})
 	cancelNow := func(end func(error), _ *pgx.Conn) { end(context.Canceled) }
-	older := env.runInterrupted(t, cancelNow, func(ctx context.Context) error {
+	older := env.runInterrupted(t, "INSERT INTO", cancelNow, func(ctx context.Context) error {
 		return env.claimWithOldDAO(ctx, "canceled-before-send")
 	})
-	newer := env.runInterrupted(t, cancelNow, func(ctx context.Context) error {
+	newer := env.runInterrupted(t, "INSERT INTO", cancelNow, func(ctx context.Context) error {
 		return env.emitWithNewDAO(ctx, "canceled-before-send")
 	})
 
@@ -535,15 +596,27 @@ func cancelsBeforeSendAlike(t *testing.T) {
 	env.requireRows(t, "canceled-before-send", 0)
 }
 
+func requireCancelReasonKept(t *testing.T, sql string, run func(outbox *gorm.DB) error) {
+	t.Helper()
+
+	env := newDAOEnv(t, interruptingTracer{})
+	got := env.runInterrupted(t, sql, func(end func(error), _ *pgx.Conn) { end(context.Canceled) },
+		func(ctx context.Context) error { return run(driver.Gorm(ctx, env.db).Model(&model.Outbox{})) })
+
+	require.ErrorIs(t, got.dao, sqldriver.ErrBadConn)
+	require.ErrorIs(t, got.dao, context.Canceled)
+	require.ErrorIs(t, got.tx, apperror.ErrCanceled)
+}
+
 func expiresBeforeSendAlike(t *testing.T) {
 	t.Parallel()
 
 	env := newDAOEnv(t, interruptingTracer{})
 	expireNow := func(end func(error), _ *pgx.Conn) { end(context.DeadlineExceeded) }
-	older := env.runInterrupted(t, expireNow, func(ctx context.Context) error {
+	older := env.runInterrupted(t, "INSERT INTO", expireNow, func(ctx context.Context) error {
 		return env.claimWithOldDAO(ctx, "expired-before-send")
 	})
-	newer := env.runInterrupted(t, expireNow, func(ctx context.Context) error {
+	newer := env.runInterrupted(t, "INSERT INTO", expireNow, func(ctx context.Context) error {
 		return env.emitWithNewDAO(ctx, "expired-before-send")
 	})
 
@@ -567,7 +640,7 @@ func losesConnectionBeforeSend(t *testing.T) {
 		defer cancel()
 		assert.NoError(t, conn.Close(ctx))
 	}
-	lost := env.runInterrupted(t, closeConn, func(ctx context.Context) error {
+	lost := env.runInterrupted(t, "INSERT INTO", closeConn, func(ctx context.Context) error {
 		return env.emitWithNewDAO(ctx, "lost-before-send")
 	})
 

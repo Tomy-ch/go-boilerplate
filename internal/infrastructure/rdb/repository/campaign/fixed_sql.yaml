@@ -1,6 +1,0 @@
-- name: campaign.find_list
-  sql: findCampaignsSQL
-  function: repository.FindList
-  owner: campaign
-  purpose: 配布期間の開始が新しい順に、ページの位置を指定して並べる。DAO の検査は OFFSET を許さない
-  test: Test_repository_FindList
