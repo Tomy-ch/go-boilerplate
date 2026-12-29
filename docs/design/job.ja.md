@@ -37,7 +37,7 @@ stateDiagram-v2
     Completed --> Stopping: gracefulStop → app.Stop（grace = APP_SHUTDOWN_TIMEOUT）
     Interrupted --> Stopping: gracefulStop → app.Stop（grace = APP_SHUTDOWN_TIMEOUT）
     Stopping --> Stopped: app.Stop 完了
-    Stopped --> [*]: runJob が err を返す（ジョブ結果 / waitCtx.Err()）
+    Stopped --> [*]: runJob が err を返す（ジョブ結果 / waitCtx.Err() に、停止のエラーを合わせた物）
 
     note right of Running
       ジョブは context.Background() 由来の context を持つ detached goroutine で走るため、
@@ -162,7 +162,7 @@ sequenceDiagram
     participant Hook as RegisterJobHooks (goroutine)
     participant Run as Runner (controller)
     participant J as Job (業務)
-    Cobra->>CLI: RunJobWith(ctx, name, args, timeout, provide)
+    Cobra->>CLI: RunJobWith(ctx, name, args, timeout, grace, provide)
     CLI->>DI: start(ctx, name, args)
     DI->>DI: state.Set(name, args, done) ＋ app.Start(ctx)
     DI-->>Hook: OnStart 発火 → go runSelectedJob

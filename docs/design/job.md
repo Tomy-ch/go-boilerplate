@@ -37,7 +37,7 @@ stateDiagram-v2
     Completed --> Stopping: gracefulStop → app.Stop (grace = APP_SHUTDOWN_TIMEOUT)
     Interrupted --> Stopping: gracefulStop → app.Stop (grace = APP_SHUTDOWN_TIMEOUT)
     Stopping --> Stopped: app.Stop done
-    Stopped --> [*]: runJob returns err (job result / waitCtx.Err())
+    Stopped --> [*]: runJob returns err (job result / waitCtx.Err(), joined with a stop error)
 
     note right of Running
       the job runs on a detached goroutine whose context derives from context.Background(),
@@ -162,7 +162,7 @@ sequenceDiagram
     participant Hook as RegisterJobHooks (goroutine)
     participant Run as Runner (controller)
     participant J as Job (business)
-    Cobra->>CLI: RunJobWith(ctx, name, args, timeout, provide)
+    Cobra->>CLI: RunJobWith(ctx, name, args, timeout, grace, provide)
     CLI->>DI: start(ctx, name, args)
     DI->>DI: state.Set(name, args, done) + app.Start(ctx)
     DI-->>Hook: OnStart fires → go runSelectedJob
