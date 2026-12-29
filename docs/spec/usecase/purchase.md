@@ -59,7 +59,7 @@ output:
     - name: SubtotalAmount / DiscountAmount / TaxAmount / ShippingFee / TotalAmount
       type: int              # USD セント整数
     - name: AppliedCoupon
-      type: "*AppliedCouponView"     # { ID, DiscountKind, DiscountValue, ScopeKind, ScopeTargetID }。未適用なら nil
+      type: "*AppliedCouponView"     # { ID, DiscountKind, DiscountValue, DiscountMaxAmount(USD セント。上限が無ければ nil), ScopeKind, ScopeTargetID }。未適用なら nil
     - name: Details
       type: "[]PurchaseDetailView"   # { ProductID, Quantity, UnitPrice }
     - name: OrderedAt
@@ -261,7 +261,7 @@ output:
     - name: SubtotalAmount / DiscountAmount / TaxAmount / ShippingFee / TotalAmount
       type: int64                   # USD セント整数
     - name: AppliedCoupon
-      type: "*AppliedCouponView"    # { ID, DiscountKind, DiscountValue, ScopeKind, ScopeTargetID }。未適用なら nil
+      type: "*AppliedCouponView"    # { ID, DiscountKind, DiscountValue, DiscountMaxAmount(USD セント。上限が無ければ nil), ScopeKind, ScopeTargetID }。未適用なら nil
     - name: Details
       type: "[]PurchaseDetailItemView"   # { ProductID, ProductName(products JOIN の現在名), Quantity, UnitPrice(価格スケール decimal) }
     - name: OrderedAt

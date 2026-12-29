@@ -122,6 +122,8 @@ input:
       type: string            # 適用範囲の決まり方の名前
     - name: ScopeTargetID
       type: "*uuid.UUID"      # 全体では nil
+    - name: MaxAmount
+      type: "*int64"          # 定率の値引きが 1 回に引ける額の上限（USD セント）。上限が無ければ nil
     - name: ExpiresAt
       type: time.Time         # 絶対時刻。販促の終了日を名指しする
 
@@ -273,7 +275,7 @@ output:
   errors:
     - 未認証: 401
     - admin 以外: 403
-    - 値引き・適用範囲がドメインの検証に落ちる: 422
+    - 値引き（上限を含む）・適用範囲がドメインの検証に落ちる: 422
     - 定額の値引きが上限を超える: 422
     - 適用範囲が指すカテゴリ・商品が存在しない: 404
     - 受給者数が上限を超える: 409
