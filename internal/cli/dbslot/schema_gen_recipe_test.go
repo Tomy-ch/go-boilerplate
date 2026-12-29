@@ -59,19 +59,24 @@ func TestSchemaGenRecipes(t *testing.T) {
 			assert.Contains(t, got.writes()[6], `--database="$DB"`)
 		})
 
-		t.Run("図は、生成用データベースごとに分けたタグで build した image で描く", func(t *testing.T) {
+		t.Run("主 checkout の図は、その生成用データベースのタグで build した image で描く", func(t *testing.T) {
 			t.Parallel()
 
-			for name, world := range map[string]recipeWorld{
-				"gen_schema":     mainCheckoutWorld(),
-				"gen_schema_wt3": slotWorld(GitLinkedWorktree),
-			} {
-				got := runRecipe(t, world, "gen-db-schema")
-				require.NoError(t, got.err, got.output)
-				require.Len(t, got.writes(), 7)
-				assert.Contains(t, got.writes()[5], "[build][--tag][gobp-schema-docs:"+name+"]")
-				assert.Contains(t, got.writes()[6], "[gobp-schema-docs:"+name+"][sh]")
-			}
+			got := runRecipe(t, mainCheckoutWorld(), "gen-db-schema")
+			require.NoError(t, got.err, got.output)
+			require.Len(t, got.writes(), 7)
+			assert.Contains(t, got.writes()[5], "[build][--tag][gobp-schema-docs:gen_schema]")
+			assert.Contains(t, got.writes()[6], "[gobp-schema-docs:gen_schema][sh]")
+		})
+
+		t.Run("スロットの図は、その生成用データベースのタグで build した image で描く", func(t *testing.T) {
+			t.Parallel()
+
+			got := runRecipe(t, slotWorld(GitLinkedWorktree), "gen-db-schema")
+			require.NoError(t, got.err, got.output)
+			require.Len(t, got.writes(), 7)
+			assert.Contains(t, got.writes()[5], "[build][--tag][gobp-schema-docs:gen_schema_wt3]")
+			assert.Contains(t, got.writes()[6], "[gobp-schema-docs:gen_schema_wt3][sh]")
 		})
 
 		t.Run("所有する生成用データベースから、DAO を 1 度だけ作り直す", func(t *testing.T) {
