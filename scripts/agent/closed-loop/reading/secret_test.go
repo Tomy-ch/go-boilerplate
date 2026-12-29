@@ -179,14 +179,14 @@ func TestLooksSecret(t *testing.T) {
 		t.Run("鍵らしい名前の値は、引数でも代入でも、記号を含めて見つける", func(t *testing.T) {
 			t.Parallel()
 
-			for _, symbol := range strings.Split("!#%&()*+,-./:;<=>?@[\\]^_{|}~", "") {
-				for _, value := range []string{symbol + "hunter2secret", "hunt" + symbol + "er2secret"} {
-					assert.True(t, LooksSecret("--password "+value), value)
-					assert.True(t, LooksSecret(`["--password", "`+value+`"]`), value)
-					assert.True(t, LooksSecret("password="+value), value)
-					assert.True(t, LooksSecret("password: '"+value+"'"), value)
-					assert.True(t, LooksSecret("DB_PASS="+value), value)
-				}
+			for _, symbol := range "!#%&()*+,-./:;<=>?@[\\]^_{|}~" {
+				value := string(symbol) + "hunt" + string(symbol) + "er2secret"
+
+				assert.True(t, LooksSecret("--password "+value), value)
+				assert.True(t, LooksSecret(`["--password", "`+value+`"]`), value)
+				assert.True(t, LooksSecret("password="+value), value)
+				assert.True(t, LooksSecret("password: '"+value+"'"), value)
+				assert.True(t, LooksSecret("DB_PASS="+value), value)
 			}
 
 			assert.True(t, LooksSecret("--password "+"hunt$er2secret"))
