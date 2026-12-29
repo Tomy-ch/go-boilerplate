@@ -334,7 +334,7 @@ func Test_collect(t *testing.T) {
 			t.Parallel()
 
 			root := removedTree(t)
-			writeFile(t, root, "internal/names.go", "usercount\nuserpurge\nproductimagegc\nwithdrawalarchive\nuser_roles\nprefecture\ninquiry\n")
+			writeFile(t, root, "internal/names.go", "usercount\nuserpurge\nproductimagegc\ncartgc\nwithdrawalarchive\nuser_roles\nprefecture\ninquiry\n")
 
 			got, err := collect(t.Context(), root, output)
 
@@ -343,10 +343,11 @@ func Test_collect(t *testing.T) {
 				"internal/names.go:1:usercount",
 				"internal/names.go:2:userpurge",
 				"internal/names.go:3:productimagegc",
-				"internal/names.go:4:withdrawalarchive",
-				"internal/names.go:5:user_roles",
-				"internal/names.go:6:prefecture",
-				"internal/names.go:7:inquiry",
+				"internal/names.go:4:cartgc",
+				"internal/names.go:5:withdrawalarchive",
+				"internal/names.go:6:user_roles",
+				"internal/names.go:7:prefecture",
+				"internal/names.go:8:inquiry",
 			}, strings.Split(strings.TrimSuffix(got.dangling, "\n"), "\n"))
 		})
 
