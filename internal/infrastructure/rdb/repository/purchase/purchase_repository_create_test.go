@@ -18,6 +18,8 @@ import (
 	"go-boilerplate/pkg/safecast"
 	"go-boilerplate/pkg/uuid"
 
+	"github.com/jackc/pgerrcode"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -216,6 +218,9 @@ func Test_repository_Create(t *testing.T) {
 				err := repo.Create(ctx, newPurchaseToCreate(t, "create-no-status", productID, stock))
 
 				require.ErrorIs(t, err, apperror.ErrInvalidArgument)
+				var pgErr *pgconn.PgError
+				require.ErrorAs(t, err, &pgErr)
+				assert.Equal(t, []string{pgerrcode.NotNullViolation, "status_id"}, []string{pgErr.Code, pgErr.ColumnName})
 			})
 		})
 

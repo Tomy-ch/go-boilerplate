@@ -218,6 +218,10 @@ or the DAO, which golangci-lint checks. On top of the forms the tool allows, cod
   column that does not allow `NULL`. Use one `Union` in a query, not in a subquery or in a file that ends a query with `Count`
   or uses a function that builds conditions or an order. End the query with `Scan` into a slice of structs whose field is
   tagged with the column name of the outer side. The order is not set.
+- To insert one row with a value that a query selects, pass `daoexpr.ValueFrom(column, rows)` to `Clauses`. `rows` has only one
+  `Select`, of one column of the same database type, and a `Where` that finds at most one row. It uses no column of the
+  inserted table. Pass one row literal to `Create`, and neither write nor omit `column`. Use no other clause. If the `NOT NULL`
+  constraint must catch a missing row, `column` has one: no row gives `NULL`.
 - Leave transactions to `driver`, and call no function of the `gorm` package.
 - Use only generated types as table models.
 - Use one of the two DAOs, `system` or `app`, in a file.
@@ -236,6 +240,7 @@ Use it before you write fixed SQL.
 |`SumProduct(amount, quantity)`|`COALESCE(SUM(amount * quantity), 0)::NUMERIC`, not rounded. Receive it in a `decimal.Decimal` field. No rows give 0|
 |`JoinLateral(rows, alias)`|In `Clauses`, `INNER JOIN LATERAL (rows) AS alias ON TRUE`. A row for which `rows` finds nothing is dropped|
 |`Union(rows)`|In `Clauses`, `UNION rows` after the `WHERE`. Equal rows become one, those of one side too|
+|`ValueFrom(column, rows)`|In `Clauses` before a `Create`, `(rows)` as the value of `column` in `VALUES`. No row gives `NULL`; two or more rows are an error|
 |`ValueOrNull(column, value)`|In an `UpdateSimple`, `column = value`, or `column = NULL` if `value` is nil|
 
 Add a function together with the first query that uses it. A function that returns an expression, other than `ValueOrNull`, is one statement: it returns

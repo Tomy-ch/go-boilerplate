@@ -30,7 +30,7 @@ func Test_checker_exprPart(t *testing.T) {
 	})
 }
 
-func Test_operation_unitable(t *testing.T) {
+func Test_operation_plain(t *testing.T) {
 	t.Parallel()
 
 	t.Run("異常系", func(t *testing.T) {
@@ -139,13 +139,13 @@ func Test_checker_finishUnion(t *testing.T) {
 func Test_checker_isBuiltSQL(t *testing.T) {
 	t.Parallel()
 
-	const build = unionType + "func (u union) Build(b clause.Builder) { _, _ = b.WriteString("
+	const build = "type subquery struct{ rows *gorm.DB }\nfunc (u subquery) Build(b clause.Builder) { _, _ = b.WriteString("
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
 		t.Run("GORM が組んだ SQL を書く", declared(build+"u.rows.Statement.SQL.String()) }", ""))
-		t.Run("決めた文字列を書く", declared(build+"\"UNION \") }", ""))
+		t.Run("決めた文字列を書く", declared(unionType+"func (u union) Build(b clause.Builder) { _, _ = b.WriteString(\"UNION \") }", ""))
 	})
 
 	t.Run("異常系", func(t *testing.T) {

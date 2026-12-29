@@ -1,8 +1,6 @@
 package daoexpr
 
 import (
-	"slices"
-
 	"go-boilerplate/pkg/xerrors"
 
 	"gorm.io/gen"
@@ -43,21 +41,8 @@ func (u union) ModifyStatement(s *gorm.Statement) {
 	s.Clauses[clause.Where{}.Name()] = where
 }
 
-// Build は、rows を文にして、引数の番号を続きにします。rows のエラーは、GORM の AddVar と違い、手前の問い合わせに伝えます。
+// Build は、UNION の後に rows の文を書きます。
 func (u union) Build(b clause.Builder) {
-	s, ok := b.(*gorm.Statement)
-	if !ok || u.rows.Statement.SQL.Len() > 0 {
-		_ = b.AddError(errUnion)
-		return
-	}
-	built := u.rows.Session(&gorm.Session{DryRun: true, Initialized: true})
-	built.Statement.Vars = slices.Clone(s.Vars)
-	built = built.Callback().Query().Execute(built)
-	if built.Error != nil {
-		_ = b.AddError(built.Error)
-		return
-	}
 	_, _ = b.WriteString("UNION ")
-	_, _ = b.WriteString(built.Statement.SQL.String())
-	s.Vars = built.Statement.Vars
+	b.AddVar(b, subquery{rows: u.rows})
 }

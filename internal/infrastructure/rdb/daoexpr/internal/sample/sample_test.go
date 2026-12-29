@@ -10,6 +10,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gen"
+	"gorm.io/gen/field"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -140,6 +142,85 @@ func TestUnite(t *testing.T) {
 				got := Unite(ctx, t, testDB, daoexpr.Union, Name.Eq("a"), Name.Eq("b"))
 				assert.ElementsMatch(t, []string{"a", "b"}, got)
 			})
+		})
+	})
+}
+
+func Test_values(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("条件に合う行の、渡した列だけを選ぶ", func(t *testing.T) {
+			t.Parallel()
+
+			sql, vars, err := Text(values(t.Context(), t, testDB, Name.Eq("a"), Amount).UnderlyingDB())
+			require.NoError(t, err)
+			assert.Equal(t, `SELECT "samples"."amount" FROM "samples" WHERE "samples"."name" = $1`, sql)
+			assert.Equal(t, []any{"a"}, vars)
+		})
+	})
+}
+
+func TestInsert(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+	txm := testkit.NewTestTransactionRunner(t)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("渡した行を登録する", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				Create(ctx, t, testDB, Row{ID: 1, Name: "a"})
+				require.NoError(t, Insert(ctx, testDB, []Row{{ID: 2, Name: "b"}, {ID: 3, Name: "c"}}))
+				assert.Equal(t, []Row{{ID: 1, Name: "a"}, {ID: 2, Name: "b"}, {ID: 3, Name: "c"}}, Rows(ctx, t, testDB))
+			})
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("渡した句のエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, Insert(t.Context(), testDB, []Row{{ID: 1, Name: "a"}}, FailsOnAdd()), ErrClause)
+		})
+	})
+}
+
+func TestInsertFrom(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("Amountと、条件に合う行のAmountを選ぶ問い合わせを渡す", func(t *testing.T) {
+			t.Parallel()
+
+			var column string
+			var sql string
+			from := func(c field.IColumnName, rows interface {
+				gen.SubQuery
+				UnderlyingDB() *gorm.DB
+			},
+			) clause.Expression {
+				column = c.ColumnName().String()
+				sql, _, _ = Text(rows.UnderlyingDB())
+				return FailsOnAdd()
+			}
+			require.ErrorIs(t, InsertFrom(t.Context(), t, testDB, from, Name.Eq("a"), Row{ID: 1}), ErrClause)
+			assert.Equal(t, "amount", column)
+			assert.Equal(t, `SELECT "samples"."amount" FROM "samples" WHERE "samples"."name" = $1`, sql)
 		})
 	})
 }

@@ -68,6 +68,12 @@ type Union = func(rows interface {
 	UnderlyingDB() *gorm.DB
 }) clause.Expression
 
+// ValueFrom は、登録する行の column の値を rows から選ぶ句を返す関数です。
+type ValueFrom = func(column field.IColumnName, rows interface {
+	gen.SubQuery
+	UnderlyingDB() *gorm.DB
+}) clause.Expression
+
 // failing は、付けるときか、文に書くときにエラーになる句です。
 type failing struct{ onAdd bool }
 
@@ -158,15 +164,36 @@ func Next(ctx context.Context, t *testing.T, db driver.DatabaseDriver, join Join
 // Unite は、first に合う行と second に合う行の Name を union で合わせて読み、返された順に返します。
 func Unite(ctx context.Context, t *testing.T, db driver.DatabaseDriver, union Union, first, second field.Expr) []string {
 	t.Helper()
-	rows, ok := do(ctx, t, db, second).Select(Name).(*gen.DO)
-	require.True(t, ok)
 	var found []struct{ Name string }
-	require.NoError(t, do(ctx, t, db, first).Select(Name).Clauses(union(rows)).Scan(&found))
+	require.NoError(t, do(ctx, t, db, first).Select(Name).Clauses(union(values(ctx, t, db, second, Name))).Scan(&found))
 	names := make([]string, len(found))
 	for i, row := range found {
 		names[i] = row.Name
 	}
 	return names
+}
+
+// values は、condition に合う行の column を選ぶ問い合わせを、文にせずに返します。
+func values(ctx context.Context, t *testing.T, db driver.DatabaseDriver, condition, column field.Expr) *gen.DO {
+	t.Helper()
+	rows, ok := do(ctx, t, db, condition).Select(column).(*gen.DO)
+	require.True(t, ok)
+	return rows
+}
+
+// Insert は、clauses を前から順に付けて rows を登録します。
+func Insert(ctx context.Context, db driver.DatabaseDriver, rows []Row, clauses ...clause.Expression) error {
+	insert := driver.Gorm(driver.WithQueryName(ctx, "sample.insert"), db)
+	for _, c := range clauses {
+		insert = insert.Clauses(c)
+	}
+	return insert.Create(&rows).Error
+}
+
+// InsertFrom は、condition に合う行の Amount を from で選んで、row を登録します。
+func InsertFrom(ctx context.Context, t *testing.T, db driver.DatabaseDriver, from ValueFrom, condition field.Expr, row Row) error {
+	t.Helper()
+	return Insert(ctx, db, []Row{row}, from(Amount, values(ctx, t, db, condition, Amount)))
 }
 
 // Named は、Name が name の行だけにする条件の句を返します。

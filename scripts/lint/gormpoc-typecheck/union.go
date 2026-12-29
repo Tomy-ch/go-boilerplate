@@ -12,7 +12,6 @@ type united struct {
 	sub *operation
 }
 
-// union は、e が daoexpr.Union の呼び出しなら真を返し、渡した問い合わせを、外側の表を使えない独立したものとして読みます。
 func (c *checker) union(e ast.Expr) bool {
 	call := c.exprPart(e, "Union")
 	if call == nil {
@@ -21,19 +20,24 @@ func (c *checker) union(e ast.Expr) bool {
 	if c.search || c.op.outer != nil || !slices.Contains(c.op.steps, "Where") {
 		c.report(e.Pos(), ruleUnion, "Union を、検索のあるファイルか副問い合わせに書いているか、Where より前に書いている")
 	}
-	outer := *c.op
-	sub := c.subquery(call.Args[0])
-	for _, u := range c.op.used[len(outer.used):] {
-		c.report(u.at, ruleUnion, "Union に渡した問い合わせで、外側の表を使っている: "+u.name)
-	}
-	*c.op = outer
-	c.op.union = &united{at: call.Args[0], sub: sub}
+	c.op.union = &united{at: call.Args[0], sub: c.detached(call.Args[0], ruleUnion)}
 	return true
 }
 
-// unitable は、o が 1 回の Select と、Where と、clauses 回の Clauses だけで、中の副問い合わせで行をロックしないかを返します。
-// 中の副問い合わせのエラーは、GORM が捨てるので、Union が送る前に気づけません。
-func (o *operation) unitable(clauses int) bool {
+// detached は、部品に渡した問い合わせ e を、外側の表を使えない独立したものとして読みます。
+func (c *checker) detached(e ast.Expr, rule string) *operation {
+	outer := *c.op
+	sub := c.subquery(e)
+	for _, u := range c.op.used[len(outer.used):] {
+		c.report(u.at, rule, "部品に渡した問い合わせで、外側の表を使っている: "+u.name)
+	}
+	*c.op = outer
+	return sub
+}
+
+// plain は、o が 1 回の Select と、Where と、clauses 回の Clauses だけで、中の副問い合わせで行をロックしないかを返します。
+// 中の副問い合わせのエラーは、GORM が捨てるので、部品が送る前に気づけません。
+func (o *operation) plain(clauses int) bool {
 	counts := map[string]int{}
 	for _, s := range o.steps {
 		counts[s]++
@@ -47,7 +51,7 @@ func (c *checker) finishUnion(name *ast.Ident) {
 		return
 	}
 	at, sub := c.op.union.at, c.op.union.sub
-	if name.Name != scanMethod || c.op.clauses != 1 || !c.op.unitable(1) || !sub.unitable(0) {
+	if name.Name != scanMethod || c.op.clauses != 1 || !c.op.plain(1) || !sub.plain(0) {
 		c.report(name.Pos(), ruleUnion, "Union を、1 回の Select と Where のほかと一緒に使っているか、2 回使っているか、中に行のロックがあるか、Scan のほかで終えている")
 	}
 	if len(c.op.selected) != 1 || c.op.selected[0].col == nil || c.op.selected[0].result != nil || c.op.loose {

@@ -201,6 +201,10 @@ DAO の使い方は `make go-dao-typecheck-ci` が検査します。GORM と DAO
   どちらの側も、中の副問い合わせで行をロックしない。`rows` では外側の表の列を使わず、`NULL` を許さない列を選ぶ。
   `Union` は 1 つの問い合わせで 1 回だけ使う。副問い合わせの中と、`Count` で終える問い合わせのあるファイルか、
   条件や並びを作る関数を使うファイルでは使わない。構造体のスライスへの `Scan` で終え、項目のタグは手前の側の列の名前にする。並び順は決まらない。
+- 問い合わせで選んだ値を入れて 1 行を登録するには、`Clauses` に `daoexpr.ValueFrom(column, rows)` を渡す。`rows` は、DB の型が
+  同じ列 1 つの 1 回の `Select` と、多くても 1 行に絞る `Where` だけにし、登録する表の列を使わない。`Create` には行のリテラルを
+  1 つだけ渡し、`column` は書かず、外しもしない。ほかの句とは使わない。行が無いと `NULL` になるので、それを `NOT NULL` の制約で
+  止めたいときは、`column` にその制約が要る。
 - トランザクションは `driver` に任せる。`gorm` パッケージの関数も呼ばない。
 - 表のモデルには、生成された型だけを使う。
 - 1 つのファイルで使う DAO は、`system` か `app` のどちらか 1 つにする。
@@ -219,6 +223,7 @@ DAO の使い方は `make go-dao-typecheck-ci` が検査します。GORM と DAO
 |`SumProduct(amount, quantity)`|`COALESCE(SUM(amount * quantity), 0)::NUMERIC`。丸めない。`decimal.Decimal` の項目で受け取る。行が無ければ 0|
 |`JoinLateral(rows, alias)`|`Clauses` の中の `INNER JOIN LATERAL (rows) AS alias ON TRUE`。`rows` が何も返さない行は消える|
 |`Union(rows)`|`Clauses` の中の、`WHERE` の後の `UNION rows`。同じ行は、片側の中の重なりも含めて 1 つになる|
+|`ValueFrom(column, rows)`|`Create` の前の `Clauses` の中で、`VALUES` の `column` の値を `(rows)` にする。行が無ければ `NULL`。2 行以上ならエラーになる|
 |`ValueOrNull(column, value)`|`UpdateSimple` の中の `column = value`。`value` が nil なら `column = NULL`|
 
 関数は、最初に使う問い合わせと一緒に足します。`ValueOrNull` のほかの、式を返す関数の中身は 1 文だけで、定数の SQL の文字列、列の引数の `RawExpr()`、

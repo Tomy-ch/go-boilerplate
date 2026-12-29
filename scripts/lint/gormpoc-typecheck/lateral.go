@@ -16,19 +16,14 @@ var clauseParts = map[string]*clausePart{
 	},
 	"union": {
 		texts: []string{"UNION", "UNION "},
-		calls: []string{
-			"Name",
-			"UnderlyingDB",
-			"AddError",
-			"WriteString",
-			"Session",
-			"Callback",
-			"Query",
-			"Execute",
-			"Len",
-			"String",
-			"slices.Clone",
-		},
+		calls: []string{"Name", "UnderlyingDB", "AddError", "WriteString", "AddVar"},
+	},
+	"subquery": {
+		calls: []string{"AddError", "WriteString", "Session", "Callback", "Query", "Execute", "Len", "String", "slices.Clone"},
+	},
+	"valueFrom": {
+		texts: []string{"VALUE FROM", "(?)"},
+		calls: []string{"ColumnName", "String", "UnderlyingDB", "Name", "AddError", "Build", "slices.IndexFunc"},
 	},
 }
 
