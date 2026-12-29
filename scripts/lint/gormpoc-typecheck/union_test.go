@@ -26,7 +26,10 @@ func Test_checker_exprPart(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("daoexpr でない、同じ名前の関数を使う", produces("own := struct{ Union func(any) clause.Expression }{}\n"+unites(unionRows, "daoexpr.Union", "own.Union"), "position,clause"))
+		t.Run(
+			"daoexpr でない、同じ名前の関数を使う",
+			produces("own := struct{ Union func(any) clause.Expression }{}\n"+unites(unionRows, "daoexpr.Union", "own.Union"), "position,clause"),
+		)
 	})
 }
 
@@ -40,7 +43,9 @@ func Test_operation_unitable(t *testing.T) {
 		t.Run("渡す問い合わせで、Select を 2 回書く", produces(unites(unionRows+".Select(q.RealtimeStreamSequence.StreamID)", "", ""), "union"))
 		t.Run("渡す問い合わせに、空の Clauses を書く", produces(unites(unionRows+".Clauses()", "", ""), "union"))
 		t.Run("渡す問い合わせの Exists の中で、行をロックする", produces("o := q.Outbox.As(\"o\")\n"+unites(
-			unionRows+".Where(gen.Exists(o.WithContext(ctx).Where(o.AggregateID.EqCol(q.RealtimeStreamSequence.StreamID)).Clauses(clause.Locking{Strength: \"UPDATE\"})))", "", "",
+			unionRows+".Where(gen.Exists(o.WithContext(ctx).Where(o.AggregateID.EqCol(q.RealtimeStreamSequence.StreamID)).Clauses(clause.Locking{Strength: \"UPDATE\"})))",
+			"",
+			"",
 		), "union"))
 		t.Run("手前の問い合わせの Exists の中で、行をロックする", produces("o := q.Outbox.As(\"o\")\n"+unites(
 			unionRows, "Where(q.Outbox.ID.Eq(1))",
@@ -69,7 +74,10 @@ func Test_checker_union(t *testing.T) {
 		t.Run("渡す問い合わせの Exists の中で、外側の表を使う", produces("o := q.Outbox.As(\"o\")\n"+unites(
 			unionRows+".Where(gen.Exists(o.WithContext(ctx).Where(o.ID.EqCol(q.Outbox.ID))))", "", "",
 		), "union"))
-		t.Run("Where より前に書く", produces(strings.Replace(unites(unionRows, "Where(q.Outbox.ID.Eq(1)).", ""), ".Scan(", ".Where(q.Outbox.ID.Eq(1)).Scan(", 1), "union"))
+		t.Run(
+			"Where より前に書く",
+			produces(strings.Replace(unites(unionRows, "Where(q.Outbox.ID.Eq(1)).", ""), ".Scan(", ".Where(q.Outbox.ID.Eq(1)).Scan(", 1), "union"),
+		)
 		t.Run("Where が無い", produces(unites(unionRows, "Where(q.Outbox.ID.Eq(1)).", ""), "union"))
 		t.Run("DAO の操作でないものを渡す", produces(unites("nil", "", ""), "position"))
 		t.Run(
@@ -129,7 +137,7 @@ func Test_checker_finishUnion(t *testing.T) {
 		t.Run("渡す問い合わせで、NULL になり得る列を選ぶ", produces("var got []struct{ PublishedAt time.Time `gorm:\"column:created_at\"` }\n"+outbox(
 			"Select(q.Outbox.CreatedAt)."+filter+".Clauses(daoexpr.Union(q.Outbox.WithContext(ctx).Select(q.Outbox.PublishedAt)."+filter+")).Scan(&got)",
 		), "nil"))
-		t.Run("Where を、空になり得る部品の関数で作る", selects(
+		t.Run("Where を、空になり得る部品の関数で作る", producesPart(
 			readRows+"o.ID.Eq(1)).Select(o.AggregateID).Clauses(daoexpr.Union(q.Outbox.WithContext(ctx).Select(q.Outbox.AggregateID).Where(p(q, id)...))).Find()",
 			"union,union,empty",
 		))

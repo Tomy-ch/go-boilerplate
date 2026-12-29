@@ -31,8 +31,7 @@ func (c *checker) union(e ast.Expr) bool {
 	return true
 }
 
-// unitable は、o が、Union の片側に書ける操作かを返します。
-// 中の副問い合わせで部品の関数か行のロックを使うと断るのは、その組み立てのエラーを GORM が捨て、誤った文を送るからです。
+// 中の副問い合わせで部品の関数か行のロックを使うと断るのは、その組み立てのエラーを GORM が捨て、誤った文を送り得るからです。
 func (o *operation) unitable(clauses int) bool {
 	counts := map[string]int{}
 	for _, s := range o.steps {
