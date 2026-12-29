@@ -451,7 +451,10 @@ func Test_accessedTable(t *testing.T) {
 		t.Run("トリガーを作る文では何も返さない", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Empty(t, accessedTable("CREATE TRIGGER skip BEFORE INSERT OR UPDATE ON fixture_samples FOR EACH ROW EXECUTE FUNCTION skip()", tables))
+			assert.Empty(
+				t,
+				accessedTable("CREATE TRIGGER skip BEFORE INSERT OR UPDATE ON fixture_samples FOR EACH ROW EXECUTE FUNCTION skip()", tables),
+			)
 		})
 
 		t.Run("関数の本体では何も返さない", func(t *testing.T) {
