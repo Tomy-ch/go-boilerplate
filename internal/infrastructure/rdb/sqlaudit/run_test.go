@@ -83,14 +83,10 @@ func run(files *memFiles, raw fs.FS) (int, string) {
 	var stderr bytes.Buffer
 	code := Run([]string{specPath, "raw", verifiedPath}, Env{
 		Getenv: func(name string) string {
-			switch name {
-			case "DB_PASSWORD":
+			if name == "DB_PASSWORD" {
 				return "sqlaudit-password"
-			case "GITHUB_SHA":
-				return "abc123"
-			default:
-				return ""
 			}
+			return sourceEnv()[name]
 		},
 		Files: files, DirFS: func(string) fs.FS { return raw }, Stderr: &stderr,
 	})
@@ -167,7 +163,7 @@ func TestRun(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("すべて一致すれば、期待値のハッシュと commit を添えて書く", func(t *testing.T) {
+		t.Run("すべて一致すれば、期待値のハッシュと、走らせたコードを添えて書く", func(t *testing.T) {
 			t.Parallel()
 			files := newMemFiles()
 			code, stderr := run(files, rawDir(t, allRecords()))
@@ -176,7 +172,7 @@ func TestRun(t *testing.T) {
 			require.NoError(t, json.Unmarshal(files.files[verifiedPath], &v))
 			sum := sha256.Sum256([]byte(fixtureSpec))
 			assert.Equal(t, hex.EncodeToString(sum[:]), v.ExpectationsSHA256)
-			assert.Equal(t, "abc123", v.Commit)
+			assert.Equal(t, wantSource(), v.Source)
 			assert.Len(t, v.Records, 4)
 		})
 	})
@@ -190,6 +186,8 @@ func TestRun(t *testing.T) {
 		connected, connectedLong := txRecord(), txRecord()
 		connected.Events[0].SQLShape = "postgres://user@host/db"
 		connectedLong.Events[0].SQLShape = "postgresql://user@host/db"
+		otherCommit, noCommit := txRecord(), txRecord()
+		otherCommit.Commit, noCommit.Commit = fixtureTree, ""
 		intact, err := json.Marshal(txRecord())
 		require.NoError(t, err)
 		rest := allRecords()[1:]
@@ -205,6 +203,8 @@ func TestRun(t *testing.T) {
 			"N06 値の混入":          {rawDir(t, append([]Record{leaked}, rest...)), ExitSecret},
 			"接続文字列の混入":          {rawDir(t, append([]Record{connected}, rest...)), ExitSecret},
 			"長い形の接続文字列の混入":      {rawDir(t, append([]Record{connectedLong}, rest...)), ExitSecret},
+			"別の commit の記録の混入":  {rawDir(t, append([]Record{otherCommit}, rest...)), ExitViolation},
+			"commit の無い記録の混入":   {rawDir(t, append([]Record{noCommit}, rest...)), ExitViolation},
 			"記録の後ろに別の JSON が続く": {fstest.MapFS{"T1-main.json": {Data: append(intact, "{}"...)}}, ExitFailure},
 			"記録のフォルダが無い":        {missingFS{}, ExitFailure},
 			"記録が JSON でない":      {fstest.MapFS{"T1-main.json": {Data: []byte("{")}}, ExitFailure},
@@ -225,6 +225,18 @@ func TestRun(t *testing.T) {
 		t.Run("引数の数が違えば使い方を示す", func(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, ExitUsage, Run(nil, Env{Stderr: &bytes.Buffer{}}))
+		})
+
+		t.Run("走らせたコードが分からなければ、記録を読まずに失敗する", func(t *testing.T) {
+			t.Parallel()
+			files := newMemFiles()
+			var stderr bytes.Buffer
+			code := Run([]string{specPath, "raw", verifiedPath}, Env{
+				Getenv: func(string) string { return "" }, Files: files, Stderr: &stderr,
+			})
+			assert.Equal(t, ExitFailure, code)
+			assert.Contains(t, stderr.String(), ErrInvalidSource.Error())
+			assert.NotContains(t, files.files, verifiedPath)
 		})
 
 		t.Run("期待値を読めなければ失敗する", func(t *testing.T) {
@@ -273,7 +285,7 @@ func TestEnv_writeVerified(t *testing.T) {
 		t.Run("書き出す内容に秘密の文字列があれば、書かずに失敗する", func(t *testing.T) {
 			t.Parallel()
 			files := newMemFiles()
-			code := Env{Files: files, Stderr: &bytes.Buffer{}}.writeVerified(verifiedPath, Verified{Commit: "secret"}, []string{"secret"})
+			code := Env{Files: files, Stderr: &bytes.Buffer{}}.writeVerified(verifiedPath, Verified{Source: Source{Commit: "secret"}}, []string{"secret"})
 			assert.Equal(t, ExitSecret, code)
 			assert.NotContains(t, files.files, verifiedPath)
 		})
@@ -334,9 +346,10 @@ func Test_newVerified(t *testing.T) {
 		t.Run("版の事実と限界を写し、区間ごとに件数を付ける", func(t *testing.T) {
 			t.Parallel()
 			spec := loadExpectations(t)
-			v := newVerified(spec, nil, "", []Record{batchRecord()})
+			v := newVerified(spec, nil, wantSource(), []Record{batchRecord()})
 			assert.Equal(t, spec.LibraryFacts, v.LibraryFacts)
 			assert.Equal(t, spec.Limits, v.Limits)
+			assert.Equal(t, wantSource(), v.Source)
 			require.Len(t, v.Records, 1)
 			assert.Equal(t, CountOf(batchRecord().Events), v.Records[0].Counts)
 		})

@@ -39,7 +39,10 @@ const (
 	decisionNone              = "none"
 )
 
-var auditRecordsDir = flag.String("sqlaudit.records-dir", "", "directory to write SQL audit records into")
+var (
+	auditRecordsDir = flag.String("sqlaudit.records-dir", "", "directory to write SQL audit records into")
+	auditCommit     = flag.String("sqlaudit.commit", "", "commit the SQL audit runs on, written into every record")
+)
 
 type auditObservation struct{ tracer, collector bool }
 
@@ -285,6 +288,7 @@ func (e *auditEnv) verify(t *testing.T, records ...sqlaudit.Record) {
 		return
 	}
 	for _, r := range records {
+		r.Commit = *auditCommit
 		require.NoError(t, sqlaudit.Write(pkgfs.OS{}, *auditRecordsDir, r))
 	}
 }

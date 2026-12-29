@@ -45,10 +45,10 @@ type Env struct {
 	Stderr io.Writer
 }
 
-// Verified は、監査を通った記録です。照合した期待値のファイルの SHA-256 と commit を添えます。
+// Verified は、監査を通った記録です。照合した期待値のファイルの SHA-256 と、走らせたコードを添えます。
 type Verified struct {
 	ExpectationsSHA256 string            `json:"expectationsSha256"`
-	Commit             string            `json:"commit"`
+	Source             Source            `json:"source"`
 	FixedVersions      map[string]string `json:"fixedVersions"`
 	LibraryFacts       []LibraryFact     `json:"libraryFacts"`
 	Limits             []string          `json:"limits"`
@@ -84,10 +84,15 @@ func Write(files pkgfs.FS, dir string, r Record) error {
 }
 
 // Run は、sqlauditverify の本体です。args は期待値、記録のフォルダ、出力先です。
-// 記録にも出力にも DB のパスワードと接続文字列が無く、照合もすべて一致したときだけ出力を書きます。Stderr に観測した値は出しません。
+// 記録にも出力にも DB のパスワードと接続文字列が無く、どの記録も走らせた commit の物で、照合もすべて一致したときだけ出力を書きます。
+// Stderr に観測した値は出しません。
 func Run(args []string, env Env) int {
 	if len(args) != runArgs {
 		return env.fail(ExitUsage, "usage: sqlauditverify <expectations.json> <raw-dir> <verified.json>")
+	}
+	source, err := sourceOf(env.Getenv)
+	if err != nil {
+		return env.fail(ExitFailure, err.Error())
 	}
 	expectations, err := env.Files.ReadFile(args[0])
 	if err != nil {
@@ -113,14 +118,14 @@ func Run(args []string, env Env) int {
 		}
 		records = append(records, r)
 	}
-	if found := Verify(spec, records); len(found) > 0 {
+	if found := append(Verify(spec, records), verifySource(source, records)...); len(found) > 0 {
 		for _, v := range found {
 			_, _ = fmt.Fprintf(env.Stderr, "%s case=%s/%s op=%d batch=%d %s\n",
 				v.Reason, v.CaseID, v.SubCaseID, v.OpSeq, v.BatchSeq, v.Detail)
 		}
 		return ExitViolation
 	}
-	return env.writeVerified(args[2], newVerified(spec, expectations, env.Getenv("GITHUB_SHA"), records), secrets)
+	return env.writeVerified(args[2], newVerified(spec, expectations, source, records), secrets)
 }
 
 func (e Env) writeVerified(name string, v Verified, secrets []string) int {
@@ -172,10 +177,10 @@ func containsAny(sources [][]byte, secrets []string) bool {
 	return false
 }
 
-func newVerified(spec Spec, expectations []byte, commit string, records []Record) Verified {
+func newVerified(spec Spec, expectations []byte, source Source, records []Record) Verified {
 	sum := sha256.Sum256(expectations)
 	v := Verified{
-		ExpectationsSHA256: hex.EncodeToString(sum[:]), Commit: commit,
+		ExpectationsSHA256: hex.EncodeToString(sum[:]), Source: source,
 		FixedVersions: spec.FixedVersions, LibraryFacts: spec.LibraryFacts, Limits: spec.Limits,
 		Records: make([]VerifiedRecord, 0, len(records)),
 	}
