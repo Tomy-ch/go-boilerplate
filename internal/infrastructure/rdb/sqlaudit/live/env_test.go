@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"flag"
 	"maps"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -49,6 +50,7 @@ type auditObservation struct{ tracer, collector bool }
 type queryTelemetry struct {
 	subCaseID  string
 	opSeq      int
+	queryName  string
 	spanID     string
 	status     string
 	errorClass string
@@ -85,7 +87,7 @@ func (q *queryNames) Observe(ctx context.Context, attrs driver.QueryAttrs) {
 	q.names = append(q.names, attrs.QueryName)
 	if subCaseID, opSeq, ok := sqlaudit.OperationOf(ctx); ok {
 		q.operations = append(q.operations, queryTelemetry{
-			subCaseID: subCaseID, opSeq: opSeq, spanID: observability.SpanIDFromContext(ctx),
+			subCaseID: subCaseID, opSeq: opSeq, queryName: attrs.QueryName, spanID: observability.SpanIDFromContext(ctx),
 			status: attrs.Status, errorClass: attrs.ErrorClass,
 		})
 	}
@@ -120,6 +122,20 @@ func batchQueriesOf(spans *testkit.SpanRecorder) func(context.Context) []bool {
 			}
 		}
 		return ended
+	}
+}
+
+func lineageOf(spans *testkit.SpanRecorder) func(context.Context, string) (string, bool) {
+	return func(ctx context.Context, rootID string) (string, bool) {
+		label := spans.Relabel(observability.SpanIDFromContext(ctx))
+		parent := label[:max(strings.LastIndex(label, "."), 0)]
+		for line := range strings.Lines(spans.Render()) {
+			rest, found := strings.CutPrefix(line, parent+` "`)
+			if name, _, quoted := strings.Cut(rest, `" kind=`); parent != "" && found && quoted {
+				return name, strings.HasPrefix(label, spans.Relabel(rootID)+".")
+			}
+		}
+		return "", false
 	}
 }
 
@@ -163,6 +179,7 @@ func newObservedEnv(t *testing.T, caseID string, opts envOptions, observation au
 			Parent:       testkit.ParentSpanIDOf,
 			Recording:    func(ctx context.Context) bool { return testkit.SpanStateOf(ctx).Recording },
 			BatchQueries: batchQueriesOf(spans),
+			Lineage:      lineageOf(spans),
 		},
 		Shapes: slices.Collect(maps.Values(spec.Shapes)),
 		Setup: []string{
@@ -261,7 +278,8 @@ func (e *auditEnv) requireTelemetry(t *testing.T, r sqlaudit.Record) {
 		}
 		at := r.CaseID + "/" + r.SubCaseID + " op=" + strconv.Itoa(event.OpSeq)
 		seen := e.names.of(r.SubCaseID, event.OpSeq)
-		require.Len(t, seen, 1, at)
+		notices := len(seen)
+		require.Equal(t, 1, notices, at)
 		result, status, allowed := outcomes[event.OpSeq], "error", []string{"DB query failed"}
 		if result.Outcome == sqlaudit.OutcomeOK {
 			status, allowed = "success", []string{"DB query completed", "DB slow query"}
@@ -276,8 +294,43 @@ func (e *auditEnv) requireTelemetry(t *testing.T, r sqlaudit.Record) {
 	}
 }
 
+func (e *auditEnv) complete(t *testing.T, records []sqlaudit.Record) {
+	t.Helper()
+	versions := e.versions(t)
+	for i := range records {
+		records[i].Versions = versions
+		for j := range records[i].Events {
+			event := &records[i].Events[j]
+			if seen := e.names.of(event.SubCaseID, event.OpSeq); event.Kind == sqlaudit.KindCall && event.BatchSeq == 0 && len(seen) == 1 {
+				event.QueryName = seen[0].queryName
+			}
+		}
+	}
+}
+
+func (e *auditEnv) versions(t *testing.T) map[string]string {
+	t.Helper()
+	info, ok := debug.ReadBuildInfo()
+	require.True(t, ok)
+	modules := map[string]string{
+		"github.com/jackc/pgx/v5": "pgx", "github.com/exaring/otelpgx": "otelpgx", "gorm.io/gorm": "gorm", "gorm.io/gen": "gen",
+	}
+	var server string
+	require.NoError(t, e.admin.QueryRow(context.Background(), "SELECT split_part(current_setting('server_version'), ' ', 1)").Scan(&server))
+	versions := map[string]string{"go": strings.TrimPrefix(info.GoVersion, "go"), "postgresql": server}
+	for _, dep := range info.Deps {
+		if name, ok := modules[dep.Path]; ok {
+			replaced := dep.Replace != nil
+			require.False(t, replaced, name)
+			versions[name] = dep.Version
+		}
+	}
+	return versions
+}
+
 func (e *auditEnv) verify(t *testing.T, records ...sqlaudit.Record) {
 	t.Helper()
+	e.complete(t, records)
 	assert.Empty(t, sqlaudit.Verify(e.spec, records))
 	e.requireHealthy(t)
 	for _, r := range records {

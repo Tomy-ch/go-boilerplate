@@ -1,8 +1,6 @@
 package sqlaudit
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -45,23 +43,6 @@ type Env struct {
 	Stderr io.Writer
 }
 
-// Verified は、監査を通った記録です。照合した期待値のファイルの SHA-256 と、走らせたコードを添えます。
-type Verified struct {
-	ExpectationsSHA256 string            `json:"expectationsSha256"`
-	Source             Source            `json:"source"`
-	FixedVersions      map[string]string `json:"fixedVersions"`
-	LibraryFacts       []LibraryFact     `json:"libraryFacts"`
-	Limits             []string          `json:"limits"`
-	Records            []VerifiedRecord  `json:"records"`
-}
-
-// VerifiedRecord は、監査を通った 1 つの区間の記録と件数です。
-type VerifiedRecord struct {
-	Record
-
-	Counts Counts `json:"counts"`
-}
-
 // Write は、r を dir/<CaseID>-<SubCaseID>.json に書きます。
 // どちらかの ID が空か、ASCII の英数字以外を含めば ErrInvalidID を、同じ区間のファイルがすでにあれば
 // ErrDuplicatedRecord を返し、何も書きません。
@@ -84,7 +65,7 @@ func Write(files pkgfs.FS, dir string, r Record) error {
 }
 
 // Run は、sqlauditverify の本体です。args は期待値、記録のフォルダ、出力先です。
-// 記録にも出力にも DB のパスワードと接続文字列が無く、どの記録も走らせた commit の物で、照合もすべて一致したときだけ出力を書きます。
+// 記録にも出力にも DB のパスワードと接続文字列が無く、どの記録も走らせた commit と固定した版の物で、照合もすべて一致したときだけ出力を書きます。
 // Stderr に観測した値は出しません。
 func Run(args []string, env Env) int {
 	if len(args) != runArgs {
@@ -175,17 +156,4 @@ func containsAny(sources [][]byte, secrets []string) bool {
 		}
 	}
 	return false
-}
-
-func newVerified(spec Spec, expectations []byte, source Source, records []Record) Verified {
-	sum := sha256.Sum256(expectations)
-	v := Verified{
-		ExpectationsSHA256: hex.EncodeToString(sum[:]), Source: source,
-		FixedVersions: spec.FixedVersions, LibraryFacts: spec.LibraryFacts, Limits: spec.Limits,
-		Records: make([]VerifiedRecord, 0, len(records)),
-	}
-	for _, r := range records {
-		v.Records = append(v.Records, VerifiedRecord{Record: r, Counts: CountOf(r.Events)})
-	}
-	return v
 }

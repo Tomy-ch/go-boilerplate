@@ -1,5 +1,6 @@
 {
   "requiredObservers": ["driverTracer", "statementLog", "spanRecorder"],
+  "fixedVersions": {"go": "1.0"},
   "shapes": {"begin": "begin", "commit": "commit", "write": "INSERT INTO t VALUES ($1)", "read": "SELECT $1::text", "bad": "SELEC $1"},
   "cases": [
     {"id": "T1", "subCases": [{"id": "main", "decision": "committed", "rows": {"t": 2}, "ops": [
@@ -23,6 +24,10 @@
     ]},
     {"id": "T3", "subCases": [{"id": "main", "decision": "failed", "ops": [
       {"opSeq": 1, "attempt": 1, "op": "query", "shape": "read", "bind": 1, "prepare": "any", "evidence": ["activity"], "optionalEvidence": ["statementLog"], "outcome": "unknown"}
+    ]}]},
+    {"id": "T4", "product": true, "subCases": [{"id": "main", "decision": "failed", "ops": [
+      {"opSeq": 1, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "begin", "shape": "begin", "parentName": "request", "evidence": ["statementLog"], "outcome": "ok"},
+      {"opSeq": 2, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "read", "queryName": "thing.read", "parentName": "infrastructure.thing.Read", "bind": 1, "evidence": ["statementLog"], "outcome": "ok"}
     ]}]}
   ]
 }

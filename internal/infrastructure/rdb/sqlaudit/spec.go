@@ -31,6 +31,8 @@ type Spec struct {
 	Limits            []string          `json:"limits"`
 	Shapes            map[string]string `json:"shapes"`
 	Cases             []CaseSpec        `json:"cases"`
+	P1                []Condition       `json:"p1"`
+	ExcludedQueries   []ExcludedQueries `json:"excludedQueryNames"`
 	Corrections       []Correction      `json:"corrections"`
 }
 
@@ -48,10 +50,11 @@ type LibraryFact struct {
 	Statement string `json:"statement"`
 }
 
-// CaseSpec は、1 つのケースの期待値です。
+// CaseSpec は、1 つのケースの期待値です。Product のケースは、製品の操作を流し、query_name と親の span の名前も照合します。
 type CaseSpec struct {
 	ID       string        `json:"id"`
 	Note     string        `json:"note"`
+	Product  bool          `json:"product"`
 	P1       []string      `json:"p1"`
 	SubCases []SubCaseSpec `json:"subCases"`
 }
@@ -69,6 +72,7 @@ type SubCaseSpec struct {
 // StatementSpec は、1 つの文の期待値です。Shape は Spec.Shapes の名前です。
 type StatementSpec struct {
 	Shape            string   `json:"shape"`
+	QueryName        string   `json:"queryName"`
 	Bind             int      `json:"bind"`
 	Evidence         []string `json:"evidence"`
 	OptionalEvidence []string `json:"optionalEvidence"`
@@ -84,6 +88,7 @@ type OpSpec struct {
 	StatementSpec
 
 	OpSeq           int              `json:"opSeq"`
+	ParentName      string           `json:"parentName"`
 	Attempt         int              `json:"attempt"`
 	TxSeq           int              `json:"txSeq"`
 	ConnSeq         int              `json:"connSeq"`
@@ -105,31 +110,61 @@ type BatchSpec struct {
 	NoSpan   bool `json:"noSpan"`
 }
 
-// LoadSpec は、期待値を読みます。知らない項目がある、ケースが無い、区間が重なる、または文の名前が一覧に無ければ ErrInvalidSpec を返します。
+// LoadSpec は、期待値を読みます。知らない項目がある、ケースが無い、区間が無いか重なる、製品の区間に操作が無い、文の名前が一覧に無い、query_name と親の名前の有無が
+// ケースの種類に合わない、または P1 か query_name の表に不備があるかケースと食い違えば、ErrInvalidSpec を返します。
 func LoadSpec(b []byte) (Spec, error) {
 	var s Spec
 	if err := decodeStrict(b, &s); err != nil {
 		return Spec{}, xerrors.Join(ErrInvalidSpec, err)
 	}
+	if err := s.checkCases(); err != nil {
+		return Spec{}, err
+	}
+	if err := s.checkConditions(); err != nil {
+		return Spec{}, err
+	}
+	if err := s.checkQueryNames(); err != nil {
+		return Spec{}, err
+	}
+	return s, nil
+}
+
+func (s Spec) checkCases() error {
 	if len(s.Cases) == 0 {
-		return Spec{}, xerrors.Wrap(ErrInvalidSpec, "no cases")
+		return xerrors.Wrap(ErrInvalidSpec, "no cases")
 	}
 	seen := map[string]bool{}
 	for _, c := range s.Cases {
+		if len(c.SubCases) == 0 {
+			return xerrors.Wrap(ErrInvalidSpec, "no sub cases in "+c.ID)
+		}
 		for _, sub := range c.SubCases {
 			id := recordID(c.ID, sub.ID)
 			if seen[id] {
-				return Spec{}, xerrors.Wrap(ErrInvalidSpec, "duplicated "+id)
+				return xerrors.Wrap(ErrInvalidSpec, "duplicated "+id)
 			}
 			seen[id] = true
-			for _, op := range sub.Ops {
-				if !s.knowsShapes(op) {
-					return Spec{}, xerrors.Wrap(ErrInvalidSpec, "unknown shape in "+id)
-				}
+			if c.Product && len(sub.Ops) == 0 {
+				return xerrors.Wrap(ErrInvalidSpec, "no operations in "+id)
+			}
+			if err := s.checkOperations(sub.Ops, c.Product); err != nil {
+				return xerrors.Wrap(err, id)
 			}
 		}
 	}
-	return s, nil
+	return nil
+}
+
+func (s Spec) checkOperations(ops []OpSpec, product bool) error {
+	for _, op := range ops {
+		if !s.knowsShapes(op) {
+			return xerrors.Wrap(ErrInvalidSpec, "unknown shape")
+		}
+		if !op.namedFor(product) {
+			return xerrors.Wrap(ErrInvalidSpec, "query name or parent name does not fit")
+		}
+	}
+	return nil
 }
 
 func (s Spec) knowsShapes(op OpSpec) bool {
@@ -149,6 +184,13 @@ func (s Spec) knowsShapes(op OpSpec) bool {
 		}
 	}
 	return true
+}
+
+func (op OpSpec) namedFor(product bool) bool {
+	if !product {
+		return op.QueryName == "" && op.ParentName == ""
+	}
+	return op.ParentName != "" && (op.QueryName == "") == txControl[op.Shape]
 }
 
 func recordID(caseID, subCaseID string) string { return caseID + "/" + subCaseID }

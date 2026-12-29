@@ -145,7 +145,10 @@ func negativeCases() []negativeCase {
 			t.Helper()
 			e := &r.Events[eventAt(t, *r, 2, 0, KindReached)]
 			e.Kind, e.Evidence = reachedByLog, ""
-		}, []Violation{{Reason: ReasonEventMismatch, OpSeq: 2, Detail: reachedByLog + ".evidence"}}},
+		}, []Violation{
+			{Reason: ReasonEventMismatch, OpSeq: 2, Detail: reachedByLog + ".evidence"},
+			{Reason: ReasonEventMismatch, OpSeq: 2, Detail: reachedByLog + ".kind"},
+		}},
 		{"結果に証拠の文字列を紛れ込ませれば失敗する", 0, func(t *testing.T, r *Record) {
 			t.Helper()
 			r.Events[eventAt(t, *r, 2, 0, KindResult)].Evidence = "leaked-value"
@@ -200,6 +203,32 @@ func negativeCases() []negativeCase {
 			{Reason: ReasonNoticeMissing, OpSeq: 3, Detail: "endNotice"},
 			{Reason: ReasonSpanMissing, OpSeq: 3, Detail: SpanOp},
 		}},
+		{"呼び出しの SQL が違えば、その操作を示す", 4, func(t *testing.T, r *Record) {
+			t.Helper()
+			r.Events[eventAt(t, *r, 2, 0, KindCall)].SQLShape = "SELECT $1::int4"
+		}, []Violation{{Reason: ReasonEventMismatch, OpSeq: 2, Detail: KindCall + ".sqlShape"}}},
+		{"準備の SQL が違えば、その操作を示す", 0, func(t *testing.T, r *Record) {
+			t.Helper()
+			r.Events[eventAt(t, *r, 2, 0, KindPrepare)].SQLShape = "SELECT $1::int4"
+		}, []Violation{{Reason: ReasonEventMismatch, OpSeq: 2, Detail: KindPrepare + ".sqlShape"}}},
+		{"種類の名前に証拠をつなげた値を、届いた証拠と見なさない", 4, func(t *testing.T, r *Record) {
+			t.Helper()
+			r.Events[eventAt(t, *r, 2, 0, KindReached)].Kind = reachedByLog
+		}, []Violation{{Reason: ReasonEventMismatch, OpSeq: 2, Detail: reachedByLog + ".kind"}}},
+		{"製品の tx の制御に文の名前が付けば、その操作を示す", 4, func(t *testing.T, r *Record) {
+			t.Helper()
+			r.Events[eventAt(t, *r, 1, 0, KindCall)].QueryName = "thing.read"
+		}, []Violation{{Reason: ReasonEventMismatch, OpSeq: 1, Detail: KindCall + ".queryName"}}},
+		{"製品の文の名前が違えば、その操作を示す", 4, func(t *testing.T, r *Record) {
+			t.Helper()
+			r.Events[eventAt(t, *r, 2, 0, KindCall)].QueryName = "thing.write"
+		}, []Violation{{Reason: ReasonEventMismatch, OpSeq: 2, Detail: KindCall + ".queryName"}}},
+		{"製品の文の親の span の名前が違えば、その操作を示す", 4, func(_ *testing.T, r *Record) {
+			r.Spans[1].ParentName = "infrastructure.thing.Write"
+		}, []Violation{{Reason: ReasonSpanMismatch, OpSeq: 2, Detail: SpanOp + ".parentName"}}},
+		{"製品の文の span が要求の外にあれば、その操作を示す", 4, func(_ *testing.T, r *Record) {
+			r.Spans[1].Parent = ParentOther
+		}, []Violation{{Reason: ReasonSpanMismatch, OpSeq: 2, Detail: SpanOp + ".parent"}}},
 	}
 }
 
@@ -449,7 +478,7 @@ func Test_spanItem(t *testing.T) {
 		t.Run("親と終了を照合の対象にする", func(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t,
-				map[string]any{"parent": ParentOp, "ended": false},
+				map[string]any{"parent": ParentOp, "parentName": "", "ended": false},
 				spanItem(Span{OpSeq: 1, Kind: SpanPrepare, Parent: ParentOp}).fields)
 		})
 	})

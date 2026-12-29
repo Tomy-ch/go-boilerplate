@@ -102,6 +102,18 @@ func Test_sourceOf(t *testing.T) {
 			require.ErrorIs(t, err, ErrInvalidSource)
 		})
 
+		t.Run("run の番号が数字でなければ ErrInvalidSource を返す", func(t *testing.T) {
+			t.Parallel()
+			_, err := readSource(map[string]string{"GITHUB_RUN_ID": "1 a"})
+			require.ErrorIs(t, err, ErrInvalidSource)
+		})
+
+		t.Run("run の回数が数字でなければ ErrInvalidSource を返す", func(t *testing.T) {
+			t.Parallel()
+			_, err := readSource(map[string]string{"GITHUB_RUN_ATTEMPT": "1 a"})
+			require.ErrorIs(t, err, ErrInvalidSource)
+		})
+
 		t.Run("checkout した物が run の対象と違えば ErrInvalidSource を返す", func(t *testing.T) {
 			t.Parallel()
 			_, err := readSource(map[string]string{"GITHUB_SHA": fixtureHead})
@@ -131,8 +143,30 @@ func Test_verifySource(t *testing.T) {
 			records[0].Commit, records[len(records)-1].Commit = fixtureHead, ""
 			assert.Equal(t, []Violation{
 				{Reason: ReasonCommit, CaseID: "T1", SubCaseID: "main"},
-				{Reason: ReasonCommit, CaseID: "T3", SubCaseID: "main"},
+				{Reason: ReasonCommit, CaseID: "T4", SubCaseID: "main"},
 			}, verifySource(loadFixture(t), wantSource(), records))
+		})
+
+		versionsOfLast := func(versions map[string]string) []Violation {
+			records := allRecords()
+			records[len(records)-1].Versions = versions
+			return verifySource(loadFixture(t), wantSource(), records)
+		}
+		mismatched := []Violation{{Reason: ReasonVersions, CaseID: "T4", SubCaseID: "main"}}
+
+		t.Run("最後の 1 件だけが違う版でも、区間を示して食い違いにする", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, mismatched, versionsOfLast(map[string]string{"go": "1.1"}))
+		})
+
+		t.Run("版の無い記録は、区間を示して食い違いにする", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, mismatched, versionsOfLast(nil))
+		})
+
+		t.Run("決めていない物の版がある記録は、区間を示して食い違いにする", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, mismatched, versionsOfLast(map[string]string{"go": "1.0", "other": "1"}))
 		})
 
 		t.Run("期待値に無い区間の ID は、食い違いに載せない", func(t *testing.T) {
