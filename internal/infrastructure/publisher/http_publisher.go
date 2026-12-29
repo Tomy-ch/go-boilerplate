@@ -26,7 +26,7 @@ type httpPublisher struct {
 
 // NewDownstreamProfile は、outbox publish 向けの resilient プロファイルを返します。
 // transport retry の無効化・trace 自動 inject の抑止・private/loopback 宛ての拒否は、いずれも
-// README.md の Design Policy（D10）に理由があります。
+// README.md の Design Policy に理由があります。
 func NewDownstreamProfile() httpclient.DownstreamProfile {
 	p := httpclient.DefaultProfile()
 	p.MaxAttempts = 1
