@@ -425,7 +425,7 @@ calls:
   - inquiry_repository.FindUserIDsWithInquiries
   - user_purge_command_service.PurgeWithdrawnUsers
 errors:
-  - 各 Repository のエラーを伝播。失敗したバッチはロールバックされるが、それ以前にコミットされた
+  - 各 Repository と CommandService のエラーを伝播。失敗したバッチはロールバックされるが、それ以前にコミットされた
     バッチの物理削除は取り消せないため、エラー時もそこまでの累計を PurgeResult に含めて返す
 notes:
   - 境界は削除可否によらず必ず候補の末尾まで進める。購入や問い合わせの履歴でスキップされた候補は削除されず残るため、
