@@ -31,11 +31,15 @@ func ValueFrom(column field.IColumnName, rows interface {
 // Name は、Gen の句の検査に渡る名前を返します。Gen は VALUES を断ります。
 func (valueFrom) Name() string { return "VALUE FROM" }
 
-// MergeClause は、何もしません。値を替えるのは ModifyStatement です。
-func (valueFrom) MergeClause(*clause.Clause) {}
+// MergeClause は、何もしません。
+func (valueFrom) MergeClause(*clause.Clause) {
+	// 値を替えるのは ModifyStatement。
+}
 
-// Build は、何も書きません。値を替えるのは ModifyStatement です。
-func (valueFrom) Build(clause.Builder) {}
+// Build は、何も書きません。
+func (valueFrom) Build(clause.Builder) {
+	// 値を替えるのは ModifyStatement。
+}
 
 // ModifyStatement は、VALUES の書き方を替えます。GORM は、後で VALUES に行を入れるときに、書き方を残します。
 func (v valueFrom) ModifyStatement(s *gorm.Statement) {
