@@ -119,7 +119,7 @@ The following errors are treated as connectivity failures.
 - context.DeadlineExceeded
 - driver.ErrBadConn (`database/sql/driver`: the connection can no longer be used)
 - net.Error (timeout, connection refused, DNS failure, etc.)
-- io.ErrUnexpectedEOF / pgconn.ErrConnClosed (the server closed the connection)
+- io.ErrUnexpectedEOF / pgconn.ErrConnClosed (the connection was closed)
 - PostgreSQL SQLSTATE 08XXX (connection exception), 57P01, 57P02, 57P03 and 53300
 
 Note: context.Canceled (client cancellation / disconnect) is NOT a connectivity failure. It is classified as a client error (`apperror.ErrCanceled`, HTTP 499 Client Closed Request).

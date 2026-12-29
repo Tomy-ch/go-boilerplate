@@ -214,6 +214,12 @@ func Test_classifyErrorClass(t *testing.T) {
 			assert.Equal(t, errorClassUnknown, classifyErrorClass(&pgconn.PgError{Code: "42501"}))
 		})
 
+		t.Run("期限切れと重なった切断はtimeout", func(t *testing.T) {
+			t.Parallel()
+			err := xerrors.Join(context.DeadlineExceeded, io.ErrUnexpectedEOF)
+			assert.Equal(t, errorClassTimeout, classifyErrorClass(err))
+		})
+
 		t.Run("serialization_failure(40001)はretryable", func(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, errorClassRetryable, classifyErrorClass(&pgconn.PgError{Code: "40001"}))

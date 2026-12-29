@@ -122,7 +122,7 @@ func IsUnavailable(err error) bool
 - context.DeadlineExceeded
 - driver.ErrBadConn（`database/sql/driver`: その接続はもう使えない）
 - net.Error（タイムアウト・接続拒否・DNS 失敗など）
-- io.ErrUnexpectedEOF / pgconn.ErrConnClosed（サーバが接続を閉じた）
+- io.ErrUnexpectedEOF / pgconn.ErrConnClosed（接続が閉じた）
 - PostgreSQL SQLSTATE 08XXX（接続例外）・57P01・57P02・57P03・53300
 
 なお context.Canceled（クライアントのキャンセル/切断）は接続不可ではなく、クライアント起因エラー（`apperror.ErrCanceled`、HTTP 499 Client Closed Request）として分類されます。

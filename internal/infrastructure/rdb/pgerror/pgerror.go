@@ -26,6 +26,7 @@ var sqlstateToAppError = map[string]error{
 	"22001": apperror.ErrInvalidArgument,
 	"22021": apperror.ErrInvalidArgument,
 	"22P02": apperror.ErrInvalidArgument,
+	"42501": apperror.ErrInternal,
 	"40001": apperror.ErrUnavailable,
 	"40P01": apperror.ErrUnavailable,
 	"55P03": apperror.ErrUnavailable,
@@ -102,16 +103,17 @@ func IsUnavailable(err error) bool {
 		return true
 	}
 
-	if xerrors.Is(err, io.ErrUnexpectedEOF) || xerrors.Is(err, pgconn.ErrConnClosed) {
-		return true
-	}
-
 	var ne net.Error
 	if xerrors.As(err, &ne) {
 		return true
 	}
 
-	return isPgConnectionError(err)
+	// 接続に失敗したときの err には、試した接続先すべての失敗が入る。切断のほかに SQLSTATE があれば、SQLSTATE で決める。
+	var pgErr *pgconn.PgError
+	if xerrors.As(err, &pgErr) {
+		return isPgConnectionError(pgErr)
+	}
+	return xerrors.Is(err, io.ErrUnexpectedEOF) || xerrors.Is(err, pgconn.ErrConnClosed)
 }
 
 // isPgConnectionError は、与えられたエラーがPostgreSQLの接続エラーであるかを判定します。

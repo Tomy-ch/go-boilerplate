@@ -573,6 +573,47 @@ func TestNormalizeError(t *testing.T) {
 			require.NotErrorIs(t, got, apperror.ErrUnavailable)
 		})
 
+		t.Run("先の接続先が切断、次の接続先が認証の失敗(28P01)なら、ErrInternalへ写像する", func(t *testing.T) {
+			t.Parallel()
+			got := NormalizeError(newConnectError(t, xerrors.Join(io.ErrUnexpectedEOF, &pgconn.PgError{Severity: "FATAL", Code: "28P01"})))
+			require.ErrorIs(t, got, apperror.ErrInternal)
+			require.NotErrorIs(t, got, apperror.ErrUnavailable)
+		})
+
+		t.Run("先の接続先が切断、次の接続先が接続ロールの権限不足(42501)なら、ErrInternalへ写像する", func(t *testing.T) {
+			t.Parallel()
+			got := NormalizeError(newConnectError(t, xerrors.Join(io.ErrUnexpectedEOF, &pgconn.PgError{Severity: "FATAL", Code: "42501"})))
+			require.ErrorIs(t, got, apperror.ErrInternal)
+			require.NotErrorIs(t, got, apperror.ErrUnavailable)
+		})
+
+		t.Run("先の接続先が切断、次の接続先が存在しないDB(3D000)なら、ErrInternalへ写像する", func(t *testing.T) {
+			t.Parallel()
+			got := NormalizeError(newConnectError(t, xerrors.Join(io.ErrUnexpectedEOF, &pgconn.PgError{Severity: "FATAL", Code: "3D000"})))
+			require.ErrorIs(t, got, apperror.ErrInternal)
+			require.NotErrorIs(t, got, apperror.ErrUnavailable)
+		})
+
+		t.Run("先の接続先が通信の失敗、次の接続先が接続ロールの権限不足(42501)でも、ErrInternalへ写像する", func(t *testing.T) {
+			t.Parallel()
+			got := NormalizeError(newConnectError(t, xerrors.Join(mockNonTimeoutNetError{}, &pgconn.PgError{Severity: "FATAL", Code: "42501"})))
+			require.ErrorIs(t, got, apperror.ErrInternal)
+			require.NotErrorIs(t, got, apperror.ErrUnavailable)
+		})
+
+		t.Run("先の接続先が切断、次の接続先が起動中(57P03)なら、ErrUnavailableへ写像する", func(t *testing.T) {
+			t.Parallel()
+			got := NormalizeError(newConnectError(t, xerrors.Join(io.ErrUnexpectedEOF, &pgconn.PgError{Severity: "FATAL", Code: "57P03"})))
+			require.ErrorIs(t, got, apperror.ErrUnavailable)
+		})
+
+		t.Run("取り消しと重なった起動中(57P03)はErrCanceledへ写像する", func(t *testing.T) {
+			t.Parallel()
+			got := NormalizeError(xerrors.Join(context.Canceled, &pgconn.PgError{Severity: "FATAL", Code: "57P03"}))
+			require.ErrorIs(t, got, apperror.ErrCanceled)
+			require.NotErrorIs(t, got, apperror.ErrUnavailable)
+		})
+
 		t.Run("SQLSTATEマップに無く接続例外でもないPgError(99999)はErrInternalへ写像する", func(t *testing.T) {
 			t.Parallel()
 			require.ErrorIs(t, NormalizeError(&pgconn.PgError{Code: "99999"}), apperror.ErrInternal)
