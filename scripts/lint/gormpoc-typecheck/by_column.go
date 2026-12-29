@@ -40,7 +40,6 @@ func (c *checker) sentByColumn(name *ast.Ident, t *table) {
 	}
 }
 
-// sent は、omitted のほかに GORM が登録する列の数と、そのうち配列にして送れない型の列の名前を返します。
 func (t *table) sent(omitted []*column) (int, []string) {
 	var sent int
 	var unknown []string
