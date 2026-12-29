@@ -260,6 +260,7 @@
         "docs/db-schema/**",
         "internal/infrastructure/rdb/dao/**",
         "scripts/app/dao-gen/**",
+        "scripts/workflow/gen-diff-report/**",
         "env/.env",
         "env/.env.ci"
       ]
@@ -297,7 +298,8 @@
         "docker-compose.yaml",
         "mise.toml",
         "mise.tool.toml",
-        "docs/openapi/index.html"
+        "docs/openapi/index.html",
+        "scripts/workflow/gen-diff-report/**"
       ]
     },
     {
