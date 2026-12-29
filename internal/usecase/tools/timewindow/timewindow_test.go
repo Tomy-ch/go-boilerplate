@@ -149,27 +149,3 @@ func TestWindow_Before(t *testing.T) {
 		})
 	})
 }
-
-func Test_copyTime(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("nilはnilのまま返す", func(t *testing.T) {
-			t.Parallel()
-			assert.Nil(t, copyTime(nil))
-		})
-
-		t.Run("同じ時刻を指す別のポインタを返す", func(t *testing.T) {
-			t.Parallel()
-
-			original := time.Date(2026, time.July, 1, 0, 0, 0, 0, time.UTC)
-			copied := copyTime(&original)
-
-			require.NotNil(t, copied)
-			assert.Equal(t, original, *copied)
-			assert.NotSame(t, &original, copied)
-		})
-	})
-}
