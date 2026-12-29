@@ -92,6 +92,7 @@ func Test_usecase_IssuePromotionalCoupons(t *testing.T) {
 				IssuePromotionalCoupons(gomock.Any(), gomock.Any()).
 				DoAndReturn(func(_ any, p command.IssuePromotionalCouponsParams) (command.IssuePromotionalCouponsResult, error) {
 					assert.Equal(t, domaincoupon.DiscountKindRate, p.Discount.Kind())
+					assert.Nil(t, p.Discount.MaxAmount())
 					assert.Equal(t, domaincoupon.ScopeKindAll, p.Scope.Kind())
 					assert.Nil(t, p.Scope.TargetID())
 					assert.Equal(t, testExpiresAt, p.ExpiresAt)
@@ -107,6 +108,30 @@ func Test_usecase_IssuePromotionalCoupons(t *testing.T) {
 			assert.Equal(t, testExpiresAt, view.ExpiresAt)
 			assert.Equal(t, int64(3), view.RecipientCount)
 			assert.Equal(t, int64(3), view.IssuedCouponCount)
+		})
+
+		t.Run("定率の値引きに上限を指定した場合、上限を持つ値引きで発行する", func(t *testing.T) {
+			t.Parallel()
+
+			u, deps := newTestUsecase(t)
+			params := newBulkIssueParams(t)
+			params.MaxAmount = ptr.To(int64(2000))
+
+			deps.authorizer.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
+			deps.clock.EXPECT().Now().Return(testNow)
+			deps.txm.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(runBulkIssueInTx)
+			deps.userRepo.EXPECT().CountByActive(gomock.Any(), ptr.To(true)).Return(int64(1), nil)
+			deps.bulkIssueCmd.EXPECT().
+				IssuePromotionalCoupons(gomock.Any(), gomock.Any()).
+				DoAndReturn(func(_ any, p command.IssuePromotionalCouponsParams) (command.IssuePromotionalCouponsResult, error) {
+					assert.Equal(t, ptr.To(int64(2000)), p.Discount.MaxAmount())
+
+					return command.IssuePromotionalCouponsResult{RecipientCount: 1, IssuedCouponCount: 1}, nil
+				})
+
+			_, err := u.IssuePromotionalCoupons(t.Context(), &auth.Authn{}, params)
+
+			require.NoError(t, err)
 		})
 
 		t.Run("有効期限はマイクロ秒未満を切り捨てて発行し、同じ値を返す", func(t *testing.T) {
@@ -297,6 +322,56 @@ func Test_usecase_IssuePromotionalCoupons(t *testing.T) {
 			_, err := u.IssuePromotionalCoupons(t.Context(), &auth.Authn{}, params)
 
 			require.ErrorIs(t, err, ErrFlatDiscountTooLarge)
+			require.ErrorIs(t, err, apperror.ErrValidation)
+		})
+
+		t.Run("定額の値引きに上限を指定した場合、書き込みを行わず検証エラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			u, deps := newTestUsecase(t)
+
+			params := newBulkIssueParams(t)
+			params.DiscountKind = domaincoupon.DiscountKindFlat.Name()
+			params.DiscountValue = newDecimal(t, "500")
+			params.MaxAmount = ptr.To(int64(2000))
+
+			deps.authorizer.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
+
+			_, err := u.IssuePromotionalCoupons(t.Context(), &auth.Authn{}, params)
+
+			require.ErrorIs(t, err, domaincoupon.ErrInvalidMaxAmount)
+			require.ErrorIs(t, err, apperror.ErrValidation)
+		})
+
+		t.Run("値引きの上限が 0 の場合、書き込みを行わず検証エラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			u, deps := newTestUsecase(t)
+
+			params := newBulkIssueParams(t)
+			params.MaxAmount = ptr.To(int64(0))
+
+			deps.authorizer.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
+
+			_, err := u.IssuePromotionalCoupons(t.Context(), &auth.Authn{}, params)
+
+			require.ErrorIs(t, err, domaincoupon.ErrInvalidMaxAmount)
+			require.ErrorIs(t, err, apperror.ErrValidation)
+		})
+
+		t.Run("値引きの上限が負の場合、書き込みを行わず検証エラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			u, deps := newTestUsecase(t)
+
+			params := newBulkIssueParams(t)
+			params.MaxAmount = ptr.To(int64(-1))
+
+			deps.authorizer.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
+
+			_, err := u.IssuePromotionalCoupons(t.Context(), &auth.Authn{}, params)
+
+			require.ErrorIs(t, err, domaincoupon.ErrInvalidMaxAmount)
 			require.ErrorIs(t, err, apperror.ErrValidation)
 		})
 
@@ -610,18 +685,29 @@ func Test_newScope(t *testing.T) {
 func Test_newDiscount(t *testing.T) {
 	t.Parallel()
 
-	// 分岐を持たない配線関数のため、名前解決と再構築が繋がっていることを 1 ケースずつで確かめる。
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
 		t.Run("名前を解決して値引きを組み立てる", func(t *testing.T) {
 			t.Parallel()
 
-			discount, err := newDiscount(domaincoupon.DiscountKindFlat.Name(), newDecimal(t, "500"))
+			discount, err := newDiscount(domaincoupon.DiscountKindFlat.Name(), newDecimal(t, "500"), nil)
 
 			require.NoError(t, err)
 			assert.Equal(t, domaincoupon.DiscountKindFlat, discount.Kind())
 			assert.Equal(t, "500", discount.Value().String())
+			assert.Nil(t, discount.MaxAmount())
+		})
+
+		t.Run("上限を渡すと上限を持つ値引きを組み立てる", func(t *testing.T) {
+			t.Parallel()
+
+			discount, err := newDiscount(domaincoupon.DiscountKindRate.Name(), newDecimal(t, "0.15"), ptr.To(int64(2000)))
+
+			require.NoError(t, err)
+			assert.Equal(t, domaincoupon.DiscountKindRate, discount.Kind())
+			assert.Equal(t, "0.15", discount.Value().String())
+			assert.Equal(t, ptr.To(int64(2000)), discount.MaxAmount())
 		})
 	})
 
@@ -631,9 +717,25 @@ func Test_newDiscount(t *testing.T) {
 		t.Run("未知の名前は解決に失敗する", func(t *testing.T) {
 			t.Parallel()
 
-			_, err := newDiscount("unknown", newDecimal(t, "1"))
+			_, err := newDiscount("unknown", newDecimal(t, "1"), nil)
 
 			require.ErrorIs(t, err, domaincoupon.ErrInvalidDiscountKind)
+		})
+
+		t.Run("値がドメインの範囲外なら上限を渡しても値のエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := newDiscount(domaincoupon.DiscountKindRate.Name(), newDecimal(t, "2"), ptr.To(int64(2000)))
+
+			require.ErrorIs(t, err, domaincoupon.ErrInvalidDiscountValue)
+		})
+
+		t.Run("定額に上限を渡すと検証エラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := newDiscount(domaincoupon.DiscountKindFlat.Name(), newDecimal(t, "500"), ptr.To(int64(2000)))
+
+			require.ErrorIs(t, err, domaincoupon.ErrInvalidMaxAmount)
 		})
 	})
 }

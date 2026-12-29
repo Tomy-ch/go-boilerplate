@@ -7,7 +7,6 @@ import (
 	"go-boilerplate/internal/cli/stopgrace"
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/di/job/hook"
-	"go-boilerplate/internal/di/lifecycle"
 	"go-boilerplate/internal/di/module"
 	"go-boilerplate/internal/di/shutdowner"
 	"go-boilerplate/internal/logging"
@@ -16,46 +15,15 @@ import (
 	"go.uber.org/fx"
 )
 
-// callSkip は Named().CallerSkip() で飛ばすフレーム数。newJobFuncs / newWorkerFuncs のクロージャと
-// [NewFxEventLogger] が同じ値を共有するため、いずれかの呼び出し段数を変えると見直しが必要。
-const callSkip = 1
-
-type (
-	// StartFunc は、実行対象を起動して完了通知チャネルを返す関数の型です。返却チャネルは実行終了時に error（成功時 nil）を送信した後クローズされます。DI グラフの構築失敗および起動失敗のときは専用の閉じ済みチャネルで直接エラーを返します。
-	StartFunc func(ctx context.Context, name string, args []string) <-chan error
-	// StopFunc は、実行対象の停止関数の型を表します。
-	StopFunc func(ctx context.Context) error
-)
-
-// failClosedChan は、err を 1 件送信したうえでクローズ済みのチャネルを返します。
-// 共有の done チャネルは lifecycle hook の goroutine が送信・クローズを所有するため、
-// start が自前で失敗を返す経路では二重送信・二重クローズを避けて専用チャネルを使います。
-func failClosedChan(err error) <-chan error {
-	ch := make(chan error, 1)
-	ch <- err
-	close(ch)
-
-	return ch
-}
+// StartFunc は、実行対象を起動して完了通知チャネルを返す関数の型です。返却チャネルは実行終了時に error（成功時 nil）を送信した後クローズされます。DI グラフの構築失敗および起動失敗のときは専用の閉じ済みチャネルで直接エラーを返します。
+type StartFunc func(ctx context.Context, name string, args []string) <-chan error
 
 // NewJobCore は、ジョブ実行用の fx.App を構成する fx.Option を返します。
 // grace は、プロセスの停止の猶予です（[hook.StopGrace]）。
 func NewJobCore(cfg config.Config, grace hook.StopGrace) fx.Option {
 	return fx.Options(
-		// Shutdowner Module
 		shutdowner.Module(),
-		// Lifecycle Module
-		lifecycle.Module(),
-		// Common Module
-		module.ConfigModule(cfg),
-		module.LoggingModule(),
-		module.ObservabilityModule(),
-		module.DatabaseModule(),
-		module.SystemModule(),
-		// DDD Modules
-		module.InfrastructureModule(),
-		module.UsecaseModule(),
-		// Job Module
+		fx.Options(commonOptions(cfg)...),
 		module.JobModule(grace),
 		// Realtime Delivery の機構 job。Realtime を落とす場合はこの 1 行を外す。
 		module.RealtimeCleanupModule(),

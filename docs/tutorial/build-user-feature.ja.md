@@ -462,7 +462,7 @@ Step 1〜9 で作ったものは何も変わらない。退会の usecase は既
 |①|業務 `Handler` — 復元・分類・usecase 呼び出し|`internal/controller/worker/withdrawalarchive/withdrawal_archive_handler.go`|
 |②|`Consumer` / `FailureHandler` adapter|`internal/infrastructure/queue/sqs`（生成は DI 側。ここではない）|
 |③|`Worker` — 名前 / consumer / handler / failure handler を束ねる|`internal/controller/worker/withdrawalarchive/withdrawal_archive_worker.go`|
-|④|登録|`internal/di/module/worker.go` の `sample-api` マーカー内|
+|④|登録|`internal/di/module/withdrawalarchive.go` の `withdrawalArchiveRegistration()`。`worker.go` の `sample-api` マーカーの行から呼ぶ|
 |⑤|broker クライアント + adapter 設定|`internal/di/module/withdrawalarchive.go`|
 |⑥|env|`env/.env` の `CONSUMER_QUEUE_*`|
 
