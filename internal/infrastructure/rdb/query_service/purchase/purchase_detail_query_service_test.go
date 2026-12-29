@@ -253,8 +253,8 @@ func Test_service_FindDetailByUserAndCode(t *testing.T) {
 				target := uuidtestkit.NewTestFromSalt(t, "qs_all_product")
 				couponID := mustParse(t, "e6000000-0000-4000-8000-0000000000c1")
 				createCoupon(ctx, t, testDB, &model.Coupon{
-					ID: couponID, UserID: userA, DiscountKind: 2, DiscountValue: decimaltestkit.MustParse(t, "0.75"), DiscountMaxAmount: ptr.To(int64(2005)),
-					ScopeKind: 3, ScopeTargetID: &target,
+					ID: couponID, UserID: userA, DiscountKind: 2, DiscountValue: decimaltestkit.MustParse(t, "0.75"),
+					DiscountMaxAmount: ptr.To(int64(2005)), ScopeKind: 3, ScopeTargetID: &target,
 				})
 				orderedAt := time.Date(2026, time.July, 1, 1, 0, 0, 0, time.UTC)
 				paidAt := orderedAt.Add(time.Hour)
