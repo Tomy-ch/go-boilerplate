@@ -163,12 +163,16 @@ func (c *checker) models(f *ast.File) {
 	ast.Inspect(f, func(n ast.Node) bool {
 		switch n := n.(type) {
 		case *ast.FuncDecl:
+<<<<<<< HEAD
 			if c.clausePartOf(n) != nil {
 				return false
 			}
+=======
+>>>>>>> feature/1836-dao-join-lateral
 			if fn, ok := c.info.Defs[n.Name].(*types.Func); ok && n.Name.Name == "TableName" && namesTable(fn.Signature()) {
 				c.report(n.Pos(), ruleModel, "表の名前を持つ型を、手で書いている")
 			}
+			return c.clauseTexts(n) == nil
 		case *ast.Ident:
 			obj := c.info.Uses[n]
 			fn, isFunc := obj.(*types.Func)

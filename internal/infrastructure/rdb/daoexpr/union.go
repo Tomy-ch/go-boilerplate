@@ -29,8 +29,10 @@ func Union(rows interface {
 // Name は、Gen の句の検査に渡る名前を返します。
 func (union) Name() string { return "UNION" }
 
-// MergeClause は、何もしません。句を足すのは ModifyStatement です。
-func (union) MergeClause(*clause.Clause) {}
+// MergeClause は、何もしません。
+func (union) MergeClause(*clause.Clause) {
+	// 句を足すのは ModifyStatement。
+}
 
 // ModifyStatement は、WHERE の後ろに置きます。後から足した条件も、UNION の前に入ります。
 func (u union) ModifyStatement(s *gorm.Statement) {
