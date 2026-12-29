@@ -13,6 +13,8 @@ import (
 	"go-boilerplate/internal/usecase/purchase/query"
 	mock_query "go-boilerplate/internal/usecase/purchase/query/mock"
 	"go-boilerplate/pkg/decimal"
+	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
+	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 	"go-boilerplate/pkg/xerrors"
@@ -65,6 +67,13 @@ func Test_usecase_GetPurchaseDetail(t *testing.T) {
 				TaxAmount:      16000,
 				ShippingFee:    500,
 				TotalAmount:    176500,
+				AppliedCoupon: &query.AppliedCouponReadModel{
+					ID:                uuidtestkit.NewTestFromSalt(t, "gd_coupon"),
+					DiscountKind:      domaincoupon.DiscountKindRate.Code(),
+					DiscountValue:     decimaltestkit.MustParse(t, "0.10"),
+					DiscountMaxAmount: ptr.To(int64(17000)),
+					ScopeKind:         domaincoupon.ScopeKindAll.Code(),
+				},
 				Items: []query.PurchaseDetailItem{
 					{ProductID: uuidtestkit.NewTestFromSalt(t, "gd_product"), ProductName: "商品A", Quantity: 2, UnitPrice: mustPrice(t, "800")},
 				},
@@ -102,6 +111,8 @@ func Test_usecase_GetPurchaseDetail(t *testing.T) {
 			require.Len(t, view.Details, 1)
 			assert.Equal(t, "商品A", view.Details[0].ProductName)
 			assert.Equal(t, "800", view.Details[0].UnitPrice.String())
+			require.NotNil(t, view.AppliedCoupon)
+			assert.Equal(t, ptr.To(int64(17000)), view.AppliedCoupon.DiscountMaxAmount)
 		})
 	})
 
@@ -210,10 +221,11 @@ func Test_toPurchaseGetDetailView(t *testing.T) {
 				SubtotalAmount: 160000,
 				DiscountAmount: 16000,
 				AppliedCoupon: &query.AppliedCouponReadModel{
-					ID:            couponID,
-					DiscountKind:  domaincoupon.DiscountKindRate.Code(),
-					DiscountValue: value,
-					ScopeKind:     domaincoupon.ScopeKindAll.Code(),
+					ID:                couponID,
+					DiscountKind:      domaincoupon.DiscountKindRate.Code(),
+					DiscountValue:     value,
+					DiscountMaxAmount: ptr.To(int64(17000)),
+					ScopeKind:         domaincoupon.ScopeKindAll.Code(),
 				},
 				TaxAmount:   14400,
 				ShippingFee: 500,
@@ -230,6 +242,7 @@ func Test_toPurchaseGetDetailView(t *testing.T) {
 			require.NotNil(t, view.AppliedCoupon)
 			assert.Equal(t, couponID, view.AppliedCoupon.ID)
 			assert.Equal(t, "rate", view.AppliedCoupon.DiscountKind)
+			assert.Equal(t, ptr.To(int64(17000)), view.AppliedCoupon.DiscountMaxAmount)
 			assert.Equal(t, "all", view.AppliedCoupon.ScopeKind)
 		})
 
@@ -278,15 +291,17 @@ func Test_toAppliedCouponViewFromReadModel(t *testing.T) {
 			target := uuidtestkit.NewTestFromSalt(t, "rm_category")
 
 			got := toAppliedCouponViewFromReadModel(&query.AppliedCouponReadModel{
-				ID:            uuidtestkit.NewTestFromSalt(t, "rm_coupon"),
-				DiscountKind:  domaincoupon.DiscountKindRate.Code(),
-				DiscountValue: value,
-				ScopeKind:     domaincoupon.ScopeKindCategory.Code(),
-				ScopeTargetID: &target,
+				ID:                uuidtestkit.NewTestFromSalt(t, "rm_coupon"),
+				DiscountKind:      domaincoupon.DiscountKindRate.Code(),
+				DiscountValue:     value,
+				DiscountMaxAmount: ptr.To(int64(2000)),
+				ScopeKind:         domaincoupon.ScopeKindCategory.Code(),
+				ScopeTargetID:     &target,
 			})
 
 			require.NotNil(t, got)
 			assert.Equal(t, "rate", got.DiscountKind)
+			assert.Equal(t, ptr.To(int64(2000)), got.DiscountMaxAmount)
 			assert.Equal(t, "category", got.ScopeKind)
 			require.NotNil(t, got.ScopeTargetID)
 			assert.Equal(t, target, *got.ScopeTargetID)
@@ -296,6 +311,20 @@ func Test_toAppliedCouponViewFromReadModel(t *testing.T) {
 			t.Parallel()
 
 			assert.Nil(t, toAppliedCouponViewFromReadModel(nil))
+		})
+
+		t.Run("上限の無い値引きは上限をnilで返す", func(t *testing.T) {
+			t.Parallel()
+
+			got := toAppliedCouponViewFromReadModel(&query.AppliedCouponReadModel{
+				ID:            uuidtestkit.NewTestFromSalt(t, "rm_uncapped"),
+				DiscountKind:  domaincoupon.DiscountKindRate.Code(),
+				DiscountValue: decimaltestkit.MustParse(t, "0.10"),
+				ScopeKind:     domaincoupon.ScopeKindAll.Code(),
+			})
+
+			require.NotNil(t, got)
+			assert.Nil(t, got.DiscountMaxAmount)
 		})
 
 		t.Run("ドメインが知らないコードは名前を空のまま返す", func(t *testing.T) {

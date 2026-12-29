@@ -53,15 +53,9 @@ func (u *usecase) IssueCoupon(
 		return CouponView{}, err
 	}
 
-	discount, err := newDiscount(params.DiscountKind, params.DiscountValue)
+	discount, err := newDiscount(params.DiscountKind, params.DiscountValue, params.MaxAmount)
 	if err != nil {
 		return CouponView{}, err
-	}
-	if params.MaxAmount != nil {
-		discount, err = discount.WithMaxAmount(*params.MaxAmount)
-		if err != nil {
-			return CouponView{}, err
-		}
 	}
 
 	scope, err := newScope(params.ScopeKind, params.ScopeTargetID)

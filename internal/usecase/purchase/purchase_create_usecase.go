@@ -172,11 +172,12 @@ func toAppliedCouponView(c *coupon.Coupon) *AppliedCouponView {
 	}
 
 	return &AppliedCouponView{
-		ID:            c.ID(),
-		DiscountKind:  c.Discount().Kind().Name(),
-		DiscountValue: c.Discount().Value(),
-		ScopeKind:     c.Scope().Kind().Name(),
-		ScopeTargetID: c.Scope().TargetID(),
+		ID:                c.ID(),
+		DiscountKind:      c.Discount().Kind().Name(),
+		DiscountValue:     c.Discount().Value(),
+		DiscountMaxAmount: c.Discount().MaxAmount(),
+		ScopeKind:         c.Scope().Kind().Name(),
+		ScopeTargetID:     c.Scope().TargetID(),
 	}
 }
 
