@@ -1,6 +1,7 @@
 package campaign
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -25,6 +26,33 @@ func expectClaimFlow(t *testing.T, deps *testDeps, target *domaincampaign.Campai
 	deps.txm.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(runInTx)
 	deps.campaignRepo.EXPECT().LockByCode(gomock.Any(), target.Code()).Return(target, nil)
 	deps.campaignRepo.EXPECT().CountClaims(gomock.Any(), gomock.Any()).Return(claimed, nil)
+}
+
+// expectClaimRetriedAcross は、requestedAt に始めた受け取りが、行ロックを待つ間に resumedAt を迎えて失敗し、
+// トランザクションが 1 回やり直される流れを揃えます。
+func expectClaimRetriedAcross(
+	t *testing.T, deps *testDeps, target *domaincampaign.Campaign, requestedAt, resumedAt time.Time,
+) {
+	t.Helper()
+
+	current := requestedAt
+	deps.clock.EXPECT().Now().DoAndReturn(func() time.Time { return current }).AnyTimes()
+	deps.txm.EXPECT().Do(gomock.Any(), gomock.Any()).
+		DoAndReturn(func(ctx context.Context, fn func(context.Context) error) error {
+			require.ErrorIs(t, fn(ctx), apperror.ErrUnavailable)
+
+			return fn(ctx)
+		})
+	gomock.InOrder(
+		deps.campaignRepo.EXPECT().LockByCode(gomock.Any(), target.Code()).
+			DoAndReturn(func(context.Context, domaincampaign.Code) (*domaincampaign.Campaign, error) {
+				current = resumedAt
+
+				return nil, apperror.ErrUnavailable
+			}),
+		deps.campaignRepo.EXPECT().LockByCode(gomock.Any(), target.Code()).Return(target, nil),
+	)
+	deps.campaignRepo.EXPECT().CountClaims(gomock.Any(), gomock.Any()).Return(0, nil)
 }
 
 func Test_usecase_ClaimCoupon(t *testing.T) {
@@ -66,6 +94,30 @@ func Test_usecase_ClaimCoupon(t *testing.T) {
 			assert.Equal(t, "rate", got.DiscountKind)
 			assert.Nil(t, got.UsedAt)
 			assert.Equal(t, testNow, got.IssuedAt)
+		})
+
+		t.Run("終了の直前に始めた受け取りは、ロック待ちと再試行の間に終了を過ぎても、始めた時刻で成立する", func(t *testing.T) {
+			t.Parallel()
+
+			u, deps := newTestUsecase(t)
+			authn, _ := newTestAuthn(t)
+			target := newTestCampaign(t, 10, 2)
+			requestedAt := testEndsAt.Add(-time.Microsecond)
+
+			expectClaimRetriedAcross(t, deps, target, requestedAt, testEndsAt)
+			deps.couponRepo.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil)
+			deps.campaignRepo.EXPECT().
+				RecordClaim(gomock.Any(), gomock.Any()).
+				DoAndReturn(func(_ any, record *domaincampaign.Claim) error {
+					assert.Equal(t, requestedAt, record.ClaimedAt())
+
+					return nil
+				})
+
+			got, err := u.ClaimCoupon(t.Context(), authn, "WELCOME-2026")
+
+			require.NoError(t, err)
+			assert.Equal(t, requestedAt, got.IssuedAt)
 		})
 
 		t.Run("受け取り記録のクーポンIDは発行したクーポンを指す", func(t *testing.T) {
@@ -215,6 +267,21 @@ func Test_usecase_ClaimCoupon(t *testing.T) {
 
 			require.ErrorIs(t, err, domaincampaign.ErrNotDistributing)
 			require.ErrorIs(t, err, apperror.ErrValidation)
+		})
+
+		t.Run("開始の直前に始めた受け取りは、ロック待ちと再試行の間に開始を迎えても、検証エラーを返し発行しない", func(t *testing.T) {
+			t.Parallel()
+
+			u, deps := newTestUsecase(t)
+			authn, _ := newTestAuthn(t)
+			target := newTestCampaign(t, 10, 2)
+
+			expectClaimRetriedAcross(t, deps, target, testStartsAt.Add(-time.Microsecond), testStartsAt)
+
+			_, err := u.ClaimCoupon(t.Context(), authn, "WELCOME-2026")
+
+			require.ErrorIs(t, err, domaincampaign.ErrNotDistributing)
+			assert.Equal(t, 0, target.IssuedCount())
 		})
 
 		t.Run("停止済みの場合、検証エラーを返し発行しない", func(t *testing.T) {
