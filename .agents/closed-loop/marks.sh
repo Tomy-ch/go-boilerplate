@@ -105,6 +105,9 @@ Usage:
   marks.sh --names    Print the writable mark names
   marks.sh --checkout Record a branch switch in the open windows working in this checkout
   marks.sh --collect  File the marks a sandbox left in this checkout
+  marks.sh --worker-start             Open an assignment and print its window ID
+  marks.sh --worker-note <window-id>  Read the finding from stdin and replace the checkpoint
+  marks.sh --worker-finish <window-id> Close the assignment
   marks.sh --hook <event>
                       Called from a hook. <event> is one of:
                         session-start  rotate when `source` ends a window, else continue
@@ -494,6 +497,46 @@ last_staged_name() {
   printf '%s' "${last}"
 }
 
+worker_task() {
+  [ -n "${session_id}" ] && writable && acquire_lock || {
+    echo "worker のセッションまたは打刻の書き込み先を確認できません。" >&2
+    return 1
+  }
+  collect_staged
+  id=$(current_window_unsafe) || id=""
+  if [ "$1" = "--worker-start" ]; then
+    if [ ! -f "${LOOP_DIR}/marks/${id}/worker" ] || is_window_closed "${id}"; then
+      now=$(date +%s)
+      close_window "${now}" || return 1
+      create_window "${now}"
+      touch "${LOOP_DIR}/marks/${id}/worker"
+      printf '%s\n' "${id}" >"${CURRENT_FILE}.tmp.$$"
+      mv "${CURRENT_FILE}.tmp.$$" "${CURRENT_FILE}"
+    fi
+    printf '%s\n' "${id}"
+  else
+    [ -n "${id}" ] && [ "${id}" = "$2" ] && [ -f "${LOOP_DIR}/marks/${id}/worker" ] || {
+      echo "現在の worker の担当 ID を指定してください。" >&2
+      return 1
+    }
+    if [ "$1" = "--worker-finish" ]; then
+      close_window "$(date +%s)" "${id}"
+    elif ! is_window_closed "${id}"; then
+      dir="${LOOP_DIR}/marks/${id}"
+      head -c 4097 >"${dir}/.workerNote.$$" || return 1
+      if [ "$(wc -c <"${dir}/.workerNote.$$")" -gt 4096 ]; then
+        rm "${dir}/.workerNote.$$"
+        echo "worker の記録は 4096 バイト以下で入力してください。" >&2
+        return 1
+      fi
+      mv "${dir}/.workerNote.$$" "${dir}/workerNote"
+    else
+      return 1
+    fi
+  fi
+  release_lock
+}
+
 case "${1:-}" in
   '' | -h | --help | --names) ;;
   *)
@@ -522,6 +565,14 @@ case "${1:-}" in
     ;;
   --collect)
     collect_all
+    ;;
+  --worker-start)
+    [ "$#" -eq 1 ] || exit 2
+    worker_task "$1"
+    ;;
+  --worker-note | --worker-finish)
+    [ "$#" -eq 2 ] || exit 2
+    worker_task "$1" "$2"
     ;;
   --list)
     id=$(current_window_unsafe) || id=""

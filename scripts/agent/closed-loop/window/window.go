@@ -79,6 +79,8 @@ type Window struct {
 	CodexTranscript *string
 	CodexSessionID  *string
 	ClaudeSessionID *string
+	Worker          bool
+	WorkerNote      string
 }
 
 // Phase は、隣り合う 2 つの打刻が張る区間です。
@@ -141,12 +143,15 @@ func Collect(marks fs.FS) ([]Window, error) {
 }
 
 func fromFiles(id string, files map[string]string) Window {
+	_, worker := files["worker"]
 	w := Window{
 		ID:              id,
 		Marks:           map[string][]int64{},
 		CodexTranscript: trimmed(files, "codexTranscript"),
 		CodexSessionID:  trimmed(files, "codexSessionId"),
 		ClaudeSessionID: trimmed(files, "claudeSessionId"),
+		Worker:          worker,
+		WorkerNote:      files["workerNote"],
 	}
 
 	for _, name := range MarkOrder {

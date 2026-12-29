@@ -21,20 +21,21 @@ var errIndex = xerrors.New("送出索引の形式が不正です")
 
 // indexFields は、索引の項目に書いてよい欄です。
 var indexFields = []string{
-	"windowId", "branch", "parentIssue", "feedbackIssue", "commentPending", "candidateComment", "updatedAt",
+	"windowId", "branch", "parentIssue", "feedbackIssue", "workerObservation", "commentPending", "candidateComment", "updatedAt",
 }
 
-// index は、窓と Feedback Issue の対応の控えです。窓の ID の順に並べます。
+// index は、窓ごとの Feedback Issue や観測コメントの送出結果を控えます。
 type index struct {
 	Entries []entry `json:"entries"`
 }
 
-// entry は、索引の 1 件です。FeedbackIssue が無ければ、Issue を作れたかが分かっていません。
+// entry は、窓 1 件の送出結果です。WorkerObservation は専用 Issue への観測コメントを確認したことを表します。
 type entry struct {
-	WindowID      string `json:"windowId"`
-	Branch        string `json:"branch,omitempty"`
-	ParentIssue   *int   `json:"parentIssue,omitempty"`
-	FeedbackIssue *int   `json:"feedbackIssue,omitempty"`
+	WindowID          string `json:"windowId"`
+	Branch            string `json:"branch,omitempty"`
+	ParentIssue       *int   `json:"parentIssue,omitempty"`
+	FeedbackIssue     *int   `json:"feedbackIssue,omitempty"`
+	WorkerObservation bool   `json:"workerObservation,omitempty"`
 	// CommentPending は、廃止した旧い経路で、コメントの再送が保留されていたことを表します。
 	CommentPending bool `json:"commentPending,omitempty"`
 	// CandidateComment は、旧い経路の保留を廃止した窓で retired です。
@@ -141,7 +142,7 @@ func (s index) retire() (index, bool) {
 
 // needsSend は、索引から見て窓を送る対象とするかを返します。e の nil は、索引に無い窓です。
 func needsSend(e *entry) bool {
-	return e == nil || (e.FeedbackIssue == nil && e.CandidateComment != retired && !e.CommentPending)
+	return e == nil || (e.FeedbackIssue == nil && !e.WorkerObservation && e.CandidateComment != retired && !e.CommentPending)
 }
 
 // claimed は、窓に結び付いている Issue の番号です。

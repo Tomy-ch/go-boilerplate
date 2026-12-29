@@ -53,7 +53,7 @@ func DeclaredSkills(git origin.Command) []string {
 	return names
 }
 
-// observe は、窓を計測します。閉じていないか、送るに値しない窓は nil です。
+// observe は、閉じた worker の窓と、作業を観測できたその他の閉じた窓を計測します。
 func (o Observer) observe(w window.Window) *observed {
 	closedAt, ok := w.At(window.Closed)
 	if !ok {
@@ -62,6 +62,9 @@ func (o Observer) observe(w window.Window) *observed {
 
 	observation := issue.Observation{
 		WindowID: w.ID, Client: string(w.Client()), Branch: w.Branch, ClosedAt: new(closedAt),
+	}
+	if w.Worker {
+		observation.Kind = "cluster-worker"
 	}
 
 	if openedAt, ok := w.At(window.Opened); ok {
@@ -81,7 +84,7 @@ func (o Observer) observe(w window.Window) *observed {
 
 	activity := o.Activity(w)
 	if activity == nil {
-		if !w.IsSubstantive(nil) {
+		if !w.Worker && !w.IsSubstantive(nil) {
 			return nil
 		}
 
@@ -89,7 +92,7 @@ func (o Observer) observe(w window.Window) *observed {
 	}
 
 	facts := activity.Facts
-	if !w.IsSubstantive(&facts) {
+	if !w.Worker && !w.IsSubstantive(&facts) {
 		return nil
 	}
 
