@@ -9,9 +9,9 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/config"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/system/model"
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/system/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
-	"go-boilerplate/internal/infrastructure/rdb/sqlc/gen"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/infrastructure/system"
 	"go-boilerplate/internal/logging"
@@ -137,10 +137,10 @@ func Test_allocator_Allocate(t *testing.T) {
 			assert.Equal(t, []testkit.ObservedQuery{{Name: "AllocateStreamSequence", Status: "success"}}, queries)
 		})
 
-		t.Run("sqlc の書き込みと同じ tx で確定し、一緒に取り消される", func(t *testing.T) {
+		t.Run("ほかの書き込みと同じ tx で確定し、一緒に取り消される", func(t *testing.T) {
 			t.Parallel()
 
-			assertAllocatedWithSQLC(t)
+			assertAllocatedWithOtherWrites(t)
 		})
 	})
 
@@ -156,12 +156,12 @@ func Test_allocator_Allocate(t *testing.T) {
 	})
 }
 
-// assertAllocatedWithSQLC は、採番と、sqlc の文で書いた冪等性キーの行が、1 つの tx に入ることを確かめます。
+// assertAllocatedWithOtherWrites は、採番と冪等性キーの行の書き込みが、1 つの tx に入ることを確かめます。
 // savepoint の中で書いた行の xmin は、tx の番号と一致しません。
-func assertAllocatedWithSQLC(t *testing.T) {
+func assertAllocatedWithOtherWrites(t *testing.T) {
 	t.Helper()
 
-	const id = "stream-allocate-with-sqlc"
+	const id = "stream-allocate-with-other-writes"
 	a, txm := newConcurrentAllocator(t, id)
 	t.Cleanup(func() {
 		ctx := context.Background()
@@ -176,10 +176,13 @@ func assertAllocatedWithSQLC(t *testing.T) {
 			if _, err := a.Allocate(ctx, id); err != nil {
 				return err
 			}
-			if _, err := gen.New(driver.New(ctx, a.db)).ClaimIdempotencyKey(ctx, &gen.ClaimIdempotencyKeyParams{
-				Scope: id, IdempotencyKey: "key-1", RequestMethod: "POST", RequestPath: "/",
-				RequestFingerprint: []byte("fingerprint"), ExpiresAt: time.Now().Add(time.Hour),
-			}); err != nil {
+			q := query.Use(driver.Gorm(ctx, a.db))
+			if err := q.IdempotencyKey.WithContext(driver.WithQueryName(ctx, "test.insert_idempotency_key")).
+				Omit(q.IdempotencyKey.ID, q.IdempotencyKey.CreatedAt).
+				Create(&model.IdempotencyKey{
+					Scope: id, IdempotencyKey: "key-1", RequestMethod: "POST", RequestPath: "/",
+					RequestFingerprint: []byte("fingerprint"), Status: "claimed", ExpiresAt: time.Now().Add(time.Hour),
+				}); err != nil {
 				return err
 			}
 			var ownRows int
