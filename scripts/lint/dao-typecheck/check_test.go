@@ -224,6 +224,13 @@ func Test_checker_walk(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("作る行の中に隠した列を違反にする", func(t *testing.T) {
+			t.Parallel()
+			c, es := newChecker(t, "o."+named+".Create(&model.Outbox{Status: fmt.Sprint(o.ID)})")
+			c.walkAll(es)
+			assert.Equal(t, []string{rulePosition}, c.rules())
+		})
+
 		t.Run("終わらない操作と、操作の外の値を違反にする", func(t *testing.T) {
 			t.Parallel()
 			c, es := newChecker(t, "o."+named, "[]any{o}", "fmt.Sprint(p.ID, o.ID)")

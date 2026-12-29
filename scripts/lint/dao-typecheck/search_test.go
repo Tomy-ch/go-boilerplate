@@ -16,7 +16,7 @@ const expandParts = "func parts(q *query.Query, n int) []gen.Condition {\n" +
 	"var out []gen.Condition\nout = append(out, q.Outbox.ID.IsNull())\nreturn out\n}\n" +
 	"func f(ctx context.Context, q *query.Query, other func(*query.Query, int) []gen.Condition) {\n"
 
-// newSearcher は、検索の書き方を許す checker と、exprs の式を返します。式の中の別名は、検索を許す前に読んであるので使えます。
+// newSearcher は、検索の書き方を許す checker と、exprs の式を返します。
 func newSearcher(t *testing.T, exprs ...string) (*checker, []ast.Expr) {
 	t.Helper()
 	c, es := newChecker(t, exprs...)
@@ -536,7 +536,7 @@ _, _ = q.Outbox.WithContext(driver.WithQueryName(ctx, "f")).Join(s, s.LastSequen
 		t.Parallel()
 
 		t.Run("結合した表の列は使える", searched(check, "p."+named+".Join(o, o.MessageID.EqCol(p.ID)).Where(o.ID.IsNull()).Count()", ""))
-		t.Run("並べて件数を限った後の Offset", searched(check, "p."+named+".Order(p.ID).Offset(1).Limit(1).Find()", ""))
+		t.Run("Order と Limit の間の Offset", searched(check, "p."+named+".Order(p.ID).Offset(1).Limit(1).Find()", ""))
 		t.Run("Offset の後の Scan", produces(`var rows []struct{ model.Outbox }
 _ = q.Outbox.WithContext(driver.WithQueryName(ctx, "f")).Select(q.Outbox.ALL).Order(q.Outbox.ID).Limit(1).Offset(1).Scan(&rows)`, ""))
 	})
@@ -568,7 +568,7 @@ WithContext(driver.WithQueryName(ctx, "f")).Join(q.Outbox, q.Outbox.ID.IsNull())
 		t.Run("2 回目の Offset", searched(check, "p."+named+".Order(p.ID).Limit(1).Offset(1).Offset(2).Find()", "offset"))
 		t.Run("Offset の後の Take", searched(check, "p."+named+".Order(p.ID).Limit(1).Offset(1).Take()", "offset"))
 		t.Run("Offset の後の Delete", searched(check, "p."+named+".Order(p.ID).Limit(1).Offset(1).Delete()", "offset"))
-		t.Run("Offset の後の Count", searched(check, "p."+named+".Offset(1).Count()", "count offset"))
+		t.Run("Offset の後の Count", searched(check, "p."+named+".Order(p.ID).Limit(1).Offset(1).Count()", "count offset"))
 		t.Run("Count の前の Select", searched(check, "p."+named+".Select(p.Name).Count()", "count"))
 		t.Run("部品の関数を使う Take", func(t *testing.T) {
 			t.Parallel()
