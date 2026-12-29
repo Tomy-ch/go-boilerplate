@@ -144,4 +144,3 @@ payload を本文へ、イベント種別と `message_id` を名前付きのメ�
 | boundary（`Store`） | `internal/usecase/boundary/outbox/` |
 | usecase | `internal/usecase/outbox/`（本パッケージ） |
 | infrastructure | `internal/infrastructure/rdb/system_cqrs/outbox/` |
-| sqlc DML | `database/dml/system_cqrs/outbox/` |

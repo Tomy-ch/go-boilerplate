@@ -69,7 +69,6 @@ jobs:
             dl.google.com
             go.dev
             golang.org
-            downloads.sqlc.dev
             nodejs.org
             registry.npmjs.org
             get.pnpm.io
@@ -148,7 +147,7 @@ jobs:
           fi
           # mockgen writes into a `mock/` directory and its output ends in `.gen.go`, so the two
           # patterns below cover every generated file.
-          generated='\.gen\.go$|\.sql\.go$|/mock/.+\.go$'
+          generated='\.gen\.go$|/mock/.+\.go$'
           if grep -E '\.go$' <<< "$changed" | grep -vE "$generated" > /dev/null; then
             echo "source_modified=true" >> "$GITHUB_OUTPUT"
           else

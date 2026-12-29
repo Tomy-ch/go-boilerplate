@@ -114,13 +114,15 @@ dedup 義務を統合要件として引き継ぐ）。この一点は可用性�
     には `RelayUsecase` インターフェース経由でのみ到達する。ハードニング版の編成はこの
     インターフェースの新実装であり、DI で選択される。
   - *永続化の継ぎ目*: `boundary/outbox.Store` は lease 設計と**シグネチャ互換** —
-    `ClaimPending(ctx, limit)` は lease claim の `UPDATE … RETURNING` で実装可能で、mark 系
+    `ClaimPending(ctx, channel, limit)` は lease claim の `UPDATE … RETURNING` で実装可能で、mark 系
     メソッドも形を保つ。契約は挙動（並行呼び出しが同一行を二重取得しない）で記述され、機構
     （`FOR UPDATE` という文言）では記述されないため、lease 実装は契約から逸脱するのではなく
     **適合**する。
-  - *クエリの継ぎ目*: 1 クエリ 1 SQL ファイル — 新しい述語は `database/dml/system_cqrs/outbox/`
-    配下の新規ファイルとして追加される。
-  - *スキーマの継ぎ目*: 新列（`next_attempt_at`、`claimed_until`）は追加 migration として届く。
+  - *クエリの継ぎ目*: outbox のクエリは、DAO の式か固定の SQL の定数として
+    `internal/infrastructure/rdb/system_cqrs/outbox/` にまとまっている — 述語の変更や追加はこの
+    パッケージの中に収まる。固定の SQL には、`fixed_sql.yaml` の項目とテストも要る。
+  - *スキーマの継ぎ目*: 新列（`claimed_until`）は追加 migration として届く。`next_attempt_at` は
+    既に在る。
 - **非加算な箇所の正直な列挙**: `claiming` を許可するための `outbox_status_check` CHECK の
   差し替えと、新しい claim 述語向けの `outbox_pending_idx` の張り替え（いずれも新規 migration
   ファイル経由 — スキーマ進化の標準機構。CHECK は「拡張」できない）、および DI の provide 1 行の

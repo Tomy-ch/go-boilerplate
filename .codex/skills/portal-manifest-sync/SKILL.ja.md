@@ -11,7 +11,7 @@
 portal は **キュレートされた読み物としての manual** です。全 README の完全な辞書ではありません:
 
 - 全サブパッケージの README を網羅的に並べると、概念の流れがノイズに埋もれる（`di/server/extension/decoration/README.md` 級のエントリは、アーキテクチャを理解しようとする読者にほとんど寄与しない）。
-- `manifest.yaml` 内の `dst` ファイル名は人が辿りやすいようキュレートされている（例: 機械的な `database-dml.md` ではなく `database/dml/README.md` → `sqlc-query-guide.md`）。一括追加はこのキュレーション規律を壊す。
+- `manifest.yaml` 内の `dst` ファイル名は人が辿りやすいようキュレートされている（例: 機械的な `env.md` ではなく `env/README.md` → `environment-variables.md`）。一括追加はこのキュレーション規律を壊す。
 
 manifest 未登録のディスク README は **drift ではなく** 人間の判断待ち候補。
 
@@ -179,7 +179,7 @@ manifest のパス → グループ対応は **実行時に既存 manifest か�
 - `internal/controller/handler/debug/README.md` → `docs/portal/guides/controller-handler-debug.md`（仮に追加するなら） <!-- skill-lint-ignore -->
 - `internal/controller/README.md` → `docs/portal/guides/controller.md`（生成時の出力例） <!-- skill-lint-ignore -->
 
-bespoke 命名（例: `database/dml/README.md` → `sqlc-query-guide.md`）もあるため、機械的置換せずグループ実態に倣う。
+bespoke 命名（例: `env/README.md` → `environment-variables.md`）もあるため、機械的置換せずグループ実態に倣う。
 
 ## Step 6. レポート
 

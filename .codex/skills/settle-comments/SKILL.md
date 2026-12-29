@@ -73,7 +73,7 @@ reading the target scope.
 
 ## 2. Resolve and rank targets
 
-Resolve all source files under the selected scope. Exclude `*.gen.go`, `*.sql.go`, and `*_mock.go`.
+Resolve all source files under the selected scope. Exclude `*.gen.go`, and `*_mock.go`.
 Include non-Go sources such as shell, Dockerfile, Makefile, SQL, YAML, and `.mjs` when they are in
 scope; their prose follows the same standard and is not covered by `revive`.
 

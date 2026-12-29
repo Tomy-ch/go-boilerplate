@@ -3,6 +3,8 @@ package pgerror
 
 import (
 	"context"
+	"database/sql"
+	"database/sql/driver"
 	"net"
 	"strings"
 
@@ -11,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"gorm.io/gorm"
 )
 
 // sqlstateToAppError は、PostgreSQL の SQLSTATE をアプリケーションエラーへ対応付けます。
@@ -29,7 +32,7 @@ var sqlstateToAppError = map[string]error{
 	"57014": apperror.ErrUnavailable,
 }
 
-// NormalizeError は、PostgreSQLのエラーをアプリケーション固有のエラーに変換します。
+// NormalizeError は、DB アクセス時のエラーをアプリケーション固有のエラーに変換します。
 // 元のエラーは、SafeError で文を替えてチェーンに残します。
 // 既に正規化済みの apperror はそのまま返します。
 func NormalizeError(err error) error {
@@ -43,7 +46,7 @@ func NormalizeError(err error) error {
 
 	safe := SafeError(err)
 
-	if xerrors.Is(err, pgx.ErrNoRows) {
+	if IsNoRows(err) {
 		return xerrors.Join(apperror.ErrNotFound, safe)
 	}
 
@@ -89,13 +92,13 @@ func NormalizeExecResult(affected int64, err error) error {
 	return nil
 }
 
-// IsUnavailable は、DB が利用不可能な状態を示すエラーかを判定します。context.DeadlineExceeded・net.Error・PostgreSQL 接続例外クラス(08xxx) を対象とします。
+// IsUnavailable は、DB が利用不可能な状態を示すエラーかを判定します。context.DeadlineExceeded・driver.ErrBadConn・net.Error・PostgreSQL 接続例外クラス(08xxx) を対象とします。
 func IsUnavailable(err error) bool {
 	if err == nil {
 		return false
 	}
 
-	if xerrors.Is(err, context.DeadlineExceeded) {
+	if xerrors.Is(err, context.DeadlineExceeded) || xerrors.Is(err, driver.ErrBadConn) {
 		return true
 	}
 
@@ -120,7 +123,7 @@ func isPgConnectionError(err error) bool {
 // 条件付き UPDATE（楽観ロック等）では対象行なしが「未存在」ではなく「条件不一致」を意味するため、
 // NormalizeError による ErrNotFound への一律の写像に代えて、呼び出し側が固有の意味を与えるための述語です。
 func IsNoRows(err error) bool {
-	return xerrors.Is(err, pgx.ErrNoRows)
+	return xerrors.Is(err, pgx.ErrNoRows) || xerrors.Is(err, sql.ErrNoRows) || xerrors.Is(err, gorm.ErrRecordNotFound)
 }
 
 // IsLockNotAvailable は、lock_timeout 失効によるエラーであるかを判定します。

@@ -95,10 +95,10 @@ git diff --name-only
 
 以下は **rider ファイル** として扱う — それ単独でコミットを構成せず、それを生成したソース変更に相乗りする:
 
-- 生成ファイル: `**/*.gen.go`、`**/*.sql.go`、`*_mock.go`、`**/openapi.gen.yaml`、ポータルの生成コピー 配下の生成物
+- 生成ファイル: `**/*.gen.go`、`*_mock.go`、`**/openapi.gen.yaml`、ポータルの生成コピー 配下の生成物
 - vendored コンテンツ: `vendor/**`
 
-例: `openapi/**/*.yaml` の変更は、その `*.gen.go` 出力を同じコミットに持ち込む。`database/dml/**/*.sql` の変更は、その `internal/infrastructure/rdb/sqlc/gen/*.gen.go` 出力を同じコミットに持ち込む。
+例: `openapi/**/*.yaml` の変更は、その `*.gen.go` 出力を同じコミットに持ち込む。`database/migrations/*.sql` の変更は、`database/gen/schema.gen.sql` と `internal/infrastructure/rdb/dao/gen/**` の出力を同じコミットに持ち込む。
 
 ## Step 3. プレフィックス一覧
 
@@ -128,7 +128,6 @@ git diff --name-only
 | `**/*_test.go` | `Test` |
 | `openapi/**/*.yaml` | `Feat`（API 変更） |
 | `database/migrations/**/*.sql` | `Feat`（スキーマ変更） |
-| `database/dml/**/*.sql` | `Feat` / `Refactor`（新クエリ vs 整理） |
 | `docs/**/*.md`、`README*.md`、`*.ja.md` | `Docs` |
 | `Dockerfile`、`docker/**`、`go.mod`、`go.sum`、`makefile`、`.makefiles/**`、`mise.toml` | `Build` |
 | `.github/workflows/**`、`.lefthook.yaml` | `CI` |

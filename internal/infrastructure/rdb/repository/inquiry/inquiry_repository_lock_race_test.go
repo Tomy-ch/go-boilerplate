@@ -8,6 +8,7 @@ import (
 
 	"go-boilerplate/internal/config"
 	domaininquiry "go-boilerplate/internal/domain/inquiry"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/infrastructure/system"
@@ -15,12 +16,16 @@ import (
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/boundary/tx"
 	"go-boilerplate/pkg/uuid"
+	"go-boilerplate/pkg/xerrors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gen"
 )
 
 const raceTestTimeout = time.Minute
+
+var errRollbackHolderTx = xerrors.New("rollback holder tx")
 
 func newRaceTxManager(t *testing.T, testDB driver.DatabaseDriver) tx.Manager {
 	t.Helper()
@@ -43,16 +48,17 @@ func beginRace(t *testing.T, testDB driver.DatabaseDriver) context.Context {
 	return ctx
 }
 
-// takeUserWithoutInquiry は、問い合わせを持たない seed 済みの利用者を選びます。
+// takeUserWithoutInquiry は、問い合わせを持たない利用者を選びます。
 func takeUserWithoutInquiry(ctx context.Context, t *testing.T, testDB driver.DatabaseDriver) uuid.UUID {
 	t.Helper()
 
-	var id uuid.UUID
-	err := driver.New(ctx, testDB).QueryRow(ctx,
-		"SELECT u.id FROM users AS u WHERE NOT EXISTS (SELECT 1 FROM inquiries AS i WHERE i.user_id = u.id) ORDER BY u.id LIMIT 1",
-	).Scan(&id)
+	q := query.Use(driver.Gorm(ctx, testDB))
+	row, err := q.User.WithContext(driver.WithQueryName(ctx, "inquiry.test_take_user_without_inquiry")).
+		Not(gen.Exists(q.Inquiry.WithContext(ctx).Where(q.Inquiry.UserID.EqCol(q.User.ID)))).
+		Order(q.User.ID).
+		Take()
 	require.NoError(t, err)
-	return id
+	return row.ID
 }
 
 // newRaceCandidate は、確定させる検証用の問い合わせの候補を組み立て、テストの終わりにその ID の行を消します。
@@ -65,14 +71,14 @@ func newRaceCandidate(ctx context.Context, t *testing.T, testDB driver.DatabaseD
 	t.Cleanup(func() {
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), raceTestTimeout)
 		defer cancel()
-		_, cleanupErr := driver.New(cleanupCtx, testDB).
-			Exec(cleanupCtx, "DELETE FROM inquiries WHERE id = $1", candidate.ID())
+		q := query.Use(driver.Gorm(cleanupCtx, testDB))
+		_, cleanupErr := q.Inquiry.WithContext(driver.WithQueryName(cleanupCtx, "inquiry.test_delete_candidate")).
+			Where(q.Inquiry.ID.Eq(candidate.ID())).Delete()
 		require.NoError(t, cleanupErr)
 	})
 	return candidate
 }
 
-// createRaceInquiry は、検証用の問い合わせを確定させます。
 func createRaceInquiry(ctx context.Context, t *testing.T, testDB driver.DatabaseDriver, repo *repository) *domaininquiry.Inquiry {
 	t.Helper()
 
@@ -108,6 +114,7 @@ func appendAt(ctx context.Context, repo *repository, i *domaininquiry.Inquiry, s
 // runWhileHolderHolds は、先行役が hold で取ったロックを waiter が待つのを確かめてから、先行役に write を
 // 実行させて確定し、それぞれの tx の結果を返します。
 // 書き込みも行ロックを取るため、待ちを確かめるのは write の前です。
+// どちらの tx も 1 回で終わることを確かめます。デッドロックは tx が再試行するので、結果だけでは分かりません。
 func runWhileHolderHolds(
 	ctx context.Context,
 	t *testing.T,
@@ -123,6 +130,8 @@ func runWhileHolderHolds(
 		waiterPID = make(chan int, 1)
 		waiterEnd = make(chan struct{})
 		waiterErr error
+
+		holderAttempts, waiterAttempts int
 	)
 	signalLockHeld := sync.OnceFunc(func() { close(lockHeld) })
 
@@ -130,7 +139,8 @@ func runWhileHolderHolds(
 		defer close(waiterEnd)
 		<-lockHeld
 		waiterErr = waiterTx.Do(ctx, func(txCtx context.Context) error {
-			if err := testkit.SendBackendPID(txCtx, driver.New(txCtx, testDB), waiterPID); err != nil {
+			waiterAttempts++
+			if err := testkit.SendBackendPID(txCtx, testDB, waiterPID); err != nil {
 				return err
 			}
 			return waiter(txCtx)
@@ -138,17 +148,20 @@ func runWhileHolderHolds(
 	}()
 
 	holderErr := holderTx.Do(ctx, func(txCtx context.Context) error {
+		holderAttempts++
 		if err := hold(txCtx); err != nil {
 			return err
 		}
 		signalLockHeld()
-		if err := testkit.WaitUntilBlocked(txCtx, driver.New(txCtx, testDB), waiterPID, waiterEnd); err != nil {
+		if err := testkit.WaitUntilBlocked(txCtx, testDB, waiterPID, waiterEnd); err != nil {
 			return err
 		}
 		return write(txCtx)
 	})
 	signalLockHeld()
 	<-waiterEnd
+	assert.Equal(t, 1, holderAttempts)
+	assert.Equal(t, 1, waiterAttempts)
 
 	return holderErr, waiterErr
 }
@@ -204,6 +217,35 @@ func Test_lockKeepsUpdatedAtAcrossConcurrentAppends(t *testing.T) {
 			assert.Equal(t, target.ID(), joined.ID())
 		})
 
+		t.Run("LockByIDを待ったCreateIfAbsentは、先に確定した問い合わせと更新日時を返す", func(t *testing.T) {
+			t.Parallel()
+			ctx := beginRace(t, testDB)
+			target := createRaceInquiry(ctx, t, testDB, repo)
+			candidate := newRaceCandidate(ctx, t, testDB, target.UserID())
+			ahead := target.UpdatedAt().Add(2 * time.Second)
+
+			var held, joined *domaininquiry.Inquiry
+			firstErr, secondErr := runWhileHolderHolds(ctx, t, testDB,
+				func(txCtx context.Context) error {
+					var err error
+					held, err = repo.LockByID(txCtx, target.ID())
+					return err
+				},
+				func(txCtx context.Context) error { return appendAt(txCtx, repo, held, 1, ahead) },
+				func(txCtx context.Context) error {
+					var err error
+					joined, err = repo.CreateIfAbsent(txCtx, candidate)
+					return err
+				},
+			)
+
+			require.NoError(t, firstErr)
+			require.NoError(t, secondErr)
+			assert.Equal(t, target.ID(), joined.ID())
+			assert.True(t, target.CreatedAt().Equal(joined.CreatedAt()))
+			assert.True(t, ahead.Equal(joined.UpdatedAt()))
+		})
+
 		t.Run("待っている間に確定した更新日時より遅れた時計で追加しても、更新日時は後退しない", func(t *testing.T) {
 			t.Parallel()
 			ctx := beginRace(t, testDB)
@@ -245,23 +287,15 @@ func Test_lockKeepsUpdatedAtAcrossConcurrentAppends(t *testing.T) {
 			first := newRaceCandidate(ctx, t, testDB, userID)
 			second := newRaceCandidate(ctx, t, testDB, userID)
 
-			var (
-				created *domaininquiry.Inquiry
-				joined  *domaininquiry.Inquiry
-				ahead   time.Time
-			)
+			var created, joined *domaininquiry.Inquiry
 			firstErr, secondErr := runWhileHolderHolds(ctx, t, testDB,
 				func(txCtx context.Context) error {
 					var cerr error
 					created, cerr = repo.CreateIfAbsent(txCtx, first)
-					if cerr != nil {
-						return cerr
-					}
-					ahead = created.UpdatedAt().Add(2 * time.Second)
-					return nil
+					return cerr
 				},
 				func(txCtx context.Context) error {
-					return appendAt(txCtx, repo, created, 1, ahead)
+					return appendAt(txCtx, repo, created, 1, created.CreatedAt().Add(2*time.Second))
 				},
 				func(txCtx context.Context) error {
 					var cerr error
@@ -269,16 +303,60 @@ func Test_lockKeepsUpdatedAtAcrossConcurrentAppends(t *testing.T) {
 					if cerr != nil {
 						return cerr
 					}
-					return appendAt(txCtx, repo, joined, 2, ahead.Add(-time.Second))
+					return appendAt(txCtx, repo, joined, 2, joined.CreatedAt().Add(time.Second))
 				},
 			)
 			require.NoError(t, firstErr)
 			require.NoError(t, secondErr)
 
 			assert.Equal(t, first.ID(), joined.ID())
+			ahead := created.CreatedAt().Add(2 * time.Second)
 			stored, err := repo.FindByID(ctx, first.ID())
 			require.NoError(t, err)
 			assert.True(t, ahead.Equal(stored.UpdatedAt()), "更新日時が %s から %s へ変わった", ahead, stored.UpdatedAt())
+		})
+	})
+}
+
+func Test_createIfAbsentSucceedsAfterConcurrentRollback(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+	repo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: testDB}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("先の作成が取り消されると、待っていた作成が自分の問い合わせを1件だけ登録する", func(t *testing.T) {
+			t.Parallel()
+			ctx := beginRace(t, testDB)
+			userID := takeUserWithoutInquiry(ctx, t, testDB)
+			first := newRaceCandidate(ctx, t, testDB, userID)
+			second := newRaceCandidate(ctx, t, testDB, userID)
+
+			var created *domaininquiry.Inquiry
+			firstErr, secondErr := runWhileHolderHolds(ctx, t, testDB,
+				func(txCtx context.Context) error {
+					_, cerr := repo.CreateIfAbsent(txCtx, first)
+					return cerr
+				},
+				func(context.Context) error { return errRollbackHolderTx },
+				func(txCtx context.Context) error {
+					var cerr error
+					created, cerr = repo.CreateIfAbsent(txCtx, second)
+					return cerr
+				},
+			)
+			require.ErrorIs(t, firstErr, errRollbackHolderTx)
+			require.NoError(t, secondErr)
+
+			assert.Equal(t, second.ID(), created.ID())
+			q := query.Use(driver.Gorm(ctx, testDB))
+			stored, err := q.Inquiry.WithContext(driver.WithQueryName(ctx, "inquiry.test_find_by_user")).
+				Where(q.Inquiry.UserID.Eq(userID)).Find()
+			require.NoError(t, err)
+			require.Len(t, stored, 1)
+			assert.Equal(t, second.ID(), stored[0].ID)
 		})
 	})
 }

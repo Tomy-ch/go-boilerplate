@@ -38,7 +38,7 @@ The source of truth for design, rules, and flows is under `docs/` and the per-pa
 | Non-negotiable rules (layer deps, generated code, domain constraints, DTO boundary, tx, errors, comments) | `docs/rules.md` |
 | How to perform a change (API / DB / business-logic flows, finding related code) | `docs/development-flow.md` |
 | Testing conventions (structure, naming, `require`/`assert`, mocks, coverage exceptions) | `docs/testing-conventions.md` (DoD in `docs/rules.md`) |
-| Technology rationale (per-file ADR: onion / OpenAPI-first / sqlc / echo / fx / worker / o11y) | `docs/adr/` (log: `docs/adr/README.md`). An ADR records what was decided and what was rejected; the criterion for deciding a given case may live in `docs/design/` instead |
+| Technology rationale (per-file ADR: onion / OpenAPI-first / GORM Gen / echo / fx / worker / o11y) | `docs/adr/` (log: `docs/adr/README.md`). An ADR records what was decided and what was rejected; the criterion for deciding a given case may live in `docs/design/` instead |
 | Per-layer / per-package detail | `internal/**/README.md`, `pkg/**/README.md` |
 | Cross-cutting & subsystem design — the criterion for deciding a given case (data-access placement, auth, security posture, async subsystems, …) | `docs/design/README.md` — open the index; the examples here are not the inventory |
 | Why AI assistance is the standard path, and how a control in the agent environment is judged, re-evaluated and retired | ADR-0007 / ADR-0008, interpreted in `docs/design/agent-environment.md` |
@@ -230,7 +230,7 @@ AI agents may modify code only in these directories unless explicitly instructed
 
 - `internal/`
 - `pkg/`
-- `database/` (`database/dml/**`; `database/migrations/**` — add new files for changes to
+- `database/` (`database/migrations/**` — add new files for changes to
   executable SQL. Existing files may be reformatted when a lint or formatter flags them and a
   mechanical comparison confirms that the executable SQL is identical. See
   [Database Migration](docs/rules.md#database-migration).)
@@ -258,7 +258,7 @@ for the paths the skill's defined procedure needs. Conditions:
 - Relaxed only for the skill's duration and only to the scope the skill defines; the skill's `SKILL.md` still governs (honor any "confirm before touching X" step).
 - **Hard-protected even during skill execution:**
   - `AGENTS.md`
-  - Generated files: `**/*.gen.go`, `*.sql.go`, `*_mock.go`, `**/openapi.gen.yaml`
+  - Generated files: `**/*.gen.go`, `*_mock.go`, `**/openapi.gen.yaml`
   - Generated content under `docs/`: `docs/openapi/**`, `docs/coverage/**`, `docs/db-schema/**`, `docs/godoc/**`, `docs/portal/docs.json`, `docs/portal/guides/**`
   - Anything under `permissions.deny` in `.claude/settings.json`
 - Canonical Markdown under `docs/` (`architecture.md`, `rules.md`, `decisions.md`, `development-flow.md`, `testing-conventions.md`, `maintenance/**`, `ja/**`, `portal/manifest.yaml`, …) is NOT generated and remains editable per the skill's scope.
@@ -267,7 +267,6 @@ for the paths the skill's defined procedure needs. Conditions:
 ## Do Not Edit Generated Files
 
 - `**/*.gen.go`
-- `**/*.sql.go`
 - `*_mock.go`
 - `**/openapi.gen.yaml`
 - Generated content under `docs/`: `docs/openapi/**`, `docs/coverage/**`, `docs/db-schema/**`, `docs/godoc/**`, `docs/portal/docs.json`, `docs/portal/guides/**`
@@ -352,7 +351,7 @@ Common ones:
 Code generation:
 
 - `make gen-api` — generate API code from the OpenAPI spec (oapi-codegen + mock)
-- `make gen-query` — generate SQL query code from SQL files (sqlc)
+- `make gen-query` — generate the DAO from the migrations (GORM Gen), with the schema dump and the schema page
 - `make gen` — all of the above plus the docs (`gen-api` → `gen-query` → `gen-docs`)
 - `make tidy-lib` — `go mod tidy` + `go mod vendor` after any dependency change
 

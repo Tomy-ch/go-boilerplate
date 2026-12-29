@@ -2,6 +2,7 @@ package driver
 
 import (
 	"context"
+	"database/sql"
 	_ "embed"
 	"regexp"
 	"strconv"
@@ -19,7 +20,6 @@ import (
 	clocktestkit "go-boilerplate/internal/usecase/boundary/clock/testkit"
 	"go-boilerplate/pkg/xerrors"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -207,15 +207,17 @@ func TestQueryTracerOutput(t *testing.T) {
 
 			require.NoError(t, manager.Do(ctx, func(ctx context.Context) error {
 				var got int
-				require.ErrorIs(t, New(ctx, out.db).QueryRow(ctx, "SELECT 1 WHERE false").Scan(&got), pgx.ErrNoRows)
+				require.ErrorIs(t, Gorm(ctx, out.db).Raw("SELECT 1 WHERE false").Row().Scan(&got), sql.ErrNoRows)
 
 				return nil
 			}))
 			require.ErrorIs(t, manager.Do(ctx, func(ctx context.Context) error {
 				func() {
-					rows, err := New(ctx, out.db).Query(ctx, "SELECT generate_series(1, 2)")
+					tx, ok := ctx.Value(txKey{}).(*sql.Tx)
+					require.True(t, ok)
+					rows, err := tx.QueryContext(ctx, "SELECT generate_series(1, 2)")
 					require.NoError(t, err)
-					defer rows.Close()
+					defer func() { require.NoError(t, rows.Close()) }()
 					require.True(t, rows.Next())
 					require.NoError(t, rows.Err())
 					assert.Equal(t, 2, unfinished())

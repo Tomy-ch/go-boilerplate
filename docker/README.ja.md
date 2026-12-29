@@ -144,7 +144,6 @@ SQLリンター（sqlfluff）の設定ファイルです。対象ごとに異な
 
 |ファイル|対象|特徴|
 |---|---|---|
-|`.dml.sqlfluff`|`database/dml/`（sqlc クエリ）|`@param` プレースホルダ対応、一部ルール除外|
 |`.migrations.sqlfluff`|`database/migrations/`|行長制限150|
 |`.seed.sqlfluff`|シードデータ|行長制限500|
 

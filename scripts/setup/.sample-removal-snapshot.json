@@ -43,7 +43,7 @@
     "database/migrations/000006_create_user_roles.down.sql",
     "database/seed/000003_user_roles.sql",
     "database/seed/000004_user_roles_additional.sql",
-    "internal/infrastructure/auth/useridentity",
+    "internal/infrastructure/rdb/repository/useridentity",
     "database/dml/repository/user_identity",
     "database/migrations/000007_create_user_identities.up.sql",
     "database/migrations/000007_create_user_identities.down.sql",

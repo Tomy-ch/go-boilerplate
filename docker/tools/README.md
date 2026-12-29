@@ -22,7 +22,6 @@ Code generation, linting, security, and documentation tools for Go:
 |---|---|
 |`oapi-codegen`|Generate Go server/types from OpenAPI spec|
 |`mockgen`|Generate mocks from Go interfaces|
-|`sqlc`|Generate type-safe Go code from SQL|
 |`migrate`|Database migration CLI|
 |`trivy`|Vulnerability and misconfiguration scanner|
 |`actionlint`|GitHub Actions workflow linter|
@@ -53,7 +52,7 @@ Tools for OpenAPI document processing, linting and the TypeScript scripts:
 
 |Tool|Purpose|
 |---|---|
-|`sqlfluff`|SQL linter for migrations, DML, and seed files|
+|`sqlfluff`|SQL linter for migrations and seed files|
 |`graphify`|Knowledge-graph build. Only the deterministic half runs here — `graphify update` re-extracts changed code with tree-sitter and needs no model. Semantic extraction over docs is driven by an assistant and never runs in this image|
 
 mise installs `uv`, which then installs each Python tool from its own lockfile
@@ -107,7 +106,7 @@ shared name only if they did not change, so no other checkout can pick up an unv
 ```bash
 make gen        # Run all code generation
 make gen-api    # OpenAPI bundle + Go code generation
-make gen-query  # sqlc code generation
+make gen-query  # Schema dump, schema page and DAO generation
 ```
 
 ## When Adding a New Tool

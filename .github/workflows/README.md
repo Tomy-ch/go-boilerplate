@@ -192,15 +192,15 @@ All three rules live in one check rather than three, because they are not three 
 
 |Workflow|File|Description|
 |---|---|---|
-|Go Lint|`go-lint.yaml`|Run golangci-lint on Go code|
+|Go Lint|`go-lint.yaml`|Run golangci-lint on Go code, and check that the generated DAO is used only in the allowed forms|
 |Go Test|`go-test.yaml`|Run Go tests with coverage reporting. The `scripts/` tool tests run in Scripts Check|
 |Module Tidy Check|`tidy-check.yaml`|Verify go.mod / go.sum are tidied|
-|SQL Lint|`sql-lint.yaml`|Run sqlfluff on migration / DML / seed SQL files|
+|SQL Lint|`sql-lint.yaml`|Run sqlfluff on migration / seed SQL files|
 |Actions Lint|`actions-lint.yaml`|Run actionlint on workflow definitions, shellcheck the `run:` scripts of composite actions, and run the bundled workflow checks for PR comments, job cut-off behavior, the setup-mise pin, and the declared pull request triggers (see [Pull Request Triggers](#pull-request-triggers))|
 |Migration Check|`migration-check.yaml`|Validate migration files (duplicates, gaps, up/down pairing)|
 |Sync Versions Check|`sync-versions-check.yaml`|Verify mise.toml versions are propagated to go.mod / Dockerfiles / READMEs|
 |Generated Go Artifacts Check|`gen-go-artifacts-check.yaml`|Verify generated Go code matches committed artifacts|
-|Generated Database Artifacts Check|`gen-db-artifacts-check.yaml`|Verify that the generated sqlc code and the DB schema page match the committed artifacts|
+|Generated Database Artifacts Check|`gen-db-artifacts-check.yaml`|Verify that the generated DAO, the schema dump and the DB schema page match the committed artifacts|
 |Generated OpenAPI Artifacts Check|`gen-oapi-artifacts-check.yaml`|Verify OpenAPI bundle and docs match committed artifacts|
 |Scripts Check|`scripts-check.yaml`|Type-check the repository's TypeScript helper scripts (`scripts/**/*.ts`), run their unit tests, generate the static documentation index, then run the Go tools' unit tests and their coverage gate. It also runs the two timezone tests that read every workflow, because Go Test does not start when only other workflows change|
 |OpenAPI Lint|`oapi-lint.yaml`|Two checks in one job, each with its own verdict: `redocly lint` over the OpenAPI definition, and the frontend generator contract check — a consumer's generator (orval) must be able to turn the SSE contract components into types, which neither redocly nor Spectral can answer because both judge the spec as a document (see the `openapi-client-check/` row in [`scripts/codegen/README.md`](../../scripts/codegen/README.md)).|
@@ -606,7 +606,7 @@ The step stays **inline in every job**, and that is a constraint rather than a p
 | Class | Endpoints | Applies to |
 | --- | --- | --- |
 | `base` | the GitHub API / web / codeload hosts, `objects` / `raw` / `release-assets.githubusercontent.com`, `*.actions.githubusercontent.com`, `*.blob.core.windows.net` | **every job, implicitly** — checkout, action download, artifact upload. It is never written in `classes` |
-| `mise` | mise's own distribution, plus every backend `mise.toml` resolves through: aqua / GitHub releases, the Go toolchain and module proxy, `downloads.sqlc.dev`, the npm registry and `get.pnpm.io`, the advisory sources mise's npm installer checks, `astral.sh` and PyPI — and Sigstore, because mise verifies each tool's GitHub artifact attestation through it | any job that installs tooling. A job that only runs `setup-go` names this class too: the module proxy lives here, and a narrower Go-only class would be one more classification to get wrong |
+| `mise` | mise's own distribution, plus every backend `mise.toml` resolves through: aqua / GitHub releases, the Go toolchain and module proxy, the npm registry and `get.pnpm.io`, the advisory sources mise's npm installer checks, `astral.sh` and PyPI — and Sigstore, because mise verifies each tool's GitHub artifact attestation through it | any job that installs tooling. A job that only runs `setup-go` names this class too: the module proxy lives here, and a narrower Go-only class would be one more classification to get wrong |
 | `uv` | GitHub's TUF trust root (`tuf-repo.github.com`), which mise reads to verify uv's attestation, and `releases.astral.sh`, where uv fetches Python by default | jobs that install `uv` through mise and create an environment with it. They name `mise` as well |
 | `image` | the Docker Hub hosts, both CDNs and the S3 host that serve its images, `mirror.gcr.io`, `ghcr.io`, `pkg-containers.githubusercontent.com`, and the Alpine / Debian package mirrors. Inherits `mise`, because the image build runs `mise install` inside the container | jobs that pull or build images after the hardening step, including `make` targets that run Docker |
 | `claude` | Anthropic API and service hosts, Statsig, and Sentry | jobs that run the Claude Code Action |

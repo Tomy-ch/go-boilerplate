@@ -53,7 +53,7 @@
 以下は引き続き保護対象（スキル実行中でも変更不可）。
 
 - `AGENTS.md` / `AGENTS.md`
-- 生成ファイル（`**/*.gen.go`, `*.sql.go`, `*_mock.go`, `**/openapi.gen.yaml`, `docs/` の生成物）
+- 生成ファイル（`**/*.gen.go`, `*_mock.go`, `**/openapi.gen.yaml`, `docs/` の生成物）
 - バージョン bump と無関係な全てのファイル
 
 ## 実行ステップ
@@ -105,7 +105,7 @@ GitHub Releases 系は `gh release view` を優先する（`GITHUB_TOKEN` 経由
 
 ✅ 更新候補（公開から 7 日以上経過 / supply-chain quarantine 通過）:
   - golangci-lint: 2.12.2 → 2.13.0 （公開 2026-05-18, 17 日前）
-  - sqlc（mise.tool.toml）: 1.31.1 → 1.32.0 （公開 2026-04-29, 36 日前）
+  - gofumpt（mise.tool.toml）: 0.11.0 → 0.12.0 （公開 2026-04-29, 36 日前）
 
 ⚠️ supply-chain quarantine（公開から 7 日未満、通知のみ）:
   - air: 1.65.3 → 1.66.0 （公開 2026-06-02, 2 日前）

@@ -14,6 +14,9 @@ on:
       - '.golangci-min.yaml'
       - 'makefile'
       - '.makefiles/go/golangci-lint.mk'
+      - '.makefiles/go/dao-typecheck.mk'
+      - 'database/gen/schema.gen.sql'
+      - '**/fixed_sql.yaml'
       - '.makefiles/load.mk'
       - 'mise.toml'
       - 'mise.tool.toml'
@@ -66,7 +69,6 @@ jobs:
             dl.google.com
             go.dev
             golang.org
-            downloads.sqlc.dev
             nodejs.org
             registry.npmjs.org
             get.pnpm.io
@@ -161,3 +163,8 @@ jobs:
             echo "golangci-lint failed with exit code $code"
             exit 1
           fi
+
+      # After the lint result is posted, so that a failure here does not hide it.
+      - name: Verify how the DAO is used
+        if: ${{ !cancelled() }}
+        run: make go-dao-typecheck-ci

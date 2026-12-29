@@ -388,6 +388,93 @@ func Test_dbDriver_Begin(t *testing.T) {
 	})
 }
 
+func Test_dbDriver_Conn(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("pool の接続を 1 本だけ借り、閉じると pool に返す", func(t *testing.T) {
+			t.Parallel()
+
+			db := newTestDriver(t)
+			t.Cleanup(func() { require.NoError(t, db.Close()) })
+
+			conn, err := db.Conn(context.Background())
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = conn.Close() })
+			var got int
+			require.NoError(t, conn.QueryRowContext(context.Background(), "SELECT 7").Scan(&got))
+			assert.Equal(t, 7, got)
+			assert.Equal(t, int32(1), db.Stats().AcquiredConns())
+
+			require.NoError(t, conn.Close())
+			assert.Zero(t, db.Stats().AcquiredConns())
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("キャンセル済みcontextでは接続を借りずエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+
+			conn, err := sharedTestDriver(t).Conn(ctx)
+
+			require.ErrorIs(t, err, context.Canceled)
+			assert.Nil(t, conn)
+		})
+
+		t.Run("閉じた後は接続を借りられない", func(t *testing.T) {
+			t.Parallel()
+
+			db := newTestDriver(t)
+			require.NoError(t, db.Close())
+
+			conn, err := db.Conn(context.Background())
+
+			require.Error(t, err)
+			assert.Nil(t, conn)
+		})
+	})
+}
+
+func Test_dbDriver_GormPool(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("呼ぶたびに、同じ pool に結んだ同じ *gorm.DB を返す", func(t *testing.T) {
+			t.Parallel()
+
+			db := sharedTestDriver(t)
+
+			first := db.GormPool().db
+
+			require.NotNil(t, first)
+			assert.Same(t, first, db.GormPool().db)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("閉じた後は文を実行できない", func(t *testing.T) {
+			t.Parallel()
+
+			db := newTestDriver(t)
+			require.NoError(t, db.GormPool().db.Exec("SELECT 1").Error)
+			require.NoError(t, db.Close())
+
+			require.Error(t, db.GormPool().db.Exec("SELECT 1").Error)
+		})
+	})
+}
+
 func Test_dbDriver_Ping(t *testing.T) {
 	t.Parallel()
 

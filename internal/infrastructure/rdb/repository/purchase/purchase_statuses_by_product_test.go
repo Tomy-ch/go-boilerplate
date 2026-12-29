@@ -3,12 +3,14 @@ package purchase
 import (
 	"context"
 	"testing"
-	"time"
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
+	"go-boilerplate/internal/infrastructure/rdb/repository/purchase/purchasefixture"
+	"go-boilerplate/internal/infrastructure/rdb/repository/user/userfixture"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
+	"go-boilerplate/pkg/decimal"
 	"go-boilerplate/pkg/uuid"
 
 	domainpurchase "go-boilerplate/internal/domain/purchase"
@@ -19,14 +21,12 @@ import (
 
 // insertPurchaseDetailRow は、購入へ対象商品の明細を 1 件足します。
 func insertPurchaseDetailRow(
-	ctx context.Context, t *testing.T, db driver.DBTX, id, purchaseID, productID uuid.UUID,
+	ctx context.Context, t *testing.T, db driver.DatabaseDriver, id, purchaseID, productID uuid.UUID,
 ) {
 	t.Helper()
-	_, err := db.Exec(ctx,
-		"INSERT INTO purchase_details (id, purchase_id, product_id, quantity, unit_price) VALUES ($1,$2,$3,1,100)",
-		id, purchaseID, productID,
-	)
-	require.NoError(t, err)
+	purchasefixture.InsertPurchaseDetail(ctx, t, db, purchasefixture.PurchaseDetail{
+		ID: id, PurchaseID: purchaseID, ProductID: productID, UnitPrice: decimal.FromInt(100),
+	})
 }
 
 func Test_repository_FindStatusesByProductID(t *testing.T) {
@@ -42,30 +42,49 @@ func Test_repository_FindStatusesByProductID(t *testing.T) {
 	txm := testkit.NewTestTransactionRunner(t)
 	repo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: testDB}
 
-	orderedAt := time.Date(2099, time.January, 1, 0, 0, 0, 0, time.UTC)
-
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("対象商品と別商品の購入が並ぶ場合、対象商品の購入のステータスだけを返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				userID := "fc000000-0000-4000-8000-000000000004"
+				target, other := mustParse(t, "fd000000-0000-4000-8000-000000000006"), mustParse(t, "fd000000-0000-4000-8000-000000000007")
+				userfixture.InsertUser(ctx, t, testDB, userfixture.User{ID: mustParse(t, userID)})
+				insertProductRow(ctx, t, testDB, target, 10)
+				insertProductRow(ctx, t, testDB, other, 10)
+				shipped, completed := "fe000000-0000-4000-8000-000000000006", "fe000000-0000-4000-8000-000000000007"
+				insertPurchaseWithStatus(ctx, t, testDB, shipped, userID, seedShippedSID, 100)
+				insertPurchaseWithStatus(ctx, t, testDB, completed, userID, seedCompletedSID, 200)
+				insertPurchaseDetailRow(ctx, t, testDB, mustParse(t, "ff000000-0000-4000-8000-000000000006"), mustParse(t, shipped), target)
+				insertPurchaseDetailRow(ctx, t, testDB, mustParse(t, "ff000000-0000-4000-8000-000000000007"), mustParse(t, completed), other)
+
+				statuses, err := repo.FindStatusesByProductID(ctx, target)
+
+				require.NoError(t, err)
+				assert.Equal(t, []domainpurchase.Status{domainpurchase.StatusShipped}, statuses)
+			})
+		})
 
 		t.Run("対象商品を明細に持つ購入のステータスを進行中も終端も区別せず返す", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				userID := "fc000000-0000-4000-8000-000000000001"
 				productID := mustParse(t, "fd000000-0000-4000-8000-000000000001")
-				insertPurchaseOwner(ctx, t, drv, userID)
-				insertProductRow(ctx, t, drv, productID, "廃番判定対象", 10)
+				userfixture.InsertUser(ctx, t, testDB, userfixture.User{ID: mustParse(t, userID)})
+				insertProductRow(ctx, t, testDB, productID, 10)
 
 				shipped := "fe000000-0000-4000-8000-000000000001"
 				completed := "fe000000-0000-4000-8000-000000000002"
-				insertPurchaseWithStatus(ctx, t, drv, shipped, userID, seedShippedSID, 100, orderedAt)
-				insertPurchaseWithStatus(ctx, t, drv, completed, userID, seedCompletedSID, 200, orderedAt)
+				insertPurchaseWithStatus(ctx, t, testDB, shipped, userID, seedShippedSID, 100)
+				insertPurchaseWithStatus(ctx, t, testDB, completed, userID, seedCompletedSID, 200)
 				insertPurchaseDetailRow(
-					ctx, t, drv, mustParse(t, "ff000000-0000-4000-8000-000000000001"), mustParse(t, shipped), productID,
+					ctx, t, testDB, mustParse(t, "ff000000-0000-4000-8000-000000000001"), mustParse(t, shipped), productID,
 				)
 				insertPurchaseDetailRow(
-					ctx, t, drv, mustParse(t, "ff000000-0000-4000-8000-000000000002"), mustParse(t, completed), productID,
+					ctx, t, testDB, mustParse(t, "ff000000-0000-4000-8000-000000000002"), mustParse(t, completed), productID,
 				)
 
 				statuses, err := repo.FindStatusesByProductID(ctx, productID)
@@ -83,21 +102,20 @@ func Test_repository_FindStatusesByProductID(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				userID := "fc000000-0000-4000-8000-000000000002"
 				productID := mustParse(t, "fd000000-0000-4000-8000-000000000002")
-				insertPurchaseOwner(ctx, t, drv, userID)
-				insertProductRow(ctx, t, drv, productID, "重複ステータス対象", 10)
+				userfixture.InsertUser(ctx, t, testDB, userfixture.User{ID: mustParse(t, userID)})
+				insertProductRow(ctx, t, testDB, productID, 10)
 
 				first := "fe000000-0000-4000-8000-000000000003"
 				second := "fe000000-0000-4000-8000-000000000004"
-				insertPurchaseWithStatus(ctx, t, drv, first, userID, seedShippedSID, 100, orderedAt)
-				insertPurchaseWithStatus(ctx, t, drv, second, userID, seedShippedSID, 200, orderedAt)
+				insertPurchaseWithStatus(ctx, t, testDB, first, userID, seedShippedSID, 100)
+				insertPurchaseWithStatus(ctx, t, testDB, second, userID, seedShippedSID, 200)
 				insertPurchaseDetailRow(
-					ctx, t, drv, mustParse(t, "ff000000-0000-4000-8000-000000000003"), mustParse(t, first), productID,
+					ctx, t, testDB, mustParse(t, "ff000000-0000-4000-8000-000000000003"), mustParse(t, first), productID,
 				)
 				insertPurchaseDetailRow(
-					ctx, t, drv, mustParse(t, "ff000000-0000-4000-8000-000000000004"), mustParse(t, second), productID,
+					ctx, t, testDB, mustParse(t, "ff000000-0000-4000-8000-000000000004"), mustParse(t, second), productID,
 				)
 
 				statuses, err := repo.FindStatusesByProductID(ctx, productID)
@@ -111,9 +129,8 @@ func Test_repository_FindStatusesByProductID(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				productID := mustParse(t, "fd000000-0000-4000-8000-000000000003")
-				insertProductRow(ctx, t, drv, productID, "未購入商品", 10)
+				insertProductRow(ctx, t, testDB, productID, 10)
 
 				statuses, err := repo.FindStatusesByProductID(ctx, productID)
 
@@ -126,18 +143,17 @@ func Test_repository_FindStatusesByProductID(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				userID := "fc000000-0000-4000-8000-000000000003"
 				target := mustParse(t, "fd000000-0000-4000-8000-000000000004")
 				other := mustParse(t, "fd000000-0000-4000-8000-000000000005")
-				insertPurchaseOwner(ctx, t, drv, userID)
-				insertProductRow(ctx, t, drv, target, "対象商品", 10)
-				insertProductRow(ctx, t, drv, other, "別商品", 10)
+				userfixture.InsertUser(ctx, t, testDB, userfixture.User{ID: mustParse(t, userID)})
+				insertProductRow(ctx, t, testDB, target, 10)
+				insertProductRow(ctx, t, testDB, other, 10)
 
 				purchaseID := "fe000000-0000-4000-8000-000000000005"
-				insertPurchaseWithStatus(ctx, t, drv, purchaseID, userID, seedShippedSID, 100, orderedAt)
+				insertPurchaseWithStatus(ctx, t, testDB, purchaseID, userID, seedShippedSID, 100)
 				insertPurchaseDetailRow(
-					ctx, t, drv, mustParse(t, "ff000000-0000-4000-8000-000000000005"), mustParse(t, purchaseID), other,
+					ctx, t, testDB, mustParse(t, "ff000000-0000-4000-8000-000000000005"), mustParse(t, purchaseID), other,
 				)
 
 				statuses, err := repo.FindStatusesByProductID(ctx, target)
@@ -167,24 +183,18 @@ func Test_repository_FindStatusesByProductID(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				userID := "fc000000-0000-4000-8000-00000000000e"
 				productID := mustParse(t, "fd000000-0000-4000-8000-00000000000e")
-				insertPurchaseOwner(ctx, t, drv, userID)
-				insertProductRow(ctx, t, drv, productID, "未知ステータス対象", 10)
+				userfixture.InsertUser(ctx, t, testDB, userfixture.User{ID: mustParse(t, userID)})
+				insertProductRow(ctx, t, testDB, productID, 10)
 
-				// 業務キーの解決はドメインが持つため、永続化側に未知の code があれば再構築で弾かれる。
 				unknownStatusID := "fb000000-0000-4000-8000-0000000000ee"
-				_, err := drv.Exec(ctx,
-					"INSERT INTO purchase_statuses (id, code, name, sort_key) VALUES ($1,$2,$3,$4)",
-					unknownStatusID, 99, "未知", 99,
-				)
-				require.NoError(t, err)
+				insertUnknownStatus(ctx, t, testDB, unknownStatusID)
 
 				purchaseID := "fe000000-0000-4000-8000-00000000000e"
-				insertPurchaseWithStatus(ctx, t, drv, purchaseID, userID, unknownStatusID, 100, orderedAt)
+				insertPurchaseWithStatus(ctx, t, testDB, purchaseID, userID, unknownStatusID, 100)
 				insertPurchaseDetailRow(
-					ctx, t, drv, mustParse(t, "ff000000-0000-4000-8000-00000000000e"), mustParse(t, purchaseID), productID,
+					ctx, t, testDB, mustParse(t, "ff000000-0000-4000-8000-00000000000e"), mustParse(t, purchaseID), productID,
 				)
 
 				statuses, serr := repo.FindStatusesByProductID(ctx, productID)

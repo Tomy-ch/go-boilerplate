@@ -56,7 +56,7 @@ README に記載されたエントリと実態を比較する。
 
 - 隠しファイル／ディレクトリ（`.git`, `.DS_Store`, `.gitkeep` 等）。README で明示的に文書化されている場合のみ扱う。
 - ビルド成果物および ignored ファイル（スコープルートかその上の `.gitignore` にマッチするもの）。
-- 生成ファイル（`**/*.gen.go`, `*.sql.go`, `*_mock.go`, `**/openapi.gen.yaml`, `vendor/`）。
+- 生成ファイル（`**/*.gen.go`, `*_mock.go`, `**/openapi.gen.yaml`, `vendor/`）。
 - 独自 README を持つネストディレクトリの内部。
 
 ## リポジトリ規約
@@ -76,7 +76,7 @@ AGENTS.md の "Exception: Skill Execution" 節に基づき、このスキル実�
 スキル実行中でも保護対象として維持されるもの:
 
 - `AGENTS.md` / `CLAUDE.md`
-- 生成ファイル（`**/*.gen.go`, `*.sql.go`, `*_mock.go`, `**/openapi.gen.yaml`, `docs/` 配下の生成物）
+- 生成ファイル（`**/*.gen.go`, `*_mock.go`, `**/openapi.gen.yaml`, `docs/` 配下の生成物）
 - `.claude/settings.json` の `permissions.deny` に列挙された任意のパス
 - スコープルート配下のその他全ファイル／ディレクトリ（読み取りはするが書き込みはしない）
 

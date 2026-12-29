@@ -7,12 +7,15 @@ import (
 
 	"go-boilerplate/internal/config"
 	domaincoupon "go-boilerplate/internal/domain/coupon"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
+	"go-boilerplate/internal/infrastructure/rdb/repository/coupon/couponfixture"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/infrastructure/system"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/boundary/tx"
+	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 	"go-boilerplate/pkg/xerrors"
 
@@ -35,6 +38,16 @@ var (
 	errCouponRestored = xerrors.New("coupon restored")
 )
 
+func newTxManager(t *testing.T, db driver.DatabaseDriver) tx.Manager {
+	t.Helper()
+	return driver.NewTransactionManager(
+		db,
+		config.NewDatabaseConfig(config.MockConfigForTest(t)),
+		logging.NewTestLogger(t),
+		system.NewSleeper(),
+	)
+}
+
 // Test_lockByIDSerializesRestoreAgainstRedeem は、返却（キャンセル）と引き換え（購入確定）が同じクーポン行へ
 // 同時に到達したとき、LockByID が両者を直列化し、待たされた側が返却後の状態を観測することを検証します。
 //
@@ -49,28 +62,27 @@ func Test_lockByIDSerializesRestoreAgainstRedeem(t *testing.T) {
 
 	repo := &repository{db: testDB, tracer: observability.NewMockInfraLayerTracer(t)}
 
-	newTxManager := func() tx.Manager {
-		return driver.NewTransactionManager(
-			testDB,
-			config.NewDatabaseConfig(config.MockConfigForTest(t)),
-			logging.NewTestLogger(t),
-			system.NewSleeper(),
-		)
-	}
-
 	ctx := context.Background()
 	now := time.Now().UTC()
 	targetID := uuidtestkit.NewTestFromSalt(t, "race-restore-coupon")
 
 	// 共有シードを使うと他テストへ波及するため、この検証専用の使用済みクーポンを立てて後始末で物理削除する。
-	_, insertErr := driver.New(ctx, testDB).Exec(ctx,
-		`INSERT INTO coupons (id, user_id, discount_kind, discount_value, scope_kind, expires_at, used_at, issued_at)
-		 VALUES ($1, $2, 2, '0.10', 1, $3, $4, $5)`,
-		targetID, mustParse(t, seedBobUserID), now.Add(30*24*time.Hour), now, now.Add(-24*time.Hour))
-	require.NoError(t, insertErr)
+	couponfixture.InsertCoupon(ctx, t, testDB, couponfixture.Coupon{
+		ID:            targetID,
+		UserID:        mustParse(t, seedBobUserID),
+		DiscountKind:  2,
+		DiscountValue: decimaltestkit.MustParse(t, "0.10"),
+		ScopeKind:     1,
+		ExpiresAt:     now.Add(30 * 24 * time.Hour),
+		UsedAt:        &now,
+		IssuedAt:      now.Add(-24 * time.Hour),
+	})
 	t.Cleanup(func() {
-		_, cleanupErr := driver.New(ctx, testDB).Exec(ctx, "DELETE FROM coupons WHERE id = $1", targetID)
-		require.NoError(t, cleanupErr)
+		q := query.Use(driver.Gorm(ctx, testDB))
+		_, err := q.Coupon.WithContext(driver.WithQueryName(ctx, "test.delete_coupon")).
+			Where(q.Coupon.ID.Eq(targetID)).
+			Delete()
+		require.NoError(t, err)
 	})
 
 	restoreLocked := make(chan struct{})
@@ -83,7 +95,7 @@ func Test_lockByIDSerializesRestoreAgainstRedeem(t *testing.T) {
 	go func() {
 		defer close(redeemDone)
 		<-restoreLocked
-		redeemResult <- newTxManager().Do(ctx, func(txCtx context.Context) error {
+		redeemResult <- newTxManager(t, testDB).Do(ctx, func(txCtx context.Context) error {
 			redeeming, lockErr := repo.LockByID(txCtx, targetID)
 			redeemAcquiredAt <- time.Now()
 			if lockErr != nil {
@@ -98,7 +110,7 @@ func Test_lockByIDSerializesRestoreAgainstRedeem(t *testing.T) {
 	}()
 
 	// 返却役: クーポン行を排他ロックしてから未使用への差し戻しを確定させる。
-	require.NoError(t, newTxManager().Do(ctx, func(txCtx context.Context) error {
+	require.NoError(t, newTxManager(t, testDB).Do(ctx, func(txCtx context.Context) error {
 		restoring, lockErr := repo.LockByID(txCtx, targetID)
 		if lockErr != nil {
 			return lockErr

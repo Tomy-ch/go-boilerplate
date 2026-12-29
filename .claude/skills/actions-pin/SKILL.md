@@ -64,7 +64,7 @@ Per the "Exception: Skill Execution" clause in `CLAUDE.md`, the following paths 
 The following remain protected even during skill execution:
 
 - `AGENTS.md` / `CLAUDE.md`
-- Generated files (`**/*.gen.go`, `*.sql.go`, `*_mock.go`, `**/openapi.gen.yaml`, generated content under `docs/`)
+- Generated files (`**/*.gen.go`, `*_mock.go`, `**/openapi.gen.yaml`, generated content under `docs/`)
 - Any file unrelated to the pin upgrade. Do NOT change `with:` inputs, step logic, or `scripts/toolchain/pin-actions` — if a bump needs an input change, surface it and stop.
 
 ## The Target-Selection Rule (core of this skill)

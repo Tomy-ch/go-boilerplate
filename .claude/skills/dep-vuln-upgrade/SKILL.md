@@ -142,7 +142,7 @@ Hard-protected even during this skill (never touch):
 
 - `AGENTS.md` / `CLAUDE.md`
 - `node_modules/**` (build product, not tracked source), and `vendor/**` **except** via `go mod vendor` as above
-- Generated files edited by hand (`**/*.gen.go`, `*.sql.go`, `*_mock.go`, `**/openapi.gen.yaml`, generated content under `docs/`) — regeneration via `make` is fine; hand-editing is not.
+- Generated files edited by hand (`**/*.gen.go`, `*_mock.go`, `**/openapi.gen.yaml`, generated content under `docs/`) — regeneration via `make` is fine; hand-editing is not.
 - Any package NOT named in the advisory list. This skill is targeted; it must not opportunistically bump neighbors.
 
 ## Execution Steps

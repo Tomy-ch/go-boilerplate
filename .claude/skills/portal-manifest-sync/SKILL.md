@@ -15,7 +15,7 @@ This skill audits `docs/portal/manifest.yaml` against the real `README.md` / `RE
 The portal is a **curated, narrative manual for humans to read**. It is intentionally NOT a complete dictionary of every README in the repo:
 
 - An exhaustive enumeration of every sub-package's README would bury the conceptual flow under noise (a `di/server/extension/decoration/README.md`-level entry adds little to a reader trying to understand the architecture).
-- The `dst` filenames inside `manifest.yaml` are curated for human navigability (e.g., `database/dml/README.md` → `sqlc-query-guide.md`, not a mechanical `database-dml.md`). Bulk additions break this curation discipline.
+- The `dst` filenames inside `manifest.yaml` are curated for human navigability (e.g., `env/README.md` → `environment-variables.md`, not a mechanical `env.md`). Bulk additions break this curation discipline.
 
 Therefore an on-disk README that is not registered is **not drift** — it is a candidate awaiting human curation judgment.
 
@@ -203,7 +203,7 @@ Where `<flat-hyphenated-name>` is the src path with the layer prefix stripped an
 - `internal/controller/handler/debug/README.md` → `docs/portal/guides/controller-handler-debug.md` (if it were added) <!-- skill-lint-ignore -->
 - `internal/controller/README.md` → `docs/portal/guides/controller.md` (example output after generation) <!-- skill-lint-ignore -->
 
-If a group's dsts deviate from this pattern, follow that group's actual convention. Some groups use bespoke names (e.g., `database/dml/README.md` → `sqlc-query-guide.md`); do not try to mechanically rename — show the convention literally.
+If a group's dsts deviate from this pattern, follow that group's actual convention. Some groups use bespoke names (e.g., `env/README.md` → `environment-variables.md`); do not try to mechanically rename — show the convention literally.
 
 ## Step 6. Report
 

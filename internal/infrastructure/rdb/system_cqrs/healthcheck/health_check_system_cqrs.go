@@ -7,7 +7,6 @@ import (
 
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/pgerror"
-	"go-boilerplate/internal/infrastructure/rdb/sqlc/gen"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/healthcheck/query"
 )
@@ -28,16 +27,14 @@ func New(
 	}
 }
 
-// CheckDBHealth は、軽量クエリを 1 本発行して往復レイテンシを計測し、応答があれば Ready=true と
-// 応答時刻・レイテンシを返します。
+// CheckDBHealth は、DB が応答すれば、Ready=true と、応答時刻・確認にかかった時間を返します。
+// ctx のトランザクションは使わず、pool の別の接続で確かめます。
 func (s *systemQuery) CheckDBHealth(ctx context.Context) (query.DBHealth, error) {
 	ctx, endSpan := s.tracer.Start(ctx)
 	defer endSpan()
 
 	start := time.Now()
-	db := gen.New(driver.New(ctx, s.db))
-	_, err := db.GetDBHealthCheck(ctx)
-	if err != nil {
+	if err := s.db.Ping(ctx); err != nil {
 		return query.DBHealth{}, pgerror.NormalizeError(err)
 	}
 	respondedAt := time.Now()

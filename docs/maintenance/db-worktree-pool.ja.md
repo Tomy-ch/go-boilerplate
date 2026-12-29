@@ -112,7 +112,7 @@ o11y は共有が利点になる（全 checkout のトレース / メトリク�
   注意。詳細は `env/README.md` の Changing the Timezone を参照。
 - **スキーマ安全性**: acquire は取得後に `wt<N>_local` / `wt<N>_test` を drop→migrate→seed で
   自ブランチのスキーマへ作り直す。別ブランチが使ったスロットを引き継いでも安全。
-- **スキーマ生成の隔離**: `make gen-query` の `dump-schema` と `gen-db-schema` は共有 `local` も自分の作業用
+- **スキーマ生成の隔離**: `make gen-query` の `dump-schema`・`gen-db-schema`・`gen-dao` は共有 `local` も自分の作業用
   データベースも読まず、使い捨てデータベース（`SCHEMA_GEN_DB` — スロット保持時は `gen_schema_wt<N>`、主 checkout は
   `gen_schema`）を drop し、当該ブランチの migration から作り直して読む。決定的な出力には
   その直前の無条件な drop → migrate が要るが、それは作業用データベースへは打てない（`gen-query` の
@@ -122,7 +122,7 @@ o11y は共有が利点になる（全 checkout のトレース / メトリク�
   1 つ目がファイルを書き終えるまで待ち、データベースの名前は全工程を通して 1 度だけ解決する。ロックは、
   利用者ごとのファイルへの flock で、置き場所は `GOBP_DB_POOL_DIR` に左右されず、保持するプロセスより長くは残らない。
   生成が動いている間は、そのスロットを解放できず、別の worktree が取ることもできない。ローカル専用のガードで、CI は fresh な postgres service を migrate 済みに
-  して `dump-schema-ci` と `gen-db-schema-pages-ci` を直接呼ぶため本経路は通らない。
+  して `dump-schema-ci`・`gen-dao-ci`・`gen-db-schema-pages-ci` を直接呼ぶため本経路は通らない。
 - **使用中のロック**: レシピの中でデータベースの所有を確かめるターゲットのすべてと `make realtime-reset` は、
   その確認から作業の終わりまで、スロットの共有ロックを持つ。`db-init` と `db-reinit` は全工程を通して持ち、
   `slot-acquire` はリースより後の全工程を通して持つ。持っている間は、この checkout の

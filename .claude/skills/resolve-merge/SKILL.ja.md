@@ -23,8 +23,8 @@
 
 ## なぜ必要か
 
-**このリポジトリでは、衝突マーカーの大半が誰も編集すべきでないファイルに落ちる。** `*.gen.go`、`*.sql.go`、
-`*_mock.go`、`openapi.gen.yaml`、`database/gen/*.gen.sql`、生成された `docs/` ツリー、pin lockfile ——
+**このリポジトリでは、衝突マーカーの大半が誰も編集すべきでないファイルに落ちる。** `*.gen.go`、
+`*_mock.go`、`openapi.gen.yaml`、`database/gen/schema.gen.sql`、生成された `docs/` ツリー、pin lockfile ——
 どれも生成器か resolver を持っており、どれにも正しい「側」が無い。
 
 そこで片側を選ぶと、選べる中で最悪の結果になる。マーカーが無く、レビューも通り、そして元から再現できない
@@ -32,8 +32,8 @@
 コードの失敗としてそれを捕まえる。
 
 2 つ目の理由はもっと静かである。**clean なマージは finished なマージではない。**
-`database/gen/*.gen.sql` は DML ファイルの連結物であり、2 つのブランチがそれぞれ 1 ファイル追加すれば、
-衝突は 1 つも起きないまま連結物だけが古くなる。書かれたものではなく導出されたものすべてに同じことが言える。
+スキーマのダンプと DAO は migration の全体から作るので、2 つのブランチがそれぞれ migration を 1 つ足せば、
+衝突は 1 つも起きないまま両方が古くなる。書かれたものではなく導出されたものすべてに同じことが言える。
 衝突で名付けられたスキルはまさにその場合に飛ばされる。だからこのスキルはマージで名付けられている。
 
 ## 引数
@@ -77,8 +77,8 @@ git diff --name-only --diff-filter=U
 
 | クラス | パス | 解決 |
 | --- | --- | --- |
-| 生成物 — Go / API | `**/*.gen.go`、`**/*.sql.go`、`**/*_mock.go`、`openapi/openapi.gen.yaml` | 両側を捨てる。`make gen-api` / `make gen-query` |
-| 生成物 — DML 連結 | `database/gen/*.gen.sql` | `make merge-dml` → `make gen-sqlc`。**衝突していなくても走る** |
+| 生成物 — Go / API | `**/*.gen.go`、`**/*_mock.go`、`openapi/openapi.gen.yaml` | 両側を捨てる。`make gen-api` / `make gen-query` |
+| 生成物 — DB | `database/gen/schema.gen.sql`、`internal/infrastructure/rdb/dao/gen/**`、`docs/db-schema/**` | `make gen-query`。共有の DB の起動と、worktree ではスロット（`make slot-acquire`）が要る。**どちらかの側が migration か生成器を変えたときは、衝突していなくても走る** |
 | 生成物 — docs | `docs/openapi/**` | OpenAPI HTML は release push のワークフローが再生成する。 |
 | Git 追跡外の生成文書 | Pages 成果物とローカルプレビュー | DB レポートとポータル出力は Pages が生成し、godoc とカバレッジ HTML はローカル生成のみ。いずれもマージ対象にしない。 |
 | pin lockfile | `.github/actions-pin.toml`、`docker/images-pin.toml` | 行を選ばない。`make pin-actions-resolve` + `make pin-actions-apply`、`make pin-images-resolve` + `make pin-images-apply` |
@@ -97,11 +97,15 @@ git diff --name-only --diff-filter=U
 ## Step 3 — クラス順に適用する
 
 依存順に解決する。複数のクラスが互いを供給しているためである: `mise.toml` は `sync-versions` の前、
-マイグレーションは `merge-dml` の前、DML は `gen-sqlc` の前、OpenAPI の元は `gen-api` の前。
+マイグレーションは `gen-query` の前、OpenAPI の元は `gen-api` の前。
 
 生成物クラスではどれも同じ動きで、はっきり述べる価値がある。**ファイルをマージするのではなく、衝突を消して
-作り直す。** 両側から正本を取り —— マイグレーション集合、DML ファイル群、`openapi/openapi.yaml`、
+作り直す。** 両側から正本を取り —— マイグレーション集合、`openapi/openapi.yaml`、
 `mise.toml` —— *そちら*が衝突していれば解決し、そのうえで生成器を回して生成物を作らせる。
+
+DAO だけは、先に 2 つ手順が要る。`make gen-query` は生成の前にアプリケーションをコンパイルするので、衝突した DAO や
+一部を消した DAO、衝突した API のコードからは始められない。API のコードを作り直す必要があれば先に `make gen-api` を回し、`git restore --source=MERGE_HEAD -- internal/infrastructure/rdb/dao/gen` で
+片側の一式を置いてから実行する。結果はフォルダごと置き換わる。もう片側にしか無い列・表・model の型を使うコードは、型の宣言も含めて、生成の間だけスタブにし、後で戻す。
 
 pin lockfile はエントリを突き合わせるのではなく resolver を回す。lockfile は tag → SHA のキャッシュであり、
 手でマージすると、その tag に一度も対応したことのない SHA を持つエントリが残りうる。以後のすべての検査は
@@ -112,8 +116,8 @@ pin lockfile はエントリを突き合わせるのではなく resolver を回
 Step 2 が何も見つけなかったかどうかに関わらずこれを回し、回したと述べる:
 
 ```bash
-make merge-dml && make gen-sqlc     # database/gen/*.gen.sql は連結物
 make gen-api                        # OpenAPI 由来のコードと mock
+make gen-query                      # スキーマのダンプ・DAO・スキーマの頁。どれかが衝突したか、migration か生成器が変わったとき
 make sync-versions                  # mise.toml → go.mod / Dockerfile / README
 ```
 

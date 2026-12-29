@@ -175,11 +175,12 @@ func Test_usecase_IssueCoupon(t *testing.T) {
 
 			u, deps := newTestUsecase(t)
 
+			authn, _ := newTestAuthn(t)
 			deps.authorizer.EXPECT().
-				Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+				Authorize(gomock.Any(), authn, authz.ActionCouponIssue, authz.NewResource("coupon", nil)).
 				Return(apperror.ErrPermissionDenied)
 
-			_, err := u.IssueCoupon(t.Context(), &auth.Authn{}, newIssueParams(t, recipientID))
+			_, err := u.IssueCoupon(t.Context(), authn, newIssueParams(t, recipientID))
 
 			require.ErrorIs(t, err, apperror.ErrPermissionDenied)
 		})

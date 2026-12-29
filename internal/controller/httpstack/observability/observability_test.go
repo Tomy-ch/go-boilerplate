@@ -15,6 +15,7 @@ import (
 	"go-boilerplate/internal/controller/httpstack/timeout"
 	obs "go-boilerplate/internal/observability"
 	"go-boilerplate/internal/observability/testkit"
+	"go-boilerplate/pkg/xerrors"
 
 	"github.com/labstack/echo/v5"
 	"github.com/stretchr/testify/assert"
@@ -243,6 +244,15 @@ func TestMiddleware_ResponseStatus(t *testing.T) {
 			assert.Contains(t, got.span, ` status=Error:"context deadline exceeded" `)
 			assert.Contains(t, got.span, `error.type=STRING:"context.deadlineExceededError"`)
 			assert.Equal(t, metricsOf("503"), got.metrics)
+		})
+
+		t.Run("deadline超過を含む結果不明は、外側のtimeoutがあっても500で返し500で記録する", func(t *testing.T) {
+			t.Setenv("OTEL_TRACES_SAMPLER", "always_on")
+			got := serve(t, failWith(xerrors.Join(apperror.ErrOutcomeUnknown, context.DeadlineExceeded)), timeout.Middleware(time.Minute))
+
+			assert.Equal(t, http.StatusInternalServerError, got.code)
+			assert.Equal(t, "500", statusIn(t, got.span))
+			assert.Equal(t, metricsOf("500"), got.metrics)
 		})
 
 		t.Run("後段がdeadlineの無いcontextに差し替えてもdeadline超過を503で記録する", func(t *testing.T) {

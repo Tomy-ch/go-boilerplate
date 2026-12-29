@@ -44,7 +44,7 @@ At launch, confirm target directories, severity threshold, and stop granularity 
   treat it as deferred or resolved).
 - **Linked findings within the same md** are fixed together in one commit within the bounds of not
   breaking the public API.
-- **Do not change protected targets**: generated artifacts (`*.gen.go` / `*.sql.go` / `*_mock.go` /
+- **Do not change protected targets**: generated artifacts (`*.gen.go` / `*_mock.go` /
   `openapi.gen.yaml` / `docs/` generated content), `AGENTS.md`, under deny. For a generated-artifact
   finding, fix the source or defer.
 - The default scope is CLAUDE.md's AI modification range (`internal/` `pkg/` `database/` `openapi/`).
