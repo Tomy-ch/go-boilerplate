@@ -84,12 +84,12 @@
     "eventClaim": "SELECT \"o\".\"id\",\"o\".\"message_id\",\"o\".\"event_type\",\"o\".\"payload\",\"o\".\"headers\",\"o\".\"attempts\",\"o\".\"created_at\" FROM \"outbox\" AS \"o\" WHERE \"o\".\"status\" = 'pending' AND \"o\".\"delivery_channel\" = $1 AND \"o\".\"next_attempt_at\" <= NOW() AND NOT EXISTS (SELECT \"earlier\".\"id\" FROM \"outbox\" AS \"earlier\" WHERE \"earlier\".\"ordering_key\" = \"o\".\"ordering_key\" AND \"earlier\".\"ordering_sequence\" < \"o\".\"ordering_sequence\" AND \"earlier\".\"status\" <> 'published') ORDER BY \"o\".\"id\" LIMIT $2 FOR UPDATE OF \"o\" SKIP LOCKED",
     "eventPublished": "UPDATE \"outbox\" SET \"status\"=$1,\"published_at\"=NOW() WHERE \"outbox\".\"id\" = $2 AND \"outbox\".\"status\" = $3",
     "eventFailed": "UPDATE \"outbox\" SET \"attempts\"=\"outbox\".\"attempts\"+$1,\"last_error\"=$2,\"next_attempt_at\"=$3 WHERE \"outbox\".\"id\" = $4 AND \"outbox\".\"status\" = $5",
-    "cartUpdate": "UPDATE \"carts\" SET \"user_id\"=$1,\"session_token\"=NULL,\"expires_at\"=$2,\"updated_at\"=NOW() WHERE \"carts\".\"id\" = $3",
+    "cartUpdate": "UPDATE \"carts\" SET \"user_id\"=$1,\"session_token\"=$2,\"expires_at\"=$3,\"updated_at\"=NOW() WHERE \"carts\".\"id\" = $4",
     "cartItemUpsert": "INSERT INTO \"cart_items\" (\"id\",\"cart_id\",\"product_id\",\"quantity\",\"last_seen_price\",\"added_at\") VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT ON CONSTRAINT cart_items_cart_id_product_id_unique DO UPDATE SET \"last_seen_price\"=\"excluded\".\"last_seen_price\",\"quantity\"=\"excluded\".\"quantity\",\"updated_at\"=NOW()",
     "cartItemsDeleteExcept": "DELETE FROM \"cart_items\" WHERE \"cart_items\".\"cart_id\" = $1 AND \"cart_items\".\"product_id\" NOT IN ($2,$3)",
     "cartItemsDeleteAll": "DELETE FROM \"cart_items\" WHERE \"cart_items\".\"cart_id\" = $1",
     "userFind": "SELECT * FROM \"users\" WHERE \"users\".\"id\" = $1 AND \"users\".\"deleted_at\" IS NULL LIMIT $2",
-    "userUpdate": "UPDATE \"users\" SET \"first_name\"=$1,\"last_name\"=$2,\"email\"=$3,\"phone\"=$4,\"prefecture_id\"=$5,\"city\"=$6,\"street\"=$7,\"building\"=NULL,\"postal_code\"=$8,\"updated_at\"=$9,\"deleted_at\"=NULL WHERE \"users\".\"id\" = $10 AND \"users\".\"deleted_at\" IS NULL",
+    "userUpdate": "UPDATE \"users\" SET \"first_name\"=$1,\"last_name\"=$2,\"email\"=$3,\"phone\"=$4,\"prefecture_id\"=$5,\"city\"=$6,\"street\"=$7,\"building\"=$8,\"postal_code\"=$9,\"updated_at\"=$10,\"deleted_at\"=$11 WHERE \"users\".\"id\" = $12 AND \"users\".\"deleted_at\" IS NULL",
     "productsFirst": "SELECT \"products\".*,\"product_statuses\".\"name\" AS \"status_name\",\"product_categories\".\"name\" AS \"category_name\" FROM \"products\" INNER JOIN \"product_statuses\" ON \"products\".\"status_id\" = \"product_statuses\".\"id\" INNER JOIN \"product_categories\" ON \"products\".\"category_id\" = \"product_categories\".\"id\" WHERE \"products\".\"published_at\" IS NOT NULL ORDER BY \"products\".\"published_at\" DESC,\"products\".\"id\" DESC LIMIT $1",
     "productsFiltered": "SELECT \"products\".*,\"product_statuses\".\"name\" AS \"status_name\",\"product_categories\".\"name\" AS \"category_name\" FROM \"products\" INNER JOIN \"product_statuses\" ON \"products\".\"status_id\" = \"product_statuses\".\"id\" INNER JOIN \"product_categories\" ON \"products\".\"category_id\" = \"product_categories\".\"id\" WHERE \"products\".\"published_at\" IS NOT NULL AND \"products\".\"category_id\" = $1 AND \"products\".\"status_id\" = $2 AND \"products\".\"price\" >= $3 AND \"products\".\"price\" <= $4 AND \"products\".\"quantity\" >= $5 AND \"products\".\"quantity\" <= $6 AND \"products\".\"discontinued_at\" IS NULL AND (\"products\".\"name\" ILIKE $7 OR \"products\".\"description\" ILIKE $8) AND \"product_categories\".\"code\" IN ($9,$10) AND \"product_statuses\".\"code\" IN ($11,$12) ORDER BY \"products\".\"published_at\" DESC,\"products\".\"id\" DESC LIMIT $13",
     "productsNext": "SELECT \"products\".*,\"product_statuses\".\"name\" AS \"status_name\",\"product_categories\".\"name\" AS \"category_name\" FROM \"products\" INNER JOIN \"product_statuses\" ON \"products\".\"status_id\" = \"product_statuses\".\"id\" INNER JOIN \"product_categories\" ON \"products\".\"category_id\" = \"product_categories\".\"id\" WHERE \"products\".\"published_at\" IS NOT NULL AND \"products\".\"published_at\" <= $1 AND (\"products\".\"published_at\" < $2 OR \"products\".\"id\" < $3) ORDER BY \"products\".\"published_at\" DESC,\"products\".\"id\" DESC LIMIT $4",
@@ -527,14 +527,14 @@
       "id": "Q05", "note": "カートを明細込みで現在の状態に合わせる。残す明細が在るときと無いときで、削除の文が違う", "product": true,
       "subCases": [{"id": "kept", "decision": "committed", "rows": {"cartItems": 2}, "ops": [
         {"opSeq": 1, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "begin", "shape": "begin", "parentName": "request", "evidence": ["statementLog"], "outcome": "ok", "tx": "txBegin"},
-        {"opSeq": 2, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "cartUpdate", "queryName": "cart.update", "parentName": "infrastructure.cart.Update", "bind": 3, "prepare": "ok", "evidence": ["statementLog"], "outcome": "ok", "rowsAffected": 1},
+        {"opSeq": 2, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "cartUpdate", "queryName": "cart.update", "parentName": "infrastructure.cart.Update", "bind": 4, "prepare": "ok", "evidence": ["statementLog"], "outcome": "ok", "rowsAffected": 1},
         {"opSeq": 3, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "cartItemUpsert", "queryName": "cart.upsert_item", "parentName": "infrastructure.cart.Update", "bind": 6, "prepare": "ok", "evidence": ["statementLog"], "outcome": "ok", "rowsAffected": 1},
         {"opSeq": 4, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "cartItemUpsert", "queryName": "cart.upsert_item", "parentName": "infrastructure.cart.Update", "bind": 6, "evidence": ["statementLog"], "outcome": "ok", "rowsAffected": 1},
         {"opSeq": 5, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "cartItemsDeleteExcept", "queryName": "cart.delete_items_except", "parentName": "infrastructure.cart.Update", "bind": 3, "prepare": "ok", "evidence": ["statementLog"], "outcome": "ok", "rowsAffected": 1},
         {"opSeq": 6, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "commit", "shape": "commit", "parentName": "request", "evidence": ["statementLog"], "outcome": "ok", "tx": "txCommit"}
       ]}, {"id": "emptied", "decision": "committed", "rows": {"cartItems": 0}, "ops": [
         {"opSeq": 1, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "begin", "shape": "begin", "parentName": "request", "evidence": ["statementLog"], "outcome": "ok", "tx": "txBegin"},
-        {"opSeq": 2, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "cartUpdate", "queryName": "cart.update", "parentName": "infrastructure.cart.Update", "bind": 3, "evidence": ["statementLog"], "outcome": "ok", "rowsAffected": 1},
+        {"opSeq": 2, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "cartUpdate", "queryName": "cart.update", "parentName": "infrastructure.cart.Update", "bind": 4, "evidence": ["statementLog"], "outcome": "ok", "rowsAffected": 1},
         {"opSeq": 3, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "cartItemsDeleteAll", "queryName": "cart.delete_items_except", "parentName": "infrastructure.cart.Update", "bind": 1, "prepare": "ok", "evidence": ["statementLog"], "outcome": "ok", "rowsAffected": 2},
         {"opSeq": 4, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "commit", "shape": "commit", "parentName": "request", "evidence": ["statementLog"], "outcome": "ok", "tx": "txCommit"}
       ]}]
@@ -544,7 +544,7 @@
       "subCases": [{"id": "main", "decision": "committed", "rows": {"users": 1}, "facts": {"received": 1}, "ops": [
         {"opSeq": 1, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "begin", "shape": "begin", "parentName": "request", "evidence": ["statementLog"], "outcome": "ok", "tx": "txBegin"},
         {"opSeq": 2, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "userFind", "queryName": "user.find_by_id", "parentName": "infrastructure.user.FindByID", "bind": 2, "prepare": "ok", "evidence": ["statementLog"], "outcome": "ok"},
-        {"opSeq": 3, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "userUpdate", "queryName": "user.update", "parentName": "infrastructure.user.Update", "bind": 10, "prepare": "ok", "evidence": ["statementLog"], "outcome": "ok", "rowsAffected": 1},
+        {"opSeq": 3, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "userUpdate", "queryName": "user.update", "parentName": "infrastructure.user.Update", "bind": 12, "prepare": "ok", "evidence": ["statementLog"], "outcome": "ok", "rowsAffected": 1},
         {"opSeq": 4, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "commit", "shape": "commit", "parentName": "request", "evidence": ["statementLog"], "outcome": "ok", "tx": "txCommit"}
       ]}]
     },
@@ -560,7 +560,7 @@
         {"opSeq": 1, "attempt": 1, "connSeq": 1, "op": "query", "shape": "productsNext", "queryName": "product.find_published_list", "parentName": "infrastructure.product.FindPublishedList", "bind": 4, "prepare": "ok", "evidence": ["statementLog"], "outcome": "ok"},
         {"opSeq": 2, "attempt": 1, "connSeq": 1, "op": "query", "shape": "imagesOfOne", "queryName": "product.find_images", "parentName": "infrastructure.product.FindPublishedList", "bind": 1, "evidence": ["statementLog"], "outcome": "ok"}
       ]}, {"id": "count", "decision": "none", "facts": {"business": 3}, "ops": [
-        {"opSeq": 1, "attempt": 1, "connSeq": 1, "op": "query", "shape": "productsCount", "queryName": "product.count_published", "parentName": "infrastructure.product.CountPublished", "evidence": ["statementLog"], "outcome": "ok"}
+        {"opSeq": 1, "attempt": 1, "connSeq": 1, "op": "query", "shape": "productsCount", "queryName": "product.count_published", "parentName": "infrastructure.product.CountPublished", "prepare": "ok", "evidence": ["statementLog"], "outcome": "ok"}
       ]}, {"id": "countJoined", "decision": "none", "facts": {"business": 2}, "ops": [
         {"opSeq": 1, "attempt": 1, "connSeq": 1, "op": "query", "shape": "productsCountJoined", "queryName": "product.count_published", "parentName": "infrastructure.product.CountPublished", "bind": 1, "prepare": "ok", "evidence": ["statementLog"], "outcome": "ok"}
       ]}]
@@ -569,7 +569,7 @@
       "id": "Q08", "note": "クーポンの一括発行。人数が変わっても、文と引数の数は同じ", "product": true,
       "subCases": [{"id": "nobody", "decision": "committed", "rows": {"coupons": 0}, "facts": {"received": 0, "business": 0}, "ops": [
         {"opSeq": 1, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "begin", "shape": "begin", "parentName": "request", "evidence": ["statementLog"], "outcome": "ok", "tx": "txBegin"},
-        {"opSeq": 2, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "couponRecipients", "queryName": "coupon.find_bulk_issue_recipients", "parentName": "infrastructure.coupon.IssuePromotionalCoupons", "evidence": ["statementLog"], "outcome": "ok"},
+        {"opSeq": 2, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "query", "shape": "couponRecipients", "queryName": "coupon.find_bulk_issue_recipients", "parentName": "infrastructure.coupon.IssuePromotionalCoupons", "prepare": "ok", "evidence": ["statementLog"], "outcome": "ok"},
         {"opSeq": 3, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "commit", "shape": "commit", "parentName": "request", "evidence": ["statementLog"], "outcome": "ok", "tx": "txCommit"}
       ]}, {"id": "three", "decision": "committed", "rows": {"coupons": 3}, "facts": {"received": 3, "business": 3}, "ops": [
         {"opSeq": 1, "attempt": 1, "txSeq": 1, "connSeq": 1, "op": "begin", "shape": "begin", "parentName": "request", "evidence": ["statementLog"], "outcome": "ok", "tx": "txBegin"},
@@ -836,6 +836,22 @@
     {
       "id": "N11",
       "reason": "実測の前の追加。FATAL の SQLSTATE と重さを捨てると、結果が unknown になった理由を追えないため、文の結果とは別の項目で確かめる"
+    },
+    {
+      "id": "Q05",
+      "reason": "期待値の誤り。値の無い列は SQL に NULL と書かれると見ていたが、Gen の Null() は、NULL を引数として渡す。書く値は同じなので、形と引数の数を直す"
+    },
+    {
+      "id": "Q06",
+      "reason": "期待値の誤り。値の無い列は SQL に NULL と書かれると見ていたが、Gen の Null() は、NULL を引数として渡す。書く値は同じなので、形と引数の数を直す"
+    },
+    {
+      "id": "Q07",
+      "reason": "期待値の誤り。引数の無い文は準備しないと見ていたが、pgx が準備を省くのは Exec だけで、行を読む Query は、引数が無くても接続ごとに初めの 1 回だけ準備する。絞り込みの無い件数の文の初めの 1 回に、準備を足す"
+    },
+    {
+      "id": "Q08",
+      "reason": "期待値の誤り。引数の無い文は準備しないと見ていたが、pgx が準備を省くのは Exec だけで、行を読む Query は、引数が無くても接続ごとに初めの 1 回だけ準備する。配る相手を読む文の初めの 1 回に、準備を足す"
     }
   ]
 }
