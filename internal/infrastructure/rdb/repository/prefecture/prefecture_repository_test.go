@@ -7,6 +7,7 @@ import (
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/domain/prefecture"
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
@@ -223,10 +224,11 @@ func Test_repository_FindAll(t *testing.T) {
 			txm.WithinTx(func(ctx context.Context) {
 				// seed では code=1 / sort_key=1 で先頭に来る北海道の sort_key だけを最後尾へ動かす。
 				// code は動かさないため、並びが code に従っていればこの更新では何も変わらない。
-				_, execErr := driver.New(ctx, testDB).Exec(ctx,
-					"UPDATE prefectures SET sort_key = $1 WHERE id = $2", 999, hokkaidoID,
-				)
-				require.NoError(t, execErr)
+				q := query.Use(driver.Gorm(ctx, testDB))
+				_, err := q.Prefecture.WithContext(driver.WithQueryName(ctx, "prefecture.test_set_sort_key")).
+					Where(q.Prefecture.ID.Eq(hokkaidoID)).
+					UpdateSimple(q.Prefecture.SortKey.Value(999))
+				require.NoError(t, err)
 
 				actual, err := repo.FindAll(ctx)
 				require.NoError(t, err)
@@ -246,8 +248,8 @@ func Test_repository_FindAll(t *testing.T) {
 			// エラーは返して再試行に委ねる（WithinTxE の doc 参照）。
 			txm.WithinTxE(func(ctx context.Context) error {
 				// prefectures を参照する依存行（users など）ごと空にする（tx はロールバックされる）。
-				if _, execErr := driver.New(ctx, testDB).Exec(ctx, "TRUNCATE prefectures CASCADE"); execErr != nil {
-					return execErr
+				if err := testkit.TruncateCascade(ctx, testDB, "prefectures"); err != nil {
+					return err
 				}
 
 				actual, err := repo.FindAll(ctx)
@@ -282,11 +284,10 @@ func Test_repository_FindAll(t *testing.T) {
 				require.NoError(t, err)
 
 				// code=99 は都道府県コードの有効範囲(1..47)外のため、ドメイン化に失敗する。
-				_, execErr := driver.New(ctx, testDB).Exec(ctx,
-					"INSERT INTO prefectures (id, name, code, sort_key) VALUES ($1,$2,$3,$4)",
-					invalidID, "テスト無効県", 99, 99,
-				)
-				require.NoError(t, execErr)
+				q := query.Use(driver.Gorm(ctx, testDB))
+				require.NoError(t, q.Prefecture.WithContext(driver.WithQueryName(ctx, "prefecture.test_insert_invalid")).
+					Omit(q.Prefecture.CreatedAt, q.Prefecture.UpdatedAt).
+					Create(&model.Prefecture{ID: invalidID, Name: "テスト無効県", Code: 99, SortKey: 99}))
 
 				actual, err := repo.FindAll(ctx)
 				assert.Nil(t, actual)
@@ -324,10 +325,11 @@ func Test_repository_FindByIDs(t *testing.T) {
 			txm.WithinTx(func(ctx context.Context) {
 				// seed では東京(code=8) が大阪(code=27) より先に来る。東京の sort_key だけを後ろへ動かし、
 				// code を据え置くことで、並びが code に従っていればこの更新で何も変わらない状態を作る。
-				_, execErr := driver.New(ctx, testDB).Exec(ctx,
-					"UPDATE prefectures SET sort_key = $1 WHERE id = $2", 998, tokyoID,
-				)
-				require.NoError(t, execErr)
+				q := query.Use(driver.Gorm(ctx, testDB))
+				_, err := q.Prefecture.WithContext(driver.WithQueryName(ctx, "prefecture.test_set_sort_key")).
+					Where(q.Prefecture.ID.Eq(tokyoID)).
+					UpdateSimple(q.Prefecture.SortKey.Value(998))
+				require.NoError(t, err)
 
 				actual, err := repo.FindByIDs(ctx, []uuid.UUID{tokyoID, osakaID})
 				require.NoError(t, err)
@@ -436,11 +438,10 @@ func Test_repository_FindByIDs(t *testing.T) {
 				require.NoError(t, err)
 
 				// code=99 は都道府県コードの有効範囲(1..47)外のため、ドメイン化に失敗する。
-				_, execErr := driver.New(ctx, testDB).Exec(ctx,
-					"INSERT INTO prefectures (id, name, code, sort_key) VALUES ($1,$2,$3,$4)",
-					invalidID, "テスト無効県", 99, 98,
-				)
-				require.NoError(t, execErr)
+				q := query.Use(driver.Gorm(ctx, testDB))
+				require.NoError(t, q.Prefecture.WithContext(driver.WithQueryName(ctx, "prefecture.test_insert_invalid")).
+					Omit(q.Prefecture.CreatedAt, q.Prefecture.UpdatedAt).
+					Create(&model.Prefecture{ID: invalidID, Name: "テスト無効県", Code: 99, SortKey: 98}))
 
 				actual, err := repo.FindByIDs(ctx, []uuid.UUID{invalidID})
 				assert.Nil(t, actual)

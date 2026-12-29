@@ -7,6 +7,8 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/domain/user"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
@@ -34,9 +36,7 @@ func Test_repository_FindByID(t *testing.T) {
 		t.Run("存在するIDのユーザーを、全ての項目を写して返す", func(t *testing.T) {
 			t.Parallel()
 			txm.WithinTx(func(ctx context.Context) {
-				var createdAt, updatedAt time.Time
-				require.NoError(t, driver.New(ctx, testDB).
-					QueryRow(ctx, "SELECT created_at, updated_at FROM users WHERE id = $1", seededID).Scan(&createdAt, &updatedAt))
+				row := takeUserRow(ctx, t, testDB, seededID)
 
 				got, err := repo.FindByID(ctx, seededID)
 
@@ -52,8 +52,8 @@ func Test_repository_FindByID(t *testing.T) {
 				assert.Equal(t, new("Building G"), got.Building())
 				assert.Equal(t, "890-0001", got.PostalCode())
 				assert.Nil(t, got.DeletedAt())
-				assert.True(t, createdAt.Equal(got.CreatedAt()))
-				assert.True(t, updatedAt.Equal(got.UpdatedAt()))
+				assert.True(t, row.CreatedAt.Equal(got.CreatedAt()))
+				assert.True(t, row.UpdatedAt.Equal(got.UpdatedAt()))
 			})
 		})
 	})
@@ -147,17 +147,21 @@ func Test_repository_Update(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				u, err := repo.FindByID(ctx, firstID)
 				require.NoError(t, err)
 				// 作成日時は書かない列なので、集約と違う値を行に入れて確かめる。
-				_, err = drv.Exec(ctx,
-					"UPDATE users SET created_at = '2020-01-02T03:04:05Z', updated_at = '2021-02-03T04:05:06Z' WHERE id = $1", firstID)
+				q := query.Use(driver.Gorm(ctx, testDB))
+				_, err = q.User.WithContext(driver.WithQueryName(ctx, "user.test_set_times")).
+					Where(q.User.ID.Eq(firstID)).
+					UpdateSimple(
+						q.User.CreatedAt.Value(time.Date(2020, time.January, 2, 3, 4, 5, 0, time.UTC)),
+						q.User.UpdatedAt.Value(time.Date(2021, time.February, 3, 4, 5, 6, 0, time.UTC)),
+					)
 				require.NoError(t, err)
 				prefectureID, err := uuid.Parse("71e69706-5c1a-4cef-a7cb-c44b8b79c89b")
 				require.NoError(t, err)
 				require.NotEqual(t, prefectureID, u.PrefectureID())
-				otherBefore := userRowJSON(ctx, t, drv, lastID)
+				otherBefore := takeUserRow(ctx, t, testDB, lastID)
 				require.NoError(t, u.UpdateProfile(user.Profile{
 					FirstName: "名", LastName: "姓", Email: "update-columns@example.com", Phone: "111",
 					PrefectureID: prefectureID, City: "市", Street: "番地", Building: new("棟"), PostalCode: "222-2222",
@@ -165,22 +169,21 @@ func Test_repository_Update(t *testing.T) {
 
 				require.NoError(t, repo.Update(ctx, u))
 
-				assert.JSONEq(t, `{
-					"id": "eaabee3e-3b7a-4f61-8fa9-030944625e92",
-					"first_name": "名",
-					"last_name": "姓",
-					"email": "update-columns@example.com",
-					"phone": "111",
-					"prefecture_id": "71e69706-5c1a-4cef-a7cb-c44b8b79c89b",
-					"city": "市",
-					"street": "番地",
-					"building": "棟",
-					"postal_code": "222-2222",
-					"deleted_at": null,
-					"created_at": "2020-01-02T03:04:05+00:00",
-					"updated_at": "2098-01-02T03:04:05+00:00"
-				}`, userRowJSON(ctx, t, drv, firstID))
-				assert.JSONEq(t, otherBefore, userRowJSON(ctx, t, drv, lastID))
+				assert.Equal(t, model.User{
+					ID:           firstID,
+					FirstName:    "名",
+					LastName:     "姓",
+					Email:        "update-columns@example.com",
+					Phone:        "111",
+					PrefectureID: prefectureID,
+					City:         "市",
+					Street:       "番地",
+					Building:     new("棟"),
+					PostalCode:   "222-2222",
+					CreatedAt:    time.Date(2020, time.January, 2, 3, 4, 5, 0, time.UTC),
+					UpdatedAt:    time.Date(2098, time.January, 2, 3, 4, 5, 0, time.UTC),
+				}, takeUserRow(ctx, t, testDB, firstID))
+				assert.Equal(t, otherBefore, takeUserRow(ctx, t, testDB, lastID))
 			})
 		})
 
@@ -193,17 +196,12 @@ func Test_repository_Update(t *testing.T) {
 				deletedAt := time.Date(2098, time.March, 4, 5, 6, 7, 123456000, time.UTC)
 				require.NoError(t, u.MarkAsDeleted(deletedAt))
 
-				drv := driver.New(ctx, testDB)
-				before := userRowJSON(ctx, t, drv, firstID, "deleted_at", "updated_at")
+				want := takeUserRow(ctx, t, testDB, firstID)
+				want.DeletedAt, want.UpdatedAt = &deletedAt, deletedAt
 
 				require.NoError(t, repo.Update(ctx, u))
 
-				var gotDeletedAt, gotUpdatedAt time.Time
-				require.NoError(t, drv.QueryRow(ctx, "SELECT deleted_at, updated_at FROM users WHERE id = $1", firstID).
-					Scan(&gotDeletedAt, &gotUpdatedAt))
-				assert.True(t, deletedAt.Equal(gotDeletedAt))
-				assert.True(t, deletedAt.Equal(gotUpdatedAt))
-				assert.JSONEq(t, before, userRowJSON(ctx, t, drv, firstID, "deleted_at", "updated_at"))
+				assert.Equal(t, want, takeUserRow(ctx, t, testDB, firstID))
 			})
 		})
 
