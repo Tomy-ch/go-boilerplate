@@ -51,6 +51,27 @@ const (
 	// probeProductPrice は、insertProductAt が挿入する商品の価格。価格での絞り込みを検証する
 	// テストが同じ値をフィルタへ渡すため、固定値にしている。
 	probeProductPrice = 1000
+
+	rowLockedTablesSQL = `SELECT c.relname::text
+		FROM pg_locks AS l
+		INNER JOIN pg_class AS c ON c.oid = l.relation
+		WHERE l.pid = pg_backend_pid() AND l.mode = 'RowShareLock' AND c.relkind = 'r'
+		ORDER BY c.relname`
+	readMasterTablesSQL = `SELECT COUNT(DISTINCT relation)
+		FROM pg_locks
+		WHERE pid = pg_backend_pid()
+			AND relation IN ('product_statuses'::regclass, 'product_categories'::regclass)`
+	requiredMastersSQL = `SELECT COUNT(*)
+		FROM pg_attribute AS a
+		INNER JOIN pg_constraint AS c ON c.conrelid = a.attrelid AND c.conkey = ARRAY[a.attnum]
+		WHERE a.attrelid = 'products'::regclass
+			AND a.attnotnull
+			AND c.contype = 'f'
+			AND c.convalidated
+			AND (a.attname, c.confrelid) IN (
+				('status_id', 'product_statuses'::regclass),
+				('category_id', 'product_categories'::regclass)
+			)`
 )
 
 // testCreatedAt は、テスト用の商品の登録日時です。公開日時と取り違えを検出できるよう異なる値にします。
@@ -83,11 +104,7 @@ func seededProductID(ctx context.Context, t *testing.T, db driver.DatabaseDriver
 func rowLockedTables(ctx context.Context, t *testing.T, db driver.DatabaseDriver) []string {
 	t.Helper()
 	var tables []string
-	require.NoError(t, driver.New(ctx, db).QueryRow(ctx, `
-		SELECT COALESCE(ARRAY_AGG(c.relname::text ORDER BY c.relname), '{}')
-		FROM pg_locks AS l
-		INNER JOIN pg_class AS c ON c.oid = l.relation
-		WHERE l.pid = pg_backend_pid() AND l.mode = 'RowShareLock' AND c.relkind = 'r'`).Scan(&tables))
+	require.NoError(t, driver.Gorm(ctx, db).Raw(rowLockedTablesSQL).Scan(&tables).Error)
 	return tables
 }
 
@@ -305,11 +322,7 @@ func assertCountJoins(
 		_, err := count(ctx, filter)
 		require.NoError(t, err)
 		var tables int
-		require.NoError(t, driver.New(ctx, db).QueryRow(ctx, `
-			SELECT COUNT(DISTINCT relation)
-			FROM pg_locks
-			WHERE pid = pg_backend_pid()
-				AND relation IN ('product_statuses'::regclass, 'product_categories'::regclass)`).Scan(&tables))
+		require.NoError(t, driver.Gorm(ctx, db).Raw(readMasterTablesSQL).Scan(&tables).Error)
 		return tables
 	}
 
@@ -865,18 +878,7 @@ func Test_repository_CountPublished(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				var required int
-				require.NoError(t, driver.New(ctx, testDB).QueryRow(ctx, `
-					SELECT COUNT(*)
-					FROM pg_attribute AS a
-					INNER JOIN pg_constraint AS c ON c.conrelid = a.attrelid AND c.conkey = ARRAY[a.attnum]
-					WHERE a.attrelid = 'products'::regclass
-						AND a.attnotnull
-						AND c.contype = 'f'
-						AND c.convalidated
-						AND (a.attname, c.confrelid) IN (
-							('status_id', 'product_statuses'::regclass),
-							('category_id', 'product_categories'::regclass)
-						)`).Scan(&required))
+				require.NoError(t, driver.Gorm(ctx, testDB).Raw(requiredMastersSQL).Scan(&required).Error)
 				assert.Equal(t, 2, required)
 			})
 		})
