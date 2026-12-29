@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"go-boilerplate/internal/domain/purchase"
+	daoquery "go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
+	"go-boilerplate/internal/infrastructure/rdb/daoexpr"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/pgerror"
 	"go-boilerplate/internal/observability"
@@ -16,6 +18,10 @@ import (
 type discontinueImpactService struct {
 	db     driver.DatabaseDriver
 	tracer observability.LayerTracer
+}
+
+type inProgressCount struct {
+	Purchases int64 `gorm:"column:purchase_count"`
 }
 
 type affectedCounts struct {
@@ -45,9 +51,13 @@ func (s *discontinueImpactService) EstimateDiscontinueImpact(
 	defer endSpan()
 
 	var affected affectedCounts
-	err := driver.Gorm(driver.WithQueryName(ctx, "discontinue_impact.count_carts_and_users"), s.db).
-		Raw(countImpactCartsAndUsersSQL, productID, now).
-		Take(&affected).Error
+	q := daoquery.Use(driver.Gorm(ctx, s.db))
+	err := q.CartItem.WithContext(driver.WithQueryName(ctx, "discontinue_impact.count_carts_and_users")).
+		Select(q.CartItem.ID.Count().As("affected_cart_count"), q.User.ID.Count().As("affected_user_count")).
+		Join(q.Cart, q.CartItem.CartID.EqCol(q.Cart.ID)).
+		LeftJoin(q.User, q.Cart.UserID.EqCol(q.User.ID), q.User.DeletedAt.IsNull()).
+		Where(q.CartItem.ProductID.Eq(productID), q.Cart.ExpiresAt.Gte(now)).
+		Scan(&affected)
 	if err != nil {
 		return query.DiscontinueImpactReadModel{}, pgerror.NormalizeError(err)
 	}
@@ -63,10 +73,13 @@ func (s *discontinueImpactService) EstimateDiscontinueImpact(
 		codes[i] = converted
 	}
 
-	var purchases int64
-	err = driver.Gorm(driver.WithQueryName(ctx, "discontinue_impact.count_in_progress_purchases"), s.db).
-		Raw(countImpactInProgressPurchasesSQL, productID, codes).
-		Take(&purchases).Error
+	var inProgress inProgressCount
+	err = q.Purchase.WithContext(driver.WithQueryName(ctx, "discontinue_impact.count_in_progress_purchases")).
+		Select(q.Purchase.ID.Distinct().Count().As("purchase_count")).
+		Join(q.PurchaseDetail, q.Purchase.ID.EqCol(q.PurchaseDetail.PurchaseID)).
+		Join(q.PurchaseStatus, q.Purchase.StatusID.EqCol(q.PurchaseStatus.ID)).
+		Where(q.PurchaseDetail.ProductID.Eq(productID), daoexpr.NotEqAll(q.PurchaseStatus.Code, codes)).
+		Scan(&inProgress)
 	if err != nil {
 		return query.DiscontinueImpactReadModel{}, pgerror.NormalizeError(err)
 	}
@@ -74,6 +87,6 @@ func (s *discontinueImpactService) EstimateDiscontinueImpact(
 	return query.DiscontinueImpactReadModel{
 		AffectedCartCount:       affected.Carts,
 		AffectedUserCount:       affected.Users,
-		InProgressPurchaseCount: purchases,
+		InProgressPurchaseCount: inProgress.Purchases,
 	}, nil
 }

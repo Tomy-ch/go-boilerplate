@@ -8,7 +8,10 @@ import (
 	"go-boilerplate/internal/apperror"
 	domaincoupon "go-boilerplate/internal/domain/coupon"
 	domainpurchase "go-boilerplate/internal/domain/purchase"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
+	daoquery "go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
+	"go-boilerplate/internal/infrastructure/rdb/repository/purchase/purchasefixture"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
@@ -38,15 +41,17 @@ func mustParse(t *testing.T, s string) uuid.UUID {
 }
 
 // insertProduct は、FK を満たす商品を挿入し商品 ID を返します。
-func insertProduct(ctx context.Context, t *testing.T, db driver.DBTX, seed, name string, price int) uuid.UUID {
+func insertProduct(ctx context.Context, t *testing.T, db driver.DatabaseDriver, seed, name, price string) uuid.UUID {
 	t.Helper()
 	productID := mustParse(t, seed)
-	_, err := db.Exec(ctx,
-		"INSERT INTO products (id, name, description, price, quantity, stock_warning_threshold, status_id, category_id, published_at) "+
-			"VALUES ($1,$2,$3,$4,$5,$6,$7,$8,NOW())",
-		productID, name, nil, price, 20, nil, mustParse(t, seedStatusInStock), mustParse(t, seedCategory),
-	)
-	require.NoError(t, err)
+	publishedAt := time.Now()
+	q := daoquery.Use(driver.Gorm(ctx, db))
+	require.NoError(t, q.Product.WithContext(driver.WithQueryName(ctx, "test.create_product")).
+		Omit(q.Product.LockVersion, q.Product.CreatedAt, q.Product.UpdatedAt).
+		Create(&model.Product{
+			ID: productID, Name: name, Price: decimaltestkit.MustParse(t, price), Quantity: 20,
+			StatusID: mustParse(t, seedStatusInStock), CategoryID: mustParse(t, seedCategory), PublishedAt: &publishedAt,
+		}))
 	return productID
 }
 
@@ -55,7 +60,7 @@ func insertProduct(ctx context.Context, t *testing.T, db driver.DBTX, seed, name
 func insertPurchase(
 	ctx context.Context,
 	t *testing.T,
-	db driver.DBTX,
+	db driver.DatabaseDriver,
 	userID, statusID uuid.UUID,
 	code string,
 	paidAt, canceledAt *time.Time,
@@ -63,51 +68,62 @@ func insertPurchase(
 	t.Helper()
 	purchaseID, err := uuid.New()
 	require.NoError(t, err)
-	_, err = db.Exec(ctx,
-		"INSERT INTO purchases (id, code, user_id, status_id, subtotal_amount, tax_amount, shipping_fee, total_amount, paid_at, canceled_at) "+
-			"VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
-		purchaseID, code, userID, statusID, 160000, 16000, 500, 176500, paidAt, canceledAt,
-	)
-	require.NoError(t, err)
+	q := daoquery.Use(driver.Gorm(ctx, db))
+	require.NoError(t, q.Purchase.WithContext(driver.WithQueryName(ctx, "test.create_purchase")).
+		Omit(q.Purchase.CreatedAt, q.Purchase.UpdatedAt).
+		Create(&model.Purchase{
+			ID: purchaseID, Code: code, UserID: userID, StatusID: statusID,
+			SubtotalAmount: 160000, TaxAmount: 16000, ShippingFee: 500, TotalAmount: 176500, DiscountAmount: 0,
+			OrderedAt: time.Now(), PaidAt: paidAt, CanceledAt: canceledAt,
+		}))
 	return purchaseID
 }
 
 // insertCoupon は、全体スコープ・定率のクーポンを 1 件挿入し ID を返します。
-func insertCoupon(ctx context.Context, t *testing.T, db driver.DBTX, seed string, userID uuid.UUID) uuid.UUID {
+func insertCoupon(ctx context.Context, t *testing.T, db driver.DatabaseDriver, seed string, userID uuid.UUID) uuid.UUID {
 	t.Helper()
 	couponID := mustParse(t, seed)
-	_, err := db.Exec(ctx,
-		"INSERT INTO coupons (id, user_id, discount_kind, discount_value, scope_kind, scope_target_id, expires_at, issued_at) "+
-			"VALUES ($1,$2,$3,$4,$5,NULL,NOW() + INTERVAL '30 days',NOW() - INTERVAL '1 days')",
-		couponID, userID,
-		domaincoupon.DiscountKindRate.Code(), "0.10", domaincoupon.ScopeKindAll.Code(),
-	)
-	require.NoError(t, err)
+	createCoupon(ctx, t, db, &model.Coupon{
+		ID: couponID, UserID: userID, DiscountKind: 2, DiscountValue: decimaltestkit.MustParse(t, "0.10"), ScopeKind: 1,
+	})
 	return couponID
+}
+
+// createCoupon は、発行済みで期限の来ていないクーポンの行を足します。
+func createCoupon(ctx context.Context, t *testing.T, db driver.DatabaseDriver, row *model.Coupon) {
+	t.Helper()
+	now := time.Now()
+	row.IssuedAt, row.ExpiresAt = now.AddDate(0, 0, -1), now.AddDate(0, 0, 30)
+	q := daoquery.Use(driver.Gorm(ctx, db))
+	require.NoError(t, q.Coupon.WithContext(driver.WithQueryName(ctx, "test.create_coupon")).
+		Omit(q.Coupon.CreatedAt, q.Coupon.UpdatedAt).
+		Create(row))
 }
 
 // applyCouponToPurchase は、挿入済みの購入へクーポンの適用結果を書き込みます。
 func applyCouponToPurchase(
-	ctx context.Context, t *testing.T, db driver.DBTX, purchaseID, couponID uuid.UUID, discount int,
+	ctx context.Context, t *testing.T, db driver.DatabaseDriver, purchaseID, couponID uuid.UUID, discount int64,
 ) {
 	t.Helper()
-	_, err := db.Exec(ctx,
-		"UPDATE purchases SET coupon_id = $2, discount_amount = $3, tax_amount = $4, total_amount = $5 WHERE id = $1",
-		purchaseID, couponID, discount, 14400, 158900,
-	)
+	q := daoquery.Use(driver.Gorm(ctx, db))
+	result, err := q.Purchase.WithContext(driver.WithQueryName(ctx, "test.apply_coupon")).
+		Where(q.Purchase.ID.Eq(purchaseID)).
+		UpdateSimple(
+			q.Purchase.CouponID.Value(couponID), q.Purchase.DiscountAmount.Value(discount),
+			q.Purchase.TaxAmount.Value(14400), q.Purchase.TotalAmount.Value(158900),
+		)
 	require.NoError(t, err)
+	require.Equal(t, int64(1), result.RowsAffected)
 }
 
 // insertDetail は、購入明細を 1 件挿入します。
-func insertDetail(ctx context.Context, t *testing.T, db driver.DBTX, purchaseID, productID uuid.UUID, quantity, unitPrice int) {
+func insertDetail(
+	ctx context.Context, t *testing.T, db driver.DatabaseDriver, purchaseID, productID uuid.UUID, quantity int32, unitPrice string,
+) {
 	t.Helper()
-	detailID, err := uuid.New()
-	require.NoError(t, err)
-	_, err = db.Exec(ctx,
-		"INSERT INTO purchase_details (id, purchase_id, product_id, quantity, unit_price) VALUES ($1,$2,$3,$4,$5)",
-		detailID, purchaseID, productID, quantity, unitPrice,
-	)
-	require.NoError(t, err)
+	purchasefixture.InsertPurchaseDetail(ctx, t, db, purchasefixture.PurchaseDetail{
+		PurchaseID: purchaseID, ProductID: productID, Quantity: quantity, UnitPrice: decimaltestkit.MustParse(t, unitPrice),
+	})
 }
 
 func Test_service_FindDetailByUserAndCode(t *testing.T) {
@@ -125,14 +141,13 @@ func Test_service_FindDetailByUserAndCode(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				userA := mustParse(t, seedUserA)
-				productA := insertProduct(ctx, t, drv, "e1000000-0000-4000-8000-000000000001", "商品A", 80000)
-				productB := insertProduct(ctx, t, drv, "e1000000-0000-4000-8000-000000000002", "商品B", 120000)
+				productA := insertProduct(ctx, t, testDB, "e1000000-0000-4000-8000-000000000001", "商品A", "80000")
+				productB := insertProduct(ctx, t, testDB, "e1000000-0000-4000-8000-000000000002", "商品B", "120000")
 				const purchaseCode = "qs-code-ok"
-				purchaseID := insertPurchase(ctx, t, drv, userA, mustParse(t, seedUnprocessedSID), purchaseCode, nil, nil)
-				insertDetail(ctx, t, drv, purchaseID, productA, 2, 800)
-				insertDetail(ctx, t, drv, purchaseID, productB, 1, 1500)
+				purchaseID := insertPurchase(ctx, t, testDB, userA, mustParse(t, seedUnprocessedSID), purchaseCode, nil, nil)
+				insertDetail(ctx, t, testDB, purchaseID, productA, 2, "800")
+				insertDetail(ctx, t, testDB, purchaseID, productB, 1, "1500")
 
 				got, err := svc.FindDetailByUserAndCode(ctx, userA, purchaseCode)
 				require.NoError(t, err)
@@ -165,14 +180,13 @@ func Test_service_FindDetailByUserAndCode(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				userA := mustParse(t, seedUserA)
-				productA := insertProduct(ctx, t, drv, "e5000000-0000-4000-8000-000000000001", "商品K", 80000)
+				productA := insertProduct(ctx, t, testDB, "e5000000-0000-4000-8000-000000000001", "商品K", "80000")
 				const purchaseCode = "qs-code-coupon"
-				purchaseID := insertPurchase(ctx, t, drv, userA, mustParse(t, seedUnprocessedSID), purchaseCode, nil, nil)
-				insertDetail(ctx, t, drv, purchaseID, productA, 2, 800)
-				couponID := insertCoupon(ctx, t, drv, "e5000000-0000-4000-8000-0000000000c1", userA)
-				applyCouponToPurchase(ctx, t, drv, purchaseID, couponID, 16000)
+				purchaseID := insertPurchase(ctx, t, testDB, userA, mustParse(t, seedUnprocessedSID), purchaseCode, nil, nil)
+				insertDetail(ctx, t, testDB, purchaseID, productA, 2, "800")
+				couponID := insertCoupon(ctx, t, testDB, "e5000000-0000-4000-8000-0000000000c1", userA)
+				applyCouponToPurchase(ctx, t, testDB, purchaseID, couponID, 16000)
 
 				got, err := svc.FindDetailByUserAndCode(ctx, userA, purchaseCode)
 
@@ -191,13 +205,12 @@ func Test_service_FindDetailByUserAndCode(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				userA := mustParse(t, seedUserA)
-				productA := insertProduct(ctx, t, drv, "e2000000-0000-4000-8000-000000000001", "商品P", 80000)
+				productA := insertProduct(ctx, t, testDB, "e2000000-0000-4000-8000-000000000001", "商品P", "80000")
 				paidAt := time.Date(2026, time.July, 25, 12, 0, 0, 0, time.UTC)
 				const purchaseCode = "qs-code-paid"
-				purchaseID := insertPurchase(ctx, t, drv, userA, mustParse(t, seedPaidSID), purchaseCode, &paidAt, nil)
-				insertDetail(ctx, t, drv, purchaseID, productA, 1, 800)
+				purchaseID := insertPurchase(ctx, t, testDB, userA, mustParse(t, seedPaidSID), purchaseCode, &paidAt, nil)
+				insertDetail(ctx, t, testDB, purchaseID, productA, 1, "800")
 
 				got, err := svc.FindDetailByUserAndCode(ctx, userA, purchaseCode)
 				require.NoError(t, err)
@@ -213,13 +226,12 @@ func Test_service_FindDetailByUserAndCode(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				userA := mustParse(t, seedUserA)
-				productA := insertProduct(ctx, t, drv, "e4000000-0000-4000-8000-000000000001", "商品C", 80000)
+				productA := insertProduct(ctx, t, testDB, "e4000000-0000-4000-8000-000000000001", "商品C", "80000")
 				canceledAt := time.Date(2026, time.July, 26, 9, 0, 0, 0, time.UTC)
 				const purchaseCode = "qs-code-canceled"
-				purchaseID := insertPurchase(ctx, t, drv, userA, mustParse(t, seedCanceledSID), purchaseCode, nil, &canceledAt)
-				insertDetail(ctx, t, drv, purchaseID, productA, 1, 800)
+				purchaseID := insertPurchase(ctx, t, testDB, userA, mustParse(t, seedCanceledSID), purchaseCode, nil, &canceledAt)
+				insertDetail(ctx, t, testDB, purchaseID, productA, 1, "800")
 
 				got, err := svc.FindDetailByUserAndCode(ctx, userA, purchaseCode)
 				require.NoError(t, err)
@@ -235,29 +247,25 @@ func Test_service_FindDetailByUserAndCode(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				userA := mustParse(t, seedUserA)
 				target := mustParse(t, seedCategory)
 				couponID := mustParse(t, "e6000000-0000-4000-8000-0000000000c1")
-				_, err := drv.Exec(
-					ctx,
-					"INSERT INTO coupons (id, user_id, discount_kind, discount_value, scope_kind, scope_target_id, expires_at, issued_at) "+
-						"VALUES ($1,$2,1,7.5,2,$3,NOW() + INTERVAL '30 days',NOW())",
-					couponID, userA, target,
-				)
-				require.NoError(t, err)
+				createCoupon(ctx, t, testDB, &model.Coupon{
+					ID: couponID, UserID: userA, DiscountKind: 1, DiscountValue: decimaltestkit.MustParse(t, "7.5"),
+					ScopeKind: 2, ScopeTargetID: &target,
+				})
 				orderedAt := time.Date(2026, time.July, 1, 1, 0, 0, 0, time.UTC)
 				paidAt := orderedAt.Add(time.Hour)
 				canceledAt := orderedAt.Add(2 * time.Hour)
 				purchaseID := mustParse(t, "e6000000-0000-4000-8000-000000000001")
-				_, err = drv.Exec(
-					ctx,
-					"INSERT INTO purchases (id, code, user_id, status_id, coupon_id, subtotal_amount, discount_amount, tax_amount, "+
-						"shipping_fee, total_amount, ordered_at, paid_at, canceled_at) "+
-						"VALUES ($1,'qs-code-all',$2,$3,$4,1001,102,203,304,1406,$5,$6,$7)",
-					purchaseID, userA, mustParse(t, seedCanceledSID), couponID, orderedAt, paidAt, canceledAt,
-				)
-				require.NoError(t, err)
+				q := daoquery.Use(driver.Gorm(ctx, testDB))
+				require.NoError(t, q.Purchase.WithContext(driver.WithQueryName(ctx, "test.create_purchase_with_all_columns")).
+					Omit(q.Purchase.CreatedAt, q.Purchase.UpdatedAt).
+					Create(&model.Purchase{
+						ID: purchaseID, Code: "qs-code-all", UserID: userA, StatusID: mustParse(t, seedCanceledSID), CouponID: &couponID,
+						SubtotalAmount: 1001, DiscountAmount: 102, TaxAmount: 203, ShippingFee: 304, TotalAmount: 1406,
+						OrderedAt: orderedAt, PaidAt: &paidAt, CanceledAt: &canceledAt,
+					}))
 
 				got, err := svc.FindDetailByUserAndCode(ctx, userA, "qs-code-all")
 
@@ -294,19 +302,16 @@ func Test_service_FindDetailByUserAndCode(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				userA := mustParse(t, seedUserA)
-				productA := insertProduct(ctx, t, drv, "ea000000-0000-4000-8000-000000000001", "商品後", 80000)
-				productB := insertProduct(ctx, t, drv, "ea000000-0000-4000-8000-000000000002", "商品先", 120000)
+				productA := insertProduct(ctx, t, testDB, "ea000000-0000-4000-8000-000000000001", "商品後", "80000")
+				productB := insertProduct(ctx, t, testDB, "ea000000-0000-4000-8000-000000000002", "商品先", "120000")
 				const purchaseCode = "qs-code-order"
-				purchaseID := insertPurchase(ctx, t, drv, userA, mustParse(t, seedUnprocessedSID), purchaseCode, nil, nil)
-				insertDetail(ctx, t, drv, purchaseID, productA, 1, 800)
-				_, err := drv.Exec(
-					ctx,
-					"INSERT INTO purchase_details (id, purchase_id, product_id, quantity, unit_price) VALUES ($1,$2,$3,$4,$5)",
-					mustParse(t, "00000000-0000-4000-8000-0000000000ea"), purchaseID, productB, 1, 1200,
-				)
-				require.NoError(t, err)
+				purchaseID := insertPurchase(ctx, t, testDB, userA, mustParse(t, seedUnprocessedSID), purchaseCode, nil, nil)
+				insertDetail(ctx, t, testDB, purchaseID, productA, 1, "800")
+				purchasefixture.InsertPurchaseDetail(ctx, t, testDB, purchasefixture.PurchaseDetail{
+					ID: mustParse(t, "00000000-0000-4000-8000-0000000000ea"), PurchaseID: purchaseID, ProductID: productB, Quantity: 1,
+					UnitPrice: decimaltestkit.MustParse(t, "1200"),
+				})
 
 				got, err := svc.FindDetailByUserAndCode(ctx, userA, purchaseCode)
 				require.NoError(t, err)
@@ -324,12 +329,11 @@ func Test_service_FindDetailByUserAndCode(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				userB := mustParse(t, seedUserB)
-				productA := insertProduct(ctx, t, drv, "e3000000-0000-4000-8000-000000000001", "商品O", 80000)
+				productA := insertProduct(ctx, t, testDB, "e3000000-0000-4000-8000-000000000001", "商品O", "80000")
 				const purchaseCode = "qs-code-other"
-				purchaseID := insertPurchase(ctx, t, drv, userB, mustParse(t, seedUnprocessedSID), purchaseCode, nil, nil)
-				insertDetail(ctx, t, drv, purchaseID, productA, 1, 800)
+				purchaseID := insertPurchase(ctx, t, testDB, userB, mustParse(t, seedUnprocessedSID), purchaseCode, nil, nil)
+				insertDetail(ctx, t, testDB, purchaseID, productA, 1, "800")
 
 				_, err := svc.FindDetailByUserAndCode(ctx, mustParse(t, seedUserA), purchaseCode)
 				require.ErrorIs(t, err, apperror.ErrNotFound)

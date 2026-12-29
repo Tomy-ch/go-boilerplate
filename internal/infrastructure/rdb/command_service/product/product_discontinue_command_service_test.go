@@ -10,20 +10,17 @@ import (
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/domain/coupon"
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
-	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
+	daoquery "go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
+	"go-boilerplate/internal/infrastructure/rdb/daoexpr"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
-	"go-boilerplate/internal/infrastructure/rdb/repository/cart/cartfixture"
-	"go-boilerplate/internal/infrastructure/rdb/repository/coupon/couponfixture"
-	"go-boilerplate/internal/infrastructure/rdb/repository/product/productfixture"
-	"go-boilerplate/internal/infrastructure/rdb/repository/user/userfixture"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/infrastructure/rdb/testkit/pgcount"
 	"go-boilerplate/internal/infrastructure/system"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/product/command"
-	"go-boilerplate/pkg/decimal"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
+	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 	"go-boilerplate/pkg/xerrors"
@@ -32,25 +29,32 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// seedCategory は、商品とクーポンの適用範囲が指す既存 seed のカテゴリです。
-const seedCategory = "5dd52d84-78eb-4a52-ba0b-2e11c95c2af2"
+// 既存 seed の FK 対象。
+const (
+	seedStatusInStock = "093170fb-83a2-4864-a2b3-53236eaf3597"
+	seedCategory      = "5dd52d84-78eb-4a52-ba0b-2e11c95c2af2"
+	seedPrefecture    = "a03aaec4-3bd6-4bfb-8e47-2fbfa026d344"
+)
 
-const seedPrefecture = "a03aaec4-3bd6-4bfb-8e47-2fbfa026d344"
-
-// insertBatchSize は、1 つの INSERT で送る行の数です。引数の数が PostgreSQL の上限の 65,535 個を超えないようにします。
 const insertBatchSize = 1000
 
 var errRollback = xerrors.New("roll back the verification rows")
 
+// insertRecipientUser は、クーポンの受給者となる確定済みユーザーを挿入します。
+// deleted が true のときは退会済みとして挿入し、受給者から外れることを確かめられるようにします。
 func insertRecipientUser(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id uuid.UUID, deleted bool) {
 	t.Helper()
-	u := userfixture.User{ID: id}
-	if deleted {
-		now, err := testkit.TransactionTime(ctx, db)
-		require.NoError(t, err)
-		u.DeletedAt = &now
+	row := &model.User{
+		ID: id, FirstName: "Recipient", LastName: "User", Email: "recipient-" + id.String() + "@example.com", Phone: "0000000000",
+		PrefectureID: parseID(t, seedPrefecture), City: "City", Street: "Street", PostalCode: "000-0000",
 	}
-	userfixture.InsertUser(ctx, t, db, u)
+	if deleted {
+		row.DeletedAt = ptr.To(time.Now())
+	}
+	q := daoquery.Use(driver.Gorm(ctx, db))
+	require.NoError(t, q.User.WithContext(driver.WithQueryName(ctx, "test.create_user")).
+		Omit(q.User.CreatedAt, q.User.UpdatedAt).
+		Create(row))
 }
 
 // insertCartWithItem は、対象商品の明細を 1 件持つカートを挿入します。owner が nil ならゲストのカートです。
@@ -58,31 +62,46 @@ func insertCartWithItem(
 	ctx context.Context, t *testing.T, db driver.DatabaseDriver, cartID, productID uuid.UUID, owner *uuid.UUID,
 ) {
 	t.Helper()
-	cartfixture.InsertCart(ctx, t, db, cartfixture.Cart{ID: cartID, UserID: owner})
-	insertCartItem(ctx, t, db, cartID, productID)
+	insertCart(ctx, t, db, cartID, owner)
+	require.NoError(t, insertCartItem(ctx, db, uuidtestkit.NewTestFromSalt(t, "item_of_"+cartID.String()), cartID, productID))
+}
+
+// insertCart は、明細の無い、期限の来ていないカートを挿入します。owner が nil ならゲストのカートです。
+func insertCart(ctx context.Context, t *testing.T, db driver.DatabaseDriver, cartID uuid.UUID, owner *uuid.UUID) {
+	t.Helper()
+	row := &model.Cart{ID: cartID, UserID: owner, ExpiresAt: time.Now().Add(24 * time.Hour)}
+	// carts は所有者を user_id か session_token のどちらか一方だけ持つ（carts_owner_exclusive）。
+	if owner == nil {
+		row.SessionToken = ptr.To("session-" + cartID.String())
+	}
+	q := daoquery.Use(driver.Gorm(ctx, db))
+	require.NoError(t, q.Cart.WithContext(driver.WithQueryName(ctx, "test.create_cart")).
+		Omit(q.Cart.CreatedAt, q.Cart.UpdatedAt).
+		Create(row))
+}
+
+func insertCartItem(ctx context.Context, db driver.DatabaseDriver, id, cartID, productID uuid.UUID) error {
+	q := daoquery.Use(driver.Gorm(ctx, db))
+	return q.CartItem.WithContext(driver.WithQueryName(ctx, "test.create_cart_item")).
+		Omit(q.CartItem.AddedAt, q.CartItem.CreatedAt, q.CartItem.UpdatedAt).
+		Create(&model.CartItem{ID: id, CartID: cartID, ProductID: productID, Quantity: 1})
+}
+
+func parseID(t *testing.T, s string) uuid.UUID {
+	t.Helper()
+	id, err := uuid.Parse(s)
+	require.NoError(t, err)
+	return id
 }
 
 func setCartExpiry(ctx context.Context, t *testing.T, db driver.DatabaseDriver, cartID uuid.UUID, expiresAt time.Time) {
 	t.Helper()
-	q := query.Use(driver.Gorm(ctx, db))
-	result, err := q.Cart.WithContext(driver.WithQueryName(ctx, "coupon.test_set_cart_expiry")).
+	q := daoquery.Use(driver.Gorm(ctx, db))
+	result, err := q.Cart.WithContext(driver.WithQueryName(ctx, "test.set_cart_expiry")).
 		Where(q.Cart.ID.Eq(cartID)).
 		UpdateSimple(q.Cart.ExpiresAt.Value(expiresAt))
 	require.NoError(t, err)
 	require.Equal(t, int64(1), result.RowsAffected)
-}
-
-// deleteCommittedRows は、コミット済みの検証用の行を、deletes の順に削除します。
-// 本体の期限が切れていても削除できるよう、期限は独立に取ります。
-func deleteCommittedRows(ctx context.Context, t *testing.T, deletes ...func(ctx context.Context) error) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
-	defer cancel()
-	var failures error
-	for _, del := range deletes {
-		failures = xerrors.Join(failures, del(ctx))
-	}
-	require.NoError(t, failures)
 }
 
 // commitDiscontinuedProduct は、廃番対象となる商品をコミットし、テストの終わりに消します。
@@ -90,14 +109,20 @@ func deleteCommittedRows(ctx context.Context, t *testing.T, deletes ...func(ctx 
 func commitDiscontinuedProduct(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id uuid.UUID) {
 	t.Helper()
 	t.Cleanup(func() {
-		deleteCommittedRows(ctx, t, func(ctx context.Context) error {
-			q := query.Use(driver.Gorm(ctx, db))
-			_, err := q.Product.WithContext(driver.WithQueryName(ctx, "coupon.test_delete_product")).
-				Where(q.Product.ID.Eq(id)).Delete()
-			return err
-		})
+		cleanupCtx, cancel := cleanupContext(ctx)
+		defer cancel()
+		q := daoquery.Use(driver.Gorm(cleanupCtx, db))
+		_, err := q.Product.WithContext(driver.WithQueryName(cleanupCtx, "test.delete_product")).
+			Where(q.Product.ID.Eq(id)).
+			Delete()
+		require.NoError(t, err)
 	})
 	insertDiscontinuedProduct(ctx, t, db, id)
+}
+
+// cleanupContext は、本体の期限が切れていても後片付けができるよう、期限を取り直したコンテキストを返します。
+func cleanupContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 }
 
 // commitRecipientCart は、確定済みユーザーの空のカートをコミットし、テストの終わりに消します。
@@ -105,136 +130,100 @@ func commitDiscontinuedProduct(ctx context.Context, t *testing.T, db driver.Data
 func commitRecipientCart(ctx context.Context, t *testing.T, db driver.DatabaseDriver, userID, cartID uuid.UUID) {
 	t.Helper()
 	t.Cleanup(func() {
-		deleteCommittedRows(
-			ctx, t,
-			func(ctx context.Context) error {
-				q := query.Use(driver.Gorm(ctx, db))
-				_, err := q.Coupon.WithContext(driver.WithQueryName(ctx, "coupon.test_delete_coupons")).
-					Where(q.Coupon.UserID.Eq(userID)).Delete()
-				return err
-			},
-			func(ctx context.Context) error {
-				q := query.Use(driver.Gorm(ctx, db))
-				_, err := q.CartItem.WithContext(driver.WithQueryName(ctx, "coupon.test_delete_cart_items")).
-					Where(q.CartItem.CartID.Eq(cartID)).Delete()
-				return err
-			},
-			func(ctx context.Context) error {
-				q := query.Use(driver.Gorm(ctx, db))
-				_, err := q.Cart.WithContext(driver.WithQueryName(ctx, "coupon.test_delete_cart")).
-					Where(q.Cart.ID.Eq(cartID)).Delete()
-				return err
-			},
-			func(ctx context.Context) error {
-				q := query.Use(driver.Gorm(ctx, db))
-				_, err := q.User.WithContext(driver.WithQueryName(ctx, "coupon.test_delete_user")).
-					Where(q.User.ID.Eq(userID)).Delete()
-				return err
-			},
-		)
+		cleanupCtx, cancel := cleanupContext(ctx)
+		defer cancel()
+		q := daoquery.Use(driver.Gorm(cleanupCtx, db))
+		_, couponErr := q.Coupon.WithContext(driver.WithQueryName(cleanupCtx, "test.delete_coupons")).
+			Where(q.Coupon.UserID.Eq(userID)).
+			Delete()
+		_, cartErr := q.Cart.WithContext(driver.WithQueryName(cleanupCtx, "test.delete_cart")).
+			Where(q.Cart.ID.Eq(cartID)).
+			Delete()
+		_, userErr := q.User.WithContext(driver.WithQueryName(cleanupCtx, "test.delete_user")).
+			Where(q.User.ID.Eq(userID)).
+			Delete()
+		require.NoError(t, xerrors.Join(couponErr, cartErr, userErr))
 	})
 	insertRecipientUser(ctx, t, db, userID, false)
-	cartfixture.InsertCart(ctx, t, db, cartfixture.Cart{ID: cartID, UserID: &userID})
+	insertCart(ctx, t, db, cartID, &userID)
 }
 
-func insertCartItem(ctx context.Context, t *testing.T, db driver.DatabaseDriver, cartID, productID uuid.UUID) {
-	t.Helper()
-	cartfixture.InsertCartItem(ctx, t, db, cartfixture.CartItem{
-		ID: uuidtestkit.NewTestFromSalt(t, "item_of_"+cartID.String()), CartID: cartID, ProductID: productID,
-	})
-}
-
-// insertRecipientsWithItem は、対象商品の明細を 1 件持つカートの所有者を count 人挿入し、その ID を返します。
 func insertRecipientsWithItem(
 	ctx context.Context, t *testing.T, db driver.DatabaseDriver, productID uuid.UUID, count int,
 ) []uuid.UUID {
 	t.Helper()
-	prefectureID, err := uuid.Parse(seedPrefecture)
-	require.NoError(t, err)
-	now, err := testkit.TransactionTime(ctx, db)
-	require.NoError(t, err)
-
 	ids := make([]uuid.UUID, count)
 	users, carts, items := make([]*model.User, count), make([]*model.Cart, count), make([]*model.CartItem, count)
+	expiresAt, prefectureID := time.Now().Add(24*time.Hour), parseID(t, seedPrefecture)
 	for i := range ids {
-		id, err := uuid.New()
-		require.NoError(t, err)
-		cartID, err := uuid.New()
-		require.NoError(t, err)
-		itemID, err := uuid.New()
-		require.NoError(t, err)
-		ids[i] = id
+		userID, cartID, itemID := newID(t), newID(t), newID(t)
+		ids[i] = userID
 		users[i] = &model.User{
-			ID: id, FirstName: "Recipient", LastName: "User", Email: "recipient-" + id.String() + "@example.com",
+			ID: userID, FirstName: "Recipient", LastName: "User", Email: "recipient-" + userID.String() + "@example.com",
 			Phone: "0000000000", PrefectureID: prefectureID, City: "City", Street: "Street", PostalCode: "000-0000",
 		}
-		carts[i] = &model.Cart{ID: cartID, UserID: &id, ExpiresAt: now.Add(24 * time.Hour)}
+		carts[i] = &model.Cart{ID: cartID, UserID: &userID, ExpiresAt: expiresAt}
 		items[i] = &model.CartItem{ID: itemID, CartID: cartID, ProductID: productID, Quantity: 1}
 	}
 
-	q := query.Use(driver.Gorm(ctx, db))
-	for batch := range slices.Chunk(users, insertBatchSize) {
-		require.NoError(t, q.User.WithContext(driver.WithQueryName(ctx, "coupon.test_insert_users")).
+	q := daoquery.Use(driver.Gorm(ctx, db))
+	// 1 つの文に書ける引数は 65,535 個までなので、分けて送る。
+	for rows := range slices.Chunk(users, insertBatchSize) {
+		require.NoError(t, q.User.WithContext(driver.WithQueryName(ctx, "test.create_users")).
 			Omit(q.User.CreatedAt, q.User.UpdatedAt).
-			Create(batch...))
+			Create(rows...))
 	}
-	for batch := range slices.Chunk(carts, insertBatchSize) {
-		require.NoError(t, q.Cart.WithContext(driver.WithQueryName(ctx, "coupon.test_insert_carts")).
+	for rows := range slices.Chunk(carts, insertBatchSize) {
+		require.NoError(t, q.Cart.WithContext(driver.WithQueryName(ctx, "test.create_carts")).
 			Omit(q.Cart.CreatedAt, q.Cart.UpdatedAt).
-			Create(batch...))
+			Create(rows...))
 	}
-	for batch := range slices.Chunk(items, insertBatchSize) {
-		require.NoError(t, q.CartItem.WithContext(driver.WithQueryName(ctx, "coupon.test_insert_cart_items")).
+	for rows := range slices.Chunk(items, insertBatchSize) {
+		require.NoError(t, q.CartItem.WithContext(driver.WithQueryName(ctx, "test.create_cart_items")).
 			Omit(q.CartItem.AddedAt, q.CartItem.CreatedAt, q.CartItem.UpdatedAt).
-			Create(batch...))
+			Create(rows...))
 	}
 
 	return ids
 }
 
-func insertDiscontinuedProduct(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id uuid.UUID) {
+func newID(t *testing.T) uuid.UUID {
 	t.Helper()
-	productfixture.InsertProduct(ctx, t, db, productfixture.Product{ID: id, Price: decimal.FromInt(100), Quantity: 10})
+	id, err := uuid.New()
+	require.NoError(t, err)
+	return id
 }
 
-func findScopedCoupons(ctx context.Context, t *testing.T, db driver.DatabaseDriver, categoryID uuid.UUID) []*model.Coupon {
+func findCouponsOf(ctx context.Context, t *testing.T, db driver.DatabaseDriver, userIDs ...uuid.UUID) []*model.Coupon {
 	t.Helper()
-	q := query.Use(driver.Gorm(ctx, db))
-	rows, err := q.Coupon.WithContext(driver.WithQueryName(ctx, "coupon.test_find_scoped")).
+	q := daoquery.Use(driver.Gorm(ctx, db))
+	rows, err := q.Coupon.WithContext(driver.WithQueryName(ctx, "test.find_coupons")).
+		Where(daoexpr.EqAny(q.Coupon.UserID, userIDs)).
+		Find()
+	require.NoError(t, err)
+	return rows
+}
+
+func findCouponsFor(ctx context.Context, t *testing.T, db driver.DatabaseDriver, categoryID uuid.UUID) []*model.Coupon {
+	t.Helper()
+	q := daoquery.Use(driver.Gorm(ctx, db))
+	rows, err := q.Coupon.WithContext(driver.WithQueryName(ctx, "test.find_coupons_by_target")).
 		Where(q.Coupon.ScopeTargetID.Eq(categoryID)).
 		Find()
 	require.NoError(t, err)
-
 	return rows
 }
 
-func findCouponsOfUsers(ctx context.Context, t *testing.T, db driver.DatabaseDriver, userIDs ...uuid.UUID) []*model.Coupon {
+// insertDiscontinuedProduct は、廃番対象となる商品を挿入します。
+func insertDiscontinuedProduct(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id uuid.UUID) {
 	t.Helper()
-	q := query.Use(driver.Gorm(ctx, db))
-	rows, err := q.Coupon.WithContext(driver.WithQueryName(ctx, "coupon.test_find_of_users")).
-		Where(q.Coupon.UserID.In(userIDs...)).
-		Find()
-	require.NoError(t, err)
-
-	return rows
-}
-
-func takeCoupon(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id uuid.UUID) model.Coupon {
-	t.Helper()
-	q := query.Use(driver.Gorm(ctx, db))
-	row, err := q.Coupon.WithContext(driver.WithQueryName(ctx, "coupon.test_take")).Where(q.Coupon.ID.Eq(id)).Take()
-	require.NoError(t, err)
-
-	return *row
-}
-
-func ownersOf(coupons []*model.Coupon) []uuid.UUID {
-	owners := make([]uuid.UUID, len(coupons))
-	for i, c := range coupons {
-		owners[i] = c.UserID
-	}
-
-	return owners
+	q := daoquery.Use(driver.Gorm(ctx, db))
+	require.NoError(t, q.Product.WithContext(driver.WithQueryName(ctx, "test.create_product")).
+		Omit(q.Product.LockVersion, q.Product.CreatedAt, q.Product.UpdatedAt).
+		Create(&model.Product{
+			ID: id, Name: "廃番対象-" + id.String(), Price: decimaltestkit.MustParse(t, "100"), Quantity: 10,
+			StatusID: parseID(t, seedStatusInStock), CategoryID: parseID(t, seedCategory),
+		}))
 }
 
 // withinRolledBackTx は、db の新しいトランザクションの中で fn を実行し、最後に巻き戻します。
@@ -300,23 +289,21 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 	txm := testkit.NewTestTransactionRunner(t)
 	svc := &commandService{db: testDB, tracer: observability.NewMockInfraLayerTracer(t)}
 
-	// findOutsideTx は、試験のトランザクションの外から見えるクーポンを返します。
-	findOutsideTx := func(t *testing.T, userIDs ...uuid.UUID) []*model.Coupon {
-		t.Helper()
-
-		return findCouponsOfUsers(t.Context(), t, testDB, userIDs...)
-	}
-
-	requireOnePerRecipient := func(ctx context.Context, t *testing.T, productID uuid.UUID, count int) {
+	requireOnePerRecipient := func(ctx, outside context.Context, t *testing.T, productID uuid.UUID, count int) {
 		t.Helper()
 		insertDiscontinuedProduct(ctx, t, testDB, productID)
 		recipients := insertRecipientsWithItem(ctx, t, testDB, productID, count)
 		params := newIssueParams(t, productID)
-		existing := couponfixture.InsertCoupon(ctx, t, testDB, couponfixture.Coupon{
-			UserID: recipients[0], DiscountValue: decimal.FromInt(100), ScopeKind: 2, ScopeTargetID: params.Scope.TargetID(),
-			ExpiresAt: params.ExpiresAt, IssuedAt: params.IssuedAt,
-		})
-		before := takeCoupon(ctx, t, testDB, existing)
+		existing := newID(t)
+		q := daoquery.Use(driver.Gorm(ctx, testDB))
+		require.NoError(t, q.Coupon.WithContext(driver.WithQueryName(ctx, "test.create_coupon")).
+			Omit(q.Coupon.CreatedAt, q.Coupon.UpdatedAt).
+			Create(&model.Coupon{
+				ID: existing, UserID: recipients[0], DiscountKind: 1, DiscountValue: decimaltestkit.MustParse(t, "100"),
+				ScopeKind: 2, ScopeTargetID: params.Scope.TargetID(), ExpiresAt: params.ExpiresAt, IssuedAt: params.IssuedAt,
+			}))
+		before := findCouponsOf(ctx, t, testDB, recipients...)
+		require.Len(t, before, 1)
 
 		got, err := svc.IssueDiscontinuationCoupons(ctx, params)
 
@@ -324,14 +311,19 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 		assert.Equal(t, command.IssueDiscontinuationCouponsResult{
 			AffectedCartCount: int64(count), AffectedUserCount: int64(count), IssuedCouponCount: int64(count),
 		}, got)
-		q := query.Use(driver.Gorm(ctx, testDB))
-		issued, err := q.Coupon.WithContext(driver.WithQueryName(ctx, "coupon.test_find_issued")).
-			Where(q.Coupon.UserID.In(recipients...), q.Coupon.ID.Neq(existing)).
-			Find()
-		require.NoError(t, err)
-		assert.ElementsMatch(t, recipients, ownersOf(issued))
-		assert.Equal(t, before, takeCoupon(ctx, t, testDB, existing))
-		assert.Empty(t, findOutsideTx(t, recipients...))
+		after := findCouponsOf(ctx, t, testDB, recipients...)
+		require.Len(t, after, count+1)
+		var owners []uuid.UUID
+		for _, row := range after {
+			if row.ID == existing {
+				assert.Equal(t, before[0], row)
+				continue
+			}
+			owners = append(owners, row.UserID)
+		}
+		assert.ElementsMatch(t, recipients, owners)
+		// outside はトランザクションを持たないので、ほかの接続から見える行だけが返る。
+		assert.Empty(t, findCouponsOf(outside, t, testDB, recipients...))
 	}
 
 	t.Run("正常系", func(t *testing.T) {
@@ -341,7 +333,7 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				requireOnePerRecipient(ctx, t, uuidtestkit.NewTestFromSalt(t, "cs_three_product"), 3)
+				requireOnePerRecipient(ctx, t.Context(), t, uuidtestkit.NewTestFromSalt(t, "cs_three_product"), 3)
 			})
 		})
 
@@ -349,7 +341,7 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				requireOnePerRecipient(ctx, t, uuidtestkit.NewTestFromSalt(t, "cs_many_product"), 8192)
+				requireOnePerRecipient(ctx, t.Context(), t, uuidtestkit.NewTestFromSalt(t, "cs_many_product"), 8192)
 			})
 		})
 
@@ -368,12 +360,9 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 				_, err = svc.IssueDiscontinuationCoupons(ctx, params)
 
 				require.NoError(t, err)
-				q := query.Use(driver.Gorm(ctx, testDB))
-				issued, err := q.Coupon.WithContext(driver.WithQueryName(ctx, "coupon.test_take_of_user")).
-					Where(q.Coupon.UserID.Eq(recipients[0])).
-					Take()
-				require.NoError(t, err)
-				assert.Equal(t, capped.MaxAmount(), issued.DiscountMaxAmount)
+				issued := findCouponsOf(ctx, t, testDB, recipients...)
+				require.Len(t, issued, 1)
+				assert.Equal(t, capped.MaxAmount(), issued[0].DiscountMaxAmount)
 			})
 		})
 
@@ -468,7 +457,7 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 				assert.Equal(t, int64(2), got.AffectedCartCount)
 				assert.Equal(t, int64(2), got.AffectedUserCount)
 				assert.Equal(t, int64(2), got.IssuedCouponCount)
-				assert.Len(t, findScopedCoupons(ctx, t, testDB, *params.Scope.TargetID()), 2)
+				assert.Len(t, findCouponsFor(ctx, t, testDB, *params.Scope.TargetID()), 2)
 			})
 		})
 
@@ -486,15 +475,16 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 				_, err := svc.IssueDiscontinuationCoupons(ctx, params)
 				require.NoError(t, err)
 
-				issued := findScopedCoupons(ctx, t, testDB, *params.Scope.TargetID())
+				issued := findCouponsFor(ctx, t, testDB, *params.Scope.TargetID())
 				require.Len(t, issued, 1)
-				assert.Equal(t, coupon.DiscountKindRate.Code(), int(issued[0].DiscountKind))
-				assert.Equal(t, coupon.ScopeKindCategory.Code(), int(issued[0].ScopeKind))
-				assert.Equal(t, params.Scope.TargetID(), issued[0].ScopeTargetID)
-				assert.Equal(t, userID, issued[0].UserID)
-				assert.True(t, params.Discount.Value().Equal(issued[0].DiscountValue))
-				assert.True(t, params.ExpiresAt.Equal(issued[0].ExpiresAt))
-				assert.True(t, params.IssuedAt.Equal(issued[0].IssuedAt))
+				got := issued[0]
+				assert.Equal(t, coupon.DiscountKindRate.Code(), int(got.DiscountKind))
+				assert.Equal(t, coupon.ScopeKindCategory.Code(), int(got.ScopeKind))
+				assert.Equal(t, params.Scope.TargetID(), got.ScopeTargetID)
+				assert.Equal(t, userID, got.UserID)
+				assert.True(t, params.Discount.Value().Equal(got.DiscountValue))
+				assert.True(t, params.ExpiresAt.Equal(got.ExpiresAt))
+				assert.True(t, params.IssuedAt.Equal(got.IssuedAt))
 			})
 		})
 
@@ -513,7 +503,7 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 				assert.Equal(t, int64(1), got.AffectedCartCount)
 				assert.Zero(t, got.AffectedUserCount)
 				assert.Zero(t, got.IssuedCouponCount)
-				assert.Empty(t, findScopedCoupons(ctx, t, testDB, *params.Scope.TargetID()))
+				assert.Empty(t, findCouponsFor(ctx, t, testDB, *params.Scope.TargetID()))
 			})
 		})
 
@@ -536,7 +526,7 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 			})
 		})
 
-		t.Run("受給者ごとに別のidを採番する", func(t *testing.T) {
+		t.Run("同じ受給者でも1枚ずつ別のidを採番する", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
@@ -553,13 +543,9 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 				_, err := svc.IssueDiscontinuationCoupons(ctx, params)
 				require.NoError(t, err)
 
-				issued := findScopedCoupons(ctx, t, testDB, *params.Scope.TargetID())
-				assert.ElementsMatch(t, []uuid.UUID{userA, userB}, ownersOf(issued))
-				distinct := map[uuid.UUID]bool{}
-				for _, c := range issued {
-					distinct[c.ID] = true
-				}
-				assert.Len(t, distinct, 2)
+				issued := findCouponsFor(ctx, t, testDB, *params.Scope.TargetID())
+				require.Len(t, issued, 2)
+				assert.NotEqual(t, issued[0].ID, issued[1].ID)
 			})
 		})
 
@@ -611,7 +597,9 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 				assert.Equal(t, int64(3), got.AffectedCartCount)
 				assert.Equal(t, int64(1), got.AffectedUserCount)
 				assert.Equal(t, int64(1), got.IssuedCouponCount)
-				assert.Equal(t, []uuid.UUID{active}, ownersOf(findScopedCoupons(ctx, t, testDB, *params.Scope.TargetID())))
+				issued := findCouponsFor(ctx, t, testDB, *params.Scope.TargetID())
+				require.Len(t, issued, 1)
+				assert.Equal(t, active, issued[0].UserID)
 			})
 		})
 
@@ -632,7 +620,7 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 
 				require.NoError(t, err)
 				assert.Equal(t, command.IssueDiscontinuationCouponsResult{}, got)
-				assert.Empty(t, findScopedCoupons(ctx, t, testDB, *params.Scope.TargetID()))
+				assert.Empty(t, findCouponsFor(ctx, t, testDB, *params.Scope.TargetID()))
 			})
 		})
 
@@ -673,7 +661,7 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 			commitDiscontinuedProduct(ctx, t, testDB, productID)
 			commitRecipientCart(ctx, t, testDB, first, firstCart)
 			commitRecipientCart(ctx, t, testDB, late, lateCart)
-			insertCartItem(ctx, t, testDB, firstCart, productID)
+			require.NoError(t, insertCartItem(ctx, testDB, newID(t), firstCart, productID))
 			params := newIssueParams(t, productID)
 			var (
 				queries []testkit.ObservedQuery
@@ -683,10 +671,7 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 				queries = append(queries, q)
 				if len(queries) == 1 {
 					// ここで試験を止めると接続が返らず、後片付けが終わらない。
-					q := query.Use(driver.Gorm(ctx, testDB))
-					addErr = q.CartItem.WithContext(driver.WithQueryName(ctx, "coupon.test_insert_late_item")).
-						Omit(q.CartItem.AddedAt, q.CartItem.CreatedAt, q.CartItem.UpdatedAt).
-						Create(&model.CartItem{ID: lateItem, CartID: lateCart, ProductID: productID, Quantity: 1})
+					addErr = insertCartItem(ctx, testDB, lateItem, lateCart, productID)
 				}
 			})
 			racing := &commandService{db: observedDB, tracer: observability.NewMockInfraLayerTracer(t)}
@@ -738,7 +723,7 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 			cartID := uuidtestkit.NewTestFromSalt(t, "cs_insert_canceled_cart")
 			commitDiscontinuedProduct(setupCtx, t, testDB, productID)
 			commitRecipientCart(setupCtx, t, testDB, userID, cartID)
-			insertCartItem(setupCtx, t, testDB, cartID, productID)
+			require.NoError(t, insertCartItem(setupCtx, testDB, newID(t), cartID, productID))
 
 			ctx, cancel := context.WithCancel(setupCtx)
 			defer cancel()
@@ -758,7 +743,7 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 			assert.Equal(t, testkit.ObservedQuery{
 				Name: "coupon.list_discontinue_affected_carts", Status: "success",
 			}, queries[0])
-			assert.Empty(t, findCouponsOfUsers(setupCtx, t, testDB, userID))
+			assert.Empty(t, findCouponsOf(setupCtx, t, testDB, userID))
 		})
 
 		t.Run("有効期限が発行日時以前の場合、集約の検証で弾き1行も挿入しない", func(t *testing.T) {
@@ -777,7 +762,7 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 				_, err := svc.IssueDiscontinuationCoupons(ctx, params)
 
 				require.ErrorIs(t, err, coupon.ErrInvalidExpiresAt)
-				assert.Empty(t, findScopedCoupons(ctx, t, testDB, *params.Scope.TargetID()))
+				assert.Empty(t, findCouponsFor(ctx, t, testDB, *params.Scope.TargetID()))
 			})
 		})
 	})

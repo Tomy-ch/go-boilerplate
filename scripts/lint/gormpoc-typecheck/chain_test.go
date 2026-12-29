@@ -208,7 +208,7 @@ func Test_checker_order(t *testing.T) {
 func Test_checker_join(t *testing.T) {
 	t.Parallel()
 
-	check := func(t *testing.T, c *checker, e ast.Expr) { t.Helper(); c.join(callOf(t, e).Args) }
+	check := func(t *testing.T, c *checker, e ast.Expr) { t.Helper(); c.join(callOf(t, e).Args, true) }
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
