@@ -628,6 +628,34 @@ func Test_repository_PurgeByIDs(t *testing.T) {
 			})
 		})
 
+		t.Run("引数の上限の65535個を超えるIDを渡しても、対象のユーザーと従属データだけを削除する", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				targetID := insertPurgeUser(ctx, t, testDB, target, &deletedAt)
+				insertPurgeUserDependents(ctx, t, testDB, targetID, "eeeeeeee-2222-4000-8000-000000000013")
+				survivorID := insertPurgeUser(ctx, t, testDB, survivor, &deletedAt)
+				insertPurgeUserDependents(ctx, t, testDB, survivorID, "eeeeeeee-2222-4000-8000-000000000014")
+
+				got, err := repo.PurgeByIDs(ctx, slices.Repeat([]uuid.UUID{targetID}, 65536))
+				require.NoError(t, err)
+
+				assert.Equal(t, int64(1), got)
+				assert.Equal(t, int64(0), countUsers(ctx, t, testDB, targetID))
+				assert.Equal(t, int64(0), countIdentities(ctx, t, testDB, targetID))
+				assert.Equal(t, int64(0), countRoles(ctx, t, testDB, targetID))
+				assert.Equal(t, int64(0), countCoupons(ctx, t, testDB, targetID))
+				assert.Equal(t, int64(0), countClaims(ctx, t, testDB, targetID))
+				assert.Equal(t, int64(0), countCartsOfUser(ctx, t, testDB, targetID))
+				assert.Equal(t, int64(1), countUsers(ctx, t, testDB, survivorID))
+				assert.Equal(t, int64(1), countIdentities(ctx, t, testDB, survivorID))
+				assert.Equal(t, int64(1), countRoles(ctx, t, testDB, survivorID))
+				assert.Equal(t, int64(1), countCoupons(ctx, t, testDB, survivorID))
+				assert.Equal(t, int64(1), countClaims(ctx, t, testDB, survivorID))
+				assert.Equal(t, int64(1), countCartsOfUser(ctx, t, testDB, survivorID))
+			})
+		})
+
 		t.Run("対象外のユーザーと従属データ、ゲストのカートは残る", func(t *testing.T) {
 			t.Parallel()
 
