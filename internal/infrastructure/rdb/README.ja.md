@@ -209,6 +209,7 @@ DAO の使い方は `make go-dao-typecheck-ci` が検査します。GORM と DAO
 |---|---|
 |`ILikeAny(column, patterns)`|`column ILIKE ANY(patterns)`。一覧は、長さによらず 1 つの引数で送る。空か nil なら、どの行にも当たらない|
 |`EqAny(column, values)`|`column = ANY(values)`。列の型は問わず、値はその型の一覧にする。一覧は 1 つの引数で送るので、長さに上限の無い一覧では `In` の代わりに使う（PostgreSQL の引数は 65,535 個まで）。空か nil なら、どの行にも当たらない|
+|`EqConst(column, value)`、`NotEqConst(column, value)`|`column = 'value'` と `column <> 'value'`。値を引数にせず SQL に直接書くので、同じ条件の部分索引を、引数の値によらない計画でも使える。値は英小文字と `_` だけの定数にする。検査が許す列は `outbox.status` だけ|
 |`NotEqAll(column, values)`|`column <> ALL(values)`。一覧の送り方は `EqAny` と同じ。空なら、`NULL` の行も含めてすべての行に当たる。nil なら、どの行にも当たらない。値が 1 つでもあれば、列が `NULL` の行には当たらない|
 |`SumBigint(column)`|`COALESCE(SUM(column), 0)::BIGINT`。`bigint` の列に使い、`int64` の項目で受け取る。行が無ければ 0。`int64` に収まらない合計はエラーになる|
 |`SumProduct(amount, quantity)`|`COALESCE(SUM(amount * quantity), 0)::NUMERIC`。丸めない。`decimal.Decimal` の項目で受け取る。行が無ければ 0|
@@ -220,6 +221,7 @@ DAO の使い方は `make go-dao-typecheck-ci` が検査します。GORM と DAO
 列はどれも、`field.String` のような決まった型か、`field.Expr` を埋め込んで `Eq(T) field.Expr` だけを持つ interface の引数で受け取ります。
 `T` は、値の型にも使う型引数です。道具が SQL の中の名前に気づくのは、表の名前が付いているときだけです。
 SQL の中の文字列は、`'pending'` のような、英小文字と `_` だけの定数にします。
+その文字列を使う側から受け取るときは、このパッケージの `inlined` 型の引数にし、`"? = '"+string(value)+"'"` と書きます。
 合計の関数は `field.Field` を返します。合計に使える SQL と列の型は、道具の中に並べてあります。
 句を返す関数は、このパッケージの型を返します。その型と、中に書ける文字列、呼べる GORM のメソッドも、道具の中に並べてあります。
 GORM は、ふつうのスライスを要素ごとの引数に開くので、一覧はこのパッケージの `array` 型に変えて渡します。

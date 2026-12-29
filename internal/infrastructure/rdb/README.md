@@ -225,6 +225,7 @@ Use it before you write fixed SQL.
 |---|---|
 |`ILikeAny(column, patterns)`|`column ILIKE ANY(patterns)`. The list is one argument however long it is; an empty or nil list matches no row|
 |`EqAny(column, values)`|`column = ANY(values)`, for a column of any type and values of that type. The list is one argument, so use it in place of `In` for a list without an upper bound: PostgreSQL accepts at most 65,535 arguments. An empty or nil list matches no row|
+|`EqConst(column, value)`, `NotEqConst(column, value)`|`column = 'value'` and `column <> 'value'`, with the value in the SQL and not in an argument, so that a partial index with the same condition fits a generic plan. The value is a constant of lowercase letters and `_`. The check accepts only `outbox.status` as the column|
 |`NotEqAll(column, values)`|`column <> ALL(values)`, sent the same way as `EqAny`. An empty list matches every row, `NULL` included. A nil list matches no row. With any value in the list, a row whose column is `NULL` never matches|
 |`SumBigint(column)`|`COALESCE(SUM(column), 0)::BIGINT`, for a `bigint` column. Receive it in an `int64` field. No rows give 0; a sum outside `int64` is an error|
 |`SumProduct(amount, quantity)`|`COALESCE(SUM(amount * quantity), 0)::NUMERIC`, not rounded. Receive it in a `decimal.Decimal` field. No rows give 0|
@@ -235,7 +236,8 @@ Add a function together with the first query that uses it. A function that retur
 `field.NewUnsafeFieldRaw` with a constant SQL string, the `RawExpr()` of its column parameters, and its other parameters. It never
 takes SQL text, and its SQL names no table or column: take each column as a parameter of its own type, such as `field.String`,
 or of an interface that embeds `field.Expr` and has only `Eq(T) field.Expr`, where `T` is a type parameter that also types the values. The tool finds a name in the SQL only when a table qualifies it. A string in the SQL is a constant of lowercase letters and
-`_`, such as `'pending'`. A function for a sum returns `field.Field`. The tool lists the SQL and the column types
+`_`, such as `'pending'`. To take that string from the caller, use a parameter of the package's `inlined` type and write `"? = '"+string(value)+"'"`.
+A function for a sum returns `field.Field`. The tool lists the SQL and the column types
 that it accepts for one. A function that returns a clause returns a type of the package; the tool lists that type, the strings it may write and the
 GORM methods it may call. GORM opens a plain slice into one argument per element, so convert a list to the package's `array` type.
 Name no table, column or business term of this system in the package. Test a function on the table of `daoexpr/internal/sample`, by writing
