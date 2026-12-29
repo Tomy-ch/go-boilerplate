@@ -1,6 +1,7 @@
 package reading
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 
@@ -175,6 +176,35 @@ func TestLooksSecret(t *testing.T) {
 			assert.False(t, LooksSecret("--password "+"abcdefghijk"))
 		})
 
+		t.Run("鍵らしい名前の値は、引数でも代入でも、記号を含めて見つける", func(t *testing.T) {
+			t.Parallel()
+
+			for _, symbol := range strings.Split("!#%&()*+,-./:;<=>?@[\\]^_{|}~", "") {
+				for _, value := range []string{symbol + "hunter2secret", "hunt" + symbol + "er2secret"} {
+					assert.True(t, LooksSecret("--password "+value), value)
+					assert.True(t, LooksSecret(`["--password", "`+value+`"]`), value)
+					assert.True(t, LooksSecret("password="+value), value)
+					assert.True(t, LooksSecret("password: '"+value+"'"), value)
+					assert.True(t, LooksSecret("DB_PASS="+value), value)
+				}
+			}
+
+			assert.True(t, LooksSecret("--password "+"hunt$er2secret"))
+			assert.True(t, LooksSecret("password="+"hunt$er2secret"))
+			assert.True(t, LooksSecret("DB_PASS="+"hunt$er2secret"))
+		})
+
+		t.Run("記号を含む値も、長さの下限から見つける", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, LooksSecret("--password "+"a!cdefghijkl"))
+			assert.False(t, LooksSecret("--password "+"a!cdefghijk"))
+			assert.True(t, LooksSecret("password="+"a!cdefghijkl"))
+			assert.False(t, LooksSecret("password="+"a!cdefghijk"))
+			assert.True(t, LooksSecret("pass="+"a!cdefgh"))
+			assert.False(t, LooksSecret("pass="+"a!cdefg"))
+		})
+
 		t.Run("引用符の中に逃がしの記号があって値を読み取れない引数も拒む", func(t *testing.T) {
 			t.Parallel()
 
@@ -184,10 +214,13 @@ func TestLooksSecret(t *testing.T) {
 			assert.False(t, LooksSecret(`["-u", "`+`alice:12345", "C:\\work"]`))
 		})
 
-		t.Run("値と見分けられない長い語が引数の名前に続く文も拒む", func(t *testing.T) {
+		t.Run("値と見分けられない長い語が名前に続く文も拒む", func(t *testing.T) {
 			t.Parallel()
 
 			assert.True(t, LooksSecret("--token authentication の説明"))
+			assert.True(t, LooksSecret("--secret id=npmrc,src=.npmrc"))
+			assert.True(t, LooksSecret("token: <your-token-here>"))
+			assert.True(t, LooksSecret("password=************"))
 			assert.True(t, LooksSecret(`["docker", "run", "-u", "www-data:www-data"]`))
 			assert.True(t, LooksSecret(`"-u", "注: 使わない引数"`))
 		})
@@ -233,14 +266,16 @@ func TestLooksSecret(t *testing.T) {
 			assert.False(t, LooksSecret(`["--user-agent", "alice:hunter2secret"]`))
 		})
 
-		t.Run("鍵らしい名前の引数を挙げただけの文と、値の置き場所を渡す引数には当たらない", func(t *testing.T) {
+		t.Run("鍵らしい名前の引数を挙げただけの文と、値の置き場所や変数を渡す文には当たらない", func(t *testing.T) {
 			t.Parallel()
 
 			assert.False(t, LooksSecret("`--token` は環境変数で渡す"))
 			assert.False(t, LooksSecret("docker login --password-stdin を使う"))
 			assert.False(t, LooksSecret("--token-file configuration.yaml"))
 			assert.False(t, LooksSecret("--password $DB_PASSWORD_FROM_ENV"))
-			assert.False(t, LooksSecret("--secret id=npmrc,src=.npmrc"))
+			assert.False(t, LooksSecret(`--password "${DB_PASSWORD_FROM_ENV}"`))
+			assert.False(t, LooksSecret("password=$DB_PASSWORD_FROM_ENV"))
+			assert.False(t, LooksSecret("DB_PASS=${DB_PASSWORD_FROM_ENV}"))
 			assert.False(t, LooksSecret("config--token documentation を直した"))
 			assert.False(t, LooksSecret("--token abcdefあghijkl"))
 		})
@@ -474,6 +509,26 @@ func Test_startsInQuote(t *testing.T) {
 			assert.True(t, startsInQuote("'a"))
 			assert.False(t, startsInQuote("`a"))
 			assert.False(t, startsInQuote(""))
+		})
+	})
+}
+
+func Test_keyValue(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("渡した数の文字から当たる", func(t *testing.T) {
+			t.Parallel()
+
+			pattern := regexp.MustCompile("^" + keyValue(3) + "$")
+
+			assert.True(t, pattern.MatchString("a!b"))
+			assert.True(t, pattern.MatchString("a!bc"))
+			assert.False(t, pattern.MatchString("a!"))
+			assert.False(t, pattern.MatchString("$ab"))
+			assert.False(t, pattern.MatchString("a b"))
 		})
 	})
 }

@@ -3,6 +3,7 @@ package reading
 import (
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -28,13 +29,13 @@ var secretPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}`),
 	regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----`),
 	regexp.MustCompile(`\b[A-Za-z][A-Za-z0-9+.-]*://` + credential + `:` + credential + `@`),
-	regexp.MustCompile(keyName + assigned + `[A-Za-z0-9_\-.+/]{12,}`),
-	regexp.MustCompile(`(?:^|[^A-Za-z0-9_-])--[A-Za-z0-9_-]*` + keyName + `["']?[,` + spaces + `]+["']?[A-Za-z0-9_\-.+/]{12,}`),
+	regexp.MustCompile(keyName + assigned + keyValue(12)),
+	regexp.MustCompile(`(?:^|[^A-Za-z0-9_-])--[A-Za-z0-9_-]*` + keyName + `["']?[,` + spaces + `]+["']?` + keyValue(12)),
 	regexp.MustCompile(`["'](?:-u|--(?:proxy-)?user)["'][,` + spaces + `]+` +
 		`(?:"[^":/]+:(?:[^"\\]{6}|[^"\\]{0,5}\\)|'[^':/]+:(?:[^'\\]{6}|[^'\\]{0,5}\\))`),
 	// 別の名前の終わりにある pass や pwd に当たらないよう、前を区切る。
 	regexp.MustCompile(`(?:^|[` + spaces + `_\-.])(?:` + foldASCII("pass") + `|` + foldASCII("pwd") + `)` +
-		assigned + `[A-Za-z0-9_\-.+/]{8,}`),
+		assigned + keyValue(8)),
 	regexp.MustCompile(`\b` + foldASCII("bearer") + `[` + spaces + `]+[A-Za-z0-9_\-.=]{20,}`),
 }
 
@@ -44,6 +45,11 @@ var (
 	plainValue       = regexp.MustCompile(`^[^"'\\` + spaces + `]*`)
 	loginValue       = regexp.MustCompile(`^[^:/]+:.{6}`)
 )
+
+// keyValue は、鍵とみなす、atLeast 文字以上の値の形を返します。変数の参照には当たりません。
+func keyValue(atLeast int) string {
+	return "[!#%&(-_a-~][!#-&(-_a-~]{" + strconv.Itoa(atLeast-1) + ",}"
+}
 
 // LooksSecret は、秘密情報らしき形を含むかどうかを返します。
 func LooksSecret(text string) bool {
