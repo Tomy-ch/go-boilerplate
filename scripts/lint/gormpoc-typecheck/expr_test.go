@@ -538,8 +538,7 @@ func Test_checker_exprValue(t *testing.T) {
 		t.Run("型の無い nil", produces(where(`daoexpr.ILikeAny(q.Outbox.Status, nil)`), "nil"))
 		t.Run("定数でない、SQL に直接書く値", func(t *testing.T) {
 			t.Parallel()
-			c := daoexprChecker(t, "rdb"+exprDir, `func F(c field.String, v inlined) field.Expr { return field.NewUnsafeFieldRaw("? = '"+string(v)+"'", c.RawExpr()) }
-func g(v string) { F(field.String{}, inlined(v)) }`)
+			c := daoexprChecker(t, "rdb"+exprDir, inlining(`"? = '"+string(v)+"'"`)+"\nfunc g(v string) { F(field.String{}, inlined(v)) }")
 			for e := range c.info.Types {
 				if call, ok := e.(*ast.CallExpr); ok && len(call.Args) == 2 && c.exprCall(call) {
 					assert.Contains(t, c.rules(), ruleExpr)
