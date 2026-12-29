@@ -127,7 +127,6 @@ func Test_valueFrom_build(t *testing.T) {
 	t.Parallel()
 
 	testDB := testkit.NewTestDB(t)
-	txm := testkit.NewTestTransactionRunner(t)
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
@@ -149,13 +148,11 @@ func Test_valueFrom_build(t *testing.T) {
 		t.Run("問い合わせがエラーなら、登録の文をDBに送らない", func(t *testing.T) {
 			t.Parallel()
 
-			txm.WithinTx(func(ctx context.Context) {
-				sample.Create(ctx, t, testDB, sample.Row{ID: 1, Name: "a"})
-				from := valueFrom{column: "amount", rows: sample.Read(ctx, testDB, sample.FailsOnBuild())}
-				require.ErrorIs(t, sample.Insert(ctx, testDB, []sample.Row{{ID: 2, Name: "b"}}, from), sample.ErrClause)
-				// 誤った文を送っていれば、トランザクションが中断していて読めない。
-				assert.Equal(t, []sample.Row{{ID: 1, Name: "a"}}, sample.Rows(ctx, t, testDB))
-			})
+			var queries []testkit.ObservedQuery
+			observed := testkit.NewObservedTestDB(t, func(q testkit.ObservedQuery) { queries = append(queries, q) })
+			from := valueFrom{column: "amount", rows: sample.Read(t.Context(), observed, sample.FailsOnBuild())}
+			require.ErrorIs(t, sample.Insert(t.Context(), observed, []sample.Row{{ID: 1}}, from), sample.ErrClause)
+			assert.Empty(t, queries)
 		})
 	})
 }

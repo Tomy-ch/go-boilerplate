@@ -116,7 +116,8 @@ func Test_repository_FindUserIDsWithInquiries(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				createInquiry(ctx, t, repo, testDB, 0)
+				i := createInquiry(ctx, t, repo, testDB, 0)
+				require.NoError(t, repo.CreateMessage(ctx, i.ID(), newMessage(t, domaininquiry.AuthorKindUser, i.UserID(), 1)))
 
 				got, err := repo.FindUserIDsWithInquiries(ctx, nil)
 				require.NoError(t, err)
@@ -129,7 +130,8 @@ func Test_repository_FindUserIDsWithInquiries(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				createInquiry(ctx, t, repo, testDB, 0)
+				i := createInquiry(ctx, t, repo, testDB, 0)
+				require.NoError(t, repo.CreateMessage(ctx, i.ID(), newMessage(t, domaininquiry.AuthorKindUser, i.UserID(), 1)))
 
 				got, err := repo.FindUserIDsWithInquiries(ctx, []uuid.UUID{})
 				require.NoError(t, err)
@@ -138,7 +140,7 @@ func Test_repository_FindUserIDsWithInquiries(t *testing.T) {
 			})
 		})
 
-		t.Run("2つの表を、1つの文で読む", func(t *testing.T) {
+		t.Run("1つの文で読む", func(t *testing.T) {
 			t.Parallel()
 
 			var queries []testkit.ObservedQuery

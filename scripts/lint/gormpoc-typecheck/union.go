@@ -35,8 +35,8 @@ func (c *checker) detached(e ast.Expr, rule string) *operation {
 	return sub
 }
 
-// plain は、o が 1 回の Select と、Where と、clauses 回の Clauses だけで、中の副問い合わせで行をロックしないかを返します。
-// 中の副問い合わせのエラーは、GORM が捨てるので、部品が送る前に気づけません。
+// plain は、o が、部品に渡せる、1 回の Select と Where だけの操作かを返します。clauses は、書いてよい Clauses の数です。
+// 中の副問い合わせで部品の関数か行のロックを使うと断るのは、その組み立てのエラーを GORM が捨て、誤った文を送るからです。
 func (o *operation) plain(clauses int) bool {
 	counts := map[string]int{}
 	for _, s := range o.steps {
