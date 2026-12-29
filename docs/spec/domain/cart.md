@@ -130,8 +130,8 @@ fields:
 - name: Clear
   signature: Clear()
   behavior: |
-    明細をすべて取り除く（DELETE /v1/carts/me、および購入確定後の空化）。空カートは正当な状態のため
-    エラーを返さず、カート自体は残る（有効期限も維持される）。
+    明細をすべて取り除く（DELETE /v1/carts/me、および期限切れのカートを使い直すとき）。空カートは正当な
+    状態のためエラーを返さず、カート自体は残る（有効期限も維持される）。
 
 - name: Merge
   signature: Merge(other *Cart, now time.Time) MergeResult
@@ -168,12 +168,6 @@ fields:
   behavior: |
     有効期限を過ぎているかを返す（「期限切れ」の定義そのもの）。掃除ジョブの削除条件（SQL の WHERE）は
     この述語の実行形であって定義ではない。片方だけを変更してはならない。
-
-- name: IsEmpty
-  signature: IsEmpty() bool
-  behavior: |
-    明細を 1 件も持たないかを返す。購入確定へ進めるかの一次判定に用いる（空カートからの checkout は
-    usecase が拒否する）。
 
 - name: IsOwnedBy
   signature: IsOwnedBy(userID uuid.UUID) bool

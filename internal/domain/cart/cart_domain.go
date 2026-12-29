@@ -326,9 +326,6 @@ func (c *Cart) MarkSeen(prices map[uuid.UUID]money.Price) {
 // 掃除ジョブの削除条件はこの述語の実行形であって定義ではなく、片方だけを変更してはなりません。
 func (c *Cart) IsExpired(now time.Time) bool { return now.After(c.expiresAt) }
 
-// IsEmpty は、明細を 1 件も持たないかを返します。
-func (c *Cart) IsEmpty() bool { return len(c.items) == 0 }
-
 // IsOwnedBy は、指定ユーザーが所有者かを返します。所有者が未確定のカートは常に false です。
 func (c *Cart) IsOwnedBy(userID uuid.UUID) bool {
 	return c.ownerID != nil && *c.ownerID == userID
