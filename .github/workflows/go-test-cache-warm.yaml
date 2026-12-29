@@ -7,7 +7,6 @@ on:
     branches:
       - release/*
       - epic/*
-      - feature/go-test-cache-warm
 
 permissions:
   contents: read
