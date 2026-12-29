@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
+	"slices"
 )
 
 // Verified は、監査を通った記録のうち、公開する項目です。照合した期待値のファイルの SHA-256 と、走らせたコードを添えます。
@@ -94,7 +95,8 @@ func newVerifiedRecord(sub SubCaseSpec, r Record) VerifiedRecord {
 			v.Facts[name] = fact
 		}
 	}
-	for _, e := range r.Events {
+	events := slices.SortedStableFunc(slices.Values(r.Events), func(a, b Event) int { return cmp.Compare(a.EventSeq, b.EventSeq) })
+	for _, e := range events {
 		v.Events = append(v.Events, newVerifiedEvent(ops[e.OpSeq], e))
 	}
 	for _, s := range r.Spans {

@@ -2,6 +2,7 @@ package sqlaudit
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -50,6 +51,14 @@ func Test_newVerifiedRecord(t *testing.T) {
 			require.NoError(t, err)
 			assert.NotContains(t, string(b), unverified)
 			assert.NotContains(t, string(b), "SELECT")
+		})
+
+		t.Run("記録の並びが違っても、イベントを起きた順に並べる", func(t *testing.T) {
+			t.Parallel()
+			sub, r := loadFixture(t).Cases[3].SubCases[0], productRecord()
+			want := newVerifiedRecord(sub, r).Events
+			slices.Reverse(r.Events)
+			assert.Equal(t, want, newVerifiedRecord(sub, r).Events)
 		})
 
 		t.Run("製品の操作には、期待値の query_name と親の span の名前を付ける", func(t *testing.T) {

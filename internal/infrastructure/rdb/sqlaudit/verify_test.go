@@ -204,10 +204,10 @@ func negativeCases() []negativeCase {
 			t.Helper()
 			r.Events[eventAt(t, *r, 2, 0, KindCall)].SQLShape = "SELECT $1::int4"
 		}, []Violation{{Reason: ReasonEventMismatch, OpSeq: 2, Detail: KindCall + ".sqlShape"}}},
-		{"準備の SQL が違えば、その操作を示す", 3, func(t *testing.T, r *Record) {
+		{"準備の SQL が違えば、その操作を示す", 0, func(t *testing.T, r *Record) {
 			t.Helper()
-			r.Events[eventAt(t, *r, 1, 0, KindPrepare)].SQLShape = "SELECT $1::int4"
-		}, []Violation{{Reason: ReasonEventMismatch, OpSeq: 1, Detail: KindPrepare + ".sqlShape"}}},
+			r.Events[eventAt(t, *r, 2, 0, KindPrepare)].SQLShape = "SELECT $1::int4"
+		}, []Violation{{Reason: ReasonEventMismatch, OpSeq: 2, Detail: KindPrepare + ".sqlShape"}}},
 		{"種類の名前に証拠をつなげた値を、届いた証拠と見なさない", 4, func(t *testing.T, r *Record) {
 			t.Helper()
 			r.Events[eventAt(t, *r, 2, 0, KindReached)].Kind = reachedByLog

@@ -59,7 +59,7 @@ func TestSpec_checkConditions(t *testing.T) {
 					_, rest, found := strings.Cut(string(b), "\nfunc "+ref.Func+"(t *testing.T) {\n")
 					require.True(t, found, c.ID)
 					body, _, _ := strings.Cut(rest, "\n}\n")
-					assert.Regexp(t, `(?m)^\s*t\.Run\(`+regexp.QuoteMeta(strconv.Quote(ref.Name)), body, c.ID)
+					assert.Regexp(t, `(?m)^\s*t\.Run\(`+regexp.QuoteMeta(strconv.Quote(ref.Name))+`,`, body, c.ID)
 				}
 			}
 		})
