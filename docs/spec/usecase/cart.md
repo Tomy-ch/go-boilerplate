@@ -99,7 +99,7 @@ output:
     - name: ImagePath
       type: "*string"      # 代表画像のオブジェクトキー。引けなかった場合と代表画像が無い場合は nil
     - name: Issues
-      type: "[]ItemIssue"  # 空なら購入可能
+      type: "[]ItemIssue"  # 空なら問題なし。価格の変化だけなら購入を妨げない（docs/spec/domain/cart.md の Evaluation）
     - name: AvailableQuantity
       type: "*int"         # insufficientStock のとき、今買える上限
 
@@ -154,7 +154,7 @@ steps:
       （引けなかった明細には nil を渡す。判定の中身はドメインが持つ）
   - MarkSeen で提示価格を更新し、Touch で有効期限を延長して Update
   - 商品の観測値を Cart.Subtotal へ渡し、返った値を SubtotalAmount として CartView に添える
-      （合算も丸めもドメインが持つ。提示価格を書き換える前に呼ぶ）
+      （合算も丸めもドメインが持つ。求まらない場合はカートの状態を進めないため、提示価格を書き換える前に呼ぶ）
 calls:
   - cart_repository.FindByOwnerID
   - cart_repository.FindBySessionToken
