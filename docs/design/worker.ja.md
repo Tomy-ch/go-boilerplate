@@ -232,7 +232,7 @@ flowchart LR
     H["① 業務 Handler 実装<br/>Handle(ctx,m) 冪等"]:::need
     C["② Consumer adapter<br/>同梱のものを配線 / 他 broker は新規"]:::need
     FW["③ Worker 実装<br/>Name/Consumer/Handler/FailureHandler を束ねる + コンストラクタ"]:::need
-    R["④ WorkerModule に登録<br/>provideWorkers(<pkg>.New)"]:::need
+    R["④ WorkerModule に登録<br/>worker ごとに登録の関数を 1 つ"]:::need
     W["⑤ broker クライアント/設定の DI provide<br/>(client, adapter Config)"]:::need
     ENVV["⑥ env / IaC<br/>WORKER_*(任意) + broker 認証 + redrive(受信回数の上限→DLQ)"]:::need
     H --> FW
@@ -246,14 +246,14 @@ flowchart LR
 | ① | 業務 `Handler`（冪等、usecase を呼ぶ） | `internal/controller/worker/<name>/` | `worker.Handler` IF |
 | ② | `Consumer`(+`FailureHandler`) adapter | `internal/infrastructure/queue/` に同梱の package を配線 / 無ければそこに新規 package | `worker.Consumer` / `worker.FailureHandler` IF |
 | ③ | `Worker`（Name/Consumer/Handler/FailureHandler を返す）+ `New(...)` | `internal/controller/worker/<name>/` | `worker.Worker` IF |
-| ④ | `WorkerModule()` の `provideWorkers(...)` に コンストラクタ追加 | `internal/di/module/worker.go` | `provideJobs` と同形 |
-| ⑤ | broker クライアント・adapter `Config` の `fx.Provide` | `internal/di/...` | adapter の package の README |
+| ④ | ⑤、`provideWorkers(...)`、adapter が滞留量を返せるときの `provideQueueStatsTargets(...)` を `fx.Options` で返す関数を 1 つ書き、`WorkerModule()` から 1 行で呼ぶ | `internal/di/module/<name>.go` と `worker.go` | `internal/di/worker/README.ja.md` |
+| ⑤ | broker クライアント・adapter `Config` の `fx.Provide` | `internal/di/module/<name>.go`（④ の関数の中） | adapter の package の README |
 | ⑥ | env（`WORKER_*` は既定あり・上書き任意）／broker 認証／DLQ・redrive(IaC) | `env/` ・IaC | `CONSUMER_QUEUE_*` / `WorkerConfig` 既定 |
 
 > `CONSUMER_QUEUE_*` が指すのは *the* consumer キューではなく *a* consumer キューであり、同梱する 1 つの worker に合わせた大きさになっている。別のキューを消費する 2 つ目の worker には、worker 名を含む独自の接頭辞（`<WORKER_NAME>_QUEUE_*`）を与えること。既存のものを兼用しない。`WORKER_*` は engine-core 設定でありプロセス単位・broker 非依存なので共有のままでよい。
 
 <!-- sample-api:begin -->
-> ①〜⑥ すべての実例が、削除可能なサンプル群の一部として同梱されている。`internal/controller/worker/withdrawalarchive` が outbox の emit する退会イベントを消費し、オブジェクトストレージへ証跡を書き出す。`make setup-remove-sample-api` はそれを削除し、`provideWorkers()` を再び空へ戻す。
+> ①〜⑥ すべての実例が、削除可能なサンプル群の一部として同梱されている。`internal/controller/worker/withdrawalarchive` が outbox の emit する退会イベントを消費し、オブジェクトストレージへ証跡を書き出す。`make setup-remove-sample-api` はそれを削除し、`WorkerModule()` に worker が 1 つも登録されていない状態にする。
 <!-- sample-api:end -->
 
 > ブローカー adapter を配線すると、その SDK はバイナリに入る。`serve` / `worker` / `outbox-relay` は同一バイナリのため、リンクをキューを消費する役割へ絞ることはできない。したがって分離は**結合**で定義する。具体的なブローカーを名指すのは、その adapter のパッケージと、それを選ぶ配線だけである（[E3](#5-worker-の守りごと)、具体的なブローカーの分離。[ADR-0053](../adr/0053-broker-sdk-isolation-measured-as-coupling.ja.md)）。
