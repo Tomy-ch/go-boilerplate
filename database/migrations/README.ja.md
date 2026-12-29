@@ -102,7 +102,7 @@ id UUID, name VARCHAR(100), code SMALLINT, sort_key SMALLINT, created_at TIMESTA
 
 どちらも `UNIQUE`。ここから出る帰結は、**`code` で並べてはいけない**ということです。`code` で並べると
 2 つの役割が癒着し、表示順を変える唯一の手段が `code` の振り直しになります。それは `code` を定数として
-持つ全クライアントと、`database/dml/` の `WHERE ... code = ...` を同時に、しかも静かに壊します。
+持つ全クライアントと、`internal/infrastructure/rdb/` の下の `code` で絞るすべてのクエリを同時に、しかも静かに壊します。
 
 参照マスタの並び順ではなく、**利用者が決めて API が返す**順序は、このどちらでもありません。
 上の対から外すために `display_sort` と名付けます。
@@ -118,6 +118,6 @@ id UUID, name VARCHAR(100), code SMALLINT, sort_key SMALLINT, created_at TIMESTA
 ## 注意点
 
 - このディレクトリには DDL（テーブル定義・スキーマ変更）のみ配置する
-- DML（データ操作）は `database/dml/` に配置する
+- クエリ（データ操作）は `internal/infrastructure/rdb/` に置く。生成した DAO を使って Go で書き、DAO でも `daoexpr` でも書けないものと、それらで書くと大事な点が変わるものは固定の SQL で書く
 - シードデータは `database/seed/` に配置する
 - 初期化用 SQL（DB 作成・拡張有効化）は `docker/database/sql/` に配置する

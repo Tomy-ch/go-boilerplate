@@ -195,12 +195,12 @@ All three rules live in one check rather than three, because they are not three 
 |Go Lint|`go-lint.yaml`|Run golangci-lint on Go code, and check that the generated DAO is used only in the allowed forms|
 |Go Test|`go-test.yaml`|Run Go tests with coverage reporting. The `scripts/` tool tests run in Scripts Check|
 |Module Tidy Check|`tidy-check.yaml`|Verify go.mod / go.sum are tidied|
-|SQL Lint|`sql-lint.yaml`|Run sqlfluff on migration / DML / seed SQL files|
+|SQL Lint|`sql-lint.yaml`|Run sqlfluff on migration / seed SQL files|
 |Actions Lint|`actions-lint.yaml`|Run actionlint on workflow definitions, shellcheck the `run:` scripts of composite actions, and run the bundled workflow checks for PR comments, job cut-off behavior, the setup-mise pin, and the declared pull request triggers (see [Pull Request Triggers](#pull-request-triggers))|
 |Migration Check|`migration-check.yaml`|Validate migration files (duplicates, gaps, up/down pairing)|
 |Sync Versions Check|`sync-versions-check.yaml`|Verify mise.toml versions are propagated to go.mod / Dockerfiles / READMEs|
 |Generated Go Artifacts Check|`gen-go-artifacts-check.yaml`|Verify generated Go code matches committed artifacts|
-|Generated Database Artifacts Check|`gen-db-artifacts-check.yaml`|Verify that the generated sqlc code, the DAOs and the DB schema page match the committed artifacts|
+|Generated Database Artifacts Check|`gen-db-artifacts-check.yaml`|Verify that the generated DAO, the schema dump and the DB schema page match the committed artifacts|
 |Generated OpenAPI Artifacts Check|`gen-oapi-artifacts-check.yaml`|Verify OpenAPI bundle and docs match committed artifacts|
 |Scripts Check|`scripts-check.yaml`|Type-check the repository's TypeScript helper scripts (`scripts/**/*.ts`), run their unit tests, generate the static documentation index, then run the Go tools' unit tests and their coverage gate. It also runs the two timezone tests that read every workflow, because Go Test does not start when only other workflows change|
 |OpenAPI Lint|`oapi-lint.yaml`|Two checks in one job, each with its own verdict: `redocly lint` over the OpenAPI definition, and the frontend generator contract check — a consumer's generator (orval) must be able to turn the SSE contract components into types, which neither redocly nor Spectral can answer because both judge the spec as a document (see the `openapi-client-check/` row in [`scripts/codegen/README.md`](../../scripts/codegen/README.md)).|
@@ -308,9 +308,9 @@ Each tool runs where its findings can actually change: a PR surfaces the risk th
 | OWASP ZAP (DAST) | when `zap-api-scan.yaml` or `.github/zap/**` changes | `develop` / `staging` / `production` / `release/*` | weekly |
 | trustabl (agent config) | — | — | weekly |
 
-Weekly runs are staggered across Monday morning UTC in **15-minute steps**, one workflow per slot, so a single moment does not queue every scanner at once: `00:00` Trivy FS, `00:15` govulncheck, `00:30` TruffleHog, `00:45` OSV-Scanner, `01:00` Scorecard, `01:15` CodeQL, `01:30` Image Scan, `01:45` gitleaks (full-history), `02:00` zizmor (online audits), `02:15` Go cooldown (every day, not only Monday), `02:30` Opengrep, `02:45` fuzz, `03:00` ZAP (DAST), `03:15` Grype, `03:30` DevSkim, `03:45` ESLint, `04:00` Bearer, `04:15` Checkov, `04:30` trustabl, `04:45` tool cooldown, `05:00` pnpm cooldown, `05:15` Closed Loop Weekly, `05:30` Pinned Dependency Updates.
+Weekly runs are staggered across Monday morning UTC in **15-minute steps**, one workflow per slot, so a single moment does not queue every scanner at once: `00:00` Trivy FS, `00:15` govulncheck, `00:30` TruffleHog, `00:45` OSV-Scanner, `01:00` Scorecard, `01:15` CodeQL, `01:30` Image Scan, `01:45` gitleaks (full-history), `02:00` zizmor (online audits), `02:15` Go cooldown (every day, not only Monday), `02:30` Opengrep, `02:45` fuzz, `03:00` ZAP (DAST), `03:15` Grype, `03:30` DevSkim, `03:45` ESLint, `04:00` Bearer, `04:15` Checkov, `04:30` trustabl, `04:45` tool cooldown, `05:00` pnpm cooldown, `05:15` Closed Loop Weekly, `05:30` Pinned Dependency Updates, `05:45` Tool Version Report.
 
-The step is 15 minutes rather than an hour because the set has grown to 21: at hourly spacing the last one would not start until the following evening, which puts a scanner's findings a day away from the ones it should be read beside. A new scheduled workflow takes the next free slot; two sharing one is a defect, not a preference. The order encodes intent, so a new entry goes where it belongs rather than at the end.
+The step is 15 minutes rather than an hour because the set has grown to 24: at hourly spacing the last one would not start until 23:00 UTC, which puts a scanner's findings most of a day away from the ones it should be read beside. A new scheduled workflow takes the next free slot; two sharing one is a defect, not a preference. The order encodes intent, so a new entry goes where it belongs rather than at the end.
 
 GitHub does not honour a scheduled time exactly — a run can start well after its slot under load — so the stagger reduces the pile-up rather than eliminating it. Spacing that no scheduler guarantees is not something to tune finely.
 
@@ -320,7 +320,7 @@ SonarQube Cloud runs only for pull requests and fetches findings for the PR bein
 
 #### Notification triggers
 
-Every scanner with a weekly schedule calls `notify.yaml` when its job ends in `failure` or `cancelled`. A PR failure is already visible to its author; a scheduled failure is visible to nobody, which is the case the notification exists for. `cancelled` is included because a job killed by a timeout or a runner fault reports that rather than `failure`.
+Every workflow with a schedule calls `notify.yaml` when a scheduled job ends in `failure` or `cancelled`. A PR failure is already visible to its author; a scheduled failure is visible to nobody, which is the case the notification exists for. `cancelled` is included because a job killed by a timeout or a runner fault reports that rather than `failure`.
 
 Failure is not the only thing worth pushing. A report-only scanner leaves its job green on a finding, so failure mode can never fire for one; those call `notify.yaml` in detection mode instead, which names the actor, ref, commit and the findings themselves. Both modes skip delivery and leave the run green when no webhook secret is configured, so a created repository is never failed by a notification it cannot send.
 
@@ -606,7 +606,7 @@ The step stays **inline in every job**, and that is a constraint rather than a p
 | Class | Endpoints | Applies to |
 | --- | --- | --- |
 | `base` | the GitHub API / web / codeload hosts, `objects` / `raw` / `release-assets.githubusercontent.com`, `*.actions.githubusercontent.com`, `*.blob.core.windows.net` | **every job, implicitly** — checkout, action download, artifact upload. It is never written in `classes` |
-| `mise` | mise's own distribution, plus every backend `mise.toml` resolves through: aqua / GitHub releases, the Go toolchain and module proxy, `downloads.sqlc.dev`, the npm registry and `get.pnpm.io`, the advisory sources mise's npm installer checks, `astral.sh` and PyPI — and Sigstore, because mise verifies each tool's GitHub artifact attestation through it | any job that installs tooling. A job that only runs `setup-go` names this class too: the module proxy lives here, and a narrower Go-only class would be one more classification to get wrong |
+| `mise` | mise's own distribution, plus every backend `mise.toml` resolves through: aqua / GitHub releases, the Go toolchain and module proxy, the npm registry and `get.pnpm.io`, the advisory sources mise's npm installer checks, `astral.sh` and PyPI — and Sigstore, because mise verifies each tool's GitHub artifact attestation through it | any job that installs tooling. A job that only runs `setup-go` names this class too: the module proxy lives here, and a narrower Go-only class would be one more classification to get wrong |
 | `uv` | GitHub's TUF trust root (`tuf-repo.github.com`), which mise reads to verify uv's attestation, and `releases.astral.sh`, where uv fetches Python by default | jobs that install `uv` through mise and create an environment with it. They name `mise` as well |
 | `image` | the Docker Hub hosts, both CDNs and the S3 host that serve its images, `mirror.gcr.io`, `ghcr.io`, `pkg-containers.githubusercontent.com`, and the Alpine / Debian package mirrors. Inherits `mise`, because the image build runs `mise install` inside the container | jobs that pull or build images after the hardening step, including `make` targets that run Docker |
 | `claude` | Anthropic API and service hosts, Statsig, and Sentry | jobs that run the Claude Code Action |
@@ -669,7 +669,7 @@ failure.
 
 |Workflow|File|Trigger|Description|
 |---|---|---|---|
-|Closed Loop Weekly|`closed-loop-weekly.yaml`|weekly, or manual dispatch with a period|Collect the period's Feedback Issues, cluster them by their classification labels and score each cluster, into the run summary. Calls no model and reads no session transcript — numbers come from the observation blocks, labels and close reasons the issues already carry, and the merge wait from the pull requests' creation and merge times, which is why the job also reads pull requests. If those cannot be read, the report says so instead of showing a wait. The labels and the improvement proposals it prints may have been written by a model, when the window was sent or when issues were consolidated|
+|Closed Loop Weekly|`closed-loop-weekly.yaml`|weekly, or manual dispatch with a period|Create a deterministic retrospective report. On a schedule or with `create_drafts`, a read-only model job groups eligible Feedback Issues and a separate job verifies and publishes the integration proposals. The original issues remain open. A missing `CLAUDE_CODE_TOKEN` skips proposals and leaves the report available.|
 
 It is scheduled rather than left to `make closed-loop-weekly` because the re-measurement is the
 step [ADR-0008](../../docs/adr/0008-agent-environment-alignment.md) makes the loop conditional on,
@@ -768,7 +768,7 @@ The action installs the caller's optional `tools` input after the binary passes 
 
 **The daily Go Cooldown run leaves the entry that `setup-go` shares.** The key follows `go.mod` and the runner image, and a successful job with `setup-go` caching on tries to save when it could restore no entry for its key. Without one on the base or the default branch, every pull request saves its own, and those can fill the repository's cache limit, which evicts entries that are still in use. The scheduled run saves that one entry on the default branch.
 
-- **When there is none.** From a change of `go.mod` until the next successful scheduled run, pull requests save their own. A run that fails, on an expired bypass for example, saves nothing, and no notification is wired to it. After the fix, start Go Cooldown by hand on the default branch.
+- **When there is none.** From a change of `go.mod` until the next successful scheduled run, pull requests save their own. A run that fails, on an expired bypass for example, saves nothing. After the fix, start Go Cooldown by hand on the default branch.
 - **A base branch with another `go.mod`.** The schedule runs on the default branch only. Start Go Cooldown by hand on that base after its `go.mod` changes.
 - **What it costs.** The entry holds only what that job downloads and compiles. Other jobs download the missing modules, and a later run of the same pull request compiles again what its own entry would have held.
 - **Manual runs of Sample Removal Check neither restore nor save a `setup-go` cache.** Theirs would be about 800 MB, and one on a working branch would serve hardly any run but the later ones on that branch. <!-- sample-api:line -->

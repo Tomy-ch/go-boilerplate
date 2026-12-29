@@ -50,7 +50,7 @@ observability スタックなしで DB に対して作業する用途。複数�
 
 | サービス | Dockerfile ターゲット | 説明 |
 | --- | --- | --- |
-| `go_tool_runner` | `go_tools` | oapi-codegen、mockgen、sqlc、migrate、trivy、hadolint など |
+| `go_tool_runner` | `go_tools` | oapi-codegen、mockgen、migrate、trivy、hadolint など |
 | `node_tool_runner` | `node_tools` | redocly-cli、markdownlint-cli2、commitlint（＋ js-yaml 等のスクリプト依存） |
 | `python_tool_runner` | `python_tools` | sqlfluff |
 
