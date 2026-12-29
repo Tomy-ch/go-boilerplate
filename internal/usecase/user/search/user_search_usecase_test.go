@@ -18,6 +18,7 @@ import (
 	"go-boilerplate/internal/usecase/tools/paging"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
+	"go-boilerplate/pkg/xerrors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -31,10 +32,11 @@ func newAllowAuthorizer(ctrl *gomock.Controller) *mock_authz.MockAuthorizer {
 	return a
 }
 
-// newDenyAuthorizer は、authn によるユーザーの列挙を拒否（ErrForbidden）する Authorizer モックを返します。
+var errDenied = xerrors.Wrap(authz.ErrForbidden, "denied")
+
 func newDenyAuthorizer(ctrl *gomock.Controller, authn *authbd.Authn) *mock_authz.MockAuthorizer {
 	a := mock_authz.NewMockAuthorizer(ctrl)
-	a.EXPECT().Authorize(gomock.Any(), authn, authz.ActionUserList, authz.NewResource("user", nil)).Return(authz.ErrForbidden)
+	a.EXPECT().Authorize(gomock.Any(), authn, authz.ActionUserList, authz.NewResource("user", nil)).Return(errDenied)
 	return a
 }
 
@@ -299,8 +301,8 @@ func Test_usecase_ListUsersByKeywordWithTotal(t *testing.T) {
 			u := &usecase{tracer: lt, authorizer: newDenyAuthorizer(ctrl, authn)}
 
 			actual, err := u.ListUsersByKeywordWithTotal(ctx, authn, nil, nil)
-			require.ErrorIs(t, err, authz.ErrForbidden)
-			require.Nil(t, actual)
+			require.ErrorIs(t, err, errDenied)
+			assert.Nil(t, actual)
 		})
 
 		t.Run("認可が拒否される場合、ErrForbidden が返りリポジトリへ到達しない", func(t *testing.T) {
@@ -321,8 +323,8 @@ func Test_usecase_ListUsersByKeywordWithTotal(t *testing.T) {
 			}
 
 			actual, err := u.ListUsersByKeywordWithTotal(ctx, authn, &SearchParams{}, p)
-			require.Nil(t, actual)
-			require.ErrorIs(t, err, authz.ErrForbidden)
+			require.ErrorIs(t, err, errDenied)
+			assert.Nil(t, actual)
 		})
 	})
 }
@@ -538,7 +540,7 @@ func Test_usecase_authorizeUserCollection(t *testing.T) {
 
 			u := &usecase{authorizer: newDenyAuthorizer(ctrl, authn)}
 
-			require.ErrorIs(t, u.authorizeUserCollection(ctx, authn), authz.ErrForbidden)
+			require.ErrorIs(t, u.authorizeUserCollection(ctx, authn), errDenied)
 		})
 	})
 }

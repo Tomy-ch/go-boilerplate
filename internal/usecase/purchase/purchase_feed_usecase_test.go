@@ -397,6 +397,29 @@ func Test_usecase_GetPurchases(t *testing.T) {
 			assert.Nil(t, got)
 			require.ErrorIs(t, err, apperror.ErrUnauthenticated)
 		})
+
+		t.Run("他ユーザーを含める指定が認可されないとき、購入を読まずに拒否する", func(t *testing.T) {
+			t.Parallel()
+
+			authn := newTestAuthn(t)
+			denied := xerrors.Wrap(authz.ErrForbidden, "denied")
+			ctrl := gomock.NewController(t)
+			authorizer := mock_authz.NewMockAuthorizer(ctrl)
+			authorizer.EXPECT().
+				Authorize(gomock.Any(), authn, authz.ActionPurchaseReadAll, authz.NewResource("purchase", nil)).
+				Return(denied)
+
+			u := &usecase{
+				tracer:     observability.NewMockUsecaseLayerTracer(t),
+				feedQS:     mock_query.NewMockPurchaseFeedQueryService(ctrl),
+				authorizer: authorizer,
+			}
+			actual, err := u.GetPurchases(
+				context.Background(), authn, ListPurchasesParams{Cursor: firstCursor(t, 2), IncludeOtherUsers: true},
+			)
+			require.ErrorIs(t, err, denied)
+			assert.Nil(t, actual)
+		})
 	})
 }
 

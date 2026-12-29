@@ -151,7 +151,7 @@ func Test_usecase_IssueFeedTicket(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("管理者でなければ発行しない", func(t *testing.T) {
+		t.Run("認可が拒否された場合は発行しない", func(t *testing.T) {
 			t.Parallel()
 
 			authn := newTestAuthn(t)

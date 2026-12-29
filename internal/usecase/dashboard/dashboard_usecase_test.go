@@ -53,12 +53,13 @@ func newUsecase(t *testing.T) (*usecase, deps) {
 	}, d
 }
 
-// newTestAuthn は、テスト用の認証主体（Authn）を返します。
 func newTestAuthn(t *testing.T) *auth.Authn {
 	t.Helper()
 	authn, err := auth.New("subject-1", auth.IssuerMock, nil, nil)
 	require.NoError(t, err)
-	return authn
+	resolved, err := authn.WithUserID(uuidtestkit.NewTestFromSalt(t, "authn_user"))
+	require.NoError(t, err)
+	return resolved
 }
 
 // expectAllQueries は、3 つの集計取得すべてにゼロ値を返させます。
@@ -229,7 +230,7 @@ func Test_usecase_GetDashboardSummary(t *testing.T) {
 			require.ErrorIs(t, err, apperror.ErrUnauthenticated)
 		})
 
-		t.Run("管理者以外の場合、認可エラーを伝播し集計を実行しない", func(t *testing.T) {
+		t.Run("認可が拒否された場合、認可エラーを伝播し集計を実行しない", func(t *testing.T) {
 			t.Parallel()
 
 			authn := newTestAuthn(t)

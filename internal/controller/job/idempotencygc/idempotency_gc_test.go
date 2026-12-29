@@ -123,7 +123,7 @@ func Test_jobImpl_Execute(t *testing.T) {
 
 			observedLog, logs := logging.NewObservedTestLogger(t)
 			job := &jobImpl{logging: observedLog, tracer: tf.Controller(), gc: gc}
-			require.Error(t, job.Execute(t.Context(), nil))
+			require.ErrorIs(t, job.Execute(t.Context(), nil), idempotencybndry.ErrLockTimeout)
 
 			entries := logs.All()
 			require.Len(t, entries, 1)

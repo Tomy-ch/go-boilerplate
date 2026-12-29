@@ -214,7 +214,7 @@ func Test_usecase_ListInquiries(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("管理者でなければ読まない", func(t *testing.T) {
+		t.Run("認可が拒否された場合は読まない", func(t *testing.T) {
 			t.Parallel()
 
 			authn := newTestAuthn(t)
@@ -230,7 +230,7 @@ func Test_usecase_ListInquiries(t *testing.T) {
 			})
 
 			require.ErrorIs(t, err, denied)
-			assert.Empty(t, actual)
+			assert.Nil(t, actual)
 		})
 
 		t.Run("カーソルがnilなら、位置も一覧も読まずErrInvalidArgumentを返す", func(t *testing.T) {
@@ -360,7 +360,7 @@ func Test_usecase_GetInquiryHistory(t *testing.T) {
 			require.ErrorIs(t, err, apperror.ErrNotFound)
 		})
 
-		t.Run("管理者でなければ読まない", func(t *testing.T) {
+		t.Run("認可が拒否された場合は読まない", func(t *testing.T) {
 			t.Parallel()
 
 			authn := newTestAuthn(t)
@@ -374,7 +374,7 @@ func Test_usecase_GetInquiryHistory(t *testing.T) {
 			actual, err := u.GetInquiryHistory(context.Background(), authn, OperatorHistoryParams{})
 
 			require.ErrorIs(t, err, denied)
-			assert.Empty(t, actual)
+			assert.Nil(t, actual)
 		})
 	})
 }
@@ -439,7 +439,7 @@ func Test_usecase_Reply(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("管理者でなければ、内部IDが未解決でも認可のエラーを返して追加しない", func(t *testing.T) {
+		t.Run("認可が拒否された場合、内部IDが未解決でも認可のエラーを返して追加しない", func(t *testing.T) {
 			t.Parallel()
 
 			authn := newTestAuthn(t)

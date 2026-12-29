@@ -22,6 +22,7 @@ import (
 	"go-boilerplate/internal/observability"
 	clocktestkit "go-boilerplate/internal/usecase/boundary/clock/testkit"
 	idempotencybndry "go-boilerplate/internal/usecase/boundary/idempotency"
+	mock_idempotency "go-boilerplate/internal/usecase/boundary/idempotency/mock"
 	"go-boilerplate/internal/usecase/boundary/tx"
 	idempotencyuc "go-boilerplate/internal/usecase/idempotency"
 	"go-boilerplate/pkg/xerrors"
@@ -54,13 +55,6 @@ var errSubjectRollback = xerrors.New("rollback subject tx for test")
 type session struct {
 	PID         int    `gorm:"column:pid"`
 	LockTimeout string `gorm:"column:lock_timeout"`
-}
-
-// interruptedStore は、2 回目の DeleteExpired だけを、取り消し済みの ctx で行います。
-type interruptedStore struct {
-	*store
-
-	calls int
 }
 
 // observedStore は、送った文を記録する store と、その tx の管理です。
@@ -1325,16 +1319,6 @@ func assertDeletes(
 	assert.Equal(t, remaining, scopes)
 }
 
-func (s *interruptedStore) DeleteExpired(ctx context.Context, cutoff time.Time, limit int32) (int64, error) {
-	s.calls++
-	if s.calls == 2 {
-		canceled, cancel := context.WithCancel(ctx)
-		cancel()
-		ctx = canceled
-	}
-	return s.store.DeleteExpired(ctx, cutoff, limit)
-}
-
 func TestSweepExpired(t *testing.T) {
 	t.Parallel()
 
@@ -1354,7 +1338,19 @@ func TestSweepExpired(t *testing.T) {
 				insertExpiring(ctx, t, s, "alive", now.Add(time.Hour))
 				return nil
 			}))
-			gc := idempotencyuc.NewGC(&interruptedStore{store: s}, clocktestkit.NewMockClock(t, now), nil)
+			calls := 0
+			interrupted := mock_idempotency.NewMockStore(gomock.NewController(t))
+			interrupted.EXPECT().DeleteExpired(gomock.Any(), now, int32(1)).AnyTimes().DoAndReturn(
+				func(ctx context.Context, cutoff time.Time, limit int32) (int64, error) {
+					ctx, cancel := context.WithCancel(ctx)
+					defer cancel()
+					if calls++; calls == 2 {
+						cancel()
+					}
+					return s.DeleteExpired(ctx, cutoff, limit)
+				},
+			)
+			gc := idempotencyuc.NewGC(interrupted, clocktestkit.NewMockClock(t, now), nil)
 
 			total, err := gc.SweepExpired(ctx, 1)
 			require.ErrorIs(t, err, apperror.ErrCanceled)
@@ -1369,7 +1365,6 @@ func TestSweepExpired(t *testing.T) {
 	})
 }
 
-// keyScopes は、残っている行の scope を期限の古い順に返します。
 func keyScopes(ctx context.Context, t *testing.T, s *store) []string {
 	t.Helper()
 

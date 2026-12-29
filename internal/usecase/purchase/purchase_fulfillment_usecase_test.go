@@ -236,7 +236,7 @@ func Test_usecase_ShipPurchase(t *testing.T) {
 			require.ErrorIs(t, err, apperror.ErrUnauthenticated)
 		})
 
-		t.Run("非adminの場合、認可エラーを伝播しロックを行わない", func(t *testing.T) {
+		t.Run("認可が拒否された場合、認可エラーを伝播しロックを行わない", func(t *testing.T) {
 			t.Parallel()
 
 			authn := newTestAuthn(t)
@@ -662,7 +662,7 @@ func Test_usecase_DeliverPurchase(t *testing.T) {
 			require.ErrorIs(t, err, apperror.ErrUnauthenticated)
 		})
 
-		t.Run("非adminの場合、認可エラーを伝播しロックを行わない", func(t *testing.T) {
+		t.Run("認可が拒否された場合、認可エラーを伝播しロックを行わない", func(t *testing.T) {
 			t.Parallel()
 
 			authn := newTestAuthn(t)

@@ -120,12 +120,13 @@ func TestNew(t *testing.T) {
 	})
 }
 
-// newTestAuthn は、テスト用の認証主体（Authn）を返します。
 func newTestAuthn(t *testing.T) *auth.Authn {
 	t.Helper()
 	authn, err := auth.New("subject-1", auth.IssuerMock, nil, nil)
 	require.NoError(t, err)
-	return authn
+	resolved, err := authn.WithUserID(uuidtestkit.NewTestFromSalt(t, "authn_user"))
+	require.NoError(t, err)
+	return resolved
 }
 
 // newRedemptionCoupon は、引き換えのテストで使う未使用のクーポンを組み立てます。
