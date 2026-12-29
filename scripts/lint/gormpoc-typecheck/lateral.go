@@ -24,7 +24,7 @@ var clauseParts = map[string]*clausePart{
 			"uuid", "smallint", "bigint", "numeric", "timestamp with time zone",
 			"::uuid[]", "::smallint[]", "::bigint[]", "::numeric[]", "::timestamptz[]",
 		},
-		calls: []string{"Name", "AddError", "WriteString", "WriteQuoted", "AddVar", "LookUpField"},
+		calls: []string{"Name", "AddError", "WriteString", "WriteQuoted", "AddVar", "LookUpField", "slices.ContainsFunc"},
 	},
 	"subquery": {
 		calls: []string{"AddError", "WriteString", "Session", "Callback", "Query", "Execute", "Len", "String", "slices.Clone"},

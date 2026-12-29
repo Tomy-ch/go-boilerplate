@@ -1,6 +1,8 @@
 package daoexpr
 
 import (
+	"slices"
+
 	"go-boilerplate/pkg/xerrors"
 
 	"gorm.io/gorm"
@@ -44,7 +46,8 @@ func (i byColumn) ModifyStatement(s *gorm.Statement) {
 func (byColumn) build(c clause.Clause, b clause.Builder) {
 	values, _ := c.Expression.(clause.Values)
 	s, ok := b.(*gorm.Statement)
-	if !ok || s.Schema == nil || len(values.Columns) == 0 || len(values.Values) == 0 {
+	uneven := func(row []any) bool { return len(row) != len(values.Columns) }
+	if !ok || s.Schema == nil || len(values.Columns) == 0 || len(values.Values) == 0 || slices.ContainsFunc(values.Values, uneven) {
 		_ = b.AddError(errByColumn)
 		return
 	}
@@ -63,10 +66,6 @@ func (byColumn) build(c clause.Clause, b clause.Builder) {
 		}
 		sent := make(array[any], len(values.Values))
 		for j, row := range values.Values {
-			if len(row) != len(values.Columns) {
-				_ = b.AddError(errByColumn)
-				return
-			}
 			sent[j] = row[i]
 		}
 		b.AddVar(b, sent)
