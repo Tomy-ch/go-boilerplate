@@ -18,6 +18,8 @@ import (
 	"go-boilerplate/internal/observability"
 	clocktestkit "go-boilerplate/internal/usecase/boundary/clock/testkit"
 	outboxbndry "go-boilerplate/internal/usecase/boundary/outbox"
+	"go-boilerplate/internal/usecase/boundary/publisher"
+	mock_publisher "go-boilerplate/internal/usecase/boundary/publisher/mock"
 	"go-boilerplate/internal/usecase/boundary/tx"
 	outboxuc "go-boilerplate/internal/usecase/outbox"
 	mock_relay "go-boilerplate/internal/usecase/outbox/mock"
@@ -1400,6 +1402,43 @@ func Test_store_ClaimPending_headOfLine(t *testing.T) {
 			})
 		})
 
+		t.Run("後から作られた行でも、ordering_sequence が小さければ先に claim する", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				key := "stream-hol-reversed"
+				second := insertRow(ctx, t, s, orderedEmitParams(key, 2))
+				first := insertRow(ctx, t, s, orderedEmitParams(key, 1))
+				require.Greater(t, first.ID, second.ID)
+
+				claimed, err := s.ClaimPending(ctx, outboxbndry.ChannelRealtime, 10)
+				require.NoError(t, err)
+				require.Equal(t, []outboxbndry.PendingMessage{pendingMessage(first)}, claimed)
+
+				require.NoError(t, s.MarkPublished(ctx, first.ID))
+
+				next, err := s.ClaimPending(ctx, outboxbndry.ChannelRealtime, 10)
+				require.NoError(t, err)
+				assert.Equal(t, []outboxbndry.PendingMessage{pendingMessage(second)}, next)
+			})
+		})
+
+		t.Run("間の行が published でも、先頭が未 publish の間は後続を claim しない", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				key := "stream-hol-gap"
+				first := insertRow(ctx, t, s, orderedEmitParams(key, 1))
+				second := insertRow(ctx, t, s, orderedEmitParams(key, 2))
+				insertRow(ctx, t, s, orderedEmitParams(key, 3))
+				require.NoError(t, s.MarkPublished(ctx, second.ID))
+
+				claimed, err := s.ClaimPending(ctx, outboxbndry.ChannelRealtime, 10)
+				require.NoError(t, err)
+				assert.Equal(t, []outboxbndry.PendingMessage{pendingMessage(first)}, claimed)
+			})
+		})
+
 		t.Run("先頭がdeadのストリームは後続をclaimしない", func(t *testing.T) {
 			t.Parallel()
 
@@ -1820,6 +1859,81 @@ func Test_store_ClaimPending_otherStreams(t *testing.T) {
 			require.NoError(t, s.MarkFailed(ctx, waiting.ID, "boom", time.Now().Add(time.Hour)))
 
 			assert.Equal(t, []uuid.UUID{next.MessageID}, claimInTx(t.Context(), t, s, txm))
+		})
+	})
+}
+
+func TestRelayOrder(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("先頭の送信が一時的に失敗したら、先頭が送れるまで後続を送らない", func(t *testing.T) {
+			t.Parallel()
+
+			ctx := t.Context()
+			s, txm := newIsolatedStore(t)
+			head := insertRow(ctx, t, s, orderedEmitParams("stream-relay", 1))
+			nextParams := orderedEmitParams("stream-relay", 2)
+			nextParams.Payload = []byte(`{"order":2}`)
+			next := insertRow(ctx, t, s, nextParams)
+			payloads := map[uuid.UUID]string{head.MessageID: head.Payload, next.MessageID: next.Payload}
+			later := txNow(ctx, t, s).Add(time.Hour)
+
+			var sent, claimedWhileSending []uuid.UUID
+			pub := mock_publisher.NewMockPublisher(gomock.NewController(t))
+			pub.EXPECT().Publish(gomock.Any(), gomock.Any()).AnyTimes().DoAndReturn(
+				func(_ context.Context, m publisher.Message) error {
+					sent = append(sent, m.MessageID)
+					assert.JSONEq(t, payloads[m.MessageID], string(m.Payload))
+					claimedWhileSending = append(claimedWhileSending, claimInTx(ctx, t, s, txm)...)
+					if len(sent) == 1 {
+						return xerrors.New("temporarily unavailable")
+					}
+					return nil
+				},
+			)
+			relay := outboxuc.NewRelay(outboxuc.RelayDeps{
+				Txm:       txm,
+				Store:     s,
+				Publisher: pub,
+				Metrics:   mock_relay.NewMockMetrics(gomock.NewController(t)),
+				Clock:     clocktestkit.NewMockClock(t, later),
+				Logging:   logging.NewTestLogger(t),
+				Tracer:    observability.NewNoopTracerFactory(t),
+			}, outboxbndry.ChannelRealtime)
+			relayBatch := func() outboxuc.RelayResult {
+				res, err := relay.RelayBatch(ctx, 10)
+				require.NoError(t, err)
+				return res
+			}
+
+			assert.Equal(t, outboxuc.RelayResult{Claimed: 1}, relayBatch())
+			failed := readRow(ctx, t, s, head.MessageID)
+			assert.Equal(t, statusPending, failed.Status)
+			assert.Equal(t, int32(1), failed.Attempts)
+			assert.WithinRange(t, failed.NextAttemptAt, later, later.Add(time.Second))
+
+			assert.Equal(t, outboxuc.RelayResult{}, relayBatch())
+			assert.Equal(t, failed, readRow(ctx, t, s, head.MessageID))
+			assert.Equal(t, next, readRow(ctx, t, s, next.MessageID))
+
+			q := query.Use(driver.Gorm(ctx, s.db))
+			res, err := q.Outbox.WithContext(driver.WithQueryName(ctx, "test.set_next_attempt_at")).
+				Where(q.Outbox.ID.Eq(head.ID)).
+				UpdateSimple(q.Outbox.NextAttemptAt.Value(later.Add(-2 * time.Hour)))
+			require.NoError(t, err)
+			require.Equal(t, int64(1), res.RowsAffected)
+
+			assert.Equal(t, outboxuc.RelayResult{Claimed: 1, Published: 1}, relayBatch())
+			assert.Equal(t, statusPublished, readRow(ctx, t, s, head.MessageID).Status)
+			assert.Equal(t, next, readRow(ctx, t, s, next.MessageID))
+
+			assert.Equal(t, outboxuc.RelayResult{Claimed: 1, Published: 1}, relayBatch())
+			assert.Equal(t, statusPublished, readRow(ctx, t, s, next.MessageID).Status)
+			assert.Equal(t, []uuid.UUID{head.MessageID, head.MessageID, next.MessageID}, sent)
+			assert.Empty(t, claimedWhileSending)
 		})
 	})
 }
