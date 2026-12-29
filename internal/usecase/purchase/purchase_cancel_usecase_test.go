@@ -3,6 +3,7 @@ package purchase
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"testing"
 	"time"
 
@@ -277,11 +278,9 @@ func Test_usecase_cancelPurchaseInTx(t *testing.T) {
 	// expiresAt は、newRedemptionCoupon が作るクーポンの有効期限です。
 	expiresAt := time.Date(2026, time.October, 1, 0, 0, 0, 0, time.UTC)
 	cancelAt := expiresAt.Add(-time.Microsecond)
-	// couponID は、クーポンを適用した購入が指すクーポンの ID です。
 	couponID := uuidtestkit.NewTestFromSalt(t, "cancel_uc_coupon")
 
 	// lockableWithCoupon は、クーポンを適用した購入を生成するローカルヘルパーです。
-	// couponID と正の discountAmount は同時にしか設定できません（domainpurchase.validateDiscount）。
 	lockableWithCoupon := func(t *testing.T) *domainpurchase.Purchase {
 		t.Helper()
 		p, err := domainpurchase.Reconstruct(purchaseID, domainpurchase.Attributes{
@@ -399,6 +398,28 @@ func Test_usecase_cancelPurchaseInTx(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("戻すと在庫の上限を超える場合、購入を更新せずイベントも発行しない", func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			repo := mock_purchase.NewMockRepository(ctrl)
+			productRepo := mock_product.NewMockRepository(ctrl)
+			couponRepo := mock_coupon.NewMockRepository(ctrl)
+			c := newRedemptionCoupon(t, "cancel_uc_coupon", userID, domaincoupon.NewAllScope())
+			require.NoError(t, c.Redeem(time.Date(2026, time.July, 24, 0, 0, 0, 0, time.UTC)))
+
+			repo.EXPECT().LockByCode(gomock.Any(), purchaseCode).Return(lockableWithCoupon(t), nil)
+			couponRepo.EXPECT().LockByID(gomock.Any(), couponID).Return(c, nil)
+			couponRepo.EXPECT().UpdateUnused(gomock.Any(), c.ID()).Return(nil)
+			productRepo.EXPECT().LockByIDs(gomock.Any(), gomock.Any()).
+				Return(lockedProducts(t, uuidtestkit.NewTestFromSalt(t, "cancel_uc_p1"), math.MaxInt32), nil)
+
+			u := newUCWithCoupon(t, repo, productRepo, mock_outbox.NewMockEmitUsecase(ctrl), couponRepo, cancelAt)
+			_, err := u.cancelPurchaseInTx(context.Background(), CancelPurchaseParams{PurchaseCode: purchaseCode, UserID: userID})
+
+			require.ErrorIs(t, err, ErrStockNotRestorable)
+		})
 
 		t.Run("クーポンの返却が失敗した場合、在庫復元へ進まない", func(t *testing.T) {
 			t.Parallel()
