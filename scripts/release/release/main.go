@@ -35,12 +35,15 @@ const (
 	commandTimeout = 120 * time.Second
 	tagsPrefix     = "refs/tags/"
 	headsPrefix    = "refs/heads/"
-	remotePrefix   = "refs/remotes/origin/"
-	tagLabel       = "❌ タグ【 "
-	branchLabel    = "❌ ブランチ【 "
+	// commitSuffix は、ID の後ろに付けて、同じ綴りの名前のブランチでなくそのコミットを git に選ばせる。
+	commitSuffix = "^{commit}"
+	remotePrefix = "refs/remotes/origin/"
+	tagLabel     = "❌ タグ【 "
+	branchLabel  = "❌ ブランチ【 "
 	// productionTip は、同じ名前のタグが在っても取り違えないように、省略しない名前にする。
 	productionTip = remotePrefix + "production"
 	lsRemote      = "ls-remote"
+	revParse      = "rev-parse"
 )
 
 var (
@@ -55,7 +58,7 @@ var (
 	errUnknownBump = xerrors.New("unknown -bump (patch / minor / major)")
 	// errHelpRequested は、-h でヘルプを求められたことを表す。
 	errHelpRequested = xerrors.New("help requested")
-	// errNoReleaseNote は、タグ本文にするリリースノートが production に無いことを表す。
+	// errNoReleaseNote は、タグ本文にするリリースノートが production に在ると確かめられなかったことを表す。
 	errNoReleaseNote = xerrors.New("が存在しません。タグとリリースをスキップしました")
 	// errBranchExists は、作成しようとしたブランチが origin に既に在り、分岐元の先端と違うコミットを指していることを表す。
 	errBranchExists = xerrors.New("は origin に既に在り、分岐元の先端と違うコミットを指しています。push せずに止めました")
@@ -246,8 +249,7 @@ func tagPushStep(next string) step {
 
 // branchPushStep は、コミット tip を origin の branch として push する手順を返します。
 func branchPushStep(tip, branch string) step {
-	// ID だけを渡すと、git は同じ綴りのブランチが手元に在ればそちらを push する。
-	return step{name: "git", args: []string{"push", "--no-follow-tags", "origin", tip + "^{commit}:" + headsPrefix + branch}}
+	return step{name: "git", args: []string{"push", "--no-follow-tags", "origin", tip + commitSuffix + ":" + headsPrefix + branch}}
 }
 
 // releaseStep は、公開済みのタグに GitHub Release を作る手順を返します。タグが origin に無ければ、gh は作らずに失敗します。
@@ -257,7 +259,7 @@ func releaseStep(next, notePath string) step {
 
 // createBranchStep は、コミット tip から branch を切る手順を返します。
 func createBranchStep(tip, branch string) step {
-	return step{name: "git", args: []string{"switch", "-c", branch, tip}}
+	return step{name: "git", args: []string{"switch", "-c", branch, tip + commitSuffix}}
 }
 
 // defaultBranchStep は、branch をデフォルトブランチに設定する手順を返します。
@@ -350,7 +352,7 @@ func ensureTag(r runner, next, notePath string) error {
 		return r.run(tagStep(next, notePath))
 	}
 
-	head, err := r.output("git", "rev-parse", "HEAD")
+	head, err := r.output("git", revParse, "HEAD")
 	if err != nil {
 		return err
 	}
@@ -390,7 +392,7 @@ func publishTag(r runner, next string) error {
 
 // tagObjects は、next のタグのオブジェクト ID を、手元、origin の順に返します。origin に無ければ、後のほうは空です。
 func tagObjects(r runner, next string) (string, string, error) {
-	local, err := r.output("git", "rev-parse", tagsPrefix+next)
+	local, err := r.output("git", revParse, tagsPrefix+next)
 	if err != nil {
 		return "", "", err
 	}
@@ -440,7 +442,7 @@ func publishBranch(r runner, base, branch string) error {
 		return err
 	}
 
-	head, err := r.output("git", "rev-parse", remotePrefix+base)
+	head, err := r.output("git", revParse, remotePrefix+base)
 	if err != nil {
 		return err
 	}

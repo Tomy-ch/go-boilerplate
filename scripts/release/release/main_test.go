@@ -18,21 +18,20 @@ import (
 )
 
 const (
-	tagListCall      = "git ls-remote --tags --refs origin"
-	statusCall       = "git status --porcelain --untracked-files=normal"
-	localTagCall     = "git tag --list --format=%(objectname) %(*objectname) v1.2.4"
-	headCall         = "git rev-parse HEAD"
-	fetchCall        = "git fetch --no-tags --refmap= origin +refs/heads/production:refs/remotes/origin/production"
-	aheadCall        = "git for-each-ref --no-merged=refs/remotes/origin/production refs/heads/production"
-	switchCall       = "git switch -C production refs/remotes/origin/production"
-	resetCall        = "git reset --hard refs/remotes/origin/production"
-	localObjectCall  = "git rev-parse refs/tags/v1.2.4"
-	remoteObjectCall = "git ls-remote --tags --refs origin refs/tags/v1.2.4"
-	// annotateTagCall / tagPushCall / releaseCreateCall は、取り消しの効かない 3 手順の記録表記。
+	tagListCall       = "git ls-remote --tags --refs origin"
+	statusCall        = "git status --porcelain --untracked-files=normal"
+	localTagCall      = "git tag --list --format=%(objectname) %(*objectname) v1.2.4"
+	headCall          = "git rev-parse HEAD"
+	fetchCall         = "git fetch --no-tags --refmap= origin +refs/heads/production:refs/remotes/origin/production"
+	aheadCall         = "git for-each-ref --no-merged=refs/remotes/origin/production refs/heads/production"
+	switchCall        = "git switch -C production refs/remotes/origin/production"
+	resetCall         = "git reset --hard refs/remotes/origin/production"
+	localObjectCall   = "git rev-parse refs/tags/v1.2.4"
+	remoteObjectCall  = "git ls-remote --tags --refs origin refs/tags/v1.2.4"
 	annotateTagCall   = "git tag -a v1.2.4 -F .github/release/v1.2.4.md"
 	tagPushCall       = "git push --no-follow-tags origin refs/tags/v1.2.4:refs/tags/v1.2.4"
 	releaseCreateCall = "gh release create v1.2.4 --verify-tag --title v1.2.4 --notes-file .github/release/v1.2.4.md"
-	branchCreateCall  = "git switch -c release/v1.3.0 tip"
+	branchCreateCall  = "git switch -c release/v1.3.0 tip^{commit}"
 	branchPushCall    = "git push --no-follow-tags origin tip^{commit}:refs/heads/release/v1.3.0"
 	defaultBranchCall = "gh repo edit --default-branch release/v1.3.0"
 	branchSwitchCall  = "git switch release/v1.3.0"
@@ -132,6 +131,7 @@ func isolateGit(t *testing.T) {
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	t.Setenv("GIT_ALLOW_PROTOCOL", "file")
+	t.Setenv("GIT_NAMESPACE", "")
 	t.Setenv("GIT_TEMPLATE_DIR", t.TempDir())
 }
 
@@ -857,6 +857,25 @@ func Test_publishBranch(t *testing.T) {
 			}, f.calls)
 		})
 
+		t.Run("切り替えている間に origin に同じコミットの同名ブランチができれば、push せずに成功する", func(t *testing.T) {
+			t.Parallel()
+
+			f := branchableRunner()
+			r := f.runner()
+			r.run = func(s step) error {
+				if s.String() == branchCreateCall {
+					f.outputs[remoteBranchCall] = "tip\trefs/heads/release/v1.3.0\n"
+				}
+
+				return f.run(s)
+			}
+
+			require.NoError(t, publishBranch(r, "production", "release/v1.3.0"))
+			assert.Equal(t, []string{
+				fetchCall, tipCall, remoteBranchCall, statusCall, localBranchCall, branchCreateCall, remoteBranchCall,
+			}, f.calls)
+		})
+
 		t.Run("origin に先端と同じブランチが在れば、作業ツリーも手元のブランチも見ずに成功する", func(t *testing.T) {
 			t.Parallel()
 
@@ -1504,7 +1523,6 @@ func Test_runTag(t *testing.T) {
 			assert.NotContains(t, f.calls, releaseCreateCall)
 		})
 
-		// push できていないタグで Release を作ると、参照先の無いリリースが GitHub に残る。
 		//nolint:paralleltest // 親が t.Chdir を使うため並列化不可
 		t.Run("タグを push できなければ Release を作らない", func(t *testing.T) {
 			writeNote(t)
@@ -1686,11 +1704,56 @@ func Test_runBranch(t *testing.T) {
 				"git ls-remote --heads origin refs/heads/hotfix/v1.2.4",
 				statusCall,
 				"git for-each-ref --format=%(objectname)%09%(refname) refs/heads/hotfix/v1.2.4",
-				"git switch -c hotfix/v1.2.4 staging-tip",
+				"git switch -c hotfix/v1.2.4 staging-tip^{commit}",
 				"git ls-remote --heads origin refs/heads/hotfix/v1.2.4",
 				"git push --no-follow-tags origin staging-tip^{commit}:refs/heads/hotfix/v1.2.4",
 				"gh repo edit --default-branch hotfix/v1.2.4",
 			}, f.calls)
+		})
+
+		t.Run("push が届いた後で失敗を返しても、走らせ直すと、替えた分岐元のままデフォルトブランチの切り替えだけを行う", func(t *testing.T) {
+			dir, origin := staleClone(t)
+			t.Chdir(dir)
+			gitIn(t, origin, "branch", "staging", "v1.2.3")
+			gitIn(t, dir, "fetch", "-q", "origin")
+			gitIn(t, origin, "switch", "-q", "staging")
+			gitIn(t, origin, "commit", "-q", "--allow-empty", "-m", "newer staging")
+
+			args := []string{"-bump", "patch", "-prefix", "hotfix", "-base", "staging"}
+			tip := strings.TrimSpace(gitOutputIn(t, origin, "rev-parse", "staging"))
+			r := withoutPublishing(t, "")
+			host := r.run
+			r.run = func(s step) error {
+				if err := host(s); err != nil {
+					return err
+				}
+
+				if s.String() == branchPushStep(tip, "hotfix/v1.2.4").String() {
+					return errFakeCommand
+				}
+
+				return nil
+			}
+
+			require.ErrorIs(t, runBranch(r, args), errFakeCommand)
+			assert.Equal(t, tip, strings.TrimSpace(gitOutputIn(t, origin, "rev-parse", "hotfix/v1.2.4")))
+
+			again, ran := recorded(withoutPublishing(t, ""))
+
+			require.NoError(t, runBranch(again, args))
+			assert.Equal(t, []string{fetchTipStep("staging").String(), "gh repo edit --default-branch hotfix/v1.2.4"}, *ran)
+		})
+
+		t.Run("手元に、分岐元のコミットの ID と同じ綴りの名前のブランチが在っても、分岐元のコミットを公開する", func(t *testing.T) {
+			dir, origin := staleClone(t)
+			t.Chdir(dir)
+
+			tip := strings.TrimSpace(gitOutputIn(t, origin, "rev-parse", "production"))
+			gitIn(t, dir, "update-ref", "refs/heads/"+tip, "HEAD")
+
+			require.NoError(t, runBranch(withoutPublishing(t, ""), []string{"-bump", "minor"}))
+			assert.Equal(t, tip, strings.TrimSpace(gitOutputIn(t, dir, "rev-parse", "HEAD")))
+			assert.Equal(t, tip, strings.TrimSpace(gitOutputIn(t, origin, "rev-parse", "refs/heads/release/v1.3.0")))
 		})
 
 		t.Run("取得の設定が手元の同名ブランチを宛先にしていても、書き換えずに見比べて止まる", func(t *testing.T) {
