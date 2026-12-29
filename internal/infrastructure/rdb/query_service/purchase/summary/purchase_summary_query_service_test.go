@@ -10,6 +10,7 @@ import (
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
 	daoquery "go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
+	"go-boilerplate/internal/infrastructure/rdb/repository/purchase/purchasefixture"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/tools/timewindow"
@@ -59,22 +60,6 @@ func canceledContext(t *testing.T) context.Context {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	return ctx
-}
-
-// clearSeededPurchases は、呼び出したトランザクション内で購入と購入明細を空にします。
-// seed が投入する購入履歴が残っていると、対象ユーザーの集計件数が期待値とずれます。
-// 削除はロールバックされるので、コミット済みの seed は失われません。
-func clearSeededPurchases(ctx context.Context, t *testing.T, db driver.DatabaseDriver) {
-	t.Helper()
-	q := daoquery.Use(driver.Gorm(ctx, db))
-	_, err := q.PurchaseDetail.WithContext(driver.WithQueryName(ctx, "test.clear_purchase_details")).
-		Where(q.PurchaseDetail.ID.IsNotNull()).
-		Delete()
-	require.NoError(t, err)
-	_, err = q.Purchase.WithContext(driver.WithQueryName(ctx, "test.clear_purchases")).
-		Where(q.Purchase.ID.IsNotNull()).
-		Delete()
-	require.NoError(t, err)
 }
 
 // insertPurchase は、指定ユーザー・ステータス・合計金額の購入を 1 件挿入します。
@@ -131,7 +116,7 @@ func Test_service_SummarizeByUserID(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				userA := mustParse(t, seedUserA)
 				// 表示順（sort_key）が後のステータスから挿入し、挿入順ではなくマスタ順で並ぶことを確認する。
 				insertPurchase(ctx, t, testDB, userA, mustParse(t, seedPaidSID), "sm-paid-1", 300)
@@ -160,7 +145,7 @@ func Test_service_SummarizeByUserID(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				userA := mustParse(t, seedUserA)
 				userB := mustParse(t, seedUserB)
 				insertPurchase(ctx, t, testDB, userA, mustParse(t, seedUnprocessedSID), "sm-own-1", 100)
@@ -179,7 +164,7 @@ func Test_service_SummarizeByUserID(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				userA := mustParse(t, seedUserA)
 				canceledAt := testBaseDay
 				insertPurchaseAt(ctx, t, testDB, userA, mustParse(t, seedCanceledSID), "sm-canceled-1", 400, testBaseDay, &canceledAt)
@@ -199,7 +184,7 @@ func Test_service_SummarizeByUserID(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				userA := mustParse(t, seedUserA)
 				statusID := mustParse(t, seedUnprocessedSID)
 				insertPurchaseAt(ctx, t, testDB, userA, statusID, "sm-before", 100, testBaseDay.AddDate(0, 0, -10), nil)
@@ -221,7 +206,7 @@ func Test_service_SummarizeByUserID(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				userA := mustParse(t, seedUserA)
 				statusID := mustParse(t, seedUnprocessedSID)
 				upper := testBaseDay.AddDate(0, 0, 1)
@@ -240,7 +225,7 @@ func Test_service_SummarizeByUserID(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				userA := mustParse(t, seedUserA)
 				statusID := mustParse(t, seedUnprocessedSID)
 				insertPurchaseAt(ctx, t, testDB, userA, statusID, "sm-old", 100, testBaseDay.AddDate(0, 0, -10), nil)
@@ -258,7 +243,7 @@ func Test_service_SummarizeByUserID(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				userA := mustParse(t, seedUserA)
 				statusID := mustParse(t, seedUnprocessedSID)
 				insertPurchaseAt(ctx, t, testDB, userA, statusID, "sm-before", 300, testBaseDay.AddDate(0, 0, -1), nil)
@@ -276,7 +261,7 @@ func Test_service_SummarizeByUserID(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 
 				got, err := svc.SummarizeByUserID(ctx, mustParse(t, seedUserB), timewindow.Window{})
 				require.NoError(t, err)
@@ -313,7 +298,7 @@ func Test_service_SumItemsByUserID(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				userA := mustParse(t, seedUserA)
 				purchaseID := insertPurchaseAt(ctx, t, testDB, userA, mustParse(t, seedUnprocessedSID), "si-1", 0, testBaseDay, nil)
 				insertPurchaseDetail(ctx, t, testDB, purchaseID, mustParse(t, seedLaptopPID), 1, "800.005")
@@ -330,7 +315,7 @@ func Test_service_SumItemsByUserID(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				userA := mustParse(t, seedUserA)
 				userB := mustParse(t, seedUserB)
 				statusID := mustParse(t, seedUnprocessedSID)
@@ -361,7 +346,7 @@ func Test_service_SumItemsByUserID(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				userA := mustParse(t, seedUserA)
 				statusID := mustParse(t, seedUnprocessedSID)
 
@@ -381,7 +366,7 @@ func Test_service_SumItemsByUserID(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				userA := mustParse(t, seedUserA)
 				statusID := mustParse(t, seedUnprocessedSID)
 
@@ -401,7 +386,7 @@ func Test_service_SumItemsByUserID(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 
 				got, err := svc.SumItemsByUserID(ctx, mustParse(t, seedUserB), timewindow.Window{})
 				require.NoError(t, err)
@@ -438,7 +423,7 @@ func Test_service_SummarizeItemsByProductByUserID(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				userA := mustParse(t, seedUserA)
 				statusID := mustParse(t, seedUnprocessedSID)
 
@@ -469,7 +454,7 @@ func Test_service_SummarizeItemsByProductByUserID(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				userA := mustParse(t, seedUserA)
 				purchaseID := insertPurchaseAt(ctx, t, testDB, userA, mustParse(t, seedUnprocessedSID), "sp-cat", 0, testBaseDay, nil)
 				insertPurchaseDetail(ctx, t, testDB, purchaseID, mustParse(t, seedLaptopPID), 1, "800.00")
@@ -488,7 +473,7 @@ func Test_service_SummarizeItemsByProductByUserID(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				userA := mustParse(t, seedUserA)
 				userB := mustParse(t, seedUserB)
 				statusID := mustParse(t, seedUnprocessedSID)
@@ -520,7 +505,7 @@ func Test_service_SummarizeItemsByProductByUserID(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				userA := mustParse(t, seedUserA)
 				purchaseID := insertPurchaseAt(ctx, t, testDB, userA, mustParse(t, seedUnprocessedSID), "sp-unpub", 0, testBaseDay, nil)
 				// Lenovo Tab P12 は published_at が NULL。
@@ -537,7 +522,7 @@ func Test_service_SummarizeItemsByProductByUserID(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				userA := mustParse(t, seedUserA)
 				statusID := mustParse(t, seedUnprocessedSID)
 
@@ -558,7 +543,7 @@ func Test_service_SummarizeItemsByProductByUserID(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				userA := mustParse(t, seedUserA)
 				statusID := mustParse(t, seedUnprocessedSID)
 
@@ -579,7 +564,7 @@ func Test_service_SummarizeItemsByProductByUserID(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 
 				got, err := svc.SummarizeItemsByProductByUserID(ctx, mustParse(t, seedUserB), timewindow.Window{})
 				require.NoError(t, err)

@@ -41,7 +41,7 @@ func Test_repository_FindUserIDsWithPurchases(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				active, finished := mustParse(t, seedUserID), mustParse(t, seedUserWithoutPurchaseID)
 				insertPurchaseForUser(ctx, t, testDB, active, "dd000000-0000-4000-8000-000000000005")
 				row := newStoredPurchase(t, "purge-finished")
@@ -75,7 +75,7 @@ func Test_repository_FindUserIDsWithPurchases(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				withPurchase := mustParse(t, seedUserID)
 				withoutPurchase := mustParse(t, seedUserWithoutPurchaseID)
 				insertPurchaseForUser(ctx, t, testDB, withPurchase, "dd000000-0000-4000-8000-000000000001")
@@ -91,7 +91,7 @@ func Test_repository_FindUserIDsWithPurchases(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				withPurchase := mustParse(t, seedUserID)
 				insertPurchaseForUser(ctx, t, testDB, withPurchase, "dd000000-0000-4000-8000-000000000002")
 				insertPurchaseForUser(ctx, t, testDB, withPurchase, "dd000000-0000-4000-8000-000000000003")
@@ -107,7 +107,7 @@ func Test_repository_FindUserIDsWithPurchases(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 
 				got, err := repo.FindUserIDsWithPurchases(ctx, []uuid.UUID{mustParse(t, seedUserWithoutPurchaseID)})
 				require.NoError(t, err)

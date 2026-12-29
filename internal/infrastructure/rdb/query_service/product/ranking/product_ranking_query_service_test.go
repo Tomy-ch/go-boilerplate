@@ -47,22 +47,6 @@ func mustParse(t *testing.T, s string) uuid.UUID {
 	return id
 }
 
-// clearSeededPurchases は、呼び出したトランザクション内で購入と購入明細を空にします。
-// ランキングは購入明細テーブル全体を商品単位に集計するため、seed が投入する購入履歴が残っていると
-// 上位に別の商品が並びます。削除はロールバックされるので、コミット済みの seed は失われません。
-func clearSeededPurchases(ctx context.Context, t *testing.T, db driver.DatabaseDriver) {
-	t.Helper()
-	q := daoquery.Use(driver.Gorm(ctx, db))
-	_, err := q.PurchaseDetail.WithContext(driver.WithQueryName(ctx, "test.clear_purchase_details")).
-		Where(q.PurchaseDetail.ID.IsNotNull()).
-		Delete()
-	require.NoError(t, err)
-	_, err = q.Purchase.WithContext(driver.WithQueryName(ctx, "test.clear_purchases")).
-		Where(q.Purchase.ID.IsNotNull()).
-		Delete()
-	require.NoError(t, err)
-}
-
 // insertProduct は、FK を満たす公開商品を price（十進文字列）と name 指定で挿入します。
 func insertProduct(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id uuid.UUID, price, name string) {
 	t.Helper()
@@ -145,7 +129,7 @@ func Test_service_ListQuantityRanking(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				productA := mustParse(t, "a1000000-0000-4000-8000-000000000001")
 				productB := mustParse(t, "a1000000-0000-4000-8000-000000000002")
 				insertProduct(ctx, t, testDB, productA, "19.99", "商品A")
@@ -177,7 +161,7 @@ func Test_service_ListQuantityRanking(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				productC := mustParse(t, "b1000000-0000-4000-8000-000000000001")
 				productD := mustParse(t, "b1000000-0000-4000-8000-000000000002")
 				insertProduct(ctx, t, testDB, productC, "10", "商品C")
@@ -209,7 +193,7 @@ func Test_service_ListQuantityRanking(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				productLow := mustParse(t, "c1000000-0000-4000-8000-000000000001")
 				productHigh := mustParse(t, "c1000000-0000-4000-8000-000000000002")
 				insertProduct(ctx, t, testDB, productLow, "10", "商品Low")
@@ -233,7 +217,7 @@ func Test_service_ListQuantityRanking(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				product := mustParse(t, "d1000000-0000-4000-8000-000000000001")
 				insertProduct(ctx, t, testDB, product, "10", "商品E")
 
@@ -263,7 +247,7 @@ func Test_service_ListQuantityRanking(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				product := mustParse(t, "aa100000-0000-4000-8000-000000000001")
 				insertProduct(ctx, t, testDB, product, "10", "境界商品")
 
@@ -290,7 +274,7 @@ func Test_service_ListQuantityRanking(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				product := mustParse(t, "aa200000-0000-4000-8000-000000000001")
 				insertProduct(ctx, t, testDB, product, "10", "上限境界商品")
 
@@ -318,7 +302,7 @@ func Test_service_ListQuantityRanking(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				product := mustParse(t, "aa300000-0000-4000-8000-000000000001")
 				insertProduct(ctx, t, testDB, product, "10", "両端境界商品")
 
@@ -349,7 +333,7 @@ func Test_service_ListQuantityRanking(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				productTop := mustParse(t, "e1000000-0000-4000-8000-000000000001")
 				productMid := mustParse(t, "e1000000-0000-4000-8000-000000000002")
 				productLow := mustParse(t, "e1000000-0000-4000-8000-000000000003")
@@ -381,7 +365,7 @@ func Test_service_ListQuantityRanking(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				publishedProduct := mustParse(t, "f1000000-0000-4000-8000-000000000001")
 				unpublishedProduct := mustParse(t, "f1000000-0000-4000-8000-000000000002")
 				insertProduct(ctx, t, testDB, publishedProduct, "10", "公開商品")
@@ -405,7 +389,7 @@ func Test_service_ListQuantityRanking(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				productID := mustParse(t, "ad100000-0000-4000-8000-000000000001")
 				purchaseID := mustParse(t, "ad100000-0000-4000-8000-0000000000f1")
 				publishedAt := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)
@@ -426,7 +410,7 @@ func Test_service_ListQuantityRanking(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 
 				got, err := svc.ListQuantityRanking(ctx, query.RankingQueryParams{Limit: 10})
 				require.NoError(t, err)
@@ -439,7 +423,7 @@ func Test_service_ListQuantityRanking(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				product := mustParse(t, "ae100000-0000-4000-8000-000000000001")
 				purchase := mustParse(t, "ae100000-0000-4000-8000-0000000000f1")
 				insertProduct(ctx, t, testDB, product, "10", "数量の多い商品")
@@ -510,7 +494,7 @@ func Test_service_ListAmountRanking(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				cheapMany := mustParse(t, "ab100000-0000-4000-8000-000000000001")
 				pricyFew := mustParse(t, "ab100000-0000-4000-8000-000000000002")
 				insertProduct(ctx, t, testDB, cheapMany, "1", "安い商品")
@@ -540,7 +524,7 @@ func Test_service_ListAmountRanking(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				product := mustParse(t, "ab200000-0000-4000-8000-000000000001")
 				insertProduct(ctx, t, testDB, product, "10", "対象商品")
 
@@ -564,7 +548,7 @@ func Test_service_ListAmountRanking(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				product := mustParse(t, "ab300000-0000-4000-8000-000000000001")
 				insertProduct(ctx, t, testDB, product, "10", "期間商品")
 
@@ -591,7 +575,7 @@ func Test_service_ListAmountRanking(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				published := mustParse(t, "ab400000-0000-4000-8000-000000000001")
 				insertProduct(ctx, t, testDB, published, "10", "公開商品")
 				unpublished := mustParse(t, "ab400000-0000-4000-8000-000000000002")
@@ -613,7 +597,7 @@ func Test_service_ListAmountRanking(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				product := mustParse(t, "ab500000-0000-4000-8000-000000000001")
 				insertProduct(ctx, t, testDB, product, "10", "上限境界商品")
 
@@ -641,7 +625,7 @@ func Test_service_ListAmountRanking(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				product := mustParse(t, "ab600000-0000-4000-8000-000000000001")
 				insertProduct(ctx, t, testDB, product, "10", "両端境界商品")
 
@@ -672,7 +656,7 @@ func Test_service_ListAmountRanking(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				lowerID := mustParse(t, "ab700000-0000-4000-8000-000000000001")
 				higherID := mustParse(t, "ab700000-0000-4000-8000-000000000002")
 				insertProduct(ctx, t, testDB, lowerID, "10", "同額商品A")
@@ -698,7 +682,7 @@ func Test_service_ListAmountRanking(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				top := mustParse(t, "ab800000-0000-4000-8000-000000000001")
 				mid := mustParse(t, "ab800000-0000-4000-8000-000000000002")
 				low := mustParse(t, "ab800000-0000-4000-8000-000000000003")
@@ -725,7 +709,7 @@ func Test_service_ListAmountRanking(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				productID := mustParse(t, "ae100000-0000-4000-8000-000000000001")
 				purchaseID := mustParse(t, "ae100000-0000-4000-8000-0000000000f1")
 				publishedAt := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)
@@ -746,7 +730,7 @@ func Test_service_ListAmountRanking(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, testDB)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 
 				got, err := svc.ListAmountRanking(ctx, query.RankingQueryParams{Limit: 10})
 				require.NoError(t, err)
