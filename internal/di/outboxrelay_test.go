@@ -77,7 +77,7 @@ func TestNewOutboxRelayApp(t *testing.T) {
 
 			app := NewOutboxRelayApp(loadConfig(t), outboxbndry.ChannelHTTP, stopgrace.New(time.Minute))
 
-			// fx.New はコンストラクタ（NewEndpoint 等）を実行しエラーを app.Err() に格納する。
+			// fx.New はコンストラクタ（publisher.New 等）を実行しエラーを app.Err() に格納する。
 			require.NoError(t, app.Err())
 			assert.Equal(t, 123*time.Second, app.StopTimeout())
 		})
