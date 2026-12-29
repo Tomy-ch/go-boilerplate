@@ -69,18 +69,17 @@ func productsRow(t *testing.T, id uuid.UUID) model.Product {
 }
 
 // countProductImages は、商品に紐づく画像の行数を生存・論理削除の別に数えます。
-func countProductImages(ctx context.Context, t *testing.T, db driver.DBTX, id uuid.UUID) (int, int) {
+func countProductImages(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id uuid.UUID) (int, int) {
 	t.Helper()
 
 	var live, deleted int
-	err := db.QueryRow(ctx,
-		"SELECT "+
-			"COUNT(*) FILTER (WHERE deleted_at IS NULL), "+
-			"COUNT(*) FILTER (WHERE deleted_at IS NOT NULL) "+
-			"FROM product_images WHERE product_id = $1",
-		id,
-	).Scan(&live, &deleted)
-	require.NoError(t, err)
+	for _, row := range findImageRows(ctx, t, db, id) {
+		if row.DeletedAt == nil {
+			live++
+		} else {
+			deleted++
+		}
+	}
 
 	return live, deleted
 }
@@ -278,7 +277,7 @@ func Test_repository_syncImages(t *testing.T) {
 				require.Len(t, got.Images(), 1)
 				assert.Equal(t, "products/after.png", got.Images()[0].ImagePath())
 
-				live, deleted := countProductImages(ctx, t, driver.New(ctx, testDB), id)
+				live, deleted := countProductImages(ctx, t, testDB, id)
 				assert.Equal(t, 1, live)
 				assert.Equal(t, 1, deleted)
 			})
@@ -316,7 +315,7 @@ func Test_repository_syncImages(t *testing.T) {
 
 				require.NoError(t, repo.syncImages(ctx, loaded))
 
-				live, deleted := countProductImages(ctx, t, driver.New(ctx, testDB), id)
+				live, deleted := countProductImages(ctx, t, testDB, id)
 				assert.Equal(t, 2, live)
 				assert.Equal(t, 0, deleted)
 
@@ -659,7 +658,6 @@ func Test_repository_removeImagesExcept(t *testing.T) {
 					newImage(t, "remove_all_images_other_image", "products/other.png", 1),
 				})))
 
-				drv := driver.New(ctx, testDB)
 				q := query.Use(driver.Gorm(ctx, testDB))
 				_, err := q.ProductImage.WithContext(driver.WithQueryName(ctx, "product.test_delete_image")).
 					Where(q.ProductImage.ID.Eq(past.ID())).
@@ -669,10 +667,10 @@ func Test_repository_removeImagesExcept(t *testing.T) {
 
 				require.NoError(t, repo.removeImagesExcept(ctx, id, nil))
 
-				liveCount, deletedCount := countProductImages(ctx, t, drv, id)
+				liveCount, deletedCount := countProductImages(ctx, t, testDB, id)
 				assert.Equal(t, 0, liveCount)
 				assert.Equal(t, 2, deletedCount)
-				liveCount, deletedCount = countProductImages(ctx, t, drv, otherID)
+				liveCount, deletedCount = countProductImages(ctx, t, testDB, otherID)
 				assert.Equal(t, 1, liveCount)
 				assert.Equal(t, 0, deletedCount)
 				requireSameImageRow(t, before, findImageRows(ctx, t, testDB, id), past.ID())

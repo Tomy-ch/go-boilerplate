@@ -49,7 +49,9 @@ func insertRecipientUser(ctx context.Context, t *testing.T, db driver.DatabaseDr
 		PrefectureID: parseID(t, seedPrefecture), City: "City", Street: "Street", PostalCode: "000-0000",
 	}
 	if deleted {
-		row.DeletedAt = ptr.To(time.Now())
+		now, err := testkit.TransactionTime(ctx, db)
+		require.NoError(t, err)
+		row.DeletedAt = &now
 	}
 	q := daoquery.Use(driver.Gorm(ctx, db))
 	require.NoError(t, q.User.WithContext(driver.WithQueryName(ctx, "test.create_user")).
@@ -526,7 +528,7 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 			})
 		})
 
-		t.Run("同じ受給者でも1枚ずつ別のidを採番する", func(t *testing.T) {
+		t.Run("受給者ごとに別のidを採番する", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
@@ -545,6 +547,7 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 
 				issued := findCouponsFor(ctx, t, testDB, *params.Scope.TargetID())
 				require.Len(t, issued, 2)
+				assert.ElementsMatch(t, []uuid.UUID{userA, userB}, []uuid.UUID{issued[0].UserID, issued[1].UserID})
 				assert.NotEqual(t, issued[0].ID, issued[1].ID)
 			})
 		})
