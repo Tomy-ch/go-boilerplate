@@ -92,7 +92,9 @@ type CampaignListResponse struct {
 	// Campaigns 配布期間の開始が新しい順に並んだキャンペーンです。
 	Campaigns []CampaignResponse `json:"campaigns"`
 
-	// Total キャンペーンの総件数
+	// Total キャンペーンの総件数の目安です。一覧を読んだ後に数えるため、その間にキャンペーンが増えると、
+	// 同じ応答の一覧と合わないことがあります。
+	//
 	//
 	// Example: 12
 	Total int32 `json:"total"`

@@ -675,6 +675,23 @@ func Test_usecase_ListCampaigns(t *testing.T) {
 			assert.Equal(t, 7, got.Total)
 		})
 
+		t.Run("一覧が空でも総件数があれば、補正もエラーもせずそのまま返す", func(t *testing.T) {
+			t.Parallel()
+
+			u, deps := newTestUsecase(t)
+			deps.authorizer.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
+			deps.campaignRepo.EXPECT().
+				FindList(gomock.Any(), gomock.Any()).
+				Return(domaincampaign.Campaigns{}, nil)
+			deps.campaignRepo.EXPECT().CountAll(gomock.Any()).Return(1, nil)
+
+			got, err := u.ListCampaigns(t.Context(), &auth.Authn{}, newPage(t))
+
+			require.NoError(t, err)
+			assert.Empty(t, got.Campaigns)
+			assert.Equal(t, 1, got.Total)
+		})
+
 		t.Run("1件も無い場合は空の一覧と0件を返す", func(t *testing.T) {
 			t.Parallel()
 

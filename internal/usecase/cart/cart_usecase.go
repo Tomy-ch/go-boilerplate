@@ -136,7 +136,7 @@ type Usecase interface {
 	GetCart(ctx context.Context, subject Subject) (CartView, error)
 
 	// SetItem は、主体のカートに指定商品の数量を設定し、再評価つきのカートを返します。
-	// 現在の数量への加算ではないため、同じ入力を何回与えても結果は変わりません。
+	// 現在の数量への加算ではないため、同じカートに対しては、同じ入力を何回与えても数量は変わりません。
 	// カートを持たない主体にはこの操作がカートを作ります（ゲストにはトークンを発行します）。
 	// カートへ入れられない商品は ErrUnavailableProduct を返します。
 	SetItem(ctx context.Context, params SetItemParams) (CartView, error)

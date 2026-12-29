@@ -7,7 +7,9 @@ properties:
   total:
     type: integer
     format: int64
-    description: 全件数
+    description: |
+      条件に一致する全件数の目安です。一覧とは別に数えるため、その間にデータが変わると、
+      同じ応答の一覧と合わないことがあります（一覧に項目があっても 0 になり得ます）。
     example: 100
   limit:
     type: integer
