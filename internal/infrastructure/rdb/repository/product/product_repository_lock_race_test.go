@@ -37,14 +37,13 @@ const (
 // errRollbackHolderTx は、試験の tx をロールバックさせるための番兵です。
 var errRollbackHolderTx = xerrors.New("rollback holder tx")
 
-// productRows は、商品の行と、ID 順の画像の行です。
 type productRows struct {
 	product model.Product
 	images  []model.ProductImage
 }
 
 // Test_findByIDsDoesNotWaitForRowLocks は、FindByIDs が悲観ロックを取らないことを実 DB の 2 トランザクションで
-// 検証します。カートの再評価は表示のたびに走るため、ここでロックを取ると表示が購入と商品行を奪い合います。
+// 検証します。設計上の理由は docs/spec/usecase/cart.md の「在庫をロックしない」を参照してください。
 //
 // tx を 2 本同時に生かす必要があるため testkit.WithinTx（tx 1 本 + ロールバック）では表現できません。
 // 保持役へ実際にロックを取らせる必要から、検証用商品は後始末で物理削除します。
@@ -134,8 +133,7 @@ func Test_findByIDsDoesNotWaitForRowLocks(t *testing.T) {
 }
 
 // Test_lockByIDsSerializesConcurrentUpdates は、LockByIDs が同一商品への並行取得を直列化することを
-// 実 DB の 2 トランザクションで検証します。FindByIDs との違いはロックを取るかどうかだけであり、
-// 共通の契約テスト（assertBatchProductFetchContract）ではその差を表現できません。
+// 実 DB の 2 トランザクションで検証します。
 //
 // tx を 2 本同時に生かす必要があるため testkit.WithinTx（tx 1 本 + ロールバック）では表現できません。
 func Test_lockByIDsSerializesConcurrentUpdates(t *testing.T) {
@@ -380,7 +378,8 @@ func Test_updateRejectsVersionCommittedWhileWaiting(t *testing.T) {
 
 				return entity
 			}
-			first := edit("先の更新", newImage(t, "update_race_first", "products/first.png", 1))
+			firstImage := newImage(t, "update_race_first", "products/first.png", 1)
+			first := edit("先の更新", firstImage)
 			second := edit("後の更新", newImage(t, "update_race_second", "products/second.png", 2))
 			txManager := driver.NewTransactionManager(
 				testDB,
@@ -432,6 +431,8 @@ func Test_updateRejectsVersionCommittedWhileWaiting(t *testing.T) {
 			require.ErrorIs(t, updateErr, domainproduct.ErrVersionConflict)
 			require.ErrorIs(t, secondErr, errRollbackHolderTx)
 			assert.Equal(t, "先の更新", afterFirst.product.Name)
+			require.Len(t, afterFirst.images, 1)
+			assert.Equal(t, firstImage.ID(), afterFirst.images[0].ID)
 			assert.Equal(t, afterFirst, afterSecond)
 		})
 	})

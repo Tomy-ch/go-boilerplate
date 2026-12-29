@@ -42,13 +42,14 @@ const insertBatchSize = 1000
 
 var errRollback = xerrors.New("roll back the verification rows")
 
-// insertRecipientUser は、クーポンの受給者となる確定済みユーザーを挿入します。
-// deleted が true のときは退会済みとして挿入し、受給者から外れることを確かめられるようにします。
+// insertRecipientUser は、deleted が true のとき、退会済みのユーザーを挿入します。
 func insertRecipientUser(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id uuid.UUID, deleted bool) {
 	t.Helper()
 	u := userfixture.User{ID: id}
 	if deleted {
-		u.DeletedAt = new(time.Now())
+		now, err := testkit.TransactionTime(ctx, db)
+		require.NoError(t, err)
+		u.DeletedAt = &now
 	}
 	userfixture.InsertUser(ctx, t, db, u)
 }
@@ -62,7 +63,6 @@ func insertCartWithItem(
 	insertCartItem(ctx, t, db, cartID, productID)
 }
 
-// setCartExpiry は、カートの有効期限を書き換えます。
 func setCartExpiry(ctx context.Context, t *testing.T, db driver.DatabaseDriver, cartID uuid.UUID, expiresAt time.Time) {
 	t.Helper()
 	q := query.Use(driver.Gorm(ctx, db))
@@ -73,8 +73,7 @@ func setCartExpiry(ctx context.Context, t *testing.T, db driver.DatabaseDriver, 
 	require.Equal(t, int64(1), result.RowsAffected)
 }
 
-// deleteCommittedRows は、コミット済みの検証用の行を、deletes の順に削除します。
-// 本体の期限が切れていても削除できるよう、期限は独立に取ります。
+// deleteCommittedRows は、本体の期限が切れていても削除できるよう、期限を独立に取ります。
 func deleteCommittedRows(ctx context.Context, t *testing.T, deletes ...func(ctx context.Context) error) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
@@ -138,7 +137,6 @@ func commitRecipientCart(ctx context.Context, t *testing.T, db driver.DatabaseDr
 	cartfixture.InsertCart(ctx, t, db, cartfixture.Cart{ID: cartID, UserID: &userID})
 }
 
-// insertCartItem は、既にあるカートへ対象商品の明細を 1 件挿入します。
 func insertCartItem(ctx context.Context, t *testing.T, db driver.DatabaseDriver, cartID, productID uuid.UUID) {
 	t.Helper()
 	cartfixture.InsertCartItem(ctx, t, db, cartfixture.CartItem{
@@ -194,13 +192,11 @@ func insertRecipientsWithItem(
 	return ids
 }
 
-// insertDiscontinuedProduct は、廃番対象となる商品を挿入します。
 func insertDiscontinuedProduct(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id uuid.UUID) {
 	t.Helper()
 	productfixture.InsertProduct(ctx, t, db, productfixture.Product{ID: id, Price: decimal.FromInt(100), Quantity: 10})
 }
 
-// findScopedCoupons は、適用範囲が categoryID のクーポンを返します。
 func findScopedCoupons(ctx context.Context, t *testing.T, db driver.DatabaseDriver, categoryID uuid.UUID) []*model.Coupon {
 	t.Helper()
 	q := query.Use(driver.Gorm(ctx, db))
@@ -534,7 +530,7 @@ func Test_commandService_IssueDiscontinuationCoupons(t *testing.T) {
 			})
 		})
 
-		t.Run("同じ受給者でも1枚ずつ別のidを採番する", func(t *testing.T) {
+		t.Run("受給者ごとに別のidを採番する", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
