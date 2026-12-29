@@ -9,8 +9,10 @@ import (
 )
 
 const (
-	exprDir  = "/daoexpr"
-	ruleExpr = "expr"
+	exprDir = "/daoexpr"
+	// sampleDir は、部品の試験だけが使う、見本の表のパッケージの、daoexpr からの場所です。
+	sampleDir = "/internal/sample"
+	ruleExpr  = "expr"
 )
 
 var (
@@ -79,8 +81,8 @@ func (c *checker) exprDecl(fn *ast.FuncDecl) bool {
 	}
 	sig := def.Signature()
 	call := c.exprBody(fn)
-	if call == nil || sig.Recv() != nil || sig.TypeParams() != nil || sig.Variadic() || sig.Results().Len() != 1 {
-		c.report(fn.Pos(), ruleExpr, "式を返す関数が、NewUnsafeFieldRaw を返す 1 文だけの関数でない")
+	if call == nil || sig.Recv() != nil || !sameElement(sig) || sig.Variadic() || sig.Results().Len() != 1 {
+		c.report(fn.Pos(), ruleExpr, "式を返す関数が、NewUnsafeFieldRaw を返す 1 文だけの関数でないか、値の型を列の型引数に合わせていない")
 		return true
 	}
 	sql, _ := c.text(call.Args[0])
@@ -129,9 +131,54 @@ func (c *checker) exprArg(e ast.Expr, params *types.Tuple) bool {
 		return false
 	}
 	if column {
-		return !types.IsInterface(v.Type())
+		return !types.IsInterface(v.Type()) || isTypedColumn(v.Type())
 	}
 	return c.fixedArg(inner) == "" && !c.buildsSQL(e) && !spreads(c.typeOf(e))
+}
+
+// sameElement は、sig に型引数が無いか、1 つだけで、列のほかの引数がどれもその型の並びかを返します。
+func sameElement(sig *types.Signature) bool {
+	if sig.TypeParams().Len() == 0 {
+		return true
+	}
+	list := types.NewSlice(sig.TypeParams().At(0))
+	return sig.TypeParams().Len() == 1 && !slices.ContainsFunc(slices.Collect(sig.Params().Variables()), func(v *types.Var) bool {
+		return !isTypedColumn(v.Type()) && !types.Identical(v.Type(), list)
+	})
+}
+
+func isTypedColumn(t types.Type) bool {
+	i, ok := types.Unalias(t).(*types.Interface)
+	if !ok || i.NumEmbeddeds() != 1 || !isNamed(i.EmbeddedType(0), fieldPath, "Expr") ||
+		i.NumExplicitMethods() != 1 || i.ExplicitMethod(0).Name() != "Eq" {
+		return false
+	}
+	eq := i.ExplicitMethod(0).Signature()
+	if eq.Params().Len() != 1 || !isNamed(resultOf(eq), fieldPath, "Expr") {
+		return false
+	}
+	_, ok = eq.Params().At(0).Type().(*types.TypeParam)
+	return ok
+}
+
+// sampled は、call が見本の表の関数の呼び出しなら真を返します。引数には、見本の表の列に使う部品をそのまま書けます。
+func (c *checker) sampled(call *ast.CallExpr) bool {
+	if c.expr == "" || !isIn(c.function(call), c.expr+sampleDir) {
+		return false
+	}
+	for _, a := range call.Args {
+		part, ok := ast.Unparen(a).(*ast.CallExpr)
+		if !ok || c.function(part) == nil || !c.isExpr(c.function(part).Pkg()) {
+			c.walk(a)
+			continue
+		}
+		for _, v := range part.Args {
+			if col, ok := c.object(v).(*types.Var); !ok || col.Pkg() == nil || col.Pkg().Path() != c.expr+sampleDir {
+				c.walk(v)
+			}
+		}
+	}
+	return true
 }
 
 // buildsSQL は、e の型かそのポインタに、SQL の生成に使われる名前のメソッドがあるかを返します。
