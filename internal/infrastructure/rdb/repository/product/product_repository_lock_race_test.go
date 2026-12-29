@@ -542,11 +542,12 @@ func Test_lockByIDsLocksSmallerIDFirst(t *testing.T) {
 	testkit.HoldSuiteSerialization(t, testDB)
 	repo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: testDB}
 	txManager := newRaceTxManager(t, testDB)
-	ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
-	defer cancel()
 	lowID := mustParse(t, "cccccccc-0000-4000-800a-000000000001")
 	highID := mustParse(t, "cccccccc-0000-4000-800a-000000000002")
 	deleteRaceProductsAfterTest(t, testDB, lowID, highID)
+
+	ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
+	t.Cleanup(cancel)
 	// 大きい ID を先に入れ、表に並ぶ順のままロックしても通らないようにする。
 	for _, id := range []uuid.UUID{highID, lowID} {
 		productfixture.InsertProduct(ctx, t, testDB, productfixture.Product{
@@ -603,11 +604,12 @@ func Test_lockByIDsExcludesProductCreatedWhileWaiting(t *testing.T) {
 	testkit.HoldSuiteSerialization(t, testDB)
 	repo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: testDB}
 	txManager := newRaceTxManager(t, testDB)
-	ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
-	defer cancel()
 	existingID := mustParse(t, "cccccccc-0000-4000-800b-000000000001")
 	createdID := mustParse(t, "cccccccc-0000-4000-800b-000000000002")
 	deleteRaceProductsAfterTest(t, testDB, existingID, createdID)
+
+	ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
+	t.Cleanup(cancel)
 	productfixture.InsertProduct(ctx, t, testDB, productfixture.Product{
 		ID: existingID, Name: probeKeyword + "-LOCKS-EXISTING", Price: decimal.FromInt(1999), Quantity: 10,
 	})
@@ -637,6 +639,7 @@ func Test_lockByIDsExcludesProductCreatedWhileWaiting(t *testing.T) {
 	// 途中で止まっても、待つ側が終わってから商品の削除に進む。
 	t.Cleanup(func() {
 		signalExistingHeld()
+		cancel()
 		<-waiterEnd
 	})
 	holderErr := txManager.Do(ctx, func(txCtx context.Context) error {
