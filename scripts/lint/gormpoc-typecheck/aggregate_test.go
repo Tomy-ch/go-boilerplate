@@ -23,7 +23,8 @@ func counted(row, rest string) string {
 // leftJoined は、採番の表を LeftJoin した Outbox の操作 rest の結果を、型 streamID の列だけで受け取る文です。
 func leftJoined(streamID, rest string) string {
 	return "var rows []struct{ StreamID " + streamID + " `gorm:\"column:stream_id\"` }\n" + outbox(
-		"LeftJoin(q.RealtimeStreamSequence, q.RealtimeStreamSequence.StreamID.EqCol(q.Outbox.OrderingKey))."+rest+".Scan(&rows)")
+		"LeftJoin(q.RealtimeStreamSequence, q.RealtimeStreamSequence.StreamID.EqCol(q.Outbox.OrderingKey))."+rest+".Scan(&rows)",
+	)
 }
 
 func Test_checker_aggregate(t *testing.T) {
@@ -34,8 +35,10 @@ func Test_checker_aggregate(t *testing.T) {
 
 		t.Run("列の件数", produces(counted(countRow, `Select(q.Outbox.ID.Count().As("n"))`), ""))
 		t.Run("重複を除いた件数", produces(counted(countRow, `Select(q.Outbox.EventType.Distinct().Count().As("n"))`), ""))
-		t.Run("Group と整数の列の合計", produces(counted(statusRow,
-			`Select(q.Outbox.Status, q.Outbox.Attempts.Sum().As("n")).Group(q.Outbox.Status).Order(q.Outbox.Attempts.Sum().Desc(), q.Outbox.Status)`), ""))
+		t.Run("Group と整数の列の合計", produces(counted(
+			statusRow,
+			`Select(q.Outbox.Status, q.Outbox.Attempts.Sum().As("n")).Group(q.Outbox.Status).Order(q.Outbox.Attempts.Sum().Desc(), q.Outbox.Status)`,
+		), ""))
 		t.Run("別名と Not と一緒に使う件数", produces(countRow+`o, earlier := q.Outbox.As("o"), q.Outbox.As("earlier")
 _ = o.WithContext(driver.WithQueryName(ctx, "f")).Select(o.ID.Count().As("n")).Where(o.OrderingKey.IsNotNull()).
 	Not(gen.Exists(earlier.WithContext(ctx).Select(earlier.ID).Where(earlier.OrderingKey.EqCol(o.OrderingKey)))).Scan(&rows)`, ""))
@@ -66,6 +69,8 @@ func Test_checker_finishAggregate(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("Group の列と件数の並び順", produces(counted(statusRow,
+			`Select(q.Outbox.Status, q.Outbox.ID.Count().As("n")).Group(q.Outbox.Status).Order(q.Outbox.Status, q.Outbox.ID.Count())`), ""))
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -78,9 +83,13 @@ func Test_checker_finishAggregate(t *testing.T) {
 		t.Run("Find で終える", produces("_, "+outbox(`Select(q.Outbox.Status).Group(q.Outbox.Status).Find()`), "aggregate"))
 		t.Run("部品の関数の並び順", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, "aggregate", productRules(t, "func p(q *query.Query) []field.Expr {\nvar out []field.Expr\nout = append(out, q.Outbox.EventType)\nreturn out\n}\n"+
-				"func f(ctx context.Context, db *gorm.DB) {\nq := query.Use(db)\n"+
-				counted(countRow, `Select(q.Outbox.ID.Count().As("n")).Group(q.Outbox.Status).Order(q.Outbox.Status).Order(p(q)...)`)+"\n}\n"))
+			assert.Equal(
+				t,
+				"aggregate",
+				productRules(t, "func p(q *query.Query) []field.Expr {\nvar out []field.Expr\nout = append(out, q.Outbox.EventType)\nreturn out\n}\n"+
+					"func f(ctx context.Context, db *gorm.DB) {\nq := query.Use(db)\n"+
+					counted(countRow, `Select(q.Outbox.ID.Count().As("n")).Group(q.Outbox.Status).Order(q.Outbox.Status).Order(p(q)...)`)+"\n}\n"),
+			)
 		})
 	})
 }
@@ -99,11 +108,18 @@ func Test_checker_leftJoin(t *testing.T) {
 		t.Parallel()
 
 		t.Run("右の表の ALL", produces("var rows []struct{ model.RealtimeStreamSequence }\n"+outbox(
-			"LeftJoin(q.RealtimeStreamSequence, q.RealtimeStreamSequence.StreamID.EqCol(q.Outbox.OrderingKey)).Select(q.RealtimeStreamSequence.ALL).Scan(&rows)"), "scan"))
+			"LeftJoin(q.RealtimeStreamSequence, q.RealtimeStreamSequence.StreamID.EqCol(q.Outbox.OrderingKey)).Select(q.RealtimeStreamSequence.ALL).Scan(&rows)",
+		), "scan"))
 		t.Run("後の Join に右の表の列", produces(leftJoined("*string", selectStream+
 			".Join(q.IdempotencyKey, q.IdempotencyKey.Scope.EqCol(q.RealtimeStreamSequence.StreamID))"), "left-join"))
 		t.Run("条件の無い LeftJoin", produces(leftJoined("*string", "LeftJoin(q.IdempotencyKey)."+selectStream), "empty"))
-		t.Run("Find で終える", produces("_, "+outbox("LeftJoin(q.RealtimeStreamSequence, q.RealtimeStreamSequence.StreamID.EqCol(q.Outbox.OrderingKey)).Find()"), "left-join"))
+		t.Run(
+			"Find で終える",
+			produces(
+				"_, "+outbox("LeftJoin(q.RealtimeStreamSequence, q.RealtimeStreamSequence.StreamID.EqCol(q.Outbox.OrderingKey)).Find()"),
+				"left-join",
+			),
+		)
 		t.Run("副問い合わせの LeftJoin", produces("_, "+outbox("Where(gen.Exists(q.RealtimeStreamSequence.WithContext(ctx)."+
 			"LeftJoin(q.IdempotencyKey, q.IdempotencyKey.Scope.EqCol(q.RealtimeStreamSequence.StreamID)).Where(q.RealtimeStreamSequence.StreamID.Eq(name)))).Find()"), "left-join"))
 	})
@@ -138,7 +154,10 @@ func Test_checker_group(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("集計の無い Group", produces(counted("var rows []struct{ Status string `gorm:\"column:status\"` }\n", `Select(q.Outbox.Status).Group(q.Outbox.Status)`), ""))
+		t.Run(
+			"集計の無い Group",
+			produces(counted("var rows []struct{ Status string `gorm:\"column:status\"` }\n", `Select(q.Outbox.Status).Group(q.Outbox.Status)`), ""),
+		)
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -148,7 +167,10 @@ func Test_checker_group(t *testing.T) {
 		t.Run("加工した列の Group", produces(counted(countRow, `Select(q.Outbox.ID.Count().As("n")).Group(q.Outbox.Status.Lower())`), "position"))
 		t.Run("副問い合わせの Group", produces("_, "+outbox("Where(gen.Exists(q.RealtimeStreamSequence.WithContext(ctx)."+
 			"Where(q.RealtimeStreamSequence.StreamID.Eq(name)).Group(q.RealtimeStreamSequence.StreamID))).Find()"), "aggregate"))
-		t.Run("すべての列の Group", produces(counted(statusRow, `Select(q.Outbox.Status, q.Outbox.ID.Count().As("n")).Group(q.Outbox.ALL)`), "position,aggregate"))
+		t.Run(
+			"すべての列の Group",
+			produces(counted(statusRow, `Select(q.Outbox.Status, q.Outbox.ID.Count().As("n")).Group(q.Outbox.ALL)`), "position,aggregate"),
+		)
 	})
 }
 
@@ -158,7 +180,10 @@ func Test_checker_isGrouped(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("主キーで決まる列", produces(counted(statusRow, `Select(q.Outbox.Status, q.Outbox.ID.Count().As("n")).Group(q.Outbox.ID).Order(q.Outbox.CreatedAt)`), ""))
+		t.Run(
+			"主キーで決まる列",
+			produces(counted(statusRow, `Select(q.Outbox.Status, q.Outbox.ID.Count().As("n")).Group(q.Outbox.ID).Order(q.Outbox.CreatedAt)`), ""),
+		)
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -175,7 +200,10 @@ func Test_checker_isGrouped(t *testing.T) {
 			c.op.groups = es[:3]
 			assert.True(t, c.isGrouped(es[3]))
 		})
-		t.Run("Group に無い列", produces(counted(statusRow, `Select(q.Outbox.Status, q.Outbox.ID.Count().As("n")).Group(q.Outbox.EventType)`), "aggregate"))
+		t.Run(
+			"Group に無い列",
+			produces(counted(statusRow, `Select(q.Outbox.Status, q.Outbox.ID.Count().As("n")).Group(q.Outbox.EventType)`), "aggregate"),
+		)
 		t.Run("別の表の主キー", produces(counted(statusRow, `Select(q.Outbox.Status, q.Outbox.ID.Count().As("n")).
 Join(q.RealtimeStreamSequence, q.RealtimeStreamSequence.StreamID.EqCol(q.Outbox.OrderingKey)).Group(q.RealtimeStreamSequence.StreamID)`), "aggregate"))
 	})
@@ -194,7 +222,10 @@ func Test_checker_columnOf(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("Group に無い並び順", produces(counted(countRow, `Select(q.Outbox.ID.Count().As("n")).Group(q.Outbox.Status).Order(q.Outbox.EventType)`), "aggregate"))
+		t.Run(
+			"Group に無い並び順",
+			produces(counted(countRow, `Select(q.Outbox.ID.Count().As("n")).Group(q.Outbox.Status).Order(q.Outbox.EventType)`), "aggregate"),
+		)
 	})
 }
 
@@ -204,15 +235,20 @@ func Test_checker_fromLeft(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("右の表の列の件数", produces(countRow+outbox("LeftJoin(q.RealtimeStreamSequence, q.RealtimeStreamSequence.StreamID.EqCol(q.Outbox.OrderingKey), "+
-			`q.RealtimeStreamSequence.LastSequence.Gt(1)).Select(q.RealtimeStreamSequence.StreamID.Count().As("n")).Scan(&rows)`), ""))
+		t.Run(
+			"右の表の列の件数",
+			produces(countRow+outbox("LeftJoin(q.RealtimeStreamSequence, q.RealtimeStreamSequence.StreamID.EqCol(q.Outbox.OrderingKey), "+
+				`q.RealtimeStreamSequence.LastSequence.Gt(1)).Select(q.RealtimeStreamSequence.StreamID.Count().As("n")).Scan(&rows)`), ""),
+		)
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
 		t.Run("右の表の列の合計", produces("var rows []struct{ ID int64 `gorm:\"column:id\"`; N int64 `gorm:\"column:n\"` }\no := q.Outbox.As(\"o\")\n"+
-			outbox("LeftJoin(o, o.ID.EqCol(q.Outbox.ID))."+`Select(q.Outbox.ID, o.Attempts.Sum().As("n")).Group(q.Outbox.ID).Scan(&rows)`), "aggregate"))
+			outbox(
+				"LeftJoin(o, o.ID.EqCol(q.Outbox.ID))."+`Select(q.Outbox.ID, o.Attempts.Sum().As("n")).Group(q.Outbox.ID).Scan(&rows)`,
+			), "aggregate"))
 	})
 }
 
