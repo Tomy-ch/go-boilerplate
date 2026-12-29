@@ -47,15 +47,6 @@ const (
 
 var errFakeCommand = xerrors.New("fake command failed")
 
-// TestMain は、走らせる環境に在る GH_REPO と GIT_CONFIG を外します。並列の試験は t.Setenv を使えません。
-func TestMain(m *testing.M) {
-	if err := xerrors.Join(os.Unsetenv("GH_REPO"), os.Unsetenv("GIT_CONFIG")); err != nil {
-		log.Fatal(err)
-	}
-
-	os.Exit(m.Run())
-}
-
 // fakeRunner は、git / gh を起動せず、呼び出しの順を控えて、設定した出力や失敗を返す実行器。
 // 公開の操作の試験方針は scripts/README.md の Test Strategy を参照。
 type fakeRunner struct {
@@ -65,6 +56,15 @@ type fakeRunner struct {
 	outputs map[string]string
 	// failOn は、この表記の呼び出しだけを失敗させます（空なら常に成功）。
 	failOn string
+}
+
+// TestMain は、走らせる環境に在る GH_REPO と GIT_CONFIG を外します。並列の試験は t.Setenv を使えません。
+func TestMain(m *testing.M) {
+	if err := xerrors.Join(os.Unsetenv("GH_REPO"), os.Unsetenv("GIT_CONFIG")); err != nil {
+		log.Fatal(err)
+	}
+
+	os.Exit(m.Run())
 }
 
 func (f *fakeRunner) runner() runner {

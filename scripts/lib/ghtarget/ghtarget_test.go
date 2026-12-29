@@ -81,10 +81,13 @@ func initRepo(t *testing.T) string {
 func addBareMark(t *testing.T, dir string) {
 	t.Helper()
 
-	path := filepath.Join(dir, ".git", "config")
-	written, err := os.ReadFile(path) //nolint:gosec // テスト内で組み立てた一時ディレクトリのパス
+	root, err := os.OpenRoot(filepath.Join(dir, ".git"))
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(path, append(written, "[remote \"origin\"]\n\tgh-resolved\n"...), 0o600))
+	t.Cleanup(func() { require.NoError(t, root.Close()) })
+
+	written, err := root.ReadFile("config")
+	require.NoError(t, err)
+	require.NoError(t, root.WriteFile("config", append(written, "[remote \"origin\"]\n\tgh-resolved\n"...), 0o600))
 }
 
 func addRemotes(t *testing.T, dir string, names ...string) {
@@ -172,7 +175,6 @@ func Test_valuesOf(t *testing.T) {
 	})
 }
 
-//nolint:paralleltest // t.Chdir はプロセス全体の作業ディレクトリを変えるため並列化できない
 func TestInspect(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Run("remote が origin だけで、gh の既定が決まっていなければ通す", func(t *testing.T) {
@@ -353,7 +355,6 @@ func TestInspect(t *testing.T) {
 	})
 }
 
-//nolint:paralleltest // t.Chdir はプロセス全体の作業ディレクトリを変えるため並列化できない
 func Test_inspectOriginURLs(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Run("push 先を別に決めていなければ通す", func(t *testing.T) {
@@ -584,7 +585,6 @@ func Test_hasHost(t *testing.T) {
 	})
 }
 
-//nolint:paralleltest // t.Chdir はプロセス全体の作業ディレクトリを変えるため並列化できない
 func Test_originURLs(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Run("何も指定しなければ、読み取り先を返す", func(t *testing.T) {
