@@ -208,8 +208,8 @@ portal build outputs from `make gen-docs`, freshly created mock directories from
 Fix: hand ownership back through a container (preferred over host `sudo`):
 
 ```bash
-docker compose run --rm --user root node_tool_runner chown -R $(id -u):$(id -g) /app/docs/portal
-docker compose run --rm --user root go_tool_runner   chown -R $(id -u):$(id -g) /app/pkg/fs/mock /app/pkg/exec/mock
+COMPOSE_PROJECT_NAME=gobp-shared docker compose run --rm --user root node_tool_runner chown -R $(id -u):$(id -g) /app/docs/portal
+COMPOSE_PROJECT_NAME=gobp-shared docker compose run --rm --user root go_tool_runner   chown -R $(id -u):$(id -g) /app/pkg/fs/mock /app/pkg/exec/mock
 ```
 
 Trap: `git restore docs/portal` to clean up root-owned files also **reverts hand edits** under
