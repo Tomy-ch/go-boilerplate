@@ -125,10 +125,10 @@ The `cmd/*` subcommand loads the configuration once and passes it in as `cfg`. P
   `system` → `infrastructure` / `usecase` / `controller` → server
   (`MiddlewareModule` / `Module` / `HookModule`). `fx.WithLogger` routes fx
   events through the structured logger (`NewFxEventLogger`).
-- **Job** (`NewJobCore`) — `shutdowner` + the common options + `JobModule` +
+- **Job** (`NewJobCore`) — the common options + `JobModule` +
   `RealtimeCleanupModule`. `RunJob` populates `job.State`,
   starts the app (which runs the selected job via its hook), and shuts down.
-- **Worker** (`NewWorkerCore`) — `shutdowner` + the common options +
+- **Worker** (`NewWorkerCore`) — the common options +
   `WorkerModule`. `RunWorker` populates `worker.State` and runs the
   worker engine as a detached background runner.
 - **Outbox Relay** (`NewOutboxRelayCore`) — the common options +
@@ -222,7 +222,6 @@ outer module and several expose explicit seams for adding constructors.
 |`module.JobModule(grace)`|Job|`group:"jobs"` registration + Runner + State + hook|
 |`module.WorkerModule(grace)`|Worker|Engine + State + queue-stats collector; registers **zero workers by default** (each worker adds one registration function, built on `provideWorkers` / `provideQueueStatsTargets`); `ValidateShutdownGrace` fails startup unless `0 < WORKER_DRAIN_TIMEOUT < APP_SHUTDOWN_TIMEOUT`|
 |`module.OutboxRelayModule(channel, grace)`|Outbox Relay|Relay usecase + engine + hook for one delivery channel; pulls in the publisher module that channel needs (`outboxPublisherModule()` for `http`, `realtimePublisherModule()` for `realtime`) and refuses to build (`fx.Error`) for a channel no publisher module serves|
-|`shutdowner.Module()`|Job, Worker|Self-stop for one-shot / signalled drives (not needed by Server / Relay)|
 
 `outboxPublisherModule()` is deliberately **not** part of the shared
 `InfrastructureModule()`: it contributes a non-standard httpclient profile

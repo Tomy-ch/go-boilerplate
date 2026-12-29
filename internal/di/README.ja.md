@@ -129,10 +129,10 @@ infrastructure）を共有し、異なるのは DI グラフがどの外側モ�
   `system` → `infrastructure` / `usecase` / `controller` → server
   （`MiddlewareModule` / `Module` / `HookModule`）。`fx.WithLogger` により
   fx イベントを構造化ロガー（`NewFxEventLogger`）へ流します。
-- **Job**（`NewJobCore`）— `shutdowner` + 共通の登録 + `JobModule` +
+- **Job**（`NewJobCore`）— 共通の登録 + `JobModule` +
   `RealtimeCleanupModule`。`RunJob` は `job.State` を populate し、
   アプリを起動して（hook 経由で選択されたジョブを実行し）停止します。
-- **Worker**（`NewWorkerCore`）— `shutdowner` + 共通の登録 +
+- **Worker**（`NewWorkerCore`）— 共通の登録 +
   `WorkerModule`。`RunWorker` は `worker.State` を populate し、
   worker engine を detached background runner として実行します。
 - **Outbox Relay**（`NewOutboxRelayCore`）— 共通の登録 +
@@ -228,7 +228,6 @@ case config.EnvLocal:
 |`module.JobModule(grace)`|Job|`group:"jobs"` 登録 + Runner + State + hook|
 |`module.WorkerModule(grace)`|Worker|Engine + State + queue-stats collector。**既定では worker を1つも登録しない**（worker ごとに、`provideWorkers` / `provideQueueStatsTargets` を使う登録の関数を 1 つ足す）。`ValidateShutdownGrace` は `0 < WORKER_DRAIN_TIMEOUT < APP_SHUTDOWN_TIMEOUT` でなければ起動を失敗させる|
 |`module.OutboxRelayModule(channel, grace)`|Outbox Relay|1 つの配送チャネル向けの Relay usecase + engine + hook。そのチャネルが必要とする publisher モジュール（`http` なら `outboxPublisherModule()`、`realtime` なら `realtimePublisherModule()`）を取り込み、配送できる publisher モジュールが無いチャネルでは構築を拒否する（`fx.Error`）|
-|`shutdowner.Module()`|Job, Worker|ワンショット / シグナル駆動の自己停止用（Server / Relay では不要）|
 
 `outboxPublisherModule()` はあえて共有の `InfrastructureModule()` に **含めません**。
 非標準の httpclient profile（例: `MaxAttempts=1`）を `httpclient_profiles` value group

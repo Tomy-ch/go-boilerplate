@@ -13,7 +13,6 @@ import (
 	controllerjob "go-boilerplate/internal/controller/job"
 	"go-boilerplate/internal/di/job/hook"
 	"go-boilerplate/internal/di/lifecycle"
-	mock_shutdowner "go-boilerplate/internal/di/shutdowner/mock"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	mock_driver "go-boilerplate/internal/infrastructure/rdb/driver/mock"
 	"go-boilerplate/internal/infrastructure/rdb/system_cqrs/idempotency"
@@ -282,8 +281,6 @@ func Test_newJobFuncs(t *testing.T) {
 		t.Helper()
 
 		ctrl := gomock.NewController(t)
-		sd := mock_shutdowner.NewMockShutdowner(ctrl)
-		sd.EXPECT().Shutdown().Return(nil).AnyTimes()
 		runner := mock_job.NewMockRunner(ctrl)
 		runner.EXPECT().Run(gomock.Any(), "j", gomock.Any()).
 			DoAndReturn(func(ctx context.Context, _ string, _ []string) error { return execute(ctx) }).AnyTimes()
@@ -295,7 +292,7 @@ func Test_newJobFuncs(t *testing.T) {
 			fx.Invoke(func(lc fx.Lifecycle) {
 				lc.Append(fx.StopHook(closeDependency))
 				lc.Append(fx.StartHook(before))
-				hook.RegisterJobHooks(lifecycle.NewLifecycleRegistrar(lc), sd, runner, log, osCfg, state, stopGrace)
+				hook.RegisterJobHooks(lifecycle.NewLifecycleRegistrar(lc), runner, log, osCfg, state, stopGrace)
 				lc.Append(fx.StartHook(after))
 			}),
 		)
