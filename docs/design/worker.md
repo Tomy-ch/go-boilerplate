@@ -266,7 +266,7 @@ What the engine and its boundaries must keep true. This table is the source for 
 | ID | What must hold | Where |
 | --- | --- | --- |
 | **A1** | `Ack` only after `Handle` succeeds. The one other `Ack` follows a permanent failure that was dead-lettered ([A5](#5-worker-invariants)). | [`result.go`](../../internal/controller/worker/result.go) |
-| **A2** | A retryable failure is returned for redelivery with a random delay. The upper bound of the delay grows with `ReceiveCount`, up to `NackBackoffMax`. | [`result.go`](../../internal/controller/worker/result.go) |
+| **A2** | A retryable failure is returned for redelivery, and the engine asks the broker for a random delay. The upper bound of the requested delay grows with `ReceiveCount`, up to `NackBackoffMax`. | [`result.go`](../../internal/controller/worker/result.go) |
 | **A3** | While a message is held, the engine tries to extend its visibility every `ExtendInterval`. An interval of 0 or less turns this off. When it stops: [2.3](#23-message-processing-runprocess--runhandleresult). | [`extend.go`](../../internal/controller/worker/extend.go) |
 | **A5** | A permanent failure is Acked only after the `FailureHandler` succeeds. Without a `FailureHandler` it is not Acked, and is left to the broker's redrive setting. A fatal failure stops the engine without an `Ack`. | [`result.go`](../../internal/controller/worker/result.go), [`process.go`](../../internal/controller/worker/process.go) |
 | **A6** | A panic in `Handle` is recovered and treated as a retryable failure, so one message does not take down the engine. | [`process.go`](../../internal/controller/worker/process.go) |
@@ -276,10 +276,10 @@ What the engine and its boundaries must keep true. This table is the source for 
 | **B3** | Messages with the same non-empty `PartitionKey` are processed one at a time, in the order received. | [`dispatch.go`](../../internal/controller/worker/dispatch.go) |
 | **B4** | Continued failure pauses intake, and probes decide when it resumes. A failure threshold of 0 or less turns this off. See [2.2](#22-circuit-breaker-circuitgo). | [`circuit.go`](../../internal/controller/worker/circuit.go), [`run.go`](../../internal/controller/worker/run.go) |
 | **C1** | On stop, once the poll loop has ended, the engine waits until every held message is done or `DrainTimeout` has passed. | [`run.go`](../../internal/controller/worker/run.go) |
-| **C2** | Readiness is true only while `Run` is active and less than `ProgressStaleAfter` has passed since the poll loop last made progress. | [`runner.go`](../../internal/controller/worker/runner.go) |
+| **C2** | Readiness is true only while `Run` is active and less than `ProgressStaleAfter` has passed since `Run` started or the poll loop last made progress, whichever is later. | [`runner.go`](../../internal/controller/worker/runner.go) |
 | **D1** | When `Message.Attributes` carries a valid `traceparent`, its trace is continued. | [`telemetry.go`](../../internal/controller/worker/telemetry.go) |
 | **D2** | The engine owns its metrics, and none of them depends on a broker. | [`worker_metrics.go`](../../internal/observability/metrics/worker_metrics.go) |
-| **D3** | Logs about the outcome of a message carry the worker name, the message ID and the receive count. The error logs of the `Ack` / `Nack` / `Fail` calls themselves carry only the error. | [`telemetry.go`](../../internal/controller/worker/telemetry.go) |
+| **D3** | Logs about the outcome of a message carry the worker name, the message ID and the receive count. The error logs of the `Ack` / `Nack` / `Fail` calls themselves do not carry these three. | [`telemetry.go`](../../internal/controller/worker/telemetry.go) |
 | **E1** | The engine does not import infrastructure. | [ADR-0053 (broker-sdk-isolation-measured-as-coupling)](../adr/0053-broker-sdk-isolation-measured-as-coupling.md) |
 | **E2** | The engine is green on the in-memory fake alone. | [ADR-0053 (broker-sdk-isolation-measured-as-coupling)](../adr/0053-broker-sdk-isolation-measured-as-coupling.md) |
 | **E3** | Knowledge of a concrete broker is confined to its adapter package and the wiring that selects it. No core `*.go` and no core document names a broker adapter. | [ADR-0053 (broker-sdk-isolation-measured-as-coupling)](../adr/0053-broker-sdk-isolation-measured-as-coupling.md) |
