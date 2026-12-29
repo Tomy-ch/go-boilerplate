@@ -14,7 +14,6 @@ const (
 	ruleLeftJoin   = "left-join"
 )
 
-// sums は、合計の部品として許す SQL と、渡す列の型です。どちらも、NULL になる合計を 0 にします。
 var sums = map[string][]string{
 	"COALESCE(SUM(?), 0)::BIGINT":      {fieldPath + ".Number[int64]"},
 	"COALESCE(SUM(? * ?), 0)::NUMERIC": {fieldPath + ".ValuerNumber[go-boilerplate/pkg/decimal.Decimal]", fieldPath + ".Number[int32]"},
