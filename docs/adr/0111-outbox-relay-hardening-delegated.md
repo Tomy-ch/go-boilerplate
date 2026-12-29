@@ -125,13 +125,16 @@ Deferring a decision is only safe while taking it later stays cheap. Four things
     claim → publish → mark business solely through the `RelayUsecase` interface; the hardened
     orchestration is a new implementation of that interface, selected in DI.
   - *Persistence seam*: `boundary/outbox.Store` is **signature-compatible** with the lease design —
-    `ClaimPending(ctx, limit)` is implementable by the lease-claim `UPDATE … RETURNING`, and the
+    `ClaimPending(ctx, channel, limit)` is implementable by the lease-claim `UPDATE … RETURNING`, and the
     mark methods keep their shapes. The contracts are stated behaviorally (concurrent callers never
     claim the same row), never mechanically (no `FOR UPDATE` wording), so a lease implementation
     *conforms* instead of deviating.
-  - *Query seam*: one query per SQL file — new predicates arrive as new files under
-    `database/dml/system_cqrs/outbox/`.
-  - *Schema seam*: new columns (`next_attempt_at`, `claimed_until`) arrive as additive migrations.
+  - *Query seam*: the outbox queries live together in
+    `internal/infrastructure/rdb/system_cqrs/outbox/`, as DAO expressions or fixed SQL constants —
+    a changed or added predicate stays inside that package. Fixed SQL also needs its entry in
+    `fixed_sql.yaml` and a test.
+  - *Schema seam*: the new column (`claimed_until`) arrives as an additive migration;
+    `next_attempt_at` already exists.
 - **What is not additive, declared honestly**: swapping the `outbox_status_check` CHECK to admit
   `claiming` and replacing `outbox_pending_idx` for the new claim predicate (both via new
   migration files — the standard schema-evolution mechanism; a CHECK cannot be "extended"), plus

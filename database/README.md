@@ -2,16 +2,15 @@
 
 `database/` stores **all database-related artifacts**.
 
-It manages migrations, sqlc DML sources, seed data, and generated outputs.
+It manages migrations, seed data, operational SQL, and the generated schema dump.
 
 ## Subdirectory Roles
 
 |Directory|Content|Generation Command|Editing|
 |---|---|---|---|
 |`migrations/`|Schema definitions (CREATE TABLE, etc.)|`make new-migrate-<name>`|Manual|
-|`dml/`|sqlc queries (SELECT / INSERT, etc.)|—|Manual|
 |`seed/`|Initial data for development and testing|—|Manual|
-|`gen/`|SQL merged from `dml/` via merge-dml + schema dump|`make gen-query`|**Do not edit**|
+|`gen/`|Schema dump of the migrated database|`make gen-query`|**Do not edit**|
 |`maintenance/`|Operational SQL run by hand, outside the migration line|—|Manual|
 
 ## Data Lifecycle
@@ -19,21 +18,20 @@ It manages migrations, sqlc DML sources, seed data, and generated outputs.
 ```mermaid
 flowchart LR
     migrations["migrations/"]
-    dml["dml/"]
+    db["throwaway database"]
     gen["gen/"]
-    sqlc["sqlc (Go code generation)"]
-    infra["internal/infrastructure/rdb/sqlc/gen/"]
+    page["docs/db-schema/"]
+    dao["internal/infrastructure/rdb/dao/gen/"]
 
-    migrations -->|"schema definition"| gen
-    dml -->|"merge-dml"| gen
-    gen -->|"sqlc generate"| sqlc
-    sqlc --> infra
+    migrations -->|"apply"| db
+    db -->|"dump-schema"| gen
+    db -->|"gen-db-schema"| page
+    db -->|"gen-dao"| dao
 ```
 
-1. Define and apply schema in `migrations/`
-2. Write queries in `dml/`
-3. Run `make gen-query` to merge SQL into `gen/`, generate Go code via sqlc, and update the schema page in `docs/db-schema/`
-4. Generated code is placed in `internal/infrastructure/rdb/sqlc/gen/`
+1. Define the schema in `migrations/`
+2. Run `make gen-query`. It applies the migrations to a throwaway database, then writes the schema dump to `gen/`, the schema page to `docs/db-schema/`, and the models and the DAO to `internal/infrastructure/rdb/dao/gen/`
+3. Write queries in Go with the DAO, under `internal/infrastructure/rdb/`
 
 ## Related Commands
 
@@ -42,11 +40,10 @@ flowchart LR
 |`make db-migrate-up DB=<name>`|Apply migrations|
 |`make db-migrate-down DB=<name>`|Rollback migrations|
 |`make new-migrate-<name>`|Generate new migration files|
-|`make gen-query`|Merge DML + sqlc code generation + DB schema page|
+|`make gen-query`|Schema dump + DB schema page + DAO generation|
 |`make db-seed`|Insert seed data|
 
 ## Details
 
 - [migrations/README.md](migrations/README.md) — Migration rules and naming conventions
-- [dml/README.md](dml/README.md) — sqlc DML structure and syntax
 - [seed/README.md](seed/README.md) — Seed data purpose and notes

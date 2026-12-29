@@ -19,11 +19,6 @@
 # 第三者のコードなので母数に入れるとカバレッジが理由なく動く。
 GO_TEST_EXCLUDE := /(gen|cmd|mock|apperror|scripts|node_modules)(/|$$)
 
-# 専用のターゲットで 1 回だけ走らせるパッケージ（go-test / go-test-cached / gen-test-repo / go-test-cover-ci で共有）。
-# 試験のファイルだけのパッケージに限る。カバレッジの母数は GO_TEST_EXCLUDE だけで決まり、ここでは動かない。
-#   sqlaudit/live: go-test-sqlaudit-ci
-GO_TEST_SEPARATE := /rdb/sqlaudit/live$$
-
 # カバレッジゲートの下限（docs/rules.md の 90% フロア）。対象は boilerplate 本体
 # （internal / pkg）で、GO_TEST_EXCLUDE が scripts を母数から外している。
 COVERAGE_THRESHOLD := 90
@@ -45,11 +40,11 @@ override GO_TEST_ENV = $(LOAD_BAND); $(LOAD_SLOT); $(DB_SLOT_ENV); export AUTH_I
 
 # go-test-cover-ci は require-db-owner を前提に持たず、GO_TEST_ENV の確認だけを通る。
 go-test: require-db-owner
-	@$(GO_TEST_ENV) TGT_PKGS="$$(go list ./... | grep -Ev '$(GO_TEST_EXCLUDE)|$(GO_TEST_SEPARATE)')"; \
+	@$(GO_TEST_ENV) TGT_PKGS="$$(go list ./... | grep -Ev '$(GO_TEST_EXCLUDE)')"; \
 	$$GOBP_NICE go test $$TGT_PKGS -race -cover -count=1 $$GO_TEST_P_FLAG
 
 go-test-cached: require-db-owner
-	@$(GO_TEST_ENV) TGT_PKGS="$$(go list ./... | grep -Ev '$(GO_TEST_EXCLUDE)|$(GO_TEST_SEPARATE)')"; \
+	@$(GO_TEST_ENV) TGT_PKGS="$$(go list ./... | grep -Ev '$(GO_TEST_EXCLUDE)')"; \
 	$$GOBP_NICE go test $$TGT_PKGS -cover $$GO_TEST_P_FLAG
 
 # GO_TEST_EXCLUDE が外す apperror のテストは、ほかのターゲットでは走らない。
@@ -66,7 +61,7 @@ gen-test-repo: require-db-owner
 	mkdir -p docs/coverage
 	go clean -testcache
 	rm -f docs/coverage/coverage.out
-	$(GO_TEST_ENV) TGT_PKGS="$$(go list ./... | grep -Ev '$(GO_TEST_EXCLUDE)|$(GO_TEST_SEPARATE)')"; \
+	$(GO_TEST_ENV) TGT_PKGS="$$(go list ./... | grep -Ev '$(GO_TEST_EXCLUDE)')"; \
 	COVER_PKGS="$$(go list ./... \
 		| grep -Ev '$(GO_TEST_EXCLUDE)' \
 		| tr '\n' ',' \
@@ -77,7 +72,7 @@ gen-test-repo: require-db-owner
 	@echo "✅ テストレポートの生成が完了しました。"
 
 # go-test-warm-ci が作るキャッシュは、コンパイルの引数が go-test-cover-ci と同じときだけ使われる。
-override GO_TEST_COVER_CI = $(GO_TEST_ENV) TGT_PKGS="$$(go list ./... | grep -Ev '$(GO_TEST_EXCLUDE)|$(GO_TEST_SEPARATE)')"; \
+override GO_TEST_COVER_CI = $(GO_TEST_ENV) TGT_PKGS="$$(go list ./... | grep -Ev '$(GO_TEST_EXCLUDE)')"; \
 	COVER_PKGS="$$(go list ./... \
 		| grep -Ev '$(GO_TEST_EXCLUDE)' \
 		| tr '\n' ',' \

@@ -19,17 +19,19 @@ accepted
 
 `ClaimPending` は `outbox` テーブルに対して `SELECT ... FOR UPDATE SKIP LOCKED` を発行する。**クレーム → 発行 → マーク**の全シーケンスが単一のトランザクション内で実行される。クレームされた行のロックは、周囲のトランザクションがコミットまたはロールバックするまで保持される。そのため、並行して `ClaimPending` を実行する 2 つ目のリレーインスタンスは、ロックされた行でブロックするのではなくスキップする。
 
-SQL は以下の通り:
+文のうち、この決定を担う部分は以下の通り:
 
 ```sql
-SELECT id, message_id, aggregate_type, aggregate_id,
-       event_type, payload, headers, attempts
-FROM outbox
-WHERE status = 'pending'
-ORDER BY id
-LIMIT $1
-FOR UPDATE SKIP LOCKED;
+SELECT ...
+FROM outbox AS o
+WHERE o.status = 'pending'
+ORDER BY o.id
+LIMIT ...
+FOR UPDATE OF o SKIP LOCKED
 ```
+
+文の全体は、配信チャネルでも絞り込み、`next_attempt_at` を過ぎた行だけを取り、同じ順序キーのより前の行が未発行の間はその行を
+外す。
 
 ## 影響
 
@@ -61,5 +63,5 @@ FOR UPDATE SKIP LOCKED;
 ## 補足
 
 - マルチインスタンス安全性の不変条件: `docs/design/outbox.md`（§「Design invariants」）。
-- SQL ソース: `database/dml/system_cqrs/outbox/claim_pending_outbox.sql`。
+- 実装: `internal/infrastructure/rdb/system_cqrs/outbox/` の `ClaimPending`。
 - 関連 ADR: [ADR-0054](0054-transactional-outbox.ja.md)、[ADR-0055](0055-at-least-once-outbox-poll.ja.md)。

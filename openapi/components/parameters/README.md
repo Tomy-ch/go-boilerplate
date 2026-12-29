@@ -78,7 +78,7 @@ A code matching no master row yields **zero results**, not a 404 — it is a fil
 
 `type: integer` / `format: int32` / `minimum: 1` / `maximum: 32767`. OpenAPI has no int16, so the range is
 carried by the bounds and narrowed in Go through `pkg/safecast`. This matches the `SMALLINT` column, the
-sqlc-generated `int16`, and the domain's own `minCode` / `maxCode`.
+generated model's `int16`, and the domain's own `minCode` / `maxCode`.
 
 ## Usage
 

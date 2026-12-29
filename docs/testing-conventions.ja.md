@@ -76,7 +76,7 @@ assert.Equal(t, expected, actual)  // 終端の値検証は assert
 ## 6. mock と生成物
 
 - `*/mock/` 配下の **生成 mock**(`go.uber.org/mock`)を使う。テストファイルに手書き mock を作らない。
-- 生成物は編集しない: `**/*.gen.go`・`*.sql.go`・`*_mock.go`。
+- 生成物は編集しない: `**/*.gen.go`・`*_mock.go`。
 - テストは公開インターフェースと生成物のみに依存する。
 
 ## 7. テストにおけるアーキテクチャ制約

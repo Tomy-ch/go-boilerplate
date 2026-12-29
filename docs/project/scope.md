@@ -9,9 +9,9 @@ and **what use cases are not intended**.
 
 This project assumes a team that understands the following technologies and practices:
 
-- Architecture using Go + Echo + Fx + OpenAPI + sqlc
+- Architecture using Go + Echo + Fx + OpenAPI + GORM Gen
 - Contract-driven API development using OpenAPI
-- SQL-centric data access design
+- Database schema defined in SQL migrations, with typed queries built from generated code
 - Layered architecture (Onion / Clean Architecture)
 - Development environments using Docker / Docker Compose
 - Configuration management using `.env`
@@ -42,7 +42,7 @@ This architecture is suitable for the following types of systems:
 - Backend services for new products
 - Applications in PoC to early scaling phases
 - Systems requiring clear layer separation
-- Projects requiring type-safe SQL management
+- Projects requiring type-safe database queries
 - Systems with strong domain constraints (e.g., regulations, business rules)
 - Backend systems intended for long-term maintenance
 - Enterprise-grade domain-driven applications

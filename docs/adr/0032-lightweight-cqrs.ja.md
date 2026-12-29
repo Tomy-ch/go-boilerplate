@@ -221,5 +221,5 @@ fail-closed な二重の網として言い直したものである（[ADR-0036](
   §「Relationship to CQRS」および §「When to Use QS Over Repository」。
 - 出典: [`docs/rules.md`](../rules.ja.md) §「Repository / QueryService ルール」。
 - DI 登録: [`internal/di/module/persistence.go`](../../internal/di/module/persistence.go)。
-- 関連: [ADR-0033](0033-system-cqrs-dml-category.ja.md)（CQRS の分割の外に位置する第 4 の
+- 関連: [ADR-0033](0033-system-cqrs-category.ja.md)（CQRS の分割の外に位置する第 4 の
   カテゴリとしての system_cqrs）。
