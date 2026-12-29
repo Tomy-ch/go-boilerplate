@@ -94,7 +94,7 @@ stateDiagram-v2
     Handling --> Nacked: Retryable / recovered panic → NackWithBackoff / circuit.onFailure
     Handling --> DeadLettered: Permanent with successful FailureHandler → Ack / circuit.onSuccess
     Handling --> AwaitRedelivery: Permanent without FailureHandler / circuit.onSuccess
-    Handling --> AwaitRedelivery: FailureHandler failure / circuit.onFailure
+    Handling --> AwaitRedelivery: FailureHandler failure or recovered panic / circuit.onFailure
     Handling --> AwaitRedelivery: DrainTimeout elapsed before settling (also between a successful Fail and its Ack)
     Handling --> EngineStop: Fatal → triggerFatal (engine stops, this message not Acked)
     Acked --> [*]
@@ -269,7 +269,7 @@ What the engine and its boundaries must keep true. This table is the source for 
 | **A2** | A retryable failure is returned for redelivery, and the engine asks the broker for a random delay. The upper bound of the requested delay grows with `ReceiveCount`, up to `NackBackoffMax`. | [`result.go`](../../internal/controller/worker/result.go) |
 | **A3** | While a message is held, the engine tries to extend its visibility every `ExtendInterval`. An interval of 0 or less turns this off. When it stops: [2.3](#23-message-processing-runprocess--runhandleresult). | [`extend.go`](../../internal/controller/worker/extend.go) |
 | **A5** | A permanent failure is Acked only after the `FailureHandler` succeeds. Without a `FailureHandler` it is not Acked, and is left to the broker's redrive setting. A fatal failure stops the engine without an `Ack`. | [`result.go`](../../internal/controller/worker/result.go), [`process.go`](../../internal/controller/worker/process.go) |
-| **A6** | A panic in `Handle` is recovered and treated as a retryable failure, so one message does not take down the engine. | [`process.go`](../../internal/controller/worker/process.go) |
+| **A6** | A panic in `Handle` or in the `FailureHandler` is recovered, so it does not take down the engine. A panic in `Handle` is treated as a retryable failure. A panic in the `FailureHandler` is treated as a failed dead-letter: the message is not Acked and is left for redelivery. | [`process.go`](../../internal/controller/worker/process.go), [`result.go`](../../internal/controller/worker/result.go) |
 | **A7** | A warning is logged before `Handle` when `ReceiveCount` is `ReceiveCountWarnThreshold` or more. A threshold of 0 or less turns this off. The warning does not dead-letter the message. | [`process.go`](../../internal/controller/worker/process.go) |
 | **B1** | At most `Concurrency` calls to `Handle` run at the same time. | [`process.go`](../../internal/controller/worker/process.go) |
 | **B2** | At most `MaxInFlight` messages are held between receipt and the end of processing. The poll loop asks for no more than the free slots. | [`run.go`](../../internal/controller/worker/run.go) |
