@@ -228,7 +228,7 @@ func (c *checker) walk(n ast.Node) {
 	ast.Inspect(n, func(n ast.Node) bool {
 		switch n := n.(type) {
 		case *ast.FuncDecl:
-			return c.parts[c.info.Defs[n.Name]] == nil && !c.exprDecl(n)
+			return c.parts[c.info.Defs[n.Name]] == nil && !c.clauseDecl(n) && !c.exprDecl(n)
 		case *ast.AssignStmt:
 			return !c.entry(n) && !c.fixedResult(n)
 		case *ast.CallExpr:
@@ -351,7 +351,7 @@ func (c *checker) source(e ast.Expr) (alias, bool) {
 	case "As":
 		_, again := ast.Unparen(s.X).(*ast.Ident)
 		a.table = c.tableRef(s.X)
-		if a.name, _ = c.text(call.Args[0]); c.search || again || a.table == nil || a.name == "" || c.product && !isPlainName(a.name) {
+		if a.name, _ = c.text(call.Args[0]); c.search && !c.product || again || a.table == nil || a.name == "" || c.product && !isPlainName(a.name) {
 			return alias{}, false
 		}
 	default:

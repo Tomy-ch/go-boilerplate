@@ -88,6 +88,7 @@ func (c *checker) inSubquery(e ast.Expr) bool {
 	}
 	inner := c.subquery(sub)
 	c.ownColumns(sub, inner)
+	c.keepOpen(sub, inner)
 	if from := c.oneValue(sub, inner, col); from != nil {
 		if isNullable(from) {
 			c.report(sub.Pos(), ruleNil, "In の副問い合わせが、NULL になり得る "+from.name+" を選んでいる")
@@ -96,13 +97,21 @@ func (c *checker) inSubquery(e ast.Expr) bool {
 	return true
 }
 
-// ownColumns は、In の副問い合わせ e の Select と Order が、その中の表の列だけを使い、Limit に Order があるかを調べます。
+// keepOpen は、Where に条件の部品の関数を展開した副問い合わせ e を、書き込みで断るために覚えます。
+func (c *checker) keepOpen(e ast.Expr, sub *operation) {
+	if sub != nil && sub.loose {
+		sub.loose = false
+		c.op.open = append(c.op.open, e)
+	}
+}
+
+// ownColumns は、副問い合わせ e の Select と Order が、その中の表の列だけを使い、Limit に Order があるかを調べます。
 func (c *checker) ownColumns(e ast.Expr, sub *operation) {
 	if sub == nil {
 		return
 	}
-	if sub.hasPart || slices.Contains(sub.steps, "Limit") && len(sub.ordered) == 0 {
-		c.report(e.Pos(), ruleLimit, "In の副問い合わせに、部品の関数か、Order の無い Limit がある")
+	if sub.partOrder || slices.Contains(sub.steps, "Limit") && len(sub.ordered) == 0 {
+		c.report(e.Pos(), ruleLimit, "副問い合わせに、並びの部品の関数か、Order の無い Limit がある")
 	}
 	own := slices.Clone(sub.ordered)
 	for _, s := range sub.selected {
@@ -111,7 +120,7 @@ func (c *checker) ownColumns(e ast.Expr, sub *operation) {
 	for _, at := range own {
 		// 副問い合わせの中の表に無い列は、checkJoined が、書いた場所のまま外側の used へ渡している。
 		if slices.ContainsFunc(c.op.used, func(u usage) bool { return within(u.at, at) }) {
-			c.report(at.Pos(), ruleTable, "In の副問い合わせの Select か Order に、外側の表の列がある")
+			c.report(at.Pos(), ruleTable, "副問い合わせの Select か Order に、外側の表の列がある")
 		}
 	}
 }
