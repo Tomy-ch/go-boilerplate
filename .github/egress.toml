@@ -238,6 +238,9 @@ classes = ["image"]
 [job."go-test-cache-warm.yaml:go-test-cache-warm"]
 classes = ["mise"]
 
+[job."go-test-cache-warm.yaml:setup-go-cache-warm"]
+classes = ["mise"]
+
 [job."graphify-check.yaml:graphify-check"]
 classes = ["mise"]
 
