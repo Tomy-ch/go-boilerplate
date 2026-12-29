@@ -91,16 +91,17 @@ func Test_repository_CreateMessage(t *testing.T) {
 
 				require.NoError(t, repo.CreateMessage(ctx, i.ID(), m))
 
-				var row model.InquiryMessage
-				var createdNow bool
-				require.NoError(t, driver.New(ctx, testDB).QueryRow(ctx,
-					"SELECT id, inquiry_id, author_kind, author_subject_id, body, stream_sequence, created_at = NOW() "+
-						"FROM inquiry_messages WHERE id = $1", m.ID(),
-				).Scan(&row.ID, &row.InquiryID, &row.AuthorKind, &row.AuthorSubjectID, &row.Body, &row.StreamSequence, &createdNow))
-				assert.Equal(t, model.InquiryMessage{
+				now, err := testkit.TransactionTime(ctx, testDB)
+				require.NoError(t, err)
+				q := query.Use(driver.Gorm(ctx, testDB))
+				row, err := q.InquiryMessage.WithContext(driver.WithQueryName(ctx, "inquiry.test_take_message")).
+					Where(q.InquiryMessage.ID.Eq(m.ID())).Take()
+				require.NoError(t, err)
+				row.CreatedAt = row.CreatedAt.UTC()
+				assert.Equal(t, &model.InquiryMessage{
 					ID: m.ID(), InquiryID: i.ID(), AuthorKind: "operator", AuthorSubjectID: operator, Body: m.Body(), StreamSequence: 7,
+					CreatedAt: now.UTC(),
 				}, row)
-				assert.True(t, createdNow)
 			})
 		})
 
@@ -235,11 +236,15 @@ func Test_repository_ListMessages(t *testing.T) {
 					require.NoError(t, repo.CreateMessage(ctx, i.ID(), m))
 				}
 				// 作成日時は 2 通目、1 通目、3 通目の順にし、昇順でも降順でも位置の順と違わせる。
-				_, err := driver.New(ctx, testDB).Exec(ctx,
-					"UPDATE inquiry_messages SET created_at = created_at + "+
-						"CASE stream_sequence WHEN 1 THEN INTERVAL '1 hour' WHEN 3 THEN INTERVAL '2 hours' ELSE INTERVAL '0' END "+
-						"WHERE inquiry_id = $1", i.ID())
+				now, err := testkit.TransactionTime(ctx, testDB)
 				require.NoError(t, err)
+				q := query.Use(driver.Gorm(ctx, testDB))
+				for id, createdAt := range map[uuid.UUID]time.Time{first.ID(): now.Add(time.Hour), third.ID(): now.Add(2 * time.Hour)} {
+					_, err := q.InquiryMessage.WithContext(driver.WithQueryName(ctx, "inquiry.test_set_message_created_at")).
+						Where(q.InquiryMessage.ID.Eq(id)).
+						UpdateSimple(q.InquiryMessage.CreatedAt.Value(createdAt))
+					require.NoError(t, err)
+				}
 				setReadOnly(ctx, t, testDB)
 
 				got, err := repo.ListMessages(ctx, i.ID(), domaininquiry.HistoryParams{UpToSequence: 3, Limit: 10})
@@ -305,7 +310,10 @@ func Test_repository_ListMessages(t *testing.T) {
 				broken := newMessage(t, domaininquiry.AuthorKindUser, i.UserID(), 2)
 				require.NoError(t, repo.CreateMessage(ctx, i.ID(), newMessage(t, domaininquiry.AuthorKindUser, i.UserID(), 1)))
 				require.NoError(t, repo.CreateMessage(ctx, i.ID(), broken))
-				_, err := driver.New(ctx, testDB).Exec(ctx, "UPDATE inquiry_messages SET body = '' WHERE id = $1", broken.ID())
+				q := query.Use(driver.Gorm(ctx, testDB))
+				_, err := q.InquiryMessage.WithContext(driver.WithQueryName(ctx, "inquiry.test_clear_body")).
+					Where(q.InquiryMessage.ID.Eq(broken.ID())).
+					UpdateSimple(q.InquiryMessage.Body.Value(""))
 				require.NoError(t, err)
 
 				got, err := repo.ListMessages(ctx, i.ID(), domaininquiry.HistoryParams{UpToSequence: 2, Limit: 10})

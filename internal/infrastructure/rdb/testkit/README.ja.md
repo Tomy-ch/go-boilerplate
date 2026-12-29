@@ -105,7 +105,7 @@ func WaitUntilBlocked(ctx context.Context, db driver.DatabaseDriver, waiterPID <
 `waiterEnd` は、失敗したときも含めて、待つ側が終わるときに閉じてください。閉じないと、ロックを持つ側が
 期限いっぱいまで待ちます。
 
-### SetLocal / TruncateCascade / Savepoint / TransactionTime / ColumnNames
+### SetLocal / TruncateCascade / Savepoint / TransactionTime / ColumnNames / TryKeyShareLock
 
 ```go
 func SetLocal(ctx context.Context, db driver.DatabaseDriver, s LocalSetting) error
@@ -113,11 +113,13 @@ func TruncateCascade(ctx context.Context, db driver.DatabaseDriver, table string
 func Savepoint(ctx context.Context, db driver.DatabaseDriver) (func() error, error)
 func TransactionTime(ctx context.Context, db driver.DatabaseDriver) (time.Time, error)
 func ColumnNames(ctx context.Context, db driver.DatabaseDriver, table string) ([]string, error)
+func TryKeyShareLock(ctx context.Context, db driver.DatabaseDriver, table string, id uuid.UUID) error
 ```
 
-テストに必要で、生成した DAO では書けない操作です。どれも `ctx` のトランザクションの中で動き、SQL は受け取りません。
-行の読み書きには DAO を使ってください。`ctx` にトランザクションが無いと、`SetLocal`・`TruncateCascade`・`Savepoint` は
-エラーを返します。`ctx` を間違えても、共有の表が空のまま確定することはありません。
+テストに必要で、生成した DAO では書けない操作です。どれも SQL は受け取りません。行の読み書きには DAO を
+使ってください。`SetLocal`・`TruncateCascade`・`Savepoint` は `ctx` のトランザクションが必要で、無いとエラーを返します。トランザクションの
+無い `ctx` を渡しても、共有の表が空のまま確定することはありません。`TransactionTime` と `ColumnNames` は、トランザクションがあれば
+その中で動きます。
 
 - `SetLocal` は、`lock_timeout` や `TimeZone` などの PostgreSQL の設定を、トランザクションが終わるまで変えます。
 - `TruncateCascade` は、表と、それを参照する表を空にします。`WithinTxE` の中で呼び、エラーを返してください。
@@ -125,6 +127,13 @@ func ColumnNames(ctx context.Context, db driver.DatabaseDriver, table string) ([
 - `TransactionTime` は、同じトランザクションで既定値の `now()` が書く時刻を返します。
 - `ColumnNames` は、表の列の名前を定義の順に返します。スキーマの名前は付けずに渡します。表は `search_path` で
   探すので、同じ名前の一時表があればそちらを使います。表が見つからなければエラーを返します。
+- `TryKeyShareLock` は、1 行の `FOR KEY SHARE` のロックを待たずに取ってみて、ほかのトランザクションがその行を
+  `FOR UPDATE` で押さえていることを確かめます。競合する相手は `FOR UPDATE` だけなので、`FOR SHARE` では気づけない、
+  `FOR NO KEY UPDATE` への弱まりにも気づけます。そのトランザクションの外の `ctx` を渡してください。トランザクションのある
+  `ctx` はエラーになります。そのトランザクションでは、行にほかの操作をしないでください。`DELETE` やキーの変更も、同じ
+  ロックを取ります。待たないのは行のロックだけです。`TRUNCATE` などの表のロックは待ち、`lock_timeout` で切れると
+  同じ `55P03` を返します。成功しても、行がロックされていないとは限りません。それを確かめるときも、そのトランザクションの
+  外の `ctx` を渡し、DAO で `FOR UPDATE NOWAIT` のロックを取ってください。
 
 2 つ以上のパッケージのテストが使う操作は、ここに足します。1 つのテストだけが使うものは、そのテストのそばに定数として置き、
 DAO で書けない理由をコメントに書いてください。

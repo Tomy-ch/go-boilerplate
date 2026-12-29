@@ -5,7 +5,9 @@ import (
 	"testing"
 
 	"go-boilerplate/internal/apperror"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
+	"go-boilerplate/internal/infrastructure/rdb/repository/user/userfixture"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
 	authbd "go-boilerplate/internal/usecase/boundary/auth"
@@ -91,22 +93,19 @@ func Test_registrar_Register(t *testing.T) {
 
 				require.NoError(t, reg.Register(ctx, userID, "https://registrar-test.example.com/columns", "user-registrar-columns"))
 
-				var (
-					id, linkedUserID       uuid.UUID
-					issuer, subject        string
-					createdNow, updatedNow bool
-				)
-				require.NoError(t, driver.New(ctx, testDB).QueryRow(ctx,
-					"SELECT id, user_id, issuer, subject, created_at = NOW(), updated_at = NOW() FROM user_identities WHERE subject = $1",
-					"user-registrar-columns",
-				).Scan(&id, &linkedUserID, &issuer, &subject, &createdNow, &updatedNow))
-				assert.False(t, id.IsNil())
-				assert.NotEqual(t, userID, id)
-				assert.Equal(t, userID, linkedUserID)
-				assert.Equal(t, "https://registrar-test.example.com/columns", issuer)
-				assert.Equal(t, "user-registrar-columns", subject)
-				assert.True(t, createdNow)
-				assert.True(t, updatedNow)
+				now, err := testkit.TransactionTime(ctx, testDB)
+				require.NoError(t, err)
+				q := query.Use(driver.Gorm(ctx, testDB))
+				row, err := q.UserIdentity.WithContext(driver.WithQueryName(ctx, "user_identity.test_take_identity")).
+					Where(q.UserIdentity.Subject.Eq("user-registrar-columns")).Take()
+				require.NoError(t, err)
+				assert.False(t, row.ID.IsNil())
+				assert.NotEqual(t, userID, row.ID)
+				assert.Equal(t, userID, row.UserID)
+				assert.Equal(t, "https://registrar-test.example.com/columns", row.Issuer)
+				assert.Equal(t, "user-registrar-columns", row.Subject)
+				assert.True(t, now.Equal(row.CreatedAt))
+				assert.True(t, now.Equal(row.UpdatedAt))
 			})
 		})
 	})
@@ -153,7 +152,6 @@ func Test_registrar_Register(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				issuer := "https://registrar-test.example.com/rollback"
 				subject := "user-registrar-rollback"
 				johnID, err := uuid.Parse(johnUserID)
@@ -162,26 +160,21 @@ func Test_registrar_Register(t *testing.T) {
 				newUserID, err := uuid.New()
 				require.NoError(t, err)
 
-				_, err = drv.Exec(ctx, "SAVEPOINT before_registration")
+				rollback, err := testkit.Savepoint(ctx, testDB)
 				require.NoError(t, err)
-				tag, err := drv.Exec(ctx,
-					"INSERT INTO users (id, first_name, last_name, email, phone, prefecture_id, city, street, postal_code) "+
-						"SELECT $1, '花子', '登録', 'registrar.rollback@example.com', '000-0000', id, '市区町村', '1-1', '000-0000' "+
-						"FROM prefectures LIMIT 1",
-					newUserID)
-				require.NoError(t, err)
-				require.Equal(t, int64(1), tag.RowsAffected())
+				userfixture.InsertUser(ctx, t, testDB, userfixture.User{ID: newUserID})
 				err = reg.Register(ctx, newUserID, issuer, subject)
 				require.ErrorIs(t, err, apperror.ErrConflict)
 				var pgErr *pgconn.PgError
 				require.ErrorAs(t, err, &pgErr)
 				assert.Equal(t, "user_identities_issuer_subject_unique", pgErr.ConstraintName)
-				_, err = drv.Exec(ctx, "ROLLBACK TO SAVEPOINT before_registration")
-				require.NoError(t, err)
+				require.NoError(t, rollback())
 
-				var users int64
-				require.NoError(t, drv.QueryRow(ctx, "SELECT COUNT(*) FROM users WHERE id = $1", newUserID).Scan(&users))
-				assert.Zero(t, users)
+				q := query.Use(driver.Gorm(ctx, testDB))
+				users, err := q.User.WithContext(driver.WithQueryName(ctx, "user_identity.test_find_users")).
+					Where(q.User.ID.Eq(newUserID)).Find()
+				require.NoError(t, err)
+				assert.Empty(t, users)
 			})
 		})
 

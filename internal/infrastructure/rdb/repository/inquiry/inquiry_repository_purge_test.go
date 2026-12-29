@@ -8,6 +8,7 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	domaininquiry "go-boilerplate/internal/domain/inquiry"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
@@ -15,13 +16,17 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gen/field"
 )
 
 func withdrawUser(ctx context.Context, t *testing.T, testDB driver.DatabaseDriver, id uuid.UUID) {
 	t.Helper()
-	tag, err := driver.New(ctx, testDB).Exec(ctx, "UPDATE users SET deleted_at = NOW() WHERE id = $1", id)
+	q := query.Use(driver.Gorm(ctx, testDB))
+	result, err := q.User.WithContext(driver.WithQueryName(ctx, "inquiry.test_withdraw_user")).
+		Where(q.User.ID.Eq(id)).
+		UpdateSimple(q.User.DeletedAt.SetCol(field.NewTime("", "").Now()))
 	require.NoError(t, err)
-	require.Equal(t, int64(1), tag.RowsAffected())
+	require.Equal(t, int64(1), result.RowsAffected)
 }
 
 func Test_repository_FindUserIDsWithInquiries(t *testing.T) {
