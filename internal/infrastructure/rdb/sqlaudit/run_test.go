@@ -83,14 +83,10 @@ func run(files *memFiles, raw fs.FS) (int, string) {
 	var stderr bytes.Buffer
 	code := Run([]string{specPath, "raw", verifiedPath}, Env{
 		Getenv: func(name string) string {
-			switch name {
-			case "DB_PASSWORD":
+			if name == "DB_PASSWORD" {
 				return "sqlaudit-password"
-			case "GITHUB_SHA":
-				return "abc123"
-			default:
-				return ""
 			}
+			return sourceEnv()[name]
 		},
 		Files: files, DirFS: func(string) fs.FS { return raw }, Stderr: &stderr,
 	})
@@ -167,7 +163,7 @@ func TestRun(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("すべて一致すれば、期待値のハッシュと commit を添えて書く", func(t *testing.T) {
+		t.Run("すべて一致すれば、期待値のハッシュと、走らせたコードを添えて書く", func(t *testing.T) {
 			t.Parallel()
 			files := newMemFiles()
 			code, stderr := run(files, rawDir(t, allRecords()))
@@ -176,8 +172,11 @@ func TestRun(t *testing.T) {
 			require.NoError(t, json.Unmarshal(files.files[verifiedPath], &v))
 			sum := sha256.Sum256([]byte(fixtureSpec))
 			assert.Equal(t, hex.EncodeToString(sum[:]), v.ExpectationsSHA256)
-			assert.Equal(t, "abc123", v.Commit)
-			assert.Len(t, v.Records, 4)
+			assert.Equal(t, wantSource(), v.Source)
+			require.Len(t, v.Records, 4)
+			for _, r := range v.Records {
+				assert.Equal(t, fixtureCommit, r.Commit)
+			}
 		})
 	})
 
@@ -222,9 +221,45 @@ func TestRun(t *testing.T) {
 			})
 		}
 
+		t.Run("最後の 1 件だけが別の commit の記録でも、出力を書かず、その commit も出さない", func(t *testing.T) {
+			t.Parallel()
+			records := allRecords()
+			records[len(records)-1].Commit = fixtureHead
+			files := newMemFiles()
+			code, stderr := run(files, rawDir(t, records))
+			assert.Equal(t, ExitViolation, code)
+			assert.Equal(t, "commitMismatch case=T3/main op=0 batch=0 \n", stderr)
+			assert.NotContains(t, files.files, verifiedPath)
+		})
+
+		t.Run("commit の項目が無い記録があれば、出力を書かない", func(t *testing.T) {
+			t.Parallel()
+			raw := rawDir(t, allRecords())
+			const field = `"commit":"` + fixtureCommit + `",`
+			require.Contains(t, string(raw["T1-main.json"].Data), field)
+			raw["T1-main.json"].Data = bytes.Replace(raw["T1-main.json"].Data, []byte(field), nil, 1)
+			files := newMemFiles()
+			code, stderr := run(files, raw)
+			assert.Equal(t, ExitViolation, code)
+			assert.Equal(t, "commitMismatch case=T1/main op=0 batch=0 \n", stderr)
+			assert.NotContains(t, files.files, verifiedPath)
+		})
+
 		t.Run("引数の数が違えば使い方を示す", func(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, ExitUsage, Run(nil, Env{Stderr: &bytes.Buffer{}}))
+		})
+
+		t.Run("走らせたコードが分からなければ、記録を読まずに失敗する", func(t *testing.T) {
+			t.Parallel()
+			files := newMemFiles()
+			var stderr bytes.Buffer
+			code := Run([]string{specPath, "raw", verifiedPath}, Env{
+				Getenv: func(string) string { return "" }, Files: files, Stderr: &stderr,
+			})
+			assert.Equal(t, ExitFailure, code)
+			assert.Contains(t, stderr.String(), ErrInvalidSource.Error())
+			assert.NotContains(t, files.files, verifiedPath)
 		})
 
 		t.Run("期待値を読めなければ失敗する", func(t *testing.T) {
@@ -273,7 +308,8 @@ func TestEnv_writeVerified(t *testing.T) {
 		t.Run("書き出す内容に秘密の文字列があれば、書かずに失敗する", func(t *testing.T) {
 			t.Parallel()
 			files := newMemFiles()
-			code := Env{Files: files, Stderr: &bytes.Buffer{}}.writeVerified(verifiedPath, Verified{Commit: "secret"}, []string{"secret"})
+			leaked := Verified{Source: Source{Commit: "secret"}}
+			code := Env{Files: files, Stderr: &bytes.Buffer{}}.writeVerified(verifiedPath, leaked, []string{"secret"})
 			assert.Equal(t, ExitSecret, code)
 			assert.NotContains(t, files.files, verifiedPath)
 		})
@@ -334,9 +370,10 @@ func Test_newVerified(t *testing.T) {
 		t.Run("版の事実と限界を写し、区間ごとに件数を付ける", func(t *testing.T) {
 			t.Parallel()
 			spec := loadExpectations(t)
-			v := newVerified(spec, nil, "", []Record{batchRecord()})
+			v := newVerified(spec, nil, wantSource(), []Record{batchRecord()})
 			assert.Equal(t, spec.LibraryFacts, v.LibraryFacts)
 			assert.Equal(t, spec.Limits, v.Limits)
+			assert.Equal(t, wantSource(), v.Source)
 			require.Len(t, v.Records, 1)
 			assert.Equal(t, CountOf(batchRecord().Events), v.Records[0].Counts)
 		})

@@ -44,7 +44,7 @@ func txRecord() Record {
 		return e
 	}
 	return Record{
-		CaseID: "T1", SubCaseID: "main", Observers: allObservers(), Decision: "committed", Rows: map[string]int{"t": 2},
+		Commit: fixtureCommit, CaseID: "T1", SubCaseID: "main", Observers: allObservers(), Decision: "committed", Rows: map[string]int{"t": 2},
 		Events: own("T1", "main", []Event{
 			at(1, Event{Kind: KindCall, SQLShape: "begin"}),
 			at(1, Event{Kind: KindReached, Evidence: EvidenceStatementLog}),
@@ -78,7 +78,7 @@ func batchRecord() Record {
 		return e
 	}
 	return Record{
-		CaseID: "T2", SubCaseID: "ok", Observers: allObservers(), Decision: "none",
+		Commit: fixtureCommit, CaseID: "T2", SubCaseID: "ok", Observers: allObservers(), Decision: "none",
 		Facts: map[string]any{"statementsWhileClosing": float64(0)},
 		Events: own("T2", "ok", []Event{
 			at(0, Event{Kind: KindCall}),
@@ -101,7 +101,7 @@ func batchRecord() Record {
 
 func rejectedBatchRecord() Record {
 	return Record{
-		CaseID: "T2", SubCaseID: "prepareFailed", Observers: allObservers(), Decision: "none",
+		Commit: fixtureCommit, CaseID: "T2", SubCaseID: "prepareFailed", Observers: allObservers(), Decision: "none",
 		Events: own("T2", "prepareFailed", []Event{
 			{Attempt: 1, ConnSeq: 1, OpSeq: 1, Kind: KindCall},
 			{Attempt: 1, ConnSeq: 1, OpSeq: 1, BatchSeq: 1, Kind: KindCall, SQLShape: "SELEC $1", BindCount: 1},
@@ -116,7 +116,7 @@ func rejectedBatchRecord() Record {
 
 func canceledRecord() Record {
 	return Record{
-		CaseID: "T3", SubCaseID: "main", Observers: allObservers(), Decision: "failed",
+		Commit: fixtureCommit, CaseID: "T3", SubCaseID: "main", Observers: allObservers(), Decision: "failed",
 		Events: own("T3", "main", []Event{
 			{Attempt: 1, ConnSeq: 7, OpSeq: 1, Kind: KindCall, SQLShape: "SELECT $1::text", BindCount: 1},
 			{Attempt: 1, ConnSeq: 7, OpSeq: 1, Kind: KindReached, Evidence: EvidenceActivity},

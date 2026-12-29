@@ -37,6 +37,7 @@ const (
 	ReasonDecision                  = "decisionMismatch"
 	ReasonRows                      = "rowsMismatch"
 	ReasonFacts                     = "factsMismatch"
+	ReasonCommit                    = "commitMismatch"
 )
 
 const (

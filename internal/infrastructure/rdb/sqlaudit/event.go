@@ -83,8 +83,9 @@ type ConnectionError struct {
 	Severity string `json:"severity"`
 }
 
-// Record は、1 つの区間で観測したものです。
+// Record は、1 つの区間で観測したものです。Commit は、記録を書いた試験の commit です。
 type Record struct {
+	Commit           string            `json:"commit"`
 	CaseID           string            `json:"caseId"`
 	SubCaseID        string            `json:"subCaseId"`
 	Observers        []string          `json:"observers"`
