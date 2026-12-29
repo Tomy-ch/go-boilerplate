@@ -416,6 +416,21 @@ func Test_usecase_DefineCampaign(t *testing.T) {
 			require.ErrorIs(t, err, coupon.ErrInvalidDiscountKind)
 		})
 
+		t.Run("定額の値引きが0.01未満の場合、受け取りを待たずに定義時点で弾く", func(t *testing.T) {
+			t.Parallel()
+
+			u, deps := newTestUsecase(t)
+			params := newDefineParams(t)
+			params.DiscountKind = "flat"
+			params.DiscountValue = newDecimal(t, "0.009")
+
+			deps.authorizer.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
+
+			_, err := u.DefineCampaign(t.Context(), &auth.Authn{}, params)
+
+			require.ErrorIs(t, err, coupon.ErrInvalidDiscountValue)
+		})
+
 		t.Run("配るクーポンの有効期限が配布期間の終了より前の場合、永続化しない", func(t *testing.T) {
 			t.Parallel()
 
