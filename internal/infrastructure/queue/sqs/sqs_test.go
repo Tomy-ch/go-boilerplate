@@ -501,26 +501,26 @@ func Test_consumer_Extend(t *testing.T) {
 			require.NoError(t, err)
 		})
 
-		t.Run("サブ秒の延長は切り上げて可視性を1秒にする", func(t *testing.T) {
+		t.Run("端数のある延長は秒へ切り上げる", func(t *testing.T) {
 			t.Parallel()
 
 			ctrl := gomock.NewController(t)
 			api := mock_sqs.NewMockAPI(ctrl)
 			api.EXPECT().ChangeMessageVisibility(gomock.Any(), gomock.Any()).DoAndReturn(
 				func(_ context.Context, in *awssqs.ChangeMessageVisibilityInput, _ ...func(*awssqs.Options)) (*awssqs.ChangeMessageVisibilityOutput, error) {
-					assert.Equal(t, int32(1), in.VisibilityTimeout)
+					assert.Equal(t, int32(2), in.VisibilityTimeout)
 					return &awssqs.ChangeMessageVisibilityOutput{}, nil
 				},
 			)
 
 			err := newConsumer(t, api).Extend(context.Background(), worker.Message{
 				Attributes: map[string]string{worker.AttrReceiptHandle: "rh1"},
-			}, 500*time.Millisecond)
+			}, 1500*time.Millisecond)
 
 			require.NoError(t, err)
 		})
 
-		t.Run("延長が0以下でも可視性を1秒にする", func(t *testing.T) {
+		t.Run("延長が負でも可視性を1秒にする", func(t *testing.T) {
 			t.Parallel()
 
 			ctrl := gomock.NewController(t)
@@ -534,7 +534,7 @@ func Test_consumer_Extend(t *testing.T) {
 
 			err := newConsumer(t, api).Extend(context.Background(), worker.Message{
 				Attributes: map[string]string{worker.AttrReceiptHandle: "rh1"},
-			}, 0)
+			}, -time.Second)
 
 			require.NoError(t, err)
 		})
