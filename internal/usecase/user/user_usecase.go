@@ -22,6 +22,7 @@ import (
 	"go-boilerplate/internal/usecase/outbox"
 	"go-boilerplate/internal/usecase/tools/paging"
 	"go-boilerplate/internal/usecase/user/event"
+	"go-boilerplate/internal/usecase/user/prefectures"
 	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 	"go-boilerplate/pkg/xerrors"
@@ -519,26 +520,7 @@ func (u *usecase) authorizeUserCollection(ctx context.Context, authn *authbd.Aut
 // toUserViews は、ユーザーエンティティ列を UserView の DTO 列へ変換します。
 // いずれかのユーザーが参照する都道府県を解決できない場合は参照整合性破れ（errOrphanPrefecture）を返します。
 func (u *usecase) toUserViews(ctx context.Context, us user.Users) ([]UserView, error) {
-	_, prefectureMap, err := observability.RunWithSpan(
-		ctx, u.tracer, "usecase", "user", "prefectureMap", func(ctx context.Context) (map[uuid.UUID]*prefecture.Prefecture, error) {
-			pids := make([]uuid.UUID, len(us))
-			for i, ue := range us {
-				pids[i] = ue.PrefectureID()
-			}
-
-			ps, pftErr := u.pftRepo.FindByIDs(ctx, pids)
-			if pftErr != nil {
-				return nil, pftErr
-			}
-
-			prefectureMap := make(map[uuid.UUID]*prefecture.Prefecture, len(ps))
-			for _, p := range ps {
-				prefectureMap[p.ID()] = p
-			}
-
-			return prefectureMap, nil
-		},
-	)
+	prefectureMap, err := prefectures.MapByUsers(ctx, u.tracer, u.pftRepo, us)
 	if err != nil {
 		return nil, err
 	}
