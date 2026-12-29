@@ -139,6 +139,7 @@ OpenAPI 定義は **APIの唯一のソース（Single Source of Truth）** で�
 - 既存の migration ファイルを **変更してはいけません**
 - migration は **append-only（追記のみ）** です
 - スキーマ変更は必ず **migration から開始**します
+- 表を足す migration は、アプリケーションのグループ役割に、その表で必要な操作の権限も与えます
 
 <!-- boilerplate-only:begin -->
 **上流の例外 — 指示があれば採番のし直しを許します。** このリポジトリが boilerplate の正本として

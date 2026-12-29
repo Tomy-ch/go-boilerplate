@@ -152,6 +152,8 @@ Changes to the database schema must follow strict migration rules.
   execution are identical before and after. This applies to both up and down migrations.
 - Migration is **append-only**
 - Schema changes must always start from **migration**
+- A migration that adds a table also grants the application's group role the operations it needs
+  on that table
 
 <!-- boilerplate-only:begin -->
 **Upstream exception — renumbering is allowed, on instruction.** While this repository is
