@@ -230,15 +230,13 @@ func (t *txManager) commit(txCtx context.Context, cancelTx context.CancelCauseFu
 }
 
 // rollback はロールバックし、失敗時に fields を併記してログを残します。
-// 呼ぶ前に txCtx が取り消されていれば、tx は database/sql が取り消すので、エラーを失敗として記録しません。
 func (t *txManager) rollback(
 	txCtx context.Context, cancelTx context.CancelCauseFunc, tx txEnder, fields ...*logging.Field,
 ) {
-	alreadyCanceled := txCtx.Err() != nil
 	timer := time.AfterFunc(t.cleanupTimeout, func() { cancelTx(errTxTimeout) })
 	defer timer.Stop()
 
-	if err := tx.Rollback(); err != nil && !alreadyCanceled {
+	if err := tx.Rollback(); err != nil {
 		logFields := append([]*logging.Field{logging.Error(logging.ErrorKey, pgerror.SafeError(timeoutCause(txCtx, err)))}, fields...)
 		t.logger.Named("TransactionManager").Error(
 			txCtx, "Failed to rollback transaction", logFields...,

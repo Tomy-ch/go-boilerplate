@@ -679,6 +679,72 @@ func readStatementTimeout(row pgx.Row) (int32, int64, error) {
 	return pid, timeout, err
 }
 
+func Test_execIn(t *testing.T) {
+	t.Parallel()
+
+	db := NewTestDB(t)
+	runner := NewTestTransactionRunner(t)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ctxのトランザクションの中で、引数を渡して実行する", func(t *testing.T) {
+			t.Parallel()
+
+			runner.WithinTx(func(ctx context.Context) {
+				require.NoError(t, execIn(db)(ctx, "SELECT set_config('testkit.exec_in', $1, true)", "set"))
+
+				var got string
+				require.NoError(t, driver.Gorm(ctx, db).Raw("SELECT current_setting('testkit.exec_in', true)").Scan(&got).Error)
+				assert.Equal(t, "set", got)
+			})
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("文が失敗した場合、そのエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			var pgErr *pgconn.PgError
+			require.ErrorAs(t, execIn(db)(context.Background(), "SELECT 1 / 0"), &pgErr)
+			assert.Equal(t, "22012", pgErr.Code)
+		})
+	})
+}
+
+func Test_execOf(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("渡されたctxと引数で実行する", func(t *testing.T) {
+			t.Parallel()
+
+			ctx := t.Context()
+			q := mock_driver.NewMockDBTX(gomock.NewController(t))
+			q.EXPECT().Exec(ctx, "SELECT $1", 1).Return(pgconn.CommandTag{}, nil)
+
+			require.NoError(t, execOf(q)(ctx, "SELECT $1", 1))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("文が失敗した場合、そのエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			q := mock_driver.NewMockDBTX(gomock.NewController(t))
+			q.EXPECT().Exec(gomock.Any(), "SELECT 1").Return(pgconn.CommandTag{}, errExecFailed)
+
+			require.ErrorIs(t, execOf(q)(context.Background(), "SELECT 1"), errExecFailed)
+		})
+	})
+}
+
 func Test_lockSuiteSerialization(t *testing.T) {
 	t.Parallel()
 
@@ -693,6 +759,18 @@ func Test_lockSuiteSerialization(t *testing.T) {
 			// WithinTx が既に同じキーを保持している。advisory lock は同一トランザクション内で再入可能。
 			runner.WithinTx(func(ctx context.Context) {
 				require.NoError(t, lockSuiteSerialization(ctx, execIn(db)))
+			})
+		})
+
+		t.Run("WithinTxのコールバックの間は、そのトランザクションが直列化のロックを保持している", func(t *testing.T) {
+			t.Parallel()
+
+			runner.WithinTx(func(ctx context.Context) {
+				var held bool
+				require.NoError(t, driver.Gorm(ctx, db).Raw(`SELECT EXISTS (SELECT 1 FROM pg_locks
+					WHERE locktype = 'advisory' AND granted AND pid = pg_backend_pid()
+					AND (classid::bigint << 32) + objid::bigint = ? AND objsubid = 1)`, txAdvisoryLockKey).Scan(&held).Error)
+				assert.True(t, held)
 			})
 		})
 

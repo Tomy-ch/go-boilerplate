@@ -131,6 +131,8 @@ func Test_txManager_Do(t *testing.T) {
 		t.Run("実際のデッドロックで取り消された側だけが tx 全体をやり直し、両方が確定する", deadlockVictimRetries)
 		t.Run("使っている間に接続を切られても、次の要求は新しい接続で成功する", nextRequestAfterTermination)
 		t.Run("試行のたびに取り出した *gorm.DB には、前の試行の条件が残らない", conditionsDoNotAccumulate)
+		t.Run("fn が文の途中の panic を回収して nil を返すと、panic の前に書いた行が確定する", recoveredPanicCommits)
+		t.Run("受け取った値を変換できなくても、同じ tx で続けて書ける", continuesAfterConversionError)
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -482,7 +484,16 @@ func Test_txManager_Do(t *testing.T) {
 			t.Parallel()
 			requireNotRetried(t, "23505", apperror.ErrConflict)
 		})
-		t.Run("失敗した文のエラーを fn が捨てても、成功にせず、書いた行を残さない", swallowedFailure)
+		t.Run("失敗した文のエラーを fn が捨てても、続く文を断り、成功にせず、書いた行を残さない", swallowedFailure)
+		t.Run("文の引数の変換で panic しても、書いた行を残さず、接続を返す", func(t *testing.T) {
+			t.Parallel()
+			requireRolledBackAfterInterrupt(t, func() { panic("boom") }, "boom")
+		})
+		t.Run("文の引数の変換で runtime.Goexit しても、書いた行を残さず、接続を返す", func(t *testing.T) {
+			t.Parallel()
+			requireRolledBackAfterInterrupt(t, runtime.Goexit, nil)
+		})
+		t.Run("結果を読む途中で接続を切られたら、読めた行だけで成功にせず、接続を返す", terminatedWhileReading)
 		t.Run("書いた後に要求が取り消されたら、fn が nil を返しても COMMIT を送らず、行を残さない", func(t *testing.T) {
 			t.Parallel()
 			requireNotCommittedAfterRequestEnd(t, context.Canceled, apperror.ErrCanceled)

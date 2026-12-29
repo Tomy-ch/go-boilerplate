@@ -168,7 +168,8 @@ Internally, it performs the following:
 - Use one transaction from one goroutine at a time, close the rows before the next statement, and finish every statement before
   `fn` returns.
 - Do not recover a panic inside `fn`. When a panic leaves `fn`, `Do` rolls back. If `fn` recovers it and returns nil, `Do` sends
-  `COMMIT`, and the writes made before the panic can be committed.
+  `COMMIT`, and the writes made before the panic can be committed. If a query panics
+  before it returns rows, `COMMIT` and `ROLLBACK` both wait forever (see *GORM*).
 
 This enables **safe handling of nested transactions**.
 

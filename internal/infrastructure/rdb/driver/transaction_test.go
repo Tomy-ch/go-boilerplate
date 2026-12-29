@@ -318,11 +318,6 @@ func (closedConnError) Error() string     { return pgconn.ErrConnClosed.Error() 
 func (closedConnError) Unwrap() error     { return pgconn.ErrConnClosed }
 func (closedConnError) SafeToRetry() bool { return true }
 
-// panickingArg は、pgx が文の引数に直すときに panic します。
-type panickingArg struct{}
-
-func (panickingArg) Value() (sqldriver.Value, error) { panic("boom") }
-
 func currentXID(ctx context.Context, t *testing.T, db DatabaseDriver) string {
 	t.Helper()
 	var xid string
@@ -780,26 +775,6 @@ func Test_txManager_doOnce(t *testing.T) {
 			assert.Equal(t, context.Canceled.Error(), failed[0][logging.OriginalErrorKey])
 			assert.NotEmpty(t, failed[0][logging.ErrorKey])
 			assert.NotEqual(t, context.Canceled.Error(), failed[0][logging.ErrorKey])
-			r.requireConnReturned(t)
-		})
-
-		t.Run("fn が文の途中の panic を回収して nil を返すと、panic の前の書き込みが確定する", func(t *testing.T) {
-			t.Parallel()
-
-			r := newRelayedTx(t)
-
-			var xid string
-			err := r.m.doOnce(context.Background(), func(ctx context.Context) error {
-				xid = currentXID(ctx, t, r.db)
-				assert.Panics(t, func() {
-					_ = Gorm(ctx, r.db).Exec("SELECT $1::text", panickingArg{}).Error
-				})
-				return nil
-			})
-
-			require.NoError(t, err)
-			assert.Equal(t, 1, r.relay.Counts().Commit)
-			requireXactStatus(t, "committed", xid)
 			r.requireConnReturned(t)
 		})
 
@@ -1299,19 +1274,6 @@ func Test_txManager_rollback(t *testing.T) {
 			assert.Equal(t, 1, r.relay.Counts().Rollback)
 			requireXactStatus(t, "aborted", xid)
 			assert.Empty(t, r.logged())
-		})
-
-		t.Run("呼ぶ前に tx の ctx が取り消されていれば、失敗のログを出さない", func(t *testing.T) {
-			t.Parallel()
-
-			logger, observed := logging.NewObservedTestLogger(t)
-			txCtx, cancelTx := context.WithCancelCause(context.Background())
-			cancelTx(nil)
-			m := &txManager{logger: logger, cleanupTimeout: time.Minute}
-
-			m.rollback(txCtx, cancelTx, &stubTx{rollbackErr: sql.ErrTxDone})
-
-			assert.Zero(t, observed.Len())
 		})
 	})
 

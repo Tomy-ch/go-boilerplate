@@ -83,9 +83,17 @@ type lockingSide struct {
 	deadlocks          atomic.Int32
 }
 
+// interruptingArg は、文の引数に変換されるときに interrupt を実行します。
+type interruptingArg struct{ interrupt func() }
+
 type backendTx struct {
 	PID int32
 	XID string
+}
+
+func (a interruptingArg) Value() (sqldriver.Value, error) {
+	a.interrupt()
+	return "", nil
 }
 
 func newTxScenario(t *testing.T, open openDB, edits ...func(*config.Loader)) *txScenario {
@@ -811,23 +819,115 @@ func swallowedFailure(t *testing.T) {
 	ctx, _ := scenarioContext(t)
 
 	attempts := 0
-	var swallowed error
+	var swallowed, next error
 	err := s.do(ctx, t, m, func(ctx context.Context) error {
 		attempts++
 		if err := s.exec(ctx, insertOutboxSQL, "a"); err != nil {
 			return err
 		}
 		swallowed = s.raise(ctx, "23505")
+		next = s.exec(ctx, "SELECT 1")
 		return nil
 	})
 
 	assert.Equal(t, "23505", sqlState(swallowed))
+	assert.Equal(t, "25P02", sqlState(next))
 	require.ErrorIs(t, err, pgx.ErrTxCommitRollback)
 	require.NotErrorIs(t, err, apperror.ErrOutcomeUnknown)
 	assert.Equal(t, 1, attempts)
 	assert.Zero(t, slept.Load())
 	assert.Equal(t, 1, s.relay.Counts().Commit)
 	assert.Zero(t, s.outboxRows(t, "a"))
+}
+
+func recoveredPanicCommits(t *testing.T) {
+	t.Parallel()
+
+	s := newTxScenario(t, onIsolatedSchema(t, "outbox"))
+	ctx, _ := scenarioContext(t)
+
+	err := s.do(ctx, t, s.manager(t, clocktestkit.NewNoopSleeper(t)), func(ctx context.Context) error {
+		if err := s.exec(ctx, insertOutboxSQL, "a"); err != nil {
+			return err
+		}
+		assert.PanicsWithValue(t, "boom", func() {
+			_ = s.exec(ctx, "SELECT ?::text", interruptingArg{func() { panic("boom") }})
+		})
+		return nil
+	})
+
+	require.NoError(t, err)
+	assert.Equal(t, 1, s.relay.Counts().Commit)
+	assert.Equal(t, 1, s.outboxRows(t, "a"))
+}
+
+func continuesAfterConversionError(t *testing.T) {
+	t.Parallel()
+
+	s := newTxScenario(t, onIsolatedSchema(t, "outbox"))
+	ctx, _ := scenarioContext(t)
+
+	var converted error
+	err := s.do(ctx, t, s.manager(t, clocktestkit.NewNoopSleeper(t)), func(ctx context.Context) error {
+		var n int
+		converted = driver.Gorm(ctx, s.db).Raw("SELECT 'x'::text").Scan(&n).Error
+		return s.exec(ctx, insertOutboxSQL, "a")
+	})
+
+	require.Error(t, converted)
+	assert.Empty(t, sqlState(converted))
+	require.NoError(t, err)
+	assert.Equal(t, 1, s.outboxRows(t, "a"))
+}
+
+// requireRolledBackAfterInterrupt は、行を書いた後の文の引数の変換を interrupt で抜けると、その行が残らず、
+// 1 本しかない接続で次の tx が動くことを確かめます。want は、Do から出てくる panic の値です。
+func requireRolledBackAfterInterrupt(t *testing.T, interrupt func(), want any) {
+	t.Helper()
+
+	s := newTxScenario(t, onIsolatedSchema(t, "outbox"), singleConnection)
+	ctx, _ := scenarioContext(t)
+	m := s.manager(t, clocktestkit.NewNoopSleeper(t))
+
+	var (
+		written   error
+		recovered any
+	)
+	_ = s.finish(t, s.start(func() error {
+		defer func() { recovered = recover() }()
+		return m.Do(ctx, func(ctx context.Context) error {
+			written = s.exec(ctx, insertOutboxSQL, "a")
+			return s.exec(ctx, "SELECT ?::text", interruptingArg{interrupt})
+		})
+	}))
+
+	require.NoError(t, written)
+	assert.Equal(t, want, recovered)
+	assert.Zero(t, s.relay.Counts().Commit)
+	assert.Equal(t, 1, s.relay.Counts().Rollback)
+	assert.Zero(t, s.outboxRows(t, "a"))
+	require.NoError(t, s.do(ctx, t, m, func(ctx context.Context) error { return s.exec(ctx, "SELECT 1") }))
+}
+
+func terminatedWhileReading(t *testing.T) {
+	t.Parallel()
+
+	s := newTxScenario(t, onSharedSchema(t), singleConnection)
+	ctx, _ := scenarioContext(t)
+	m := s.manager(t, clocktestkit.NewNoopSleeper(t))
+
+	// 1 行目を大きくして、接続が切れる前にサーバーから送らせる。
+	var rows []struct{ G int }
+	err := s.do(ctx, t, m, func(ctx context.Context) error {
+		return driver.Gorm(ctx, s.db).Raw(`SELECT g, repeat('x', 100000) AS filler,
+			CASE WHEN g = 2 THEN pg_terminate_backend(pg_backend_pid()) END AS terminated
+			FROM generate_series(1, 3) AS g`).Scan(&rows).Error
+	})
+
+	assert.Equal(t, "57P01", sqlState(err))
+	assert.NotEmpty(t, rows)
+	assert.Zero(t, s.relay.Counts().Commit)
+	require.NoError(t, s.do(ctx, t, m, func(ctx context.Context) error { return s.exec(ctx, "SELECT 1") }))
 }
 
 func requireNotCommittedAfterRequestEnd(t *testing.T, cause, want error) {
