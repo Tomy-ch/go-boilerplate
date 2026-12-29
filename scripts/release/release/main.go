@@ -61,6 +61,8 @@ var (
 	errBranchExists = xerrors.New("は origin に既に在り、分岐元の先端と違うコミットを指しています。push せずに止めました")
 	// errBranchElsewhere は、手元の同名のブランチが、分岐元の先端と違うコミットを指していることを表す。
 	errBranchElsewhere = xerrors.New("は手元にだけ在り、分岐元の先端と違うコミットを指しています。何も公開せずに止めました")
+	// errNoBaseTip は、分岐元の先端のコミットが分からないことを表す。
+	errNoBaseTip = xerrors.New("の先端のコミットを読めませんでした。push せずに止めました")
 	// errDirtyWorktree は、作業ツリーに未コミットの変更が残っていることを表す。
 	errDirtyWorktree = xerrors.New("❌ 作業ツリーに未コミットの変更があります。変更をコミットまたは退避してから再実行してください")
 	// errTagElsewhere は、手元の次の版のタグが、HEAD と違うコミットを指していることを表す。
@@ -244,7 +246,8 @@ func tagPushStep(next string) step {
 
 // branchPushStep は、コミット tip を origin の branch として push する手順を返します。
 func branchPushStep(tip, branch string) step {
-	return step{name: "git", args: []string{"push", "--no-follow-tags", "origin", tip + ":" + headsPrefix + branch}}
+	// ID だけを渡すと、git は同じ綴りのブランチが手元に在ればそちらを push する。
+	return step{name: "git", args: []string{"push", "--no-follow-tags", "origin", tip + "^{commit}:" + headsPrefix + branch}}
 }
 
 // releaseStep は、公開済みのタグに GitHub Release を作る手順を返します。タグが origin に無ければ、gh は作らずに失敗します。
@@ -443,6 +446,9 @@ func publishBranch(r runner, base, branch string) error {
 	}
 
 	tip := strings.TrimSpace(head)
+	if tip == "" {
+		return xerrors.Wrap(errNoBaseTip, branchLabel+base+" 】")
+	}
 
 	remote, err := remoteBranchCommit(r, branch)
 	if err != nil {

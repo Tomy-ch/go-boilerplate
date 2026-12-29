@@ -33,7 +33,7 @@ const (
 	tagPushCall       = "git push --no-follow-tags origin refs/tags/v1.2.4:refs/tags/v1.2.4"
 	releaseCreateCall = "gh release create v1.2.4 --verify-tag --title v1.2.4 --notes-file .github/release/v1.2.4.md"
 	branchCreateCall  = "git switch -c release/v1.3.0 tip"
-	branchPushCall    = "git push --no-follow-tags origin tip:refs/heads/release/v1.3.0"
+	branchPushCall    = "git push --no-follow-tags origin tip^{commit}:refs/heads/release/v1.3.0"
 	defaultBranchCall = "gh repo edit --default-branch release/v1.3.0"
 	branchSwitchCall  = "git switch release/v1.3.0"
 	remoteBranchCall  = "git ls-remote --heads origin refs/heads/release/v1.3.0"
@@ -904,6 +904,18 @@ func Test_publishBranch(t *testing.T) {
 			assert.Equal(t, []string{fetchCall, tipCall}, f.calls)
 		})
 
+		t.Run("分岐元の先端が空で返れば、名前を出して、そこで止まる", func(t *testing.T) {
+			t.Parallel()
+
+			f := taggableRunner()
+
+			err := publish(f)
+
+			require.ErrorIs(t, err, errNoBaseTip)
+			require.ErrorContains(t, err, "production")
+			assert.Equal(t, []string{fetchCall, tipCall}, f.calls)
+		})
+
 		t.Run("origin のブランチを確かめられなければ、そこで止まる", func(t *testing.T) {
 			t.Parallel()
 
@@ -969,7 +981,9 @@ func Test_publishBranch(t *testing.T) {
 			}
 
 			require.ErrorIs(t, publishBranch(r, "production", "release/v1.3.0"), errBranchExists)
-			assert.NotContains(t, f.calls, branchPushCall)
+			assert.Equal(t, []string{
+				fetchCall, tipCall, remoteBranchCall, statusCall, localBranchCall, branchCreateCall, remoteBranchCall,
+			}, f.calls)
 		})
 
 		t.Run("push の直前に origin を読めなければ、push しない", func(t *testing.T) {
@@ -986,7 +1000,9 @@ func Test_publishBranch(t *testing.T) {
 			}
 
 			require.ErrorIs(t, publishBranch(r, "production", "release/v1.3.0"), errFakeCommand)
-			assert.NotContains(t, f.calls, branchPushCall)
+			assert.Equal(t, []string{
+				fetchCall, tipCall, remoteBranchCall, statusCall, localBranchCall, branchCreateCall, remoteBranchCall,
+			}, f.calls)
 		})
 
 		t.Run("push できなければ失敗する", func(t *testing.T) {
@@ -1672,7 +1688,7 @@ func Test_runBranch(t *testing.T) {
 				"git for-each-ref --format=%(objectname)%09%(refname) refs/heads/hotfix/v1.2.4",
 				"git switch -c hotfix/v1.2.4 staging-tip",
 				"git ls-remote --heads origin refs/heads/hotfix/v1.2.4",
-				"git push --no-follow-tags origin staging-tip:refs/heads/hotfix/v1.2.4",
+				"git push --no-follow-tags origin staging-tip^{commit}:refs/heads/hotfix/v1.2.4",
 				"gh repo edit --default-branch hotfix/v1.2.4",
 			}, f.calls)
 		})
@@ -1685,7 +1701,10 @@ func Test_runBranch(t *testing.T) {
 
 			before := gitOutputIn(t, dir, "rev-parse", "release/v1.3.0")
 
-			require.ErrorIs(t, runBranch(withoutPublishing(t, ""), []string{"-bump", "minor"}), errBranchElsewhere)
+			r, ran := recorded(withoutPublishing(t, ""))
+
+			require.ErrorIs(t, runBranch(r, []string{"-bump", "minor"}), errBranchElsewhere)
+			assert.Equal(t, []string{fetchCall}, *ran)
 			assert.Equal(t, before, gitOutputIn(t, dir, "rev-parse", "release/v1.3.0"))
 			assert.Empty(t, gitOutputIn(t, origin, "branch", "--list", "release/*"))
 		})
@@ -1753,6 +1772,21 @@ func Test_runBranch(t *testing.T) {
 			require.ErrorIs(t, runBranch(withoutPublishing(t, ""), []string{"-bump", "minor"}), errBranchElsewhere)
 			assert.Contains(t, logged(), "\ngit branch -m release/v1.3.0 release/v1.3.0-old\n")
 			assert.Equal(t, before, gitOutputIn(t, dir, "rev-parse", "release/v1.3.0"))
+			assert.Empty(t, gitOutputIn(t, origin, "branch", "--list", "release/*"))
+		})
+
+		t.Run("下の階層のブランチが在ってブランチを切れなければ、公開せずに止まる", func(t *testing.T) {
+			dir, origin := staleClone(t)
+			t.Chdir(dir)
+			gitIn(t, dir, "branch", "release/v1.3.0/topic")
+
+			before := gitOutputIn(t, dir, "rev-parse", "release/v1.3.0/topic")
+			r, ran := recorded(withoutPublishing(t, ""))
+			tip := strings.TrimSpace(gitOutputIn(t, origin, "rev-parse", "production"))
+
+			require.Error(t, runBranch(r, []string{"-bump", "minor"}))
+			assert.Equal(t, []string{fetchCall, createBranchStep(tip, "release/v1.3.0").String()}, *ran)
+			assert.Equal(t, before, gitOutputIn(t, dir, "rev-parse", "release/v1.3.0/topic"))
 			assert.Empty(t, gitOutputIn(t, origin, "branch", "--list", "release/*"))
 		})
 
@@ -1876,7 +1910,7 @@ func Test_execute(t *testing.T) {
 
 		//nolint:paralleltest // 親が t.Chdir を使うため並列化不可
 		t.Run("branch はブランチ作成の手順へ振り分ける", func(t *testing.T) {
-			f := taggableRunner()
+			f := branchableRunner()
 
 			require.NoError(t, execute(f.runner(), []string{"branch", "-bump", "minor"}))
 			assert.Contains(t, f.calls, branchCreateCall)
