@@ -104,7 +104,7 @@ inferred. They answer different questions and move for different reasons:
 
 Both are `UNIQUE`. The consequence worth stating: **never order by `code`**. Ordering by `code` fuses the two
 roles, so the only way to change the display order becomes renumbering `code` — which silently breaks every
-client holding it as a constant and every `WHERE ... code = ...` in `database/dml/`.
+client holding it as a constant and every query under `internal/infrastructure/rdb/` that matches on `code`.
 
 A column that is not a reference master's ordering, but an order the *user* chooses and the API returns,
 is neither of these — it is named `display_sort` to keep it out of the pair
@@ -121,6 +121,6 @@ The `migration-check.yaml` workflow automatically verifies:
 ## Notes
 
 - Only place DDL (table definitions, schema changes) in this directory
-- DML (data manipulation) belongs in `database/dml/`
+- Queries (data manipulation) belong in `internal/infrastructure/rdb/`, written in Go with the generated DAO, or as fixed SQL where the DAO cannot express them, or would change them in a way that matters
 - Seed data belongs in `database/seed/`
 - Initialization SQL (DB creation, extension setup) belongs in `docker/database/sql/`

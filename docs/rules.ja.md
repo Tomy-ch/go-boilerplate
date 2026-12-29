@@ -92,7 +92,7 @@ Usecase → Boundary(interface) → Infrastructure
 例：
 
 - OpenAPI から生成されたサーバコード
-- sqlc によって生成されたクエリバインディング
+- GORM Gen が生成した model と DAO
 - mock 生成ファイル
 
 ### ルール
@@ -107,7 +107,7 @@ Usecase → Boundary(interface) → Infrastructure
 |生成コード|ソース|
 |---|---|
 |OpenAPI server code|OpenAPI specification|
-|SQL bindings|SQL query files|
+|model と DAO|使い捨てデータベースへ適用した SQL マイグレーション|
 |Mocks|Interface definitions|
 
 ## OpenAPI-first
@@ -157,7 +157,7 @@ OpenAPI 定義は **APIの唯一のソース（Single Source of Truth）** で�
 
 ```mermaid
 flowchart TB
-    Migration --> Schema["Schema change"] --> SQL["SQL query update"] --> Gen["sqlc regeneration"]
+    Migration --> Schema["Schema change"] --> Gen["DAO regeneration"] --> Query["Query update"]
 ```
 
 これにより、データベースの履歴を常に再現可能に保つことができます。
@@ -220,7 +220,7 @@ Infrastructure コンポーネントは
 > 判定基準: [`docs/design/data-access-pattern.md`](design/data-access-pattern.ja.md) —— ある操作が
 > どの構築物に属するのか、そしてなぜか。決定:
 > [ADR-0032 (lightweight-cqrs)](adr/0032-lightweight-cqrs.ja.md)、
-> [ADR-0033 (system-cqrs-dml-category)](adr/0033-system-cqrs-dml-category.ja.md)、
+> [ADR-0033 (system-cqrs-category)](adr/0033-system-cqrs-category.ja.md)、
 > [ADR-0034 (commandservice-atomicity-criterion)](adr/0034-commandservice-atomicity-criterion.ja.md)。
 
 Repository は読み・書きの両方向で既定である。QueryService と CommandService は、非機能要件が操作を集約単位の
@@ -253,7 +253,7 @@ Repository は読み・書きの両方向で既定である。QueryService と C
 
 ## Infrastructure 型漏洩禁止
 
-- sqlc の生成型を Usecase / Domain に渡してはいけない
+- GORM Gen の model や DAO の型を Usecase / Domain に渡してはいけない
 - 必ず Domain Entity または DTO に変換する
 
 ## 関数シグネチャルール
@@ -314,12 +314,6 @@ Repository は読み・書きの両方向で既定である。QueryService と C
     <!-- = （例: `<名詞><名詞>`）。既存の連結パッケージは現状維持とし、コンテキストに 2 つ目の -->
     <!-- sample-api:replace-end -->
     サブアグリゲートが加わった時点でネストを優先する。
-- データベース DML と sqlc 生成物のディレクトリは、Go パッケージ構成とは独立に、**テーブル名準拠の snake_case**
-  <!-- sample-api:replace-begin -->
-  を用いる（`product_category`、`user_identity`）。
-  <!-- sample-api:replace-with -->
-  <!-- = を用いる（`<名詞>_<名詞>`）。 -->
-  <!-- sample-api:replace-end -->
 - Controller ハンドラのディレクトリは Go パッケージ構成ではなく **HTTP リソース（route）名**に一致させる。
   <!-- 撤去後にこの箇所へ自分の例を置くための指針。
        目的: ルート名と Go パッケージ名がずれる実例が無いと、規則が空文に見える。
@@ -442,7 +436,7 @@ Usecase は **直接 Infrastructure に依存することを避けるべき**で
   ディレクトリごとの一覧も、それを再掲したうえで腐る（このリポジトリでも、実在するディレクトリが抜けた木や、
   実在しないディレクトリを載せた木が繰り返し見つかっている）。木を箇条書きへ直しても何も変わらない
   — 列挙であることは同じで、同じ理由で古くなる。書くのは、名前が運べないものだけである。
-  - **閉じた設計上の集合** — その要素と、なぜその区切りなのか。`database/dml/` の区分が 4 つなのは設計が
+  - **閉じた設計上の集合** — その要素と、なぜその区切りなのか。`internal/infrastructure/rdb/` のデータアクセスの区分が 4 つなのは設計が
     そう決めたからであり、5 つ目を足すことはこの記述を動かすべき判断である。この 4 つの列挙は目録ではなく
     契約である。
   - **名前に存在理由が入っていないディレクトリ** — その理由を、そのディレクトリについてだけ書く。
@@ -475,7 +469,8 @@ AI エージェントは以下を守る必要があります。
 
 - レイヤ境界を守る
 - OpenAPI-first 開発を遵守する
-- SQL ファイルを契約として扱う
+- SQL マイグレーションをスキーマの契約として扱い、固定の SQL の定数とその `fixed_sql.yaml` の項目を、DAO で書けない文と、
+  DAO にすると大事な点が変わる文の契約として扱う
 - 生成コードを編集しない
 
 コード生成を行う前に、AI エージェントは以下のドキュメントを参照してください。
