@@ -79,10 +79,13 @@ func Test_jobImpl_Execute(t *testing.T) {
 			t.Parallel()
 
 			uc := mock_cart.NewMockUsecase(gomock.NewController(t))
-			uc.EXPECT().PurgeExpired(gomock.Any(), int32(0)).
-				DoAndReturn(func(ctx context.Context, _ int32) (int, error) { return 5, ctx.Err() })
 			ctx, cancel := context.WithCancel(t.Context())
-			cancel()
+			defer cancel()
+			uc.EXPECT().PurgeExpired(gomock.Any(), int32(0)).
+				DoAndReturn(func(ctx context.Context, _ int32) (int, error) {
+					cancel()
+					return 5, ctx.Err()
+				})
 
 			log, logs := logging.NewObservedTestLogger(t)
 			job := &jobImpl{logging: log, tracer: tracer, usecase: uc}
