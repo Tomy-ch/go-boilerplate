@@ -123,6 +123,7 @@ it to separate time spent reviewing from time spent implementing:
 - Detect which layers/areas are touched (`internal/controller/**`, `usecase`, `domain`, `infrastructure`, `pkg`, `openapi/**`, `database/**`).
 - Note whether any **endpoint** is touched (controller handler or `openapi/**`) — this decides whether Step 4 runs.
 - Note whether any **shared** OpenAPI component is edited (a `components/*` referenced by more than one operation) — this widens Step 4 to every consumer.
+
 ## Step 2 — Fan-out Finders (independent contexts)
 
 Spawn all applicable finders in separate contexts. At high difficulty dispatch both
