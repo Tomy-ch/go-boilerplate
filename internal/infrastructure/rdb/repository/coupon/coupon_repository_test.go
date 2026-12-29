@@ -383,14 +383,13 @@ func Test_repository_FindByUserID(t *testing.T) {
 				require.NoError(t, err)
 				issuedAt := time.Now().UTC().Truncate(time.Microsecond)
 				// 発行日時の順と ID の順が逆になるように並べる。
-				for _, c := range []couponfixture.Coupon{
+				insertCoupons(ctx, t, testDB, couponfixture.Coupon{
+					UserID: userID, DiscountValue: decimal.FromInt(5), ExpiresAt: issuedAt.Add(24 * time.Hour),
+				}, []couponfixture.Coupon{
 					{ID: mustParse(t, "0193a1c0-0009-7000-8000-000000000003"), IssuedAt: issuedAt.Add(-2 * time.Hour)},
 					{ID: mustParse(t, "0193a1c0-0009-7000-8000-000000000001"), IssuedAt: issuedAt},
 					{ID: mustParse(t, "0193a1c0-0009-7000-8000-000000000002"), IssuedAt: issuedAt},
-				} {
-					c.UserID, c.DiscountValue, c.ExpiresAt = userID, decimal.FromInt(5), issuedAt.Add(24*time.Hour)
-					couponfixture.InsertCoupon(ctx, t, testDB, c)
-				}
+				})
 
 				got, err := repo.FindByUserID(ctx, userID)
 
@@ -489,6 +488,7 @@ func Test_repository_LockByID(t *testing.T) {
 	t.Parallel()
 
 	testDB := testkit.NewTestDB(t)
+	requireRowLocked := newRequireRowLocked(testDB)
 	txm := testkit.NewTestTransactionRunner(t)
 	repo := &repository{db: testDB, tracer: observability.NewMockInfraLayerTracer(t)}
 
@@ -515,7 +515,7 @@ func Test_repository_LockByID(t *testing.T) {
 				_, err := repo.LockByID(ctx, mustParse(t, seedBobRateAll))
 
 				require.NoError(t, err)
-				requireRowLocked(t, testDB, mustParse(t, seedBobRateAll))
+				requireRowLocked(t, mustParse(t, seedBobRateAll))
 			})
 		})
 
@@ -928,12 +928,25 @@ func ageCoupon(ctx context.Context, t *testing.T, testDB driver.DatabaseDriver, 
 	require.Equal(t, int64(1), res.RowsAffected)
 }
 
-// requireRowLocked は、coupons の行が FOR UPDATE でロックされていることを、別の接続から確かめます。
-// FOR KEY SHARE は FOR UPDATE とだけ衝突するため、それより弱いロックでは失敗します。
-func requireRowLocked(t *testing.T, testDB driver.DatabaseDriver, id uuid.UUID) {
+// insertCoupons は、利用者・値引きの値・期限を common にそろえて、coupons を順に入れます。
+func insertCoupons(ctx context.Context, t *testing.T, testDB driver.DatabaseDriver, common couponfixture.Coupon, coupons []couponfixture.Coupon) {
 	t.Helper()
 
-	var pgErr *pgconn.PgError
-	require.ErrorAs(t, testkit.TryKeyShareLock(t.Context(), testDB, "coupons", id), &pgErr)
-	require.Equal(t, "55P03", pgErr.Code)
+	for _, c := range coupons {
+		c.UserID, c.DiscountValue, c.ExpiresAt = common.UserID, common.DiscountValue, common.ExpiresAt
+		couponfixture.InsertCoupon(ctx, t, testDB, c)
+	}
+}
+
+// newRequireRowLocked は、coupons の行が FOR UPDATE でロックされていることを、別の接続から確かめる関数を返します。
+// FOR KEY SHARE は FOR UPDATE とだけ衝突するため、それより弱いロックでは失敗します。
+// 確かめは、行を押さえているトランザクションの ctx ではなく、試験そのものの ctx で行います。
+func newRequireRowLocked(testDB driver.DatabaseDriver) func(t *testing.T, id uuid.UUID) {
+	return func(t *testing.T, id uuid.UUID) {
+		t.Helper()
+
+		var pgErr *pgconn.PgError
+		require.ErrorAs(t, testkit.TryKeyShareLock(t.Context(), testDB, "coupons", id), &pgErr)
+		require.Equal(t, "55P03", pgErr.Code)
+	}
 }

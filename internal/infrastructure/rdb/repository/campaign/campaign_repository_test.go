@@ -311,6 +311,7 @@ func Test_repository_LockByCode(t *testing.T) {
 	t.Parallel()
 
 	testDB := testkit.NewTestDB(t)
+	requireRowLocked := newRequireRowLocked(testDB)
 	txm := testkit.NewTestTransactionRunner(t)
 	repo := &repository{db: testDB, tracer: observability.NewMockInfraLayerTracer(t)}
 
@@ -371,7 +372,7 @@ func Test_repository_LockByCode(t *testing.T) {
 				_, err = repo.LockByCode(ctx, code)
 
 				require.NoError(t, err)
-				requireRowLocked(t, testDB, mustParse(t, seedCampaignID))
+				requireRowLocked(t, mustParse(t, seedCampaignID))
 			})
 		})
 	})
@@ -398,6 +399,7 @@ func Test_repository_LockByID(t *testing.T) {
 	t.Parallel()
 
 	testDB := testkit.NewTestDB(t)
+	requireRowLocked := newRequireRowLocked(testDB)
 	txm := testkit.NewTestTransactionRunner(t)
 	repo := &repository{db: testDB, tracer: observability.NewMockInfraLayerTracer(t)}
 
@@ -425,7 +427,7 @@ func Test_repository_LockByID(t *testing.T) {
 				_, err := repo.LockByID(ctx, mustParse(t, seedCampaignID))
 
 				require.NoError(t, err)
-				requireRowLocked(t, testDB, mustParse(t, seedCampaignID))
+				requireRowLocked(t, mustParse(t, seedCampaignID))
 			})
 		})
 	})
@@ -1328,12 +1330,15 @@ func ageCampaign(ctx context.Context, t *testing.T, testDB driver.DatabaseDriver
 	require.Equal(t, int64(1), res.RowsAffected)
 }
 
-// requireRowLocked は、campaigns の行が FOR UPDATE でロックされていることを、別の接続から確かめます。
+// newRequireRowLocked は、campaigns の行が FOR UPDATE でロックされていることを、別の接続から確かめる関数を返します。
 // FOR KEY SHARE は FOR UPDATE とだけ衝突するため、それより弱いロックでは失敗します。
-func requireRowLocked(t *testing.T, testDB driver.DatabaseDriver, id uuid.UUID) {
-	t.Helper()
+// 確かめは、行を押さえているトランザクションの ctx ではなく、試験そのものの ctx で行います。
+func newRequireRowLocked(testDB driver.DatabaseDriver) func(t *testing.T, id uuid.UUID) {
+	return func(t *testing.T, id uuid.UUID) {
+		t.Helper()
 
-	var pgErr *pgconn.PgError
-	require.ErrorAs(t, testkit.TryKeyShareLock(t.Context(), testDB, "campaigns", id), &pgErr)
-	require.Equal(t, "55P03", pgErr.Code)
+		var pgErr *pgconn.PgError
+		require.ErrorAs(t, testkit.TryKeyShareLock(t.Context(), testDB, "campaigns", id), &pgErr)
+		require.Equal(t, "55P03", pgErr.Code)
+	}
 }
