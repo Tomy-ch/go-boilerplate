@@ -104,7 +104,7 @@ func TestNewJobCore_RunsIdempotencyGC(t *testing.T) {
 			deletes.Add(1)
 		}
 	})
-	grace := stopgrace.New(time.Minute)
+	grace := stopgrace.New(10 * time.Second)
 	var (
 		injected driver.DatabaseDriver
 		state    job.State
@@ -121,14 +121,17 @@ func TestNewJobCore_RunsIdempotencyGC(t *testing.T) {
 	require.Same(t, isolated, injected)
 
 	start, stop := newJobFuncs(app, grace, state, logger, osCfg)
+	runCtx, cancelRun := context.WithTimeout(ctx, 30*time.Second)
+	defer cancelRun()
+	done := start(runCtx, "idempotency-gc", []string{"--batch-size=1"})
 	var jobErr error
 	select {
-	case jobErr = <-start(ctx, "idempotency-gc", []string{"--batch-size=1"}):
-	case <-time.After(30 * time.Second):
-		jobErr = context.DeadlineExceeded
+	case jobErr = <-done:
+	case <-runCtx.Done():
+		jobErr = runCtx.Err()
 	}
-	stopCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
+	stopCtx, cancelStop := context.WithTimeout(ctx, 10*time.Second)
+	defer cancelStop()
 	require.NoError(t, stop(stopCtx))
 	require.NoError(t, jobErr)
 

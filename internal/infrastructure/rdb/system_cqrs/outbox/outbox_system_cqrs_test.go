@@ -1423,6 +1423,22 @@ func Test_store_ClaimPending_headOfLine(t *testing.T) {
 			})
 		})
 
+		t.Run("間の行が published でも、先頭が未 publish の間は後続を claim しない", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				key := "stream-hol-gap"
+				first := insertRow(ctx, t, s, orderedEmitParams(key, 1))
+				second := insertRow(ctx, t, s, orderedEmitParams(key, 2))
+				insertRow(ctx, t, s, orderedEmitParams(key, 3))
+				require.NoError(t, s.MarkPublished(ctx, second.ID))
+
+				claimed, err := s.ClaimPending(ctx, outboxbndry.ChannelRealtime, 10)
+				require.NoError(t, err)
+				assert.Equal(t, []outboxbndry.PendingMessage{pendingMessage(first)}, claimed)
+			})
+		})
+
 		t.Run("先頭がdeadのストリームは後続をclaimしない", func(t *testing.T) {
 			t.Parallel()
 
@@ -1862,11 +1878,13 @@ func TestRelayOrder(t *testing.T) {
 			next := insertRow(ctx, t, s, orderedEmitParams("stream-relay", 2))
 			later := txNow(ctx, t, s).Add(time.Hour)
 
-			var sent []uuid.UUID
+			var sent, claimedWhileSending []uuid.UUID
 			pub := mock_publisher.NewMockPublisher(gomock.NewController(t))
 			pub.EXPECT().Publish(gomock.Any(), gomock.Any()).AnyTimes().DoAndReturn(
 				func(_ context.Context, m publisher.Message) error {
 					sent = append(sent, m.MessageID)
+					assert.JSONEq(t, head.Payload, string(m.Payload))
+					claimedWhileSending = append(claimedWhileSending, claimInTx(ctx, t, s, txm)...)
 					if len(sent) == 1 {
 						return xerrors.New("temporarily unavailable")
 					}
@@ -1892,7 +1910,7 @@ func TestRelayOrder(t *testing.T) {
 			failed := readRow(ctx, t, s, head.MessageID)
 			assert.Equal(t, statusPending, failed.Status)
 			assert.Equal(t, int32(1), failed.Attempts)
-			assert.False(t, failed.NextAttemptAt.Before(later))
+			assert.WithinRange(t, failed.NextAttemptAt, later, later.Add(time.Second))
 
 			assert.Equal(t, outboxuc.RelayResult{}, relayBatch())
 			assert.Equal(t, failed, readRow(ctx, t, s, head.MessageID))
@@ -1912,6 +1930,7 @@ func TestRelayOrder(t *testing.T) {
 			assert.Equal(t, outboxuc.RelayResult{Claimed: 1, Published: 1}, relayBatch())
 			assert.Equal(t, statusPublished, readRow(ctx, t, s, next.MessageID).Status)
 			assert.Equal(t, []uuid.UUID{head.MessageID, head.MessageID, next.MessageID}, sent)
+			assert.Empty(t, claimedWhileSending)
 		})
 	})
 }

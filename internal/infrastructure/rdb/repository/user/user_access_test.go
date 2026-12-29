@@ -57,9 +57,10 @@ func withAccessEnv(t *testing.T, run func(ctx context.Context, env accessEnv)) {
 	testkit.NewTestTransactionRunner(t).WithinTx(func(ctx context.Context) {
 		txTime, err := testkit.TransactionTime(ctx, db)
 		require.NoError(t, err)
+		created := txTime.Add(time.Minute)
 		env := accessEnv{
 			db: db, now: txTime.Add(time.Hour),
-			target: userfixture.InsertUser(ctx, t, db, userfixture.User{}),
+			target: userfixture.InsertUser(ctx, t, db, userfixture.User{CreatedAt: created, UpdatedAt: created}),
 		}
 		env.self = resolvedAuthn(t, env.target)
 		env.other = resolvedAuthn(t, userfixture.InsertUser(ctx, t, db, userfixture.User{}))
@@ -151,20 +152,26 @@ func TestUserAccess_GetUser(t *testing.T) {
 	get := func(ctx context.Context, env accessEnv, authn *authbd.Authn) (useruc.UserView, error) {
 		return env.users.GetUser(ctx, authn, env.target)
 	}
+	assertGets := func(t *testing.T, pick func(accessEnv) *authbd.Authn) {
+		t.Helper()
+		withAccessEnv(t, func(ctx context.Context, env accessEnv) {
+			actual, err := get(ctx, env, pick(env))
+			require.NoError(t, err)
+			assert.Equal(t, env.target, actual.ID)
+		})
+	}
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("本人と管理者は、利用者を取得できる", func(t *testing.T) {
+		t.Run("本人は、自分を取得できる", func(t *testing.T) {
 			t.Parallel()
+			assertGets(t, func(e accessEnv) *authbd.Authn { return e.self })
+		})
 
-			withAccessEnv(t, func(ctx context.Context, env accessEnv) {
-				for _, authn := range []*authbd.Authn{env.self, env.admin} {
-					actual, err := get(ctx, env, authn)
-					require.NoError(t, err)
-					assert.Equal(t, env.target, actual.ID)
-				}
-			})
+		t.Run("管理者は、利用者を取得できる", func(t *testing.T) {
+			t.Parallel()
+			assertGets(t, func(e accessEnv) *authbd.Authn { return e.admin })
 		})
 	})
 
@@ -195,19 +202,25 @@ func TestUserAccess_UpdateUser(t *testing.T) {
 		})
 		return err
 	}
+	assertUpdates := func(t *testing.T, pick func(accessEnv) *authbd.Authn) {
+		t.Helper()
+		withAccessEnv(t, func(ctx context.Context, env accessEnv) {
+			require.NoError(t, update(ctx, t, env, pick(env), "Updated"))
+			assert.Equal(t, "Updated", env.readTarget(ctx, t).FirstName)
+		})
+	}
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("本人と管理者は、利用者を更新できる", func(t *testing.T) {
+		t.Run("本人は、自分を更新できる", func(t *testing.T) {
 			t.Parallel()
+			assertUpdates(t, func(e accessEnv) *authbd.Authn { return e.self })
+		})
 
-			withAccessEnv(t, func(ctx context.Context, env accessEnv) {
-				require.NoError(t, update(ctx, t, env, env.self, "BySelf"))
-				assert.Equal(t, "BySelf", env.readTarget(ctx, t).FirstName)
-				require.NoError(t, update(ctx, t, env, env.admin, "ByAdmin"))
-				assert.Equal(t, "ByAdmin", env.readTarget(ctx, t).FirstName)
-			})
+		t.Run("管理者は、利用者を更新できる", func(t *testing.T) {
+			t.Parallel()
+			assertUpdates(t, func(e accessEnv) *authbd.Authn { return e.admin })
 		})
 	})
 
@@ -233,19 +246,25 @@ func TestUserAccess_UpdateUserPartially(t *testing.T) {
 		_, err := env.users.UpdateUserPartially(ctx, authn, env.target, &useruc.PatchParamsDTO{FirstName: &firstName})
 		return err
 	}
+	assertPatches := func(t *testing.T, pick func(accessEnv) *authbd.Authn) {
+		t.Helper()
+		withAccessEnv(t, func(ctx context.Context, env accessEnv) {
+			require.NoError(t, patch(ctx, env, pick(env), "Updated"))
+			assert.Equal(t, "Updated", env.readTarget(ctx, t).FirstName)
+		})
+	}
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("本人と管理者は、利用者の一部を更新できる", func(t *testing.T) {
+		t.Run("本人は、自分の一部を更新できる", func(t *testing.T) {
 			t.Parallel()
+			assertPatches(t, func(e accessEnv) *authbd.Authn { return e.self })
+		})
 
-			withAccessEnv(t, func(ctx context.Context, env accessEnv) {
-				require.NoError(t, patch(ctx, env, env.self, "BySelf"))
-				assert.Equal(t, "BySelf", env.readTarget(ctx, t).FirstName)
-				require.NoError(t, patch(ctx, env, env.admin, "ByAdmin"))
-				assert.Equal(t, "ByAdmin", env.readTarget(ctx, t).FirstName)
-			})
+		t.Run("管理者は、利用者の一部を更新できる", func(t *testing.T) {
+			t.Parallel()
+			assertPatches(t, func(e accessEnv) *authbd.Authn { return e.admin })
 		})
 	})
 
@@ -283,12 +302,12 @@ func TestUserAccess_DeleteUser(t *testing.T) {
 
 		t.Run("本人は退会できる", func(t *testing.T) {
 			t.Parallel()
-			assertWithdraws(t, func(env accessEnv) *authbd.Authn { return env.self })
+			assertWithdraws(t, func(e accessEnv) *authbd.Authn { return e.self })
 		})
 
 		t.Run("管理者は利用者を退会させられる", func(t *testing.T) {
 			t.Parallel()
-			assertWithdraws(t, func(env accessEnv) *authbd.Authn { return env.admin })
+			assertWithdraws(t, func(e accessEnv) *authbd.Authn { return e.admin })
 		})
 	})
 
@@ -327,7 +346,8 @@ func TestUserAccess_ListUsersFeed(t *testing.T) {
 			withAccessEnv(t, func(ctx context.Context, env accessEnv) {
 				actual, err := list(ctx, t, env, env.admin)
 				require.NoError(t, err)
-				assert.Len(t, actual.Items, 1)
+				require.Len(t, actual.Items, 1)
+				assert.Equal(t, env.target, actual.Items[0].ID)
 			})
 		})
 	})
@@ -360,6 +380,13 @@ func TestUserAccess_IssueCoupon(t *testing.T) {
 		})
 		return err
 	}
+	assertRefused := func(t *testing.T, pick func(accessEnv) *authbd.Authn) {
+		t.Helper()
+		withAccessEnv(t, func(ctx context.Context, env accessEnv) {
+			require.ErrorIs(t, issue(ctx, env, pick(env)), authz.ErrForbidden)
+			assert.Zero(t, env.countCoupons(ctx, t))
+		})
+	}
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
@@ -377,15 +404,14 @@ func TestUserAccess_IssueCoupon(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("管理者でなければ、受け取る本人にも ErrForbidden を返し、発行しない", func(t *testing.T) {
+		t.Run("受け取る本人には ErrForbidden を返し、発行しない", func(t *testing.T) {
 			t.Parallel()
+			assertRefused(t, func(e accessEnv) *authbd.Authn { return e.self })
+		})
 
-			withAccessEnv(t, func(ctx context.Context, env accessEnv) {
-				for _, authn := range []*authbd.Authn{env.self, env.other} {
-					require.ErrorIs(t, issue(ctx, env, authn), authz.ErrForbidden)
-				}
-				assert.Zero(t, env.countCoupons(ctx, t))
-			})
+		t.Run("別の利用者には ErrForbidden を返し、発行しない", func(t *testing.T) {
+			t.Parallel()
+			assertRefused(t, func(e accessEnv) *authbd.Authn { return e.other })
 		})
 	})
 }
