@@ -129,6 +129,24 @@ func TestCart_Subtotal(t *testing.T) {
 			assert.Equal(t, int64(1200), actual)
 		})
 
+		t.Run("価格が変わった明細でも、非公開の商品は在庫が有っても合算に入らない", func(t *testing.T) {
+			t.Parallel()
+
+			seen := newEvalPrice(t, "10.00")
+			c := newSubtotalCart(t,
+				newSeenSubtotalItem(t, "sub_up_published", productA, 1, seen),
+				newSeenSubtotalItem(t, "sub_up_unpublished", productB, 1, seen),
+			)
+
+			actual, err := c.Subtotal(map[uuid.UUID]ProductSnapshot{
+				productA: *newEvalSnapshot(t, "12.00", 5, true),
+				productB: *newEvalSnapshot(t, "12.00", 5, false),
+			})
+			require.NoError(t, err)
+
+			assert.Equal(t, int64(1200), actual)
+		})
+
 		t.Run("購入を妨げる issue が立った明細は合算に入らない", func(t *testing.T) {
 			t.Parallel()
 

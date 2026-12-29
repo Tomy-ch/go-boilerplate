@@ -215,6 +215,15 @@ func TestEvaluation_BlocksPurchase(t *testing.T) {
 			assert.True(t, actual.BlocksPurchase())
 		})
 
+		t.Run("値下がりと在庫不足が同時に立てば妨げる", func(t *testing.T) {
+			t.Parallel()
+
+			actual := newEvalItem(t, "eval_block_both_down", 3, &seen).Evaluate(newEvalSnapshot(t, "9.00", 1, true))
+
+			require.Equal(t, []Issue{IssueInsufficientStock, IssuePriceDecreased}, actual.Issues())
+			assert.True(t, actual.BlocksPurchase())
+		})
+
 		t.Run("商品を引けなければ妨げる", func(t *testing.T) {
 			t.Parallel()
 
@@ -229,6 +238,12 @@ func TestEvaluation_BlocksPurchase(t *testing.T) {
 			t.Parallel()
 
 			assert.True(t, Evaluation{}.BlocksPurchase())
+		})
+
+		t.Run("価格の変化と一緒に知らない issue が立てば妨げる", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, Evaluation{issues: []Issue{IssuePriceIncreased, "unknown"}}.BlocksPurchase())
 		})
 	})
 }
