@@ -91,8 +91,8 @@ func TestSQLAuditSampleOperation(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("Q02 2 件目のイベントの登録の前の失敗で、投稿を取り消す", func(t *testing.T) { auditPostingFault(t, "Q02", postingFault{emitAt: 2}) })
-		t.Run("Q03 結果の保存の前の失敗で、投稿を取り消す", func(t *testing.T) { auditPostingFault(t, "Q03", postingFault{complete: true}) })
+		t.Run("Q02 2 件目のイベントの登録の前の失敗で、投稿を取り消す", auditPostingEmitFault)
+		t.Run("Q03 結果の保存の前の失敗で、投稿を取り消す", auditPostingCompleteFault)
 	})
 }
 
@@ -172,9 +172,18 @@ func auditPosting(t *testing.T) {
 	)
 }
 
-func auditPostingFault(t *testing.T, caseID string, fault postingFault) {
-	t.Helper()
+func auditPostingEmitFault(t *testing.T) {
 	t.Parallel()
+	runPostingFault(t, "Q02", postingFault{emitAt: 2})
+}
+
+func auditPostingCompleteFault(t *testing.T) {
+	t.Parallel()
+	runPostingFault(t, "Q03", postingFault{complete: true})
+}
+
+func runPostingFault(t *testing.T, caseID string, fault postingFault) {
+	t.Helper()
 	env := newAuditEnv(t, caseID, envOptions{tables: postingTables()})
 	post := env.posting(t, fault)
 	env.operate(t, productOperation{
@@ -274,7 +283,8 @@ func (e *auditEnv) seedCatalog(t *testing.T) sampleCatalog {
 		{"product_categories", c.categoryID, "category", sampleCategoryCode},
 		{"product_categories", c.otherCategoryID, "other", otherCategoryCode},
 	} {
-		_, err := e.admin.Exec(ctx, "INSERT INTO "+e.table(row.table)+" (id, name, code, sort_key) VALUES ($1, $2, $3, $3)", row.id, row.name, row.code)
+		insert := "INSERT INTO " + e.table(row.table) + " (id, name, code, sort_key) VALUES ($1, $2, $3, $3)"
+		_, err := e.admin.Exec(ctx, insert, row.id, row.name, row.code)
 		require.NoError(t, err)
 	}
 	setup, now := e.setupDB(t), time.Now()
@@ -323,12 +333,13 @@ func auditProductSearch(t *testing.T) {
 			return facts, err
 		}},
 		productOperation{subCaseID: "filtered", noTx: true, run: list(func() product.ListParams {
-			return product.ListParams{Limit: 2, SearchFilter: product.SearchFilter{
+			return product.ListParams{
+				Limit:      2,
 				CategoryID: &catalog.categoryID, StatusID: &catalog.statusID, Keyword: new("needle"),
 				CategoryCodes: []int16{sampleCategoryCode, otherCategoryCode}, StatusCodes: []int16{sampleStatusCode, sampleStatusCode + 1},
 				MinPrice: new(newPrice(t, 1)), MaxPrice: new(newPrice(t, 1000)),
 				MinQuantity: new(int32(1)), MaxQuantity: new(int32(10)), Discontinued: new(false),
-			}}
+			}
 		})},
 		productOperation{subCaseID: "next", noTx: true, run: list(func() product.ListParams { return boundary })},
 		productOperation{subCaseID: "count", noTx: true, run: count(product.SearchFilter{})},
@@ -362,7 +373,7 @@ func auditBulkIssue(t *testing.T) {
 		productOperation{subCaseID: "nobody", tables: tables, run: issue},
 		productOperation{subCaseID: "three", tables: tables, run: func(ctx context.Context) (map[string]any, error) {
 			for range 3 {
-				userfixture.InsertUser(context.Background(), t, setup, userfixture.User{})
+				userfixture.InsertUser(context.WithoutCancel(ctx), t, setup, userfixture.User{})
 			}
 			return issue(ctx)
 		}},
@@ -372,7 +383,8 @@ func auditBulkIssue(t *testing.T) {
 func auditPurchaseCreate(t *testing.T) {
 	t.Parallel()
 	env := newAuditEnv(t, "Q09", envOptions{tables: []string{"purchases", "purchase_details", "purchase_statuses"}})
-	_, err := env.admin.Exec(context.Background(), "INSERT INTO "+env.table("purchase_statuses")+" SELECT * FROM public.purchase_statuses")
+	copyStatuses := "INSERT INTO " + env.table("purchase_statuses") + " SELECT statuses.* FROM public.purchase_statuses AS statuses"
+	_, err := env.admin.Exec(context.Background(), copyStatuses)
 	require.NoError(t, err)
 	repo := purchaserepo.New(env.measured, env.tracerFactory())
 	create := func(details int) func(context.Context) (map[string]any, error) {

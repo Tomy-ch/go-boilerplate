@@ -46,7 +46,8 @@ func txRecord() Record {
 		return e
 	}
 	return Record{
-		Commit: fixtureCommit, Versions: fixtureVersions(), CaseID: "T1", SubCaseID: "main", Observers: allObservers(), Decision: "committed", Rows: map[string]int{"t": 2},
+		Commit: fixtureCommit, Versions: fixtureVersions(), CaseID: "T1", SubCaseID: "main", Observers: allObservers(),
+		Decision: "committed", Rows: map[string]int{"t": 2},
 		Events: own("T1", "main", []Event{
 			at(1, Event{Kind: KindCall, SQLShape: "begin"}),
 			at(1, Event{Kind: KindReached, Evidence: EvidenceStatementLog}),

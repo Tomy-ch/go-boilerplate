@@ -41,7 +41,6 @@ func (e *auditEnv) tracerFactory() observability.TracerFactory {
 	return observability.NewTracerFactory(e.spans.TracerProvider())
 }
 
-// operate は、製品の操作を順に流し、接続を閉じてから、すべての区間を照合します。
 func (e *auditEnv) operate(t *testing.T, operations ...productOperation) {
 	t.Helper()
 	records := make([]func() sqlaudit.Record, 0, len(operations))

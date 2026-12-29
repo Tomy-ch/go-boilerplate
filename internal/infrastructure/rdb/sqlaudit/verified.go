@@ -7,7 +7,7 @@ import (
 )
 
 // Verified は、監査を通った記録のうち、公開する項目です。照合した期待値のファイルの SHA-256 と、走らせたコードを添えます。
-// SQL の本文と、照合していない値は持ちません。
+// SQL の本文は持たず、期待値が照合を省いた項目は空にします。
 type Verified struct {
 	ExpectationsSHA256 string            `json:"expectationsSha256"`
 	Source             Source            `json:"source"`

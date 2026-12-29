@@ -312,6 +312,7 @@ func countText(n *int64) string {
 
 func spanItem(s Span) item {
 	return item{
-		key: itemKey{groupSpan, s.OpSeq, s.BatchSeq, s.Kind}, fields: map[string]any{"parent": s.Parent, "parentName": s.ParentName, "ended": s.Ended},
+		key:    itemKey{groupSpan, s.OpSeq, s.BatchSeq, s.Kind},
+		fields: map[string]any{"parent": s.Parent, "parentName": s.ParentName, "ended": s.Ended},
 	}
 }

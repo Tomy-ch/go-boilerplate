@@ -125,7 +125,6 @@ func batchQueriesOf(spans *testkit.SpanRecorder) func(context.Context) []bool {
 	}
 }
 
-// lineageOf は、Render の名前から祖先を読みます。名前は親子の位置なので、親の名前は末尾の 1 つを除いたものです。
 func lineageOf(spans *testkit.SpanRecorder) func(context.Context, string) (string, bool) {
 	return func(ctx context.Context, rootID string) (string, bool) {
 		label := spans.Relabel(observability.SpanIDFromContext(ctx))

@@ -1,11 +1,9 @@
 package sqlaudit
 
 import (
-	"go/ast"
-	"go/parser"
-	"go/token"
 	"io/fs"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -177,6 +175,7 @@ func TestCondition_explained(t *testing.T) {
 // sample-api:begin
 func sourceQueryNames(t *testing.T) map[string]bool {
 	t.Helper()
+	calls, literals := regexp.MustCompile(`\.WithQueryName\(`), regexp.MustCompile(`\.WithQueryName\(\s*[^,()]+,\s*"([^"\\]+)"`)
 	names := map[string]bool{}
 	root := filepath.Join(moduleRoot, "internal")
 	require.NoError(t, filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
@@ -189,31 +188,18 @@ func sourceQueryNames(t *testing.T) map[string]bool {
 		if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 			return nil
 		}
-		file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
+		source, err := pkgfs.OS{}.ReadFile(path)
 		if err != nil {
 			return err
 		}
-		ast.Inspect(file, func(n ast.Node) bool {
-			call, ok := n.(*ast.CallExpr)
-			if !ok || !callsWithQueryName(call) {
-				return true
-			}
-			literal, ok := call.Args[1].(*ast.BasicLit)
-			if assert.True(t, ok && literal.Kind == token.STRING, path) {
-				name, err := strconv.Unquote(literal.Value)
-				assert.NoError(t, err, path)
-				names[name] = true
-			}
-			return true
-		})
+		found := literals.FindAllSubmatch(source, -1)
+		assert.Len(t, calls.FindAll(source, -1), len(found), path)
+		for _, m := range found {
+			names[string(m[1])] = true
+		}
 		return nil
 	}))
 	return names
-}
-
-func callsWithQueryName(call *ast.CallExpr) bool {
-	selector, ok := call.Fun.(*ast.SelectorExpr)
-	return ok && selector.Sel.Name == "WithQueryName" && len(call.Args) == 2
 }
 
 func Test_queryNames(t *testing.T) {

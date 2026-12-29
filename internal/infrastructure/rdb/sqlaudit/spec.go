@@ -111,35 +111,14 @@ type BatchSpec struct {
 }
 
 // LoadSpec は、期待値を読みます。知らない項目がある、ケースが無い、区間が無いか重なる、文の名前が一覧に無い、query_name と親の名前の有無が
-// ケースの種類に合わない、または P1 と query_name の表がケースと食い違えば、ErrInvalidSpec を返します。
+// ケースの種類に合わない、または P1 か query_name の表に不備があるかケースと食い違えば、ErrInvalidSpec を返します。
 func LoadSpec(b []byte) (Spec, error) {
 	var s Spec
 	if err := decodeStrict(b, &s); err != nil {
 		return Spec{}, xerrors.Join(ErrInvalidSpec, err)
 	}
-	if len(s.Cases) == 0 {
-		return Spec{}, xerrors.Wrap(ErrInvalidSpec, "no cases")
-	}
-	seen := map[string]bool{}
-	for _, c := range s.Cases {
-		if len(c.SubCases) == 0 {
-			return Spec{}, xerrors.Wrap(ErrInvalidSpec, "no sub cases in "+c.ID)
-		}
-		for _, sub := range c.SubCases {
-			id := recordID(c.ID, sub.ID)
-			if seen[id] {
-				return Spec{}, xerrors.Wrap(ErrInvalidSpec, "duplicated "+id)
-			}
-			seen[id] = true
-			for _, op := range sub.Ops {
-				if !s.knowsShapes(op) {
-					return Spec{}, xerrors.Wrap(ErrInvalidSpec, "unknown shape in "+id)
-				}
-				if !op.namedFor(c.Product) {
-					return Spec{}, xerrors.Wrap(ErrInvalidSpec, "query name or parent name does not fit "+id)
-				}
-			}
-		}
+	if err := s.checkCases(); err != nil {
+		return Spec{}, err
 	}
 	if err := s.checkConditions(); err != nil {
 		return Spec{}, err
@@ -148,6 +127,41 @@ func LoadSpec(b []byte) (Spec, error) {
 		return Spec{}, err
 	}
 	return s, nil
+}
+
+func (s Spec) checkCases() error {
+	if len(s.Cases) == 0 {
+		return xerrors.Wrap(ErrInvalidSpec, "no cases")
+	}
+	seen := map[string]bool{}
+	for _, c := range s.Cases {
+		if len(c.SubCases) == 0 {
+			return xerrors.Wrap(ErrInvalidSpec, "no sub cases in "+c.ID)
+		}
+		for _, sub := range c.SubCases {
+			id := recordID(c.ID, sub.ID)
+			if seen[id] {
+				return xerrors.Wrap(ErrInvalidSpec, "duplicated "+id)
+			}
+			seen[id] = true
+			if err := s.checkOperations(sub.Ops, c.Product); err != nil {
+				return xerrors.Wrap(err, id)
+			}
+		}
+	}
+	return nil
+}
+
+func (s Spec) checkOperations(ops []OpSpec, product bool) error {
+	for _, op := range ops {
+		if !s.knowsShapes(op) {
+			return xerrors.Wrap(ErrInvalidSpec, "unknown shape")
+		}
+		if !op.namedFor(product) {
+			return xerrors.Wrap(ErrInvalidSpec, "query name or parent name does not fit")
+		}
+	}
+	return nil
 }
 
 func (s Spec) knowsShapes(op OpSpec) bool {

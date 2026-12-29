@@ -18,7 +18,7 @@ const (
 )
 
 var (
-	// ErrInvalidSource は、監査を走らせたコードが環境から分からないことを示します。
+	// ErrInvalidSource は、監査を走らせたコードか run を示す環境の値が、正しくないことを示します。
 	ErrInvalidSource = xerrors.New("invalid audit source")
 
 	objectIDPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)

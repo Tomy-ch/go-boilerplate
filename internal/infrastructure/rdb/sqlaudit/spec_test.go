@@ -39,21 +39,76 @@ func TestLoadSpec(t *testing.T) {
 		t.Parallel()
 
 		for name, in := range map[string]string{
-			"JSON でない":        `{`,
-			"ケースが無い":          `{"cases": []}`,
-			"知らない項目がある":       `{"cases": [{"id": "A", "subCases": [{"id": "m", "decisionTypo": "none"}]}]}`,
-			"区間の無いケースがある":     `{"cases": [{"id": "A"}]}`,
-			"製品でない操作に親の名前がある": `{"shapes": {"s": "x"}, "cases": [{"id": "A", "subCases": [{"id": "m", "ops": [{"shape": "s", "parentName": "p"}]}]}]}`,
-			"製品の文に名前が無い":      `{"shapes": {"s": "x"}, "cases": [{"id": "A", "product": true, "subCases": [{"id": "m", "ops": [{"shape": "s", "parentName": "p"}]}]}]}`,
-			"表に無い条件を挙げる":      `{"cases": [{"id": "A", "p1": ["C"], "subCases": [{"id": "m"}]}]}`,
-			"対象外の理由が無い":       `{"cases": [{"id": "A", "subCases": [{"id": "m"}]}], "excludedQueryNames": [{"names": ["a"]}]}`,
-			"同じ区間が 2 つある":     `{"cases": [{"id": "A", "subCases": [{"id": "m"}, {"id": "m"}]}]}`,
-			"文の名前が一覧に無い":      `{"cases": [{"id": "A", "subCases": [{"id": "m", "ops": [{"opSeq": 1, "op": "query", "shape": "none"}]}]}]}`,
+			"JSON でない":   `{`,
+			"知らない項目がある":  `{"cases": [{"id": "A", "subCases": [{"id": "m", "decisionTypo": "none"}]}]}`,
+			"製品の文に名前が無い": `{"shapes": {"s": "x"}, "cases": [{"id": "A", "product": true, "subCases": [{"id": "m", "ops": [{"shape": "s", "parentName": "p"}]}]}]}`,
+			"表に無い条件を挙げる": `{"cases": [{"id": "A", "p1": ["C"], "subCases": [{"id": "m"}]}]}`,
+			"対象外の理由が無い":  `{"cases": [{"id": "A", "subCases": [{"id": "m"}]}], "excludedQueryNames": [{"names": ["a"]}]}`,
+			"文の名前が一覧に無い": `{"cases": [{"id": "A", "subCases": [{"id": "m", "ops": [{"opSeq": 1, "op": "query", "shape": "none"}]}]}]}`,
 		} {
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
 				_, err := LoadSpec([]byte(in))
 				require.ErrorIs(t, err, ErrInvalidSpec)
+			})
+		}
+	})
+}
+
+func TestSpec_checkCases(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("区間の名前がケースの中で重ならなければ通す", func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, Spec{Cases: []CaseSpec{
+				{ID: "A", SubCases: []SubCaseSpec{{ID: "m"}, {ID: "n"}}}, {ID: "B", SubCases: []SubCaseSpec{{ID: "m"}}},
+			}}.checkCases())
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		for name, cases := range map[string][]CaseSpec{
+			"ケースが無い":      nil,
+			"区間の無いケースがある": {{ID: "A"}},
+			"同じ区間が 2 つある": {{ID: "A", SubCases: []SubCaseSpec{{ID: "m"}, {ID: "m"}}}},
+		} {
+			t.Run(name+"なら ErrInvalidSpec を返す", func(t *testing.T) {
+				t.Parallel()
+				require.ErrorIs(t, Spec{Cases: cases}.checkCases(), ErrInvalidSpec)
+			})
+		}
+	})
+}
+
+func TestSpec_checkOperations(t *testing.T) {
+	t.Parallel()
+	spec := Spec{Shapes: map[string]string{"s": "SELECT 1"}}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("一覧に在る文で、名前の有無がケースの種類に合えば通す", func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, spec.checkOperations([]OpSpec{{Shape: "s"}}, false))
+			require.NoError(t, spec.checkOperations([]OpSpec{{Shape: "s", ParentName: "p", QueryName: "q"}}, true))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		for name, op := range map[string]OpSpec{
+			"文が一覧に無い":         {Shape: "none"},
+			"製品でない操作に親の名前がある": {Shape: "s", ParentName: "p"},
+		} {
+			t.Run(name+"なら ErrInvalidSpec を返す", func(t *testing.T) {
+				t.Parallel()
+				require.ErrorIs(t, spec.checkOperations([]OpSpec{{Shape: "s"}, op}, false), ErrInvalidSpec)
 			})
 		}
 	})
