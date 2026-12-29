@@ -137,6 +137,7 @@ PR 会話のコメントとインラインレビューのスレッドは別々�
 | --- | --- | --- |
 | `auto-generate-docs.yaml` `generate-docs` | 25 | 実測 約 7 分 |
 | `go-test.yaml` `go-test` | 20 | 実測 約 5 分 |
+| `go-test-cache-warm.yaml` `go-test-cache-warm` | 30 | 作成時に設定。計測できる run がまだ無く、最初の run は空のキャッシュからすべてをコンパイルする |
 | `image-scan.yaml` `build`、`deploy-app.yaml` `build` | 15 | レイヤキャッシュが冷えたイメージビルドは実測を大きく超えて振れる |
 | `deploy-app.yaml` `deploy` | 30 | 現状はプレースホルダ。作成先が実デプロイを配線したときに 10 分の上限へ当てない |
 | `fuzz.yaml`、`scorecard.yaml`、`notify.yaml`、`osv-release-gate.yaml`、`checkov.yaml`、`closed-loop-weekly.yaml`、`scan-issue-report.yaml` | 15 | 直近に完了実行が無く実測できない |
@@ -591,6 +592,12 @@ SARIF アップロードと sticky な PR コメントはどちらも切って�
 |Deploy App|`deploy-app.yaml`|production/staging/develop への push|Docker イメージのビルド・プッシュ（cosign による image 署名 + provenance / SBOM attestation）、マイグレーション実行、デプロイ|
 |Deploy Docs|`deploy-docs.yaml`|ドキュメント・マイグレーション・生成入力を変更する production への push、ビルドに影響する PR、手動プレビュー|静的目次と SchemaCrawler レポートを生成する。GitHub Pages への公開は production への push 時のみ|
 
+### キャッシュ（Push）
+
+|ワークフロー|ファイル|トリガー|説明|
+|---|---|---|---|
+|Go Test Cache Warm|`go-test-cache-warm.yaml`|`release/*`、`epic/*` への push|Go Test がコンパイルする物を、試験を走らせずにコンパイルして保存し、Go Test に復元させる。[キャッシュの安全性](#キャッシュの安全性) 参照|
+
 ### ドキュメント生成（Push）
 
 |ワークフロー|ファイル|トリガー|説明|
@@ -695,6 +702,13 @@ mise 管理下のツールを要するワークフローはすべて [`.github/a
 
 ### キャッシュの安全性
 
-**キャッシュの安全性**。キャッシュは branch-scoped であり、run が復元できるのは自分の ref とデフォルトブランチのキャッシュだけなので、pull request の run が後続の `release/*` push が読むキャッシュを書くことはできない。通常の CI ワークフローでキャッシュを有効なままにしているのはこのため。`generate-docs`、`deploy-app` の build、`graphify-sync`、`govulncheck` の各ジョブは、公開物を作るか PR コメントを書けるトークンを持つため、`setup-go` のキャッシュを無効にする。`graphify-sync` と `govulncheck` は `setup-mise` に `cache-enabled: false` も渡す。ほかの 2 ジョブは `setup-mise` を呼び出さない。`deploy-app` の build は Buildx バイナリのキャッシュを無効にし、BuildKit の GitHub Actions キャッシュ入力も指定しない。依存物とビルドレイヤーは実行ごとに取得または再構築する。
+**キャッシュの安全性**。キャッシュは branch-scoped であり、run が復元できるのは自分の ref とデフォルトブランチ、pull request ではさらに base のブランチのキャッシュだけなので、pull request の run が後続の `release/*` push が読むキャッシュを書くことはできない。通常の CI ワークフローでキャッシュを有効なままにしているのはこのため。`generate-docs`、`deploy-app` の build、`graphify-sync`、`govulncheck` の各ジョブは、公開物を作るか PR コメントを書けるトークンを持つため、`setup-go` のキャッシュを無効にする。`graphify-sync` と `govulncheck` は `setup-mise` に `cache-enabled: false` も渡す。ほかの 2 ジョブは `setup-mise` を呼び出さない。`deploy-app` の build は Buildx バイナリのキャッシュを無効にし、BuildKit の GitHub Actions キャッシュ入力も指定しない。依存物とビルドレイヤーは実行ごとに取得または再構築する。
 
 汚染が成立しうるのは、信頼できない PR のコードを信頼された scope で実行しながらキャッシュを保存する場合である。`pull_request_target` と `workflow_run` は base ref の scope で動くため、その中で PR head を checkout するワークフローは、特権 run が読む場所にキャッシュを残してしまう。この 2 つを組み合わせてはならず、信頼できないコードを扱うワークフローではキャッシュを無効にする。mise のキャッシュを使う箇所では、バイナリを実行前に固定 SHA256 と照合するため、低権限のワークフローが復元されたバイナリを、`security-events: write` 権限を持つジョブの実行入力に変えることはできない。
+
+**Go Test のキャッシュは、base のブランチでだけ保存する**。`go-test-cache-warm.yaml` は `release/*` と `epic/*` への push で動き、コンパイル済みのパッケージを保存する。`go-test.yaml` はそれを復元するだけで、保存しない。キーは `setup-go` のものと分けている。`setup-go` のキャッシュを有効にしたジョブは、依存が同じなら 1 つのキーを共有する。そのため最初に終わったジョブが中身を決め、それはたいてい少ししかコンパイルしないジョブだからである。
+
+- **保存するとき**。キーは、ブランチ、`go.mod` と `go.sum` のハッシュ、run の UTC の日付からなる。そのキーがまだ無いときだけ保存するので、ブランチごとに 1 日におよそ 1 回と、依存が変わったときに保存する。
+- **Go Test が復元する物**。pull request の base のブランチの物。無ければデフォルトブランチの物。どちらでも、依存が同じ物を優先し、無ければ最も新しい物を使う。
+- **使われる条件**。Go がコンパイル済みのパッケージを使い回すのは、引数が同じときだけである。そのため `make go-test-cover-ci` と `make go-test-warm-ci` は、`.makefiles/go/test.mk` の同じ変数から命令を作る。
+- **保存した物が無いとき**。Go Test は最初からコンパイルする。復元に失敗したときと、3 分を超えたときも、途中まで展開したファイルを捨ててから同じようにする。判定は変わらず、時間が延びるだけである。温める run が失敗しても、pull request は止まらない。

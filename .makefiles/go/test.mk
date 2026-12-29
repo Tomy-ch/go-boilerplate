@@ -4,6 +4,7 @@
 .PHONY: go-test-arch ## アーキテクチャテストだけを実行（DB 不要・約 1 秒）
 .PHONY: gen-test-repo ## テストの実行とテストレポートの生成
 .PHONY: go-test-cover-ci ## CI用のカバレッジ付きテスト実行
+.PHONY: go-test-warm-ci ## go-test-cover-ci と同じ引数で組み立てだけを行う（試験は走らせない・CI のキャッシュ用）
 .PHONY: cover-gate ## 総カバレッジが閾値以上か検証（CIゲート）
 .PHONY: go-test-scripts ## CI用の scripts 配下ツールのテスト実行（キャッシュ無効）
 .PHONY: cover-scripts ## scripts 配下ツールの総カバレッジを計測し、下限を割っていれば失敗する
@@ -65,13 +66,20 @@ gen-test-repo: require-db-owner
 	rm -f docs/coverage/coverage.out
 	@echo "✅ テストレポートの生成が完了しました。"
 
-go-test-cover-ci:
-	@$(refuse_ignored_errors)$(GO_TEST_ENV) TGT_PKGS="$$(go list ./... | grep -Ev '$(GO_TEST_EXCLUDE)')"; \
+# go-test-warm-ci が作るキャッシュは、コンパイルの引数が go-test-cover-ci と同じときだけ使われる。
+override GO_TEST_COVER_CI = $(GO_TEST_ENV) TGT_PKGS="$$(go list ./... | grep -Ev '$(GO_TEST_EXCLUDE)')"; \
 	COVER_PKGS="$$(go list ./... \
 		| grep -Ev '$(GO_TEST_EXCLUDE)' \
 		| tr '\n' ',' \
 		| sed 's/,$$//')"; \
 	go test $$TGT_PKGS -race -coverpkg=$$COVER_PKGS -coverprofile=coverage.out -covermode=atomic -count=1
+
+go-test-cover-ci:
+	@$(refuse_ignored_errors)$(GO_TEST_COVER_CI)
+
+# -exec true は、組み立てた試験の代わりに true を起動する。DB もほかのサービスも要らない。
+go-test-warm-ci:
+	@$(refuse_ignored_errors)$(GO_TEST_COVER_CI) -run '^$$' -exec true
 
 # scripts 配下の開発ツールは GO_TEST_EXCLUDE でカバレッジ母数から外れており、そのままでは
 # test / go-test-cached のいずれにも乗らない。ツール自体がゲート（供給網ピン・lint）なので、
