@@ -418,7 +418,8 @@ Domain のコンストラクタ経由で組み立てるため、集約の不変�
 <!-- sample-api:replace-end -->
 
 CommandService は `ctx` で渡されたトランザクション上で書き込みを実行し（自前では開かない。境界は
-Usecase が所有し、`idempotency.Run` の内側に入る）、outbox イベントは発行しません（Usecase の責務で
+Usecase が所有し、冪等キーを持つ HTTP リクエストから始まる書き込みでは `idempotency.Run` の内側に
+入る）、outbox イベントは発行しません（Usecase の責務で
 `system_cqrs` カテゴリ）。メソッドは決定済みの Domain 集約を受け取り、sqlc のエラーは
 `pgerror.NormalizeError` で正規化します。
 

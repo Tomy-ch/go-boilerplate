@@ -442,7 +442,8 @@ as a set (branch 3b). It takes user IDs rather than an aggregate because it buil
 <!-- sample-api:replace-end -->
 
 A CommandService executes writes on the transaction supplied via the `ctx` (it never opens its own —
-the Usecase owns the boundary, nested under `idempotency.Run`) and does **not** emit outbox events
+the Usecase owns the boundary, nested under `idempotency.Run` when an HTTP request with an idempotency
+key starts the write) and does **not** emit outbox events
 (that is a Usecase responsibility, `system_cqrs` category). Its methods take the decided Domain
 aggregate and normalize every sqlc error with `pgerror.NormalizeError`.
 
