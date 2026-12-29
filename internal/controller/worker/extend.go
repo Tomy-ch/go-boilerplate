@@ -19,7 +19,9 @@ const ExtendVisibilityFactor = 2
 func (r *run) startHeartbeat(ctx context.Context, m worker.Message) func() {
 	interval := r.e.set.ExtendInterval
 	if interval <= 0 {
-		return func() {}
+		return func() {
+			// 延長しない設定なので、止めるハートビートが無い。
+		}
 	}
 
 	ctx = r.withTrace(ctx, m)

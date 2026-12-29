@@ -8,6 +8,8 @@ import (
 	"go-boilerplate/pkg/retry"
 )
 
+const processLoggerName = "worker.process"
+
 // handleResult は、Handle の結果を分類して Ack / Nack / FailureHandler に振り分けます。
 // 併せて engine 所有 metric の更新（D2）と構造化ログ（D3）を行います。
 func (r *run) handleResult(ctx context.Context, d delivery, err error) {
@@ -19,7 +21,7 @@ func (r *run) handleResult(ctx context.Context, d delivery, err error) {
 			return
 		}
 		r.e.met.Processed(ctx)
-		r.e.log.Named("worker.process").Debug(ctx, "message processed", msgFields(r.name, m)...)
+		r.e.log.Named(processLoggerName).Debug(ctx, "message processed", msgFields(r.name, m)...)
 		return
 	}
 
@@ -34,11 +36,11 @@ func (r *run) handleResult(ctx context.Context, d delivery, err error) {
 			return
 		}
 		r.e.met.Retried(ctx)
-		r.e.log.Named("worker.process").Warn(ctx, "retryable failure, nacked", fields...)
+		r.e.log.Named(processLoggerName).Warn(ctx, "retryable failure, nacked", fields...)
 	case catPermanent:
 		if r.failure == nil {
 			r.cb.onSuccess(d.probe)
-			r.e.log.Named("worker.process").Warn(ctx, "permanent failure, deferred to broker redrive", fields...)
+			r.e.log.Named(processLoggerName).Warn(ctx, "permanent failure, deferred to broker redrive", fields...)
 			return
 		}
 		if !r.canSettle(ctx) {
@@ -49,13 +51,13 @@ func (r *run) handleResult(ctx context.Context, d delivery, err error) {
 			// dead-letter 退避に失敗した。実際には退避できていないため DLQ 計上・成功ログは出さず、
 			// Ack もしない（暗黙の再配送へ委ねる）。退避先障害は下流失敗として circuit へ計上する。
 			r.cb.onFailure(d.probe)
-			r.e.log.Named("worker.process").Error(ctx, "permanent failure, dead-letter routing failed", fields...)
+			r.e.log.Named(processLoggerName).Error(ctx, "permanent failure, dead-letter routing failed", fields...)
 			return
 		}
 		r.cb.onSuccess(d.probe)
 	case catFatal:
 		// A5（Fatal）: 何も伝えない。engine の停止は process が始めている。
-		r.e.log.Named("worker.process").Error(ctx, "fatal failure, stopping engine", fields...)
+		r.e.log.Named(processLoggerName).Error(ctx, "fatal failure, stopping engine", fields...)
 	}
 }
 
@@ -68,7 +70,7 @@ func (r *run) routePermanent(ctx context.Context, d delivery, cause error) error
 	}
 	// Ack の前の延長の停止は drain の期限を越えて待ち得るため、退避できたことを先に残す。
 	r.e.met.DLQ(ctx)
-	r.e.log.Named("worker.process").Warn(
+	r.e.log.Named(processLoggerName).Warn(
 		ctx,
 		"permanent failure, routed to dead-letter",
 		append(msgFields(r.name, d.msg), logging.Error(logging.ErrorKey, cause))...,
