@@ -12,6 +12,7 @@ import (
 	"go-boilerplate/internal/domain/lexicon/money"
 	domainproduct "go-boilerplate/internal/domain/product"
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/pgerror"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
@@ -2725,6 +2726,7 @@ func Test_repository_Count(t *testing.T) {
 	testDB := testkit.NewTestDB(t)
 	txm := testkit.NewTestTransactionRunner(t)
 	repo := &repository{db: testDB, tracer: observability.NewMockInfraLayerTracer(t)}
+	price := decimal.FromInt(100)
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
@@ -2733,15 +2735,22 @@ func Test_repository_Count(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
 				before, err := repo.Count(ctx)
 				require.NoError(t, err)
 
-				publishedAt := time.Now()
-				insertProduct(ctx, t, drv, "e1000000-0000-4000-8000-000000000001", "集計対象の公開商品",
-					nil, 100, statusInStock, categoryElectronics, &publishedAt)
-				insertProduct(ctx, t, drv, "e1000000-0000-4000-8000-000000000002", "集計対象の非公開商品",
-					nil, 100, statusInStock, categoryElectronics, nil)
+				q := query.Use(driver.Gorm(ctx, testDB))
+				require.NoError(t, q.Product.WithContext(driver.WithQueryName(ctx, "test.create_products")).
+					Omit(q.Product.LockVersion, q.Product.CreatedAt, q.Product.UpdatedAt).
+					Create(
+						&model.Product{
+							ID: mustParse(t, "e1000000-0000-4000-8000-000000000001"), Name: "集計対象の公開商品", Price: price,
+							StatusID: mustParse(t, statusInStock), CategoryID: mustParse(t, categoryElectronics), PublishedAt: ptr.To(time.Now()),
+						},
+						&model.Product{
+							ID: mustParse(t, "e1000000-0000-4000-8000-000000000002"), Name: "集計対象の非公開商品", Price: price,
+							StatusID: mustParse(t, statusInStock), CategoryID: mustParse(t, categoryElectronics),
+						},
+					))
 
 				after, err := repo.Count(ctx)
 				require.NoError(t, err)
@@ -2755,8 +2764,8 @@ func Test_repository_Count(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTxE(func(ctx context.Context) error {
-				if _, execErr := driver.New(ctx, testDB).Exec(ctx, "TRUNCATE products CASCADE"); execErr != nil {
-					return execErr
+				if err := testkit.TruncateCascade(ctx, testDB, "products"); err != nil {
+					return err
 				}
 
 				got, err := repo.Count(ctx)

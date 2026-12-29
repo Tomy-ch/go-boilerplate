@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"go-boilerplate/internal/infrastructure/rdb/driver"
+	"go-boilerplate/pkg/decimal"
 	"go-boilerplate/pkg/uuid"
 
 	"github.com/stretchr/testify/require"
@@ -21,7 +22,10 @@ const (
 	createSQL = `CREATE TEMPORARY TABLE samples (
     id BIGINT PRIMARY KEY,
     name TEXT NOT NULL,
-    ref UUID
+    ref UUID,
+    amount BIGINT,
+    price NUMERIC,
+    quantity INTEGER
 ) ON COMMIT DROP`
 )
 
@@ -30,13 +34,22 @@ var (
 	Name = field.NewString(tableName, "name")
 	// Ref は、NULL になり得る UUID の列です。
 	Ref = field.NewValuerNumber[uuid.UUID](tableName, "ref")
+	// Amount は、NULL になり得る bigint の列です。
+	Amount = field.NewInt64(tableName, "amount")
+	// Price は、NULL になり得る numeric の列です。
+	Price = field.NewValuerNumber[decimal.Decimal](tableName, "price")
+	// Quantity は、NULL になり得る integer の列です。
+	Quantity = field.NewInt32(tableName, "quantity")
 )
 
 // Row は、見本の表の 1 行です。
 type Row struct {
-	ID   int64      `gorm:"column:id;primaryKey;autoIncrement:false"`
-	Name string     `gorm:"column:name"`
-	Ref  *uuid.UUID `gorm:"column:ref"`
+	ID       int64            `gorm:"column:id;primaryKey;autoIncrement:false"`
+	Name     string           `gorm:"column:name"`
+	Ref      *uuid.UUID       `gorm:"column:ref"`
+	Amount   *int64           `gorm:"column:amount"`
+	Price    *decimal.Decimal `gorm:"column:price"`
+	Quantity *int32           `gorm:"column:quantity"`
 }
 
 // TableName は、見本の表の名前を返します。
@@ -64,6 +77,12 @@ func Rows(ctx context.Context, t *testing.T, db driver.DatabaseDriver) []Row {
 	var rows []Row
 	require.NoError(t, driver.Gorm(driver.WithQueryName(ctx, "sample.rows"), db).Order("id").Find(&rows).Error)
 	return rows
+}
+
+// Pick は、すべての行から value を 1 つ読み、dest に入れます。
+func Pick(ctx context.Context, t *testing.T, db driver.DatabaseDriver, value field.Expr, dest any) error {
+	t.Helper()
+	return do(ctx, t, db, Name.IsNotNull()).Select(value.As("value")).Scan(dest)
 }
 
 // Update は、すべての行を assignment で更新します。

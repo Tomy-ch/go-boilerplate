@@ -421,7 +421,10 @@ func (r *repository) Count(ctx context.Context) (product.Counts, error) {
 	defer endSpan()
 
 	var counts productCounts
-	err := driver.Gorm(driver.WithQueryName(ctx, "product.count"), r.db).Raw(countProductsSQL).Take(&counts).Error
+	q := query.Use(driver.Gorm(ctx, r.db))
+	err := q.Product.WithContext(driver.WithQueryName(ctx, "product.count")).
+		Select(q.Product.ID.Count().As("total_count"), q.Product.PublishedAt.Count().As("published_count")).
+		Scan(&counts)
 	if err != nil {
 		return product.Counts{}, pgerror.NormalizeError(err)
 	}
