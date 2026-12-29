@@ -123,6 +123,40 @@ linters:
     # - zerologlint # zerolog の使い方において間違いや抜けを防止するための静的解析ツール
 
   settings:
+    govet:
+      enable: [atomicalign, deepequalerrors, httpmux, nilness, reflectvaluecompare, shadow, sortslice, unusedwrite]
+    gocritic:
+      enabled-checks: [badLock, badRegexp, badSorting, badSyncOnceFunc, deferInLoop, dupOption, dynamicFmtString, evalOrder, filepathJoin, nilValReturn, rangeAppendAll, regexpPattern, returnAfterHttpError, sortSlice, sprintfQuotedString, sqlQuery, syncMapLoadAndDelete, truncateCmp, uncheckedInlineErr, weakCond, zeroByteRepeat]
+    errcheck:
+      check-blank: true
+      check-type-assertions: true
+    bodyclose:
+      check-consumption: true
+    fatcontext:
+      check-struct-pointers: true
+    nilnil:
+      only-two: false
+      detect-opposite: true
+    spancheck:
+      checks: [end, record-error, set-status]
+    unqueryvet:
+      check-n1: true
+      check-sql-injection: true
+      check-tx-leaks: true
+    reassign:
+      patterns: [".*"]
+    gochecksumtype:
+      default-signifies-exhaustive: false
+    ineffassign:
+      check-escaping-errors: true
+    paralleltest:
+      check-cleanup: true
+    usetesting:
+      context-background: true
+      context-todo: true
+      os-temp-dir: true
+    embeddedstructfieldcheck:
+      forbid-mutex: true
     staticcheck:
       checks:
         - all
@@ -546,6 +580,7 @@ linters:
     exhaustive:
       # default節で残りのケースを処理している場合は網羅とみなします。
       default-signifies-exhaustive: true
+      check: [switch, mapliteral, typeswitch]
     forbidigo:
       forbid:
         - pattern: '^print(ln)?$'
@@ -605,6 +640,18 @@ linters:
             - []
             - []
             - [{ skipPackageNameChecks: true }] # 変数名の命名規則をチェックしますが、パッケージ名のチェックはスキップします。これにより、パッケージ名が変数名と同じ場合でもエラーにならなくなります。
+        - name: datarace
+        - name: deep-exit
+        - name: defer
+        - name: forbidden-call-in-wg-go
+        - name: identical-ifelseif-branches
+        - name: identical-ifelseif-conditions
+        - name: identical-switch-branches
+        - name: marshal-receiver
+        - name: modifies-value-receiver
+        - name: time-date
+        - name: time-equal
+        - name: unsecure-url-scheme
     usestdlibvars:
       http-method: true        # HTTPメソッド文字列の検出（"GET" → http.MethodGet）
       http-status-code: true   # ステータスコードの検出（500 → http.StatusInternalServerError）
@@ -656,6 +703,7 @@ issues:
   # 既定の上限（リンターごとに 50 件、同じ文は 3 件）は、残りの指摘を黙って隠す。
   max-issues-per-linter: 0
   max-same-issues: 0
+  uniq-by-line: false
 
 formatters:
   enable:
