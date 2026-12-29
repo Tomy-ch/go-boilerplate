@@ -191,6 +191,19 @@ or the DAO, which golangci-lint checks. On top of the forms the tool allows, cod
   generated model under its exported name to receive `ALL`.
 - To read rows without duplicates, name the columns in one `Distinct` in place of `Select`, and end the query with `Scan`. Use
   only `Join` and `Where` with it, and not in a subquery.
+- To count or add up, `Select` `column.Count().As(name)`, `column.Distinct().Count().As(name)` or
+  `column.Sum().As(name)`, and end the query with `Scan` into a struct whose field for that name, tagged
+  `gorm:"column:<name>"`, is an `int64`. Count the primary key to count rows. `Sum` takes a `smallint` or `integer` column that does not allow `NULL` and is not
+  from a `LeftJoin`, and needs a `Group`, since the sum of no rows is `NULL`. For any other sum, name `SumBigint` or
+  `SumProduct` of [daoexpr](#daoexpr) in the same way, which give 0 in place of `NULL` and so need no `Group`. Do not
+  use these in a subquery or in a condition. A `Join` that repeats a row repeats it in the result; the tool does not
+  check this.
+- In a query with one of these or with `Group`, every other selected or ordered column is in `Group`, or its table's
+  primary key is. Write the `Order` columns there, not in a part function, and do not lock rows. End a query with
+  `Group` with `Scan` into a slice, and do not use it in a subquery.
+- With `LeftJoin`, receive the joined table's columns in pointer fields, and a `Count` of one in an `int64`; end the query with `Scan`, and write that
+  table's conditions in the `LeftJoin` itself. The tool rejects its columns in a `Where`, a `Not` or a later `Join`,
+  because such a condition can drop the rows that have no match. Do not use it in a subquery or with a row lock.
 - Leave transactions to `driver`, and call no function of the `gorm` package.
 - Use only generated types as table models.
 - Use one of the two DAOs, `system` or `app`, in a file.
@@ -205,15 +218,20 @@ Use it before you write fixed SQL.
 |`ILikeAny(column, patterns)`|`column ILIKE ANY(patterns)`. The list is one argument however long it is; an empty or nil list matches no row|
 |`EqAny(column, values)`|`column = ANY(values)`, for a column of any type and values of that type. The list is one argument, so use it in place of `In` for a list without an upper bound: PostgreSQL accepts at most 65,535 arguments. An empty or nil list matches no row|
 |`EqConst(column, value)`, `NotEqConst(column, value)`|`column = 'value'` and `column <> 'value'`, with the value in the SQL and not in an argument, so that a partial index with the same condition fits a generic plan. The value is a constant of lowercase letters and `_`. The check accepts only `outbox.status` as the column|
+|`NotEqAll(column, values)`|`column <> ALL(values)`, sent the same way as `EqAny`. An empty list matches every row, `NULL` included. A nil list matches no row. With any value in the list, a row whose column is `NULL` never matches|
+|`SumBigint(column)`|`COALESCE(SUM(column), 0)::BIGINT`, for a `bigint` column. Receive it in an `int64` field. No rows give 0; a sum outside `int64` is an error|
+|`SumProduct(amount, quantity)`|`COALESCE(SUM(amount * quantity), 0)::NUMERIC`, not rounded. Receive it in a `decimal.Decimal` field. No rows give 0|
 |`ValueOrNull(column, value)`|In an `UpdateSimple`, `column = value`, or `column = NULL` if `value` is nil|
 
 Add a function together with the first query that uses it. A function that returns an expression, other than `ValueOrNull`, is one statement: it returns
 `field.NewUnsafeFieldRaw` with a constant SQL string, the `RawExpr()` of its column parameters, and its other parameters. It never
 takes SQL text, and its SQL names no table or column: take each column as a parameter of its own type, such as `field.String`,
 or of an interface that embeds `field.Expr` and has only `Eq(T) field.Expr`, where `T` is a type parameter that also types the values. The tool finds a name in the SQL only when a table qualifies it. A string in the SQL is a constant of lowercase letters and
-`_`, such as `'pending'`. To take that string from the caller, use a parameter of the package's `inlined` type and write `"? = '"+string(value)+"'"`. GORM opens a plain slice into one argument per element, so convert a list to the package's `array` type.
+`_`, such as `'pending'`. To take that string from the caller, use a parameter of the package's `inlined` type and write `"? = '"+string(value)+"'"`.
+A function for a sum returns `field.Field`. The tool lists the SQL and the column types
+that it accepts for one. GORM opens a plain slice into one argument per element, so convert a list to the package's `array` type.
 Name no table, column or business term of this system in the package. Test a function on the table of `daoexpr/internal/sample`, by writing
-it as an argument of `sample.Find`, or of `sample.Update` for an assignment; test the query that uses it on the real table.
+it as an argument of `sample.Find`, of `sample.Pick` for a sum, or of `sample.Update` for an assignment; test the query that uses it on the real table.
 
 ### Fixed SQL
 

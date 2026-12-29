@@ -3,7 +3,10 @@ package summary
 
 import (
 	"context"
+	"time"
 
+	daoquery "go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
+	"go-boilerplate/internal/infrastructure/rdb/daoexpr"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/pgerror"
 	"go-boilerplate/internal/observability"
@@ -11,6 +14,8 @@ import (
 	"go-boilerplate/internal/usecase/tools/timewindow"
 	"go-boilerplate/pkg/decimal"
 	"go-boilerplate/pkg/uuid"
+
+	"gorm.io/gen"
 )
 
 type (
@@ -59,9 +64,18 @@ func (s *service) SummarizeByUserID(
 	defer endSpan()
 
 	var rows []statusSummaryRow
-	err := driver.Gorm(driver.WithQueryName(ctx, "purchase_summary.summarize_by_user_id"), s.db).
-		Raw(summarizeByUserIDSQL, userID, window.After(), window.Before()).
-		Scan(&rows).Error
+	q := daoquery.Use(driver.Gorm(ctx, s.db))
+	err := q.Purchase.WithContext(driver.WithQueryName(ctx, "purchase_summary.summarize_by_user_id")).
+		Select(
+			q.PurchaseStatus.ID.As("status_id"), q.PurchaseStatus.Code.As("status_code"), q.PurchaseStatus.Name.As("status_name"),
+			q.Purchase.ID.Count().As("purchase_count"), daoexpr.SumBigint(q.Purchase.TotalAmount).As("total_amount"),
+		).
+		Join(q.PurchaseStatus, q.Purchase.StatusID.EqCol(q.PurchaseStatus.ID)).
+		Where(q.Purchase.UserID.Eq(userID), q.Purchase.CanceledAt.IsNull()).
+		Where(orderedWithin(q, window.After(), window.Before())...).
+		Group(q.PurchaseStatus.ID).
+		Order(q.PurchaseStatus.SortKey).
+		Scan(&rows)
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
@@ -88,9 +102,13 @@ func (s *service) SumItemsByUserID(
 	defer endSpan()
 
 	var row itemsTotalRow
-	err := driver.Gorm(driver.WithQueryName(ctx, "purchase_summary.sum_items_by_user_id"), s.db).
-		Raw(sumItemsByUserIDSQL, userID, window.After(), window.Before()).
-		Take(&row).Error
+	q := daoquery.Use(driver.Gorm(ctx, s.db))
+	err := q.PurchaseDetail.WithContext(driver.WithQueryName(ctx, "purchase_summary.sum_items_by_user_id")).
+		Select(daoexpr.SumProduct(q.PurchaseDetail.UnitPrice, q.PurchaseDetail.Quantity).As("items_total")).
+		Join(q.Purchase, q.PurchaseDetail.PurchaseID.EqCol(q.Purchase.ID)).
+		Where(q.Purchase.UserID.Eq(userID), q.Purchase.CanceledAt.IsNull()).
+		Where(orderedWithin(q, window.After(), window.Before())...).
+		Scan(&row)
 	if err != nil {
 		return decimal.Decimal{}, pgerror.NormalizeError(err)
 	}
@@ -106,9 +124,20 @@ func (s *service) SummarizeItemsByProductByUserID(
 	defer endSpan()
 
 	var rows []itemSummaryRow
-	err := driver.Gorm(driver.WithQueryName(ctx, "purchase_summary.summarize_items_by_product"), s.db).
-		Raw(summarizeItemsByProductSQL, userID, window.After(), window.Before()).
-		Scan(&rows).Error
+	q := daoquery.Use(driver.Gorm(ctx, s.db))
+	err := q.PurchaseDetail.WithContext(driver.WithQueryName(ctx, "purchase_summary.summarize_items_by_product")).
+		Select(
+			q.ProductCategory.Name.As("category_name"), q.Product.ID.As("product_id"), q.Product.Name.As("product_name"),
+			daoexpr.SumProduct(q.PurchaseDetail.UnitPrice, q.PurchaseDetail.Quantity).As("items_total"),
+		).
+		Join(q.Purchase, q.PurchaseDetail.PurchaseID.EqCol(q.Purchase.ID)).
+		Join(q.Product, q.PurchaseDetail.ProductID.EqCol(q.Product.ID)).
+		Join(q.ProductCategory, q.Product.CategoryID.EqCol(q.ProductCategory.ID)).
+		Where(q.Purchase.UserID.Eq(userID), q.Purchase.CanceledAt.IsNull()).
+		Where(orderedWithin(q, window.After(), window.Before())...).
+		Group(q.ProductCategory.ID, q.Product.ID).
+		Order(q.ProductCategory.SortKey, q.Product.Name, q.Product.ID).
+		Scan(&rows)
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
@@ -123,4 +152,16 @@ func (s *service) SummarizeItemsByProductByUserID(
 		}
 	}
 	return results, nil
+}
+
+// orderedWithin は、注文日時が after 以降、before より前の購入に絞る条件を返します。nil の側では絞りません。
+func orderedWithin(q *daoquery.Query, after, before *time.Time) []gen.Condition {
+	var out []gen.Condition
+	if after != nil {
+		out = append(out, q.Purchase.OrderedAt.Gte(*after))
+	}
+	if before != nil {
+		out = append(out, q.Purchase.OrderedAt.Lt(*before))
+	}
+	return out
 }

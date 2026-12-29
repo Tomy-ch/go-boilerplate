@@ -3,13 +3,18 @@ package dashboard
 
 import (
 	"context"
+	"time"
 
+	daoquery "go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
+	"go-boilerplate/internal/infrastructure/rdb/daoexpr"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/pgerror"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/dashboard/query"
 	"go-boilerplate/internal/usecase/tools/timewindow"
 	"go-boilerplate/pkg/uuid"
+
+	"gorm.io/gen"
 )
 
 type service struct {
@@ -47,9 +52,12 @@ func (s *service) SummarizeSales(ctx context.Context, window timewindow.Window) 
 	defer endSpan()
 
 	var row salesRow
-	err := driver.Gorm(driver.WithQueryName(ctx, "dashboard.summarize_sales"), s.db).
-		Raw(summarizeSalesSQL, window.After(), window.Before()).
-		Take(&row).Error
+	q := daoquery.Use(driver.Gorm(ctx, s.db))
+	err := q.Purchase.WithContext(driver.WithQueryName(ctx, "dashboard.summarize_sales")).
+		Select(daoexpr.SumBigint(q.Purchase.TotalAmount).As("sales_amount"), q.Purchase.ID.Count().As("sales_count")).
+		Where(q.Purchase.CanceledAt.IsNull()).
+		Where(orderedWithin(q, window.After(), window.Before())...).
+		Scan(&row)
 	if err != nil {
 		return query.SalesResult{}, pgerror.NormalizeError(err)
 	}
@@ -65,9 +73,17 @@ func (s *service) CountPurchasesByStatus(
 	defer endSpan()
 
 	var rows []purchaseStatusCountRow
-	err := driver.Gorm(driver.WithQueryName(ctx, "dashboard.count_purchases_by_status"), s.db).
-		Raw(countPurchasesByStatusSQL, window.After(), window.Before()).
-		Scan(&rows).Error
+	q := daoquery.Use(driver.Gorm(ctx, s.db))
+	err := q.Purchase.WithContext(driver.WithQueryName(ctx, "dashboard.count_purchases_by_status")).
+		Select(
+			q.PurchaseStatus.ID.As("status_id"), q.PurchaseStatus.Code.As("status_code"), q.PurchaseStatus.Name.As("status_name"),
+			q.Purchase.ID.Count().As("purchase_count"),
+		).
+		Join(q.PurchaseStatus, q.Purchase.StatusID.EqCol(q.PurchaseStatus.ID)).
+		Where(orderedWithin(q, window.After(), window.Before())...).
+		Group(q.PurchaseStatus.ID).
+		Order(q.PurchaseStatus.SortKey).
+		Scan(&rows)
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
@@ -82,4 +98,16 @@ func (s *service) CountPurchasesByStatus(
 		}
 	}
 	return results, nil
+}
+
+// orderedWithin は、注文日時が after 以降、before より前の購入に絞る条件を返します。nil の側では絞りません。
+func orderedWithin(q *daoquery.Query, after, before *time.Time) []gen.Condition {
+	var out []gen.Condition
+	if after != nil {
+		out = append(out, q.Purchase.OrderedAt.Gte(*after))
+	}
+	if before != nil {
+		out = append(out, q.Purchase.OrderedAt.Lt(*before))
+	}
+	return out
 }

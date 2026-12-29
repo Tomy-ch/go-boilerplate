@@ -180,6 +180,15 @@ DAO の使い方は `make go-dao-typecheck-ci` が検査します。GORM と DAO
   `ALL` を受け取るには、生成されたモデルを、公開された名前のまま埋め込む。
 - 重複を除いて読むときは、`Select` の代わりに 1 つの `Distinct` に列を書き、`Scan` で終える。ほかには `Join` と `Where` だけを使い、
   副問い合わせでは使わない。
+- 件数と合計は、`列.Count().As(名前)`・`列.Distinct().Count().As(名前)`・`列.Sum().As(名前)` を `Select` で選び、`Scan` で、
+  その名前のタグ `gorm:"column:<名前>"` が付いた `int64` の項目を持つ構造体に読む。行の数は、主キーの件数で数える。`Sum` に使えるのは、`NULL` を入れられず、`LeftJoin` した表の物でもない `smallint` か `integer` の
+  列だけで、`Group` も要る（0 行の合計は `NULL` になる）。
+  ほかの合計は、[daoexpr](#daoexpr) の `SumBigint` か `SumProduct` に、同じように名前を付ける。`NULL` の代わりに 0 を返すので、`Group` は要らない。
+  副問い合わせと条件の中では使わない。`Join` で行が重なると、件数と合計にも重なって入る。検査では見つけない。
+- これらか `Group` のある操作では、ほかに選ぶ列と並べる列は、その列か、その表の主キーを `Group` に書く。`Order` の列はその場に書き、
+  部品の関数にしない。行はロックしない。`Group` のある操作は `Scan` で終え、結果を並びで受け取る。副問い合わせにしない。
+- `LeftJoin` で結合した表の列は、ポインタの項目で受け取る（その列の `Count` は `int64`）。`Scan` で終える。その表の条件は `LeftJoin` の中に書く。`Where`・`Not`・後の
+  `Join` にその表の列を書くと、相手の無い行が消え得るので、検査が断る。副問い合わせと、行のロックとは使わない。
 - トランザクションは `driver` に任せる。`gorm` パッケージの関数も呼ばない。
 - 表のモデルには、生成された型だけを使う。
 - 1 つのファイルで使う DAO は、`system` か `app` のどちらか 1 つにする。
@@ -194,6 +203,9 @@ DAO の使い方は `make go-dao-typecheck-ci` が検査します。GORM と DAO
 |`ILikeAny(column, patterns)`|`column ILIKE ANY(patterns)`。一覧は、長さによらず 1 つの引数で送る。空か nil なら、どの行にも当たらない|
 |`EqAny(column, values)`|`column = ANY(values)`。列の型は問わず、値はその型の一覧にする。一覧は 1 つの引数で送るので、長さに上限の無い一覧では `In` の代わりに使う（PostgreSQL の引数は 65,535 個まで）。空か nil なら、どの行にも当たらない|
 |`EqConst(column, value)`、`NotEqConst(column, value)`|`column = 'value'` と `column <> 'value'`。値を引数にせず SQL に直接書くので、同じ条件の部分索引を、引数の値によらない計画でも使える。値は英小文字と `_` だけの定数にする。検査が許す列は `outbox.status` だけ|
+|`NotEqAll(column, values)`|`column <> ALL(values)`。一覧の送り方は `EqAny` と同じ。空なら、`NULL` の行も含めてすべての行に当たる。nil なら、どの行にも当たらない。値が 1 つでもあれば、列が `NULL` の行には当たらない|
+|`SumBigint(column)`|`COALESCE(SUM(column), 0)::BIGINT`。`bigint` の列に使い、`int64` の項目で受け取る。行が無ければ 0。`int64` に収まらない合計はエラーになる|
+|`SumProduct(amount, quantity)`|`COALESCE(SUM(amount * quantity), 0)::NUMERIC`。丸めない。`decimal.Decimal` の項目で受け取る。行が無ければ 0|
 |`ValueOrNull(column, value)`|`UpdateSimple` の中の `column = value`。`value` が nil なら `column = NULL`|
 
 関数は、最初に使う問い合わせと一緒に足します。`ValueOrNull` のほかの、式を返す関数の中身は 1 文だけで、定数の SQL の文字列、列の引数の `RawExpr()`、
@@ -202,8 +214,9 @@ DAO の使い方は `make go-dao-typecheck-ci` が検査します。GORM と DAO
 `T` は、値の型にも使う型引数です。道具が SQL の中の名前に気づくのは、表の名前が付いているときだけです。
 SQL の中の文字列は、`'pending'` のような、英小文字と `_` だけの定数にします。
 その文字列を使う側から受け取るときは、このパッケージの `inlined` 型の引数にし、`"? = '"+string(value)+"'"` と書きます。
+合計の関数は `field.Field` を返します。合計に使える SQL と列の型は、道具の中に並べてあります。
 GORM は、ふつうのスライスを要素ごとの引数に開くので、一覧はこのパッケージの `array` 型に変えて渡します。
-このパッケージには、このシステムの表・列・業務の語を書きません。関数の試験は、`sample.Find`（代入なら `sample.Update`）の引数に関数をそのまま書いて、
+このパッケージには、このシステムの表・列・業務の語を書きません。関数の試験は、`sample.Find`（合計なら `sample.Pick`、代入なら `sample.Update`）の引数に関数をそのまま書いて、
 `daoexpr/internal/sample` の表で行います。その関数を使う問い合わせの試験は、本物の表で行います。
 
 ### 固定の SQL

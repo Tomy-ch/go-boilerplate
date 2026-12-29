@@ -126,6 +126,9 @@ func (c *checker) exprDecl(fn *ast.FuncDecl) bool {
 		qualified.MatchString(sql) || strings.Count(sql, "?") != len(args) || call.Ellipsis.IsValid() {
 		c.report(call.Args[0].Pos(), ruleExpr, "SQL が固定の文字列でないか、書けない文字があるか、? の数が引数と合わない")
 	}
+	if isSum(resultOf(sig)) && !c.sumDecl(sig, sql, args) {
+		c.report(call.Args[0].Pos(), ruleExpr, "field.Field を返す部品が、許した合計の形でない")
+	}
 	for _, a := range args {
 		if !c.exprArg(a, sig.Params()) {
 			c.refuse(a, ruleExpr)

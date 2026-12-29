@@ -89,7 +89,7 @@ func (c *checker) inSubquery(e ast.Expr) bool {
 	inner := c.subquery(sub)
 	c.ownColumns(sub, inner)
 	if from := c.oneValue(sub, inner, col); from != nil {
-		if _, null := types.Unalias(from.model).(*types.Pointer); null {
+		if isNullable(from) {
 			c.report(sub.Pos(), ruleNil, "In の副問い合わせが、NULL になり得る "+from.name+" を選んでいる")
 		}
 	}
@@ -110,7 +110,7 @@ func (c *checker) ownColumns(e ast.Expr, sub *operation) {
 	}
 	for _, at := range own {
 		// 副問い合わせの中の表に無い列は、checkJoined が、書いた場所のまま外側の used へ渡している。
-		if slices.ContainsFunc(c.op.used, func(u usage) bool { return at.Pos() <= u.at && u.at < at.End() }) {
+		if slices.ContainsFunc(c.op.used, func(u usage) bool { return within(u.at, at) }) {
 			c.report(at.Pos(), ruleTable, "In の副問い合わせの Select か Order に、外側の表の列がある")
 		}
 	}

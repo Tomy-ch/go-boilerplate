@@ -4,12 +4,18 @@ package daoexpr
 import (
 	"database/sql/driver"
 
+	"go-boilerplate/pkg/decimal"
+
 	"gorm.io/gen/field"
 )
 
 const (
 	ilikeAnySQL = "? ILIKE ANY(?::TEXT[])"
 	eqAnySQL    = "? = ANY(?)"
+	notEqAllSQL = "? <> ALL(?)"
+
+	sumBigintSQL  = "COALESCE(SUM(?), 0)::BIGINT"
+	sumProductSQL = "COALESCE(SUM(? * ?), 0)::NUMERIC"
 )
 
 // inlined は、引数にせず、SQL の文字列に直接書く値の型です。定数であることは、DAO の検査が確かめます。
@@ -49,6 +55,27 @@ func EqConst(column field.String, value inlined) field.Expr {
 // NotEqConst は、column が value と異なる条件を返します。値の決まりと NULL の扱いは [EqConst] と同じです。
 func NotEqConst(column field.String, value inlined) field.Expr {
 	return field.NewUnsafeFieldRaw("? <> '"+string(value)+"'", column.RawExpr())
+}
+
+// NotEqAll は、column が values のどれとも異なる条件を返します。values は、個数によらず 1 つの引数で送ります。
+// values が空なら、column が NULL の行も含めて、すべての行に一致します。nil なら、どの行にも一致しません。
+// values が空でなければ、column が NULL の行には一致しません。
+func NotEqAll[T any](column interface {
+	field.Expr
+	Eq(value T) field.Expr
+}, values []T,
+) field.Expr {
+	return field.NewUnsafeFieldRaw(notEqAllSQL, column.RawExpr(), array[T](values))
+}
+
+// SumBigint は、column の合計を返します。行が無ければ 0 です。int64 に収まらない合計は、PostgreSQL がエラーにします。
+func SumBigint(column field.Int64) field.Field {
+	return field.NewUnsafeFieldRaw(sumBigintSQL, column.RawExpr())
+}
+
+// SumProduct は、行ごとの amount と quantity の積を、丸めずに合計して返します。行が無ければ 0 です。
+func SumProduct(amount field.ValuerNumber[decimal.Decimal], quantity field.Int32) field.Field {
+	return field.NewUnsafeFieldRaw(sumProductSQL, amount.RawExpr(), quantity.RawExpr())
 }
 
 // ValueOrNull は、value が nil なら column を NULL に、そうでなければ value の指す値にする代入を返します。

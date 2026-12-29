@@ -61,7 +61,9 @@ func typed(methods string) string {
 func daoexprChecker(t *testing.T, path, decl string) *checker {
 	t.Helper()
 	head := exprHead
-	for name, imported := range map[string]string{"clause.": "gorm.io/gorm/clause", "field.": "gorm.io/gen/field"} {
+	for name, imported := range map[string]string{
+		"clause.": "gorm.io/gorm/clause", "field.": "gorm.io/gen/field", "decimal.": "go-boilerplate/pkg/decimal", "uuid.": "go-boilerplate/pkg/uuid",
+	} {
 		if strings.Contains(decl, name) {
 			head = strings.Replace(head, "import (", "import (\n"+strconv.Quote(imported), 1)
 		}
@@ -173,7 +175,10 @@ func Test_checker_exprDecl(t *testing.T) {
 		)
 		t.Run("戻り値に名前のある Value を持つ並び", declared(returning(`field.NewUnsafeFieldRaw(anySQL, c.RawExpr(), named(p))`), ""))
 		t.Run("英小文字の定数のある SQL", declared(returning(`field.NewUnsafeFieldRaw("? IN ('pending','in_doubt')", c.RawExpr())`), ""))
-		t.Run("列だけを渡す", declared(`func F(c field.Int64) field.Field { return field.NewUnsafeFieldRaw("SUM(?)", c.RawExpr()) }`, ""))
+		t.Run(
+			"合計の部品",
+			declared(`func F(c field.Int64) field.Field { return field.NewUnsafeFieldRaw("COALESCE(SUM(?), 0)::BIGINT", c.RawExpr()) }`, ""),
+		)
 		t.Run("小数のある SQL", declared(returning(`field.NewUnsafeFieldRaw("? > 0.5", c.RawExpr())`), ""))
 		t.Run("テストと一緒に型検査したパッケージ", func(t *testing.T) {
 			t.Parallel()
@@ -187,6 +192,10 @@ func Test_checker_exprDecl(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run(
+			"NULL になり得る合計の部品",
+			declared(`func F(c field.Int64) field.Field { return field.NewUnsafeFieldRaw("SUM(?)::BIGINT", c.RawExpr()) }`, "expr"),
+		)
 		t.Run("引数の SQL", declared(returning(`field.NewUnsafeFieldRaw(v, c.RawExpr())`), "expr"))
 		t.Run("引数の足りない SQL", declared(returning(`field.NewUnsafeFieldRaw("? = ?", c.RawExpr())`), "expr"))
 		t.Run("番号のある SQL", declared(returning(`field.NewUnsafeFieldRaw("? = $1", c.RawExpr())`), "expr"))
