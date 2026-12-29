@@ -242,6 +242,15 @@ func Test_buildQueryAttrs(t *testing.T) {
 			assert.Equal(t, operationSelect, got.Operation)
 		})
 
+		t.Run("SQL の先頭にコメントが在っても、明示名を使う", func(t *testing.T) {
+			t.Parallel()
+
+			ctx := WithQueryName(context.Background(), "user.find_by_id")
+			got := buildQueryAttrs(ctx, "-- name: GetUser :one\nSELECT 1", time.Millisecond, nil)
+
+			assert.Equal(t, "user.find_by_id", got.QueryName)
+		})
+
 		t.Run("ラベルにSQL本文やbind値を含めない", func(t *testing.T) {
 			t.Parallel()
 
