@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -18,57 +17,11 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/logging"
-	"go-boilerplate/internal/observability"
-	otelmetrics "go-boilerplate/internal/observability/metrics"
 	"go-boilerplate/internal/observability/testkit"
 	rt "go-boilerplate/internal/usecase/boundary/realtime"
 	ucrealtime "go-boilerplate/internal/usecase/realtime"
-	mock_ucrealtime "go-boilerplate/internal/usecase/realtime/mock"
 	"go-boilerplate/pkg/xerrors"
 )
-
-// testRequest は、検証を通った接続の要求です。
-var testRequest = StreamRequest{Subject: "subject-1", Destination: "stream-1", Scope: "read", Cursor: 0}
-
-// fakeFanoutHealth は、fan-out の縮退を試験から切り替えるための受け口です。
-type fakeFanoutHealth struct{ degraded atomic.Bool }
-
-func (f *fakeFanoutHealth) FanoutDegraded() bool { return f.degraded.Load() }
-
-// testRegistry は、mock の Replayer と合図待ちの Sleeper を持つ registry を作ります。
-func testRegistry(t *testing.T, set Settings) (*Registry, *mock_ucrealtime.MockReplayer, *fakeSleeper) {
-	t.Helper()
-
-	reg, replayer, sleeper, _ := testRegistryWithHealth(t, set)
-
-	return reg, replayer, sleeper
-}
-
-// testRegistryWithHealth は、fan-out の縮退を切り替えられる registry を作ります。
-func testRegistryWithHealth(
-	t *testing.T, set Settings,
-) (*Registry, *mock_ucrealtime.MockReplayer, *fakeSleeper, *fakeFanoutHealth) {
-	t.Helper()
-
-	replayer := mock_ucrealtime.NewMockReplayer(gomock.NewController(t))
-	sleeper := newFakeSleeper()
-	health := &fakeFanoutHealth{}
-	reg := NewRegistry(replayer, sleeper, logging.NewTestLogger(t), observability.NewNoopTracerFactory(t),
-		otelmetrics.NewNoopRealtimeMetrics(t), health, set)
-
-	return reg, replayer, sleeper, health
-}
-
-// recordedRegistry は、計測を読み出せる registry を作ります。replay の枠は 1 本だけです。
-func recordedRegistry(t *testing.T) (*Registry, *testkit.MetricRecorder) {
-	t.Helper()
-
-	reg, _, _ := testRegistry(t, Settings{ReplayConcurrency: 1})
-	rec := testkit.NewMetricRecorder(t)
-	reg.metrics = recordedMetrics(t, rec)
-
-	return reg, rec
-}
 
 // callStream は、Stream を直接呼びます。確定前に断られる経路の検証に使います。
 func callStream(t *testing.T, reg *Registry) (*httptest.ResponseRecorder, error) {
@@ -126,44 +79,6 @@ func serveStream(t *testing.T, reg *Registry) *bufio.Reader {
 	return bufio.NewReader(res.Body)
 }
 
-// doStreamRequest は、srv へ 1 本繋いでレスポンスを返します。
-func doStreamRequest(t *testing.T, srv *httptest.Server) *http.Response {
-	t.Helper()
-
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, srv.URL, nil)
-	require.NoError(t, err)
-	res, err := srv.Client().Do(req)
-	require.NoError(t, err)
-
-	return res
-}
-
-// readLine は、1 行読みます。届かなければテストを落とします。
-func readLine(t *testing.T, r *bufio.Reader) string {
-	t.Helper()
-
-	type result struct {
-		line string
-		err  error
-	}
-	ch := make(chan result, 1)
-	go func() {
-		line, err := r.ReadString('\n')
-		ch <- result{line: line, err: err}
-	}()
-
-	select {
-	case got := <-ch:
-		require.NoError(t, got.err)
-
-		return got.line
-	case <-time.After(waitTimeout):
-		t.Fatal("SSE の行が届かなかった")
-
-		return ""
-	}
-}
-
 func TestNewRegistry(t *testing.T) {
 	t.Parallel()
 
@@ -208,6 +123,67 @@ func TestRegistry_Stream(t *testing.T) {
 			r := serveStream(t, reg)
 
 			assert.Equal(t, "id: 1\n", readLine(t, r))
+		})
+
+		t.Run("初回 replay を読んでいる間に要求が終われば、読み取りを取り消し、枠を返して索引から外す", func(t *testing.T) {
+			t.Parallel()
+
+			reg, replayer, _ := testRegistry(t, Settings{ReplayConcurrency: 1})
+			rec := testkit.NewMetricRecorder(t)
+			reg.metrics = recordedMetrics(t, rec)
+			reading := make(chan struct{})
+			replayer.EXPECT().ReadPage(gomock.Any(), gomock.Any(), gomock.Any()).
+				DoAndReturn(func(ctx context.Context, _ rt.StreamID, _ rt.Sequence) ([]rt.DeliveryEvent, bool, error) {
+					close(reading)
+					<-ctx.Done()
+
+					return nil, false, xerrors.Wrap(apperror.ErrCanceled, "read")
+				})
+			req := testRequest
+			req.Resumed = true
+			result := make(chan error, 1)
+			srv := httptest.NewServer(http.HandlerFunc(func(res http.ResponseWriter, r *http.Request) {
+				//nolint:contextcheck // echo.Context が内包する request の context をそのまま運ぶため
+				result <- reg.Stream(echo.New().NewContext(r, res), req)
+			}))
+			t.Cleanup(srv.Close)
+			ctx, cancel := context.WithTimeout(t.Context(), waitTimeout)
+			defer cancel()
+			clientCtx, disconnect := context.WithCancel(ctx)
+			defer disconnect()
+			httpReq, err := http.NewRequestWithContext(clientCtx, http.MethodGet, srv.URL, nil)
+			require.NoError(t, err)
+			res, err := srv.Client().Do(httpReq)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = res.Body.Close() })
+
+			select {
+			case <-reading:
+			case <-ctx.Done():
+				t.Fatal("初回 replay の読み取りが始まらなかった")
+			}
+			assert.False(t, reg.sem.TryAcquire(1), "読んでいる間は枠を持つこと")
+			assert.Len(t, reg.snapshot(), 1)
+
+			disconnect()
+
+			select {
+			case err := <-result:
+				require.NoError(t, err)
+			case <-ctx.Done():
+				t.Fatal("要求が終わっても Stream が戻らなかった")
+			}
+			// 枠は fetcher が返すので、Stream が戻った後になることがある。
+			require.NoError(t, reg.sem.Acquire(ctx, 1), "枠が返ること")
+			reg.sem.Release(1)
+			assertOneFreeSlot(t, reg)
+			assert.Empty(t, reg.conns)
+			assert.Empty(t, reg.byStream)
+			assert.Empty(t, reg.bySubject)
+			assert.Equal(t, []string{"{} value=1"}, metricPoints(t, rec, "realtime.connections.accepted"))
+			assert.Equal(t, []string{"{} value=1"}, metricPoints(t, rec, "realtime.connections.reconnects"))
+			assert.Equal(t, []string{`{trigger=STRING:"initial"} value=1`}, metricPoints(t, rec, "realtime.replay.executions"))
+			assert.Equal(t, []string{"{} value=0"}, metricPoints(t, rec, "realtime.replay.in_flight"))
 		})
 	})
 
@@ -613,6 +589,28 @@ func TestRegistry_Drain(t *testing.T) {
 			assert.Equal(t, "RECONNECT", string(got.Action))
 		})
 
+		t.Run("通知を積んで閉じても、接続が索引から外れるまでは戻らない", func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				reg, _, _ := testRegistry(t, Settings{})
+				conn, err := reg.register(testRequest)
+				require.NoError(t, err)
+				result := make(chan error, 1)
+				go func() { result <- reg.Drain(context.Background()) }()
+
+				synctest.Wait()
+				assert.Equal(t, closeReasonDraining, requireClosed(t, conn))
+				assert.Empty(t, result, "接続の終わりを待つこと")
+
+				reg.unregister(context.Background(), conn)
+				synctest.Wait()
+
+				require.Len(t, result, 1)
+				require.NoError(t, <-result)
+			})
+		})
+
 		t.Run("猶予を超えたら残りを諦めて返る", func(t *testing.T) {
 			t.Parallel()
 
@@ -635,129 +633,6 @@ func TestRegistry_Drain(t *testing.T) {
 			_, err := reg.register(testRequest)
 
 			require.ErrorIs(t, err, ErrDraining)
-		})
-	})
-}
-
-func TestRegistry_pump(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("buffer の event を書き、積まれた指示を送って終わる", func(t *testing.T) {
-			t.Parallel()
-
-			reg, _, _ := testRegistry(t, Settings{})
-			conn := testConn()
-			conn.events <- testEvent(1)
-
-			finished := make(chan struct{})
-			srv := httptest.NewServer(http.HandlerFunc(func(res http.ResponseWriter, r *http.Request) {
-				defer close(finished)
-				w := newSSEWriter(res, writeDeadline)
-				// handler goroutine では require を使えない（testifylint go-require）。
-				if !assert.NoError(t, w.commit()) {
-					return
-				}
-				reg.pump(r.Context(), conn, w)
-			}))
-			res := doStreamRequest(t, srv)
-			t.Cleanup(func() { _ = res.Body.Close(); srv.Close() })
-			r := bufio.NewReader(res.Body)
-
-			assert.Equal(t, "id: 1\n", readLine(t, r))
-			assert.Contains(t, readLine(t, r), `"sequence":"1"`)
-			assert.Equal(t, "\n", readLine(t, r), "フレームは空行で終わること")
-
-			conn.closeWith(stopControl(), closeReasonRevoked)
-
-			assert.Equal(t, "event: control\n", readLine(t, r))
-			<-finished
-		})
-
-		t.Run("heartbeat の周期で id を持たない comment を書く", func(t *testing.T) {
-			t.Parallel()
-
-			reg, _, sleeper := testRegistry(t, Settings{})
-			conn := testConn()
-
-			finished := make(chan struct{})
-			srv := httptest.NewServer(http.HandlerFunc(func(res http.ResponseWriter, r *http.Request) {
-				defer close(finished)
-				w := newSSEWriter(res, writeDeadline)
-				// handler goroutine では require を使えない（testifylint go-require）。
-				if !assert.NoError(t, w.commit()) {
-					return
-				}
-				reg.pump(r.Context(), conn, w)
-			}))
-			res := doStreamRequest(t, srv)
-			t.Cleanup(func() { conn.close(closeReasonCanceled); _ = res.Body.Close(); srv.Close(); <-finished })
-			r := bufio.NewReader(res.Body)
-
-			sleeper.tick(t, tickHeartbeat)
-
-			assert.Equal(t, ": heartbeat\n", readLine(t, r))
-		})
-
-		t.Run("寿命に達したら REAUTHENTICATE を送って終わる", func(t *testing.T) {
-			t.Parallel()
-
-			reg, _, sleeper := testRegistry(t, Settings{})
-			conn := testConn()
-
-			finished := make(chan struct{})
-			srv := httptest.NewServer(http.HandlerFunc(func(res http.ResponseWriter, r *http.Request) {
-				defer close(finished)
-				w := newSSEWriter(res, writeDeadline)
-				// handler goroutine では require を使えない（testifylint go-require）。
-				if !assert.NoError(t, w.commit()) {
-					return
-				}
-				reg.pump(r.Context(), conn, w)
-			}))
-			res := doStreamRequest(t, srv)
-			t.Cleanup(func() { _ = res.Body.Close(); srv.Close() })
-			r := bufio.NewReader(res.Body)
-
-			sleeper.tick(t, tickLifetime)
-
-			assert.Equal(t, "event: control\n", readLine(t, r))
-			assert.Contains(t, readLine(t, r), "AUTH_REFRESH_REQUIRED")
-			<-finished
-			assert.Equal(t, closeReasonLifetime, conn.reason)
-		})
-	})
-}
-
-func TestRegistry_writeOrClose(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("書けていれば続ける", func(t *testing.T) {
-			t.Parallel()
-
-			reg, _, _ := testRegistry(t, Settings{})
-			conn := testConn()
-
-			assert.True(t, reg.writeOrClose(conn, nil))
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("期限切れは追いつけない client として閉じる", func(t *testing.T) {
-			t.Parallel()
-
-			reg, _, _ := testRegistry(t, Settings{})
-			conn := testConn()
-
-			assert.False(t, reg.writeOrClose(conn, timeoutError{}))
-			assert.Equal(t, closeReasonSlowClient, conn.reason)
 		})
 	})
 }
@@ -830,6 +705,27 @@ func TestRegistry_unregister(t *testing.T) {
 			assert.Empty(t, reg.conns)
 			assert.Empty(t, reg.byStream, "空になった区画ごと消えること")
 			assert.Empty(t, reg.bySubject)
+		})
+
+		t.Run("stream と閉じた理由だけを Info に出す", func(t *testing.T) {
+			t.Parallel()
+
+			reg, _, _ := testRegistry(t, Settings{})
+			log, logs := logging.NewObservedTestLogger(t)
+			reg.logging = log
+			conn, err := reg.register(testRequest)
+			require.NoError(t, err)
+			conn.close(closeReasonRevoked)
+
+			reg.unregister(context.Background(), conn)
+
+			require.Equal(t, 1, logs.Len())
+			entry := logs.All()[0]
+			assert.Equal(t, "info", entry.Level.String())
+			assert.Equal(t, map[string]any{
+				logging.StreamIDKey:    "stream-1",
+				logging.CloseReasonKey: "revoked",
+			}, entry.ContextMap())
 		})
 
 		t.Run("既に閉じている接続の理由は上書きしない", func(t *testing.T) {
@@ -1244,86 +1140,6 @@ func Test_rejectionReason(t *testing.T) {
 			// 新しい拒否理由を足したらここへ 1 行増やすこと。
 			assert.Equal(t, rejectReasonCapacity, rejectionReason(ErrConnectionCapacity))
 			assert.Equal(t, rejectReasonCapacity, rejectionReason(xerrors.New("unclassified")))
-		})
-	})
-}
-
-func TestRegistry_deliver(t *testing.T) {
-	t.Parallel()
-
-	const originTrace = "4bf92f3577b34da6a3ce929d0e0e4736"
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("書き出せたら継続し、起点 trace への link を持つ span を残す", func(t *testing.T) {
-			t.Parallel()
-
-			tf, recorded := observability.NewRecordingTracerFactory(t)
-			reg := NewRegistry(
-				mock_ucrealtime.NewMockReplayer(gomock.NewController(t)), newFakeSleeper(),
-				logging.NewTestLogger(t), tf,
-				otelmetrics.NewNoopRealtimeMetrics(t), &fakeFanoutHealth{}, Settings{},
-			)
-			conn := testConn()
-			e := testEvent(1)
-			e.Origin = map[string]string{"traceparent": "00-" + originTrace + "-00f067aa0ba902b7-01"}
-
-			var got bool
-			// ResponseRecorder は SetWriteDeadline を持たず書き込み前に失敗するため、実サーバーで走らせます。
-			_, err := captureSSE(t, func(w *sseWriter) error {
-				require.NoError(t, w.commit())
-				got = reg.deliver(context.Background(), conn, w, e)
-
-				return nil
-			})
-			require.NoError(t, err)
-			assert.True(t, got)
-
-			spans := recorded()
-			require.Len(t, spans, 1)
-			require.Len(t, spans[0].Links(), 1, "起点 command の trace へ link を張ること")
-			assert.Equal(t, originTrace, spans[0].Links()[0].SpanContext.TraceID().String())
-		})
-
-		t.Run("起点 trace を持たない event は link 無しで配る", func(t *testing.T) {
-			t.Parallel()
-
-			tf, recorded := observability.NewRecordingTracerFactory(t)
-			reg := NewRegistry(
-				mock_ucrealtime.NewMockReplayer(gomock.NewController(t)), newFakeSleeper(),
-				logging.NewTestLogger(t), tf,
-				otelmetrics.NewNoopRealtimeMetrics(t), &fakeFanoutHealth{}, Settings{},
-			)
-
-			_, err := captureSSE(t, func(w *sseWriter) error {
-				require.NoError(t, w.commit())
-				assert.True(t, reg.deliver(context.Background(), testConn(), w, testEvent(1)))
-
-				return nil
-			})
-			require.NoError(t, err)
-
-			spans := recorded()
-			require.Len(t, spans, 1)
-			assert.Empty(t, spans[0].Links(), "伝搬が途切れた event は link 無しで済ませること")
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("書き出せなければ接続を閉じて継続しない", func(t *testing.T) {
-			t.Parallel()
-
-			reg, _, _ := testRegistry(t, Settings{})
-			conn := testConn()
-
-			// ResponseRecorder は SetWriteDeadline を持たないので、書き込みが必ず失敗します。
-			assert.False(t, reg.deliver(
-				context.Background(), conn, newSSEWriter(httptest.NewRecorder(), writeDeadline), testEvent(1),
-			))
-			assert.NotEmpty(t, conn.reason)
 		})
 	})
 }

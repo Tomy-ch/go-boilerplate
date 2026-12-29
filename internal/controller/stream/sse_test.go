@@ -9,7 +9,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -17,12 +16,6 @@ import (
 	"go-boilerplate/internal/controller/stream/gen"
 	rt "go-boilerplate/internal/usecase/boundary/realtime"
 )
-
-// sseTestDeadline は、encoder のテストで 1 回の書き込みに与える猶予です。
-const sseTestDeadline = 2 * time.Second
-
-// sseTestOccurredAt は、封筒の発生時刻として使う基準時刻です。
-var sseTestOccurredAt = time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
 
 // unflushableWriter は、http.ResponseWriter の最小限だけを満たす writer です。flush を支えないので
 // commit が確定に失敗します。echo.Response は同じ状況で panic するため、この経路は素の
@@ -50,32 +43,6 @@ func sseTestEvent(seq rt.Sequence) rt.DeliveryEvent {
 	e.Payload = json.RawMessage(`{"k":"v"}`)
 
 	return e
-}
-
-// captureSSE は、実 network 上で body を走らせ、client が受け取った生のバイト列を返します。
-// httptest.ResponseRecorder では write deadline も flush も検証できないため、実サーバーを立てます。
-func captureSSE(t *testing.T, body func(w *sseWriter) error) (string, error) {
-	t.Helper()
-
-	var writeErr error
-	done := make(chan struct{})
-	srv := httptest.NewServer(http.HandlerFunc(func(res http.ResponseWriter, _ *http.Request) {
-		defer close(done)
-		writeErr = body(newSSEWriter(res, sseTestDeadline))
-	}))
-	t.Cleanup(srv.Close)
-
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, srv.URL, nil)
-	require.NoError(t, err)
-	res, err := srv.Client().Do(req)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = res.Body.Close() })
-
-	raw, err := io.ReadAll(res.Body)
-	require.NoError(t, err)
-	<-done
-
-	return string(raw), writeErr
 }
 
 func Test_newSSEWriter(t *testing.T) {

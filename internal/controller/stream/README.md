@@ -174,8 +174,8 @@ returns ([design §2.6](../../../docs/design/realtime-delivery.md)). The judgeme
   an error and a real `ResponseWriter` always flushes. The behaviour is pinned one level down, on
   `sseWriter.commit` against a bare non-flushable writer, rather than by reaching for it through
   `Stream`.
-- `sse_test.go`, `registry_test.go` and `connection_test.go` cover the post-commit half. Two rules
-  shape them. **No test waits on real time**: the heartbeat, the lifetime and the catch-up all go
+- `sse_test.go`, `registry_test.go`, `connection_test.go`, `fetcher_test.go`, `pump_test.go` and
+  `control_test.go` cover the post-commit half. Two rules shape them. **No test waits on real time**: the heartbeat, the lifetime and the catch-up all go
   through `clock.Sleeper`, and the tests supply one that blocks until the test names which tick to
   release, so a scheduling decision is asserted rather than timed. A wait bounded by `context` — the
   initial-replay slot — and the catch-up lag run under `testing/synctest`, whose clock is virtual.
@@ -198,6 +198,6 @@ returns ([design §2.6](../../../docs/design/realtime-delivery.md)). The judgeme
   `Last-Event-ID` untouched, and `STOP` / `REAUTHENTICATE` / `RESYNC` make the client close before the
   server's EOF.
 - Acceptance criterion 9 is split deliberately. That a saturated connection **closes** is pinned in
-  `connection_test.go`, where the buffer can be filled deterministically; that **no event is lost** is
+  `fetcher_test.go`, where the buffer can be filled deterministically; that **no event is lost** is
   pinned in `internal/integration`, by reconnecting and receiving what the first connection never read.
   Filling a real socket buffer over the loopback interface would make the first half a timing test.
