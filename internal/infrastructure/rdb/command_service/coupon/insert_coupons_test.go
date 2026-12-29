@@ -52,7 +52,9 @@ type isolatedCoupons struct {
 	userIDs []uuid.UUID
 }
 
-func ignoreStatements(testkit.StatementRecord) {}
+func ignoreStatements(testkit.StatementRecord) {
+	// 送った文を見ない試験で使う。
+}
 
 func newIsolatedCoupons(
 	t *testing.T, users int, observe func(testkit.StatementRecord), edits ...func(*config.Loader),
