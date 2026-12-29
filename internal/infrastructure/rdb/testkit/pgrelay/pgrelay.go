@@ -97,6 +97,7 @@ type Relay struct {
 	nextConn       int
 	conns          map[net.Conn]struct{}
 	closed         bool
+	done           chan struct{}
 
 	wg sync.WaitGroup
 }
@@ -127,6 +128,7 @@ func StartRelay(ctx context.Context, upstream string) (*Relay, error) {
 		directives:    map[Command][]*Directive{},
 		forwardCancel: true,
 		conns:         map[net.Conn]struct{}{},
+		done:          make(chan struct{}),
 	}
 	r.wg.Add(1)
 	go r.acceptLoop()
@@ -181,10 +183,13 @@ func (r *Relay) Counts() RelayCounts {
 	return c
 }
 
-// Close は、待ち受けと中継中の接続をすべて閉じ、中継の処理が終わるまで待ちます。
+// Close は、待ち受けと中継中の接続をすべて閉じ、中継の処理が終わるまで待ちます。止めている文と応答は、Release を待たずに捨てます。
 func (r *Relay) Close() error {
 	err := r.ln.Close()
 	r.mu.Lock()
+	if !r.closed {
+		close(r.done)
+	}
 	r.closed = true
 	for c := range r.conns {
 		_ = c.Close()
@@ -365,7 +370,11 @@ func (p *pump) forward(f clientFrame, gone <-chan struct{}) bool {
 				return false
 			}
 		case ActionHoldResponse:
-			p.hold <- d
+			select {
+			case p.hold <- d:
+			case <-p.relay.done:
+				return false
+			}
 		case ActionForward:
 		}
 	}
@@ -382,7 +391,11 @@ func (p *pump) serverToClient() {
 			select {
 			case d = <-p.hold:
 				signal(d.Held)
-				<-d.Release
+				select {
+				case <-d.Release:
+				case <-p.relay.done:
+					return
+				}
 			default:
 			}
 			if _, werr := p.client.Write(buf[:n]); werr != nil {

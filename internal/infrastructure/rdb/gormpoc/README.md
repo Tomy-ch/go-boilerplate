@@ -90,7 +90,7 @@ An adoption has to keep these in mind:
 
 The SQL audit (#1831) measures whether every statement, failure and retry can be traced. `txpoc/audit/` holds the
 collector, which wraps the production query tracer, and the verifier. The cases are the `TestAuditPoC*` tests, and
-what each must record is fixed in `txpoc/testdata/audit_expectations.json` before it is measured.
+what each must record is fixed in `txpoc/audit/testdata/audit_expectations.json` before it is measured.
 
 - A record keeps the call, the evidence that the statement reached the server, the result and the end of the
   transaction as separate events. A result the client cannot know is recorded as unknown, not as a failure.
@@ -119,10 +119,15 @@ Usecase layer.
 
 ## Removal
 
-Remove this directory together with `scripts/app/gormgen/` and its row in the README of `scripts/app/`,
-`scripts/lint/gormpoc-typecheck/` and its row in the README of `scripts/lint/`,
-`txpoc/` and its entry in `scripts/lint/marker-baseline/baseline.json`, the `txpoc_*_test.go`
-files, `driver`'s measurement path, the `gormpoc.mk` targets, the PoC steps of `go-test.yaml`, and the `gormpoc/gen/`
-entry of `gormDAODirs` in `scripts/setup/replace-module` when the adopted wiring replaces the PoC. The generator in
-`daogen/` beside this directory, its output in `dao/gen/` and the GORM modules in `go.mod` stay. `go-test-txpoc-ci` is also the only CI run of the
-`internal/apperror` tests; move them to another step first.
+Remove this directory together with `scripts/app/gormgen/` and its row in the README of `scripts/app/`, everything in
+`txpoc/` except `txpoc/audit/`, the entry of `txpoc/` in `scripts/lint/marker-baseline/baseline.json`, the
+`txpoc_*_test.go` files, `gormpoc.mk` and its rows in `.makefiles/README.md`, the PoC steps of `go-test.yaml`, the
+`gen-gormpoc` case in `internal/cli/dbslot/slot_use_recipe_test.go`, the paths that no longer exist in
+`DAO_TYPECHECK_SKIP`, and the `gormpoc/gen/` entry of `gormDAODirs` in `scripts/setup/replace-module` when the adopted
+wiring replaces the PoC.
+
+These stay:
+
+- `daogen/` beside this directory, its output in `dao/gen/` and the GORM modules in `go.mod`
+- `scripts/lint/gormpoc-typecheck/`, which also checks the product code
+- the SQL audit: `txpoc/audit/`, `auditpoc.mk`, its steps in `go-test.yaml` and `driver`'s measurement path

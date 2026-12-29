@@ -92,7 +92,7 @@ CI は `gen/` を空にし、マイグレーションを適用した後に生成
 
 SQL の監査（#1831）は、すべての文・失敗・再試行を追えるかを実測します。`txpoc/audit/` に、本番のクエリの tracer を包む
 収集器と、照合器があります。ケースは `TestAuditPoC*` のテストで、それぞれが何を記録すべきかは、実測の前に
-`txpoc/testdata/audit_expectations.json` に固定しています。
+`txpoc/audit/testdata/audit_expectations.json` に固定しています。
 
 - 記録では、呼び出し、文がサーバーに届いた証拠、結果、tx の終わりを別々のイベントにします。クライアントから分からない
   結果は、失敗ではなく不明と記録します。
@@ -119,9 +119,14 @@ GORM Gen、Raw SQL、PoC 独自の tx の Manager を許すのは、`gormpoc/`�
 
 ## 撤去
 
-採用した結線がこの PoC を置き換えるときは、このディレクトリを、`scripts/app/gormgen/` と
-`scripts/app/` の README のその行、`scripts/lint/gormpoc-typecheck/` と `scripts/lint/` の README のその行、`txpoc/` と `scripts/lint/marker-baseline/baseline.json` の
-その行、`txpoc_*_test.go`、`driver` の測定用の経路、`gormpoc.mk` のターゲット、`go-test.yaml` の PoC のステップ、
-`scripts/setup/replace-module` の `gormDAODirs` のうち `gormpoc/gen/` の項目と一緒に削除します。隣の生成器（`daogen/`）と
-その出力（`dao/gen/`）、`go.mod` の GORM のモジュールは残します。CI で `internal/apperror` の試験を実行しているのは
-`go-test-txpoc-ci` だけなので、先に別の手順へ移してください。
+採用した結線がこの PoC を置き換えるときは、このディレクトリを、次の物と一緒に削除します: `scripts/app/gormgen/` と
+`scripts/app/` の README のその行、`txpoc/` のうち `txpoc/audit/` を除く全部、`scripts/lint/marker-baseline/baseline.json` の
+`txpoc/` の項目、`txpoc_*_test.go`、`gormpoc.mk` と `.makefiles/README.md` のその行、`go-test.yaml` の PoC のステップ、
+`internal/cli/dbslot/slot_use_recipe_test.go` の `gen-gormpoc` の場面、`DAO_TYPECHECK_SKIP` のうち無くなるパス、
+`scripts/setup/replace-module` の `gormDAODirs` のうち `gormpoc/gen/` の項目。
+
+次の物は残します。
+
+- 隣の生成器（`daogen/`）、その出力（`dao/gen/`）、`go.mod` の GORM のモジュール
+- `scripts/lint/gormpoc-typecheck/`。製品のコードも調べています
+- SQL の監査: `txpoc/audit/`、`auditpoc.mk`、`go-test.yaml` の監査のステップ、`driver` の測定用の経路

@@ -9,6 +9,7 @@ import (
 	"net"
 	"path/filepath"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 	"go-boilerplate/internal/infrastructure/rdb/txpoc/audit"
 	"go-boilerplate/internal/infrastructure/system"
 	"go-boilerplate/internal/logging"
+	"go-boilerplate/internal/usecase/boundary/clock"
 	"go-boilerplate/internal/usecase/boundary/tx"
 	pkgfs "go-boilerplate/pkg/fs"
 	"go-boilerplate/pkg/uuid"
@@ -45,6 +47,11 @@ type envOptions struct {
 	quiet        bool
 }
 
+type countingSleeper struct {
+	inner clock.Sleeper
+	waits atomic.Int64
+}
+
 type liveEnv struct {
 	quiet    bool
 	admin    driver.DatabaseDriver
@@ -53,6 +60,12 @@ type liveEnv struct {
 	measured driver.DatabaseDriver
 	sqlDB    *sql.DB
 	mgr      tx.Manager
+	sleeper  *countingSleeper
+}
+
+func (s *countingSleeper) Sleep(ctx context.Context, d time.Duration) error {
+	s.waits.Add(1)
+	return s.inner.Sleep(ctx, d)
 }
 
 func newLiveEnv(t *testing.T, opts envOptions) *liveEnv {
@@ -85,10 +98,11 @@ func newLiveEnv(t *testing.T, opts envOptions) *liveEnv {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = sqlDB.Close() })
 
+	waits := &countingSleeper{inner: system.NewSleeper()}
 	return &liveEnv{
-		quiet: opts.quiet, admin: rdbtestkit.NewTestDB(t), schema: schema, relay: relay, measured: measured, sqlDB: sqlDB,
+		quiet: opts.quiet, admin: rdbtestkit.NewTestDB(t), schema: schema, relay: relay, measured: measured, sqlDB: sqlDB, sleeper: waits,
 		mgr: driver.NewTransactionManager(
-			measured, dbCfg, logging.NewTestLogger(t), audit.AttemptSleeper{Inner: system.NewSleeper()},
+			measured, dbCfg, logging.NewTestLogger(t), audit.AttemptSleeper{Inner: waits},
 		),
 	}
 }

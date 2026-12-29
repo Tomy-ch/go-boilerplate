@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"go-boilerplate/pkg/xerrors"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -109,6 +111,15 @@ func dialRelay(t *testing.T, r *Relay) net.Conn {
 	return c
 }
 
+func requireClosed(t *testing.T, c net.Conn) {
+	t.Helper()
+	require.NoError(t, c.SetReadDeadline(time.Now().Add(5*time.Second)))
+	_, err := c.Read(make([]byte, 1))
+	require.Error(t, err)
+	var netErr net.Error
+	assert.False(t, xerrors.As(err, &netErr) && netErr.Timeout(), "閉じられないまま、読み取りの期限が切れた")
+}
+
 func readN(t *testing.T, c net.Conn, n int) []byte {
 	t.Helper()
 	require.NoError(t, c.SetReadDeadline(time.Now().Add(5*time.Second)))
@@ -198,8 +209,9 @@ func TestRelay_SetForwardCancelRequests(t *testing.T) {
 			_, err := c.Write(startupMessage(cancelRequestCode, make([]byte, 8)))
 			require.NoError(t, err)
 
-			assert.Eventually(t, func() bool { return r.Counts().CancelRequests == 1 }, 5*time.Second, 10*time.Millisecond)
-			assert.Empty(t, u.accepted)
+			requireClosed(t, c)
+			assert.Equal(t, 1, r.Counts().CancelRequests)
+			assert.Len(t, r.conns, 1)
 		})
 	})
 }
@@ -253,9 +265,32 @@ func TestRelay_Close(t *testing.T) {
 
 			require.NoError(t, r.Close())
 
-			require.NoError(t, c.SetReadDeadline(time.Now().Add(5*time.Second)))
-			_, err = c.Read(make([]byte, 1))
-			require.Error(t, err)
+			requireClosed(t, c)
+		})
+
+		t.Run("応答を止めたままでも、Release を待たずに閉じる", func(t *testing.T) {
+			t.Parallel()
+			u := startFakeUpstream(t)
+			r := startTestRelay(t, u)
+			d := &Directive{Action: ActionHoldResponse, Held: make(chan struct{}), Release: make(chan struct{})}
+			r.Expect(CommandCommit, d)
+			c := connectThroughRelay(t, r)
+			_, err := c.Write(queryMessage("commit"))
+			require.NoError(t, err)
+			<-d.Held
+
+			closed := make(chan struct{})
+			go func() {
+				defer close(closed)
+				_ = r.Close()
+			}()
+			select {
+			case <-closed:
+			case <-time.After(5 * time.Second):
+				close(d.Release)
+				t.Fatal("止めた応答を待ったまま、閉じ終わらなかった")
+			}
+			requireClosed(t, c)
 		})
 	})
 }
@@ -390,9 +425,7 @@ func TestRelay_serve(t *testing.T) {
 			_, err := c.Write(head)
 			require.NoError(t, err)
 
-			require.NoError(t, c.SetReadDeadline(time.Now().Add(5*time.Second)))
-			_, err = c.Read(make([]byte, 1))
-			require.Error(t, err)
+			requireClosed(t, c)
 			assert.Empty(t, u.accepted)
 		})
 	})

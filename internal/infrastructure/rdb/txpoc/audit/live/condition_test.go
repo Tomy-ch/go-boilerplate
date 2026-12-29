@@ -161,12 +161,13 @@ func runCondition(t *testing.T, condition auditCondition) (*auditEnv, []business
 		key := uniqueKey(t)
 		parentCtx, end := condition.parent(context.Background(), env)
 		ctx, sec := env.collector.WithCase(parentCtx, env.caseID, scenario.id)
-		attempt := 0
+		waited, attempt := env.sleeper.waits.Load(), 0
 		err := env.mgr.Do(ctx, func(ctx context.Context) error {
 			attempt++
 			return scenario.run(ctx, t, env, key, attempt)
 		})
 		end()
+		assert.EqualValues(t, attempt-1, env.sleeper.waits.Load()-waited, "%s/%s: tx を開く前の再試行がある", condition.name, scenario.id)
 		if decisionOf(err) == decisionUnknown {
 			t.Logf("%s/%s: %v", condition.name, scenario.id, err)
 		}

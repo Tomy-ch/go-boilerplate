@@ -17,10 +17,11 @@ import (
 	"go-boilerplate/internal/infrastructure/rdb/testkit/pgrelay"
 	"go-boilerplate/internal/infrastructure/rdb/txpoc"
 	"go-boilerplate/internal/logging"
+	"go-boilerplate/internal/observability"
+	otestkit "go-boilerplate/internal/observability/testkit"
 	"go-boilerplate/pkg/backoff"
 	"go-boilerplate/pkg/xerrors"
 
-	"github.com/exaring/otelpgx"
 	"github.com/jackc/pgx/v5"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
@@ -101,9 +102,11 @@ func admin(t *testing.T) driver.DatabaseDriver {
 
 func newProductionTracer(t *testing.T) pgx.QueryTracer {
 	t.Helper()
+	spans, meters := otestkit.NewSpanRecorder(t), otestkit.NewMetricRecorder(t)
 	cfg := config.MockConfigForTest(t)
 	return driver.NewQueryTracer(
-		config.NewDatabaseConfig(cfg), config.NewObservabilityConfig(cfg), otelpgx.NewTracer(),
+		config.NewDatabaseConfig(cfg), config.NewObservabilityConfig(cfg),
+		observability.NewPgxTracer(spans.TracerProvider(), meters.MeterProvider()),
 		metrics.NewQueryRecorder(prometheus.NewRegistry()), logging.NewTestLogger(t), logging.NewTestLogFieldBuilder(t),
 	)
 }
