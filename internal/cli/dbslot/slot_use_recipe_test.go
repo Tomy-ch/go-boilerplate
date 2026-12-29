@@ -72,7 +72,8 @@ func withSlotUse(t *testing.T, world recipeWorld, slot int) recipeWorld {
 
 	self, err := os.Executable()
 	require.NoError(t, err)
-	world.environ = append([]string{"USE_LOCKER=" + self, "USE_SLOT=" + strconv.Itoa(slot)}, world.environ...)
+	// -race の実行ファイルは、正常に終わるときに既定で 1 秒待つ。self は偽のコマンドのたびに起動するので、その待ちを省く。
+	world.environ = append([]string{"GORACE=atexit_sleep_ms=0", "USE_LOCKER=" + self, "USE_SLOT=" + strconv.Itoa(slot)}, world.environ...)
 
 	return world
 }
