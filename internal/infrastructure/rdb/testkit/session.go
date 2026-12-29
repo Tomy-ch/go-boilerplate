@@ -13,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 var (
@@ -90,7 +91,8 @@ func ColumnNames(ctx context.Context, db driver.DatabaseDriver, table string) ([
 
 // TryKeyShareLock は、table の id の行に FOR KEY SHARE のロックを、待たずに取ります。取ったロックは、すぐに放します。
 // ほかのトランザクションが FOR UPDATE で押さえていれば、PostgreSQL の lock_not_available（55P03）のエラーを返します。
-// ctx にトランザクションがあると、自分のロックとは競合しないので、エラーを返します。
+// それより弱いロックとは競合しないので、nil が返っても、行がロックされていないとは限りません。
+// ctx にトランザクションがあると、エラーを返します。
 func TryKeyShareLock(ctx context.Context, db driver.DatabaseDriver, table string, id uuid.UUID) error {
 	if _, err := transaction(ctx, db); err == nil {
 		return errInsideTransaction
@@ -98,9 +100,10 @@ func TryKeyShareLock(ctx context.Context, db driver.DatabaseDriver, table string
 
 	var locked uuid.UUID
 
-	return driver.Gorm(ctx, db).Raw(
-		"SELECT id FROM "+pgx.Identifier{table}.Sanitize()+" WHERE id = $1 FOR KEY SHARE NOWAIT", id,
-	).Take(&locked).Error
+	// 文に直に書くと、GORM が、表の名前の中の ? を引数の印として読む。
+	name := clause.Expr{SQL: pgx.Identifier{table}.Sanitize()}
+
+	return driver.Gorm(ctx, db).Raw("SELECT id FROM ? WHERE id = ? FOR KEY SHARE NOWAIT", name, id).Take(&locked).Error
 }
 
 func transaction(ctx context.Context, db driver.DatabaseDriver) (*gorm.DB, error) {

@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 func scanOne[T any](ctx context.Context, t *testing.T, db driver.DatabaseDriver, query string) T {
@@ -312,28 +313,31 @@ func TestColumnNames(t *testing.T) {
 func TestTryKeyShareLock(t *testing.T) {
 	t.Parallel()
 
-	const table = `Key "Share"`
-	db := NewIsolatedSchema(t).Open(t, logging.NewTestLogger(t), func(StatementRecord) {})
-	require.NoError(t, driver.Gorm(t.Context(), db).Exec(`CREATE TABLE "Key ""Share""" (id uuid PRIMARY KEY)`).Error)
+	const table = `Key "Share"?`
+	quoted := clause.Expr{SQL: `"Key ""Share""?"`}
+	// NOWAIT が外れても固まらないように期限を付ける。lock_timeout のエラーは NOWAIT と同じコードなので、先に切れないようにする。
+	const deadline = 5 * time.Second
+	db := NewIsolatedSchema(t).Open(t, logging.NewTestLogger(t), func(StatementRecord) {},
+		func(l *config.Loader) { l.Database.LockTimeout = 2 * deadline })
+	require.NoError(t, driver.Gorm(t.Context(), db).Exec(`CREATE TABLE "Key ""Share""?" (id uuid PRIMARY KEY)`).Error)
 	insertRow := func(t *testing.T) uuid.UUID {
 		t.Helper()
 		id, err := uuid.New()
 		require.NoError(t, err)
-		require.NoError(t, driver.Gorm(t.Context(), db).Exec(`INSERT INTO "Key ""Share""" VALUES ($1)`, id).Error)
+		require.NoError(t, driver.Gorm(t.Context(), db).Exec("INSERT INTO ? VALUES (?)", quoted, id).Error)
 
 		return id
 	}
-	hold := func(t *testing.T, lockSQL string, id uuid.UUID) context.Context {
+	hold := func(t *testing.T, strength string, id uuid.UUID) context.Context {
 		t.Helper()
 		ctx, _ := openTx(t.Context(), t, db)
-		require.NoError(t, driver.Gorm(ctx, db).Exec(lockSQL, id).Error)
+		require.NoError(t, driver.Gorm(ctx, db).Exec("SELECT id FROM ? WHERE id = ? "+strength, quoted, id).Error)
 
 		return ctx
 	}
-	// NOWAIT が外れても固まらないよう、期限を付ける。
 	try := func(t *testing.T, table string, id uuid.UUID) error {
 		t.Helper()
-		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(t.Context(), deadline)
 		defer cancel()
 
 		return TryKeyShareLock(ctx, db, table, id)
@@ -342,11 +346,11 @@ func TestTryKeyShareLock(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("引用が要る名前の表でも、ほかの行だけがロックされていれば、対象の行のロックを取れる", func(t *testing.T) {
+		t.Run("引用符と ? を含む名前の表でも、ほかの行だけがロックされていれば、対象の行のロックを取れる", func(t *testing.T) {
 			t.Parallel()
 
 			target, other := insertRow(t), insertRow(t)
-			hold(t, `SELECT id FROM "Key ""Share""" WHERE id = $1 FOR UPDATE`, other)
+			hold(t, "FOR UPDATE", other)
 
 			require.NoError(t, try(t, table, target))
 		})
@@ -355,7 +359,7 @@ func TestTryKeyShareLock(t *testing.T) {
 			t.Parallel()
 
 			id := insertRow(t)
-			hold(t, `SELECT id FROM "Key ""Share""" WHERE id = $1 FOR NO KEY UPDATE`, id)
+			hold(t, "FOR NO KEY UPDATE", id)
 
 			require.NoError(t, try(t, table, id))
 		})
@@ -368,7 +372,7 @@ func TestTryKeyShareLock(t *testing.T) {
 			t.Parallel()
 
 			id := insertRow(t)
-			hold(t, `SELECT id FROM "Key ""Share""" WHERE id = $1 FOR UPDATE`, id)
+			hold(t, "FOR UPDATE", id)
 
 			assertPgCode(t, try(t, table, id), "55P03")
 		})
@@ -385,16 +389,22 @@ func TestTryKeyShareLock(t *testing.T) {
 		t.Run("表の名前に続けて書いた文は、名前の一部として扱う", func(t *testing.T) {
 			t.Parallel()
 
-			assertPgCode(t, try(t, `Key "Share" --`, insertRow(t)), "42P01")
+			assertPgCode(t, try(t, `Key "Share"? --`, insertRow(t)), "42P01")
 		})
 
 		t.Run("ロックを持つトランザクションのctxの場合、取れたことにせずエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
 			id := insertRow(t)
-			ctx := hold(t, `SELECT id FROM "Key ""Share""" WHERE id = $1 FOR UPDATE`, id)
+			ctx := hold(t, "FOR UPDATE", id)
 
 			require.ErrorIs(t, TryKeyShareLock(ctx, db, table, id), errInsideTransaction)
+		})
+
+		t.Run("終わったトランザクションのctxの場合、別の接続で試さずにエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, TryKeyShareLock(endedTx(t, db), db, table, insertRow(t)), errInsideTransaction)
 		})
 	})
 }

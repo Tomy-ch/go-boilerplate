@@ -116,10 +116,10 @@ func ColumnNames(ctx context.Context, db driver.DatabaseDriver, table string) ([
 func TryKeyShareLock(ctx context.Context, db driver.DatabaseDriver, table string, id uuid.UUID) error
 ```
 
-テストに必要で、生成した DAO では書けない操作です。`TryKeyShareLock` のほかは `ctx` の
-トランザクションの中で動き、どれも SQL は受け取りません。
-行の読み書きには DAO を使ってください。`ctx` にトランザクションが無いと、`SetLocal`・`TruncateCascade`・`Savepoint` は
-エラーを返します。`ctx` を間違えても、共有の表が空のまま確定することはありません。
+テストに必要で、生成した DAO では書けない操作です。どれも SQL は受け取りません。行の読み書きには DAO を
+使ってください。`SetLocal`・`TruncateCascade`・`Savepoint` は `ctx` のトランザクションが必要で、無いとエラーを返します。`ctx` を
+間違えても、共有の表が空のまま確定することはありません。`TransactionTime` と `ColumnNames` は、トランザクションがあれば
+その中で動きます。
 
 - `SetLocal` は、`lock_timeout` や `TimeZone` などの PostgreSQL の設定を、トランザクションが終わるまで変えます。
 - `TruncateCascade` は、表と、それを参照する表を空にします。`WithinTxE` の中で呼び、エラーを返してください。
@@ -130,7 +130,9 @@ func TryKeyShareLock(ctx context.Context, db driver.DatabaseDriver, table string
 - `TryKeyShareLock` は、1 行の `FOR KEY SHARE` のロックを待たずに取ってみて、ほかのトランザクションがその行を
   `FOR UPDATE` で押さえていることを確かめます。競合する相手は `FOR UPDATE` だけなので、`FOR SHARE` では気づけない、
   `FOR NO KEY UPDATE` への弱まりにも気づけます。そのトランザクションの外の `ctx` を渡してください。トランザクションのある
-  `ctx` はエラーになります。
+  `ctx` はエラーになります。そのトランザクションでは、行にほかの操作をしないでください。`DELETE` やキーの変更も、同じ
+  ロックを取ります。成功しても、行がロックされていないとは限りません。それを確かめるときは、DAO で `FOR UPDATE NOWAIT` の
+  ロックを取ってください。
 
 2 つ以上のパッケージのテストが使う操作は、ここに足します。1 つのテストだけが使うものは、そのテストのそばに定数として置き、
 DAO で書けない理由をコメントに書いてください。

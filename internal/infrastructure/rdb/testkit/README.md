@@ -116,9 +116,9 @@ func ColumnNames(ctx context.Context, db driver.DatabaseDriver, table string) ([
 func TryKeyShareLock(ctx context.Context, db driver.DatabaseDriver, table string, id uuid.UUID) error
 ```
 
-Operations that a test needs and the generated DAO cannot express. All but `TryKeyShareLock` run in the transaction of `ctx`,
-and none of them accepts SQL: read and write rows through the DAO. Without a transaction in `ctx`, `SetLocal`,
-`TruncateCascade` and `Savepoint` return an error, so a wrong `ctx` cannot empty a shared table for good.
+Operations that a test needs and the generated DAO cannot express. None of them accepts SQL: read and write rows through the
+DAO. `SetLocal`, `TruncateCascade` and `Savepoint` need a transaction in `ctx` and return an error without one, so a wrong
+`ctx` cannot empty a shared table for good. `TransactionTime` and `ColumnNames` use the transaction if there is one.
 
 - `SetLocal` changes a PostgreSQL setting, such as `lock_timeout` or `TimeZone`, until the transaction ends.
 - `TruncateCascade` empties a table and the tables that reference it. Call it in `WithinTxE` and return its error.
@@ -129,7 +129,9 @@ and none of them accepts SQL: read and write rows through the DAO. Without a tra
   no table is found.
 - `TryKeyShareLock` tries to lock one row `FOR KEY SHARE` without waiting, to check that another transaction holds it
   `FOR UPDATE`. That is the only lock it conflicts with, so it notices when the lock becomes `FOR NO KEY UPDATE`, which `FOR SHARE` would
-  not. Pass a `ctx` outside that transaction; a `ctx` with a transaction is an error.
+  not. Pass a `ctx` outside that transaction; a `ctx` with a transaction is an error. In that transaction, do nothing else to the
+  row: a `DELETE` or a change of its key takes the same lock. Success does not mean that the row is unlocked; to check that, lock
+  it `FOR UPDATE NOWAIT` through the DAO.
 
 Add an operation here when tests of two or more packages need it. Keep one that a single test needs next to that test, as a
 constant with a comment that says why the DAO cannot express it.
