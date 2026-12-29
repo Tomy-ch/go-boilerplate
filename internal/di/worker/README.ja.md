@@ -48,7 +48,7 @@ fx.Invoke(hook.RegisterWorkerHooks)
 fx.Invoke(queuemetrics.RegisterStatsCollector)
 ```
 
-`internal/di/module/worker.go` の `WorkerModule(grace)` は、任意の queue stats 対象を `provideQueueStatsTargets(...)`（`group:"worker.queue_stats_targets"` グループ）でも登録する。
+`internal/di/module/worker.go` の `WorkerModule(grace)` は、各 worker の登録の関数も呼ぶ。その関数は、worker を `provideWorkers(...)`（`group:"workers"` グループ）で登録し、任意で queue stats 対象を `provideQueueStatsTargets(...)`（`group:"worker.queue_stats_targets"` グループ）で登録する。
 
 ## worker 実行フロー
 
@@ -64,4 +64,4 @@ fx.Invoke(queuemetrics.RegisterStatsCollector)
 - フックのライフサイクル詳細（`done == nil` でのスキップ・detached 実行・drain と再配送）は [`hook/README.ja.md`](hook/README.ja.md) を参照
 - `ValidateShutdownGrace` は `WORKER_DRAIN_TIMEOUT` が 0 以下、または `APP_SHUTDOWN_TIMEOUT` 以上のときアプリ起動を失敗させる（drain は停止猶予が尽きる前に完了する必要がある）
 - queue stats 収集器は queue depth / DLQ メトリクスを出力する。対象が 1 つも登録されていなければ何も出力しない
-- worker の追加は `internal/di/module/worker.go` の `provideWorkers(...)` にコンストラクタを追加する（各 worker は `usecase/boundary/worker.Worker` を実装する必要がある）
+- worker を追加するときは、`internal/di/module/` に専用のファイルを作り、登録の関数を 1 つ書く。中身は、キューの接続、`provideWorkers(...)`、adapter が滞留量を返せるときの `provideQueueStatsTargets(...)` をまとめた `fx.Options`。次に、`WorkerModule` からそれを 1 行で呼ぶ。worker は `usecase/boundary/worker.Worker` を実装する必要がある

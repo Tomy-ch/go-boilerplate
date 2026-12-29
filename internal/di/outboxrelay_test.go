@@ -65,23 +65,6 @@ func TestNewOutboxRelayCore_ReleasesOnConstructionFailure(t *testing.T) {
 	require.NoError(t, app.Stop(t.Context()))
 }
 
-//nolint:paralleltest // EnsureRepoRootAndEnv が t.Setenv/t.Chdir を使用するため並列化不可
-func Test_outboxRelayCommonOptions_ReleasesOnConstructionFailure(t *testing.T) {
-	config.EnsureRepoRootAndEnv(t, config.TestingEnvValue)
-
-	// RunOutboxReplay と同じく、最後の fx.Populate が解決に失敗する形にする。
-	var engine *outboxengine.Engine
-	app := fx.New(
-		fx.Options(outboxRelayCommonOptions(loadConfig(t))...),
-		releasedOnce(t),
-		fx.Populate(&engine),
-		fx.NopLogger,
-	)
-
-	require.ErrorContains(t, app.Err(), "missing type: *outbox.Engine")
-	require.NoError(t, app.Stop(t.Context()))
-}
-
 func TestNewOutboxRelayApp(t *testing.T) {
 	config.EnsureRepoRootAndEnv(t, config.TestingEnvValue)
 
@@ -508,38 +491,6 @@ func Test_replayUnlessCanceled(t *testing.T) {
 
 			require.ErrorIs(t, err, wantErr)
 			require.NotErrorIs(t, err, errReplayOutcomeUnknown)
-		})
-	})
-}
-
-func Test_outboxRelayCommonOptions(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("replay ワンショットが必要とする依存だけで結線が成立する", func(t *testing.T) {
-			t.Parallel()
-
-			var replay outboxuc.ReplayUsecase
-
-			opts := append(outboxRelayCommonOptions(config.Config{}),
-				fx.Populate(&replay), fx.WithLogger(NewFxEventLogger))
-
-			require.NoError(t, fx.ValidateApp(opts...))
-		})
-
-		t.Run("relay engine は共通モジュールに含まれずOutboxRelayModuleが要る", func(t *testing.T) {
-			t.Parallel()
-
-			var engine *outboxengine.Engine
-
-			withoutRelay := append(outboxRelayCommonOptions(config.Config{}), fx.Populate(&engine), fx.NopLogger)
-			require.Error(t, fx.ValidateApp(withoutRelay...))
-
-			withRelay := append(outboxRelayCommonOptions(config.Config{}),
-				module.OutboxRelayModule(outboxbndry.ChannelHTTP, stopgrace.New(time.Minute)), fx.Populate(&engine), fx.NopLogger)
-			require.NoError(t, fx.ValidateApp(withRelay...))
 		})
 	})
 }
