@@ -27,7 +27,7 @@ Do NOT use for:
 **Reads (always)**:
 
 - `internal/domain/<aggregate>/<aggregate>_repository.go` — target interface to implement (method list + signatures)
-- `internal/infrastructure/rdb/dao/gen/app/{model,query}/<table>.gen.go` — the generated model and DAO of the aggregate's tables (columns, Go types, nullability)
+- `internal/infrastructure/rdb/dao/gen/` — the generated model and DAO of the aggregate's tables, in the `model` and `query` packages of its `app` set (columns, Go types, nullability)
 - `internal/infrastructure/rdb/README.md` — impl rules, and the forms of a DAO query that `make go-dao-typecheck-ci` accepts (its `dao` section)
 - `internal/infrastructure/README.md` — infra-layer convention
 - `internal/infrastructure/rdb/pgerror/README.md` — error normalization rules (SQLSTATE mapping, single-normalization-point principle)
@@ -55,7 +55,7 @@ Do NOT use for:
 The skill verifies before any write:
 
 1. `internal/domain/<aggregate>/<aggregate>_repository.go` exists with the Repository interface.
-2. `internal/infrastructure/rdb/dao/gen/app/` has the model and the DAO of the aggregate's tables.
+2. The `app` set under `internal/infrastructure/rdb/dao/gen/` has the model and the DAO of the aggregate's tables.
 3. `internal/infrastructure/rdb/repository/<aggregate>/` does NOT already exist (abort if it does).
 
 If any precondition fails, abort with corrective guidance (`/scaffold-domain`, `make gen-query`, manual cleanup).
@@ -73,7 +73,7 @@ This skill **MUST call `ask the user explicitly` immediately after invocation** 
 ## Step 1. Read Inputs
 
 1. Read `internal/domain/<aggregate>/<aggregate>_repository.go` and extract Repository interface method list (each with signature).
-2. Read `internal/infrastructure/rdb/dao/gen/app/model/<table>.gen.go` for the aggregate's tables and extract the columns, their Go types and which of them allow `NULL`.
+2. Under `internal/infrastructure/rdb/dao/gen/`, read the `<table>.gen.go` of the `app` set's `model` package for the aggregate's tables and extract the columns, their Go types and which of them allow `NULL`.
 3. Read `internal/infrastructure/rdb/README.md` for the impl rules and, in its `dao` section, the forms of a query that the checker accepts.
 4. Read `internal/infrastructure/README.md` for layer rules.
 5. Read `internal/infrastructure/rdb/pgerror/README.md` for SQLSTATE → apperror mapping and the single-normalization-point principle (every database error MUST flow through `pgerror.NormalizeError`).

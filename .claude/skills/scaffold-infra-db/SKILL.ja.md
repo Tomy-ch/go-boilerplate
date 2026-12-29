@@ -21,7 +21,7 @@
 **読み込み（常時）**:
 
 - `internal/domain/<aggregate>/<aggregate>_repository.go` — 実装対象 interface（method 一覧 + signature）
-- `internal/infrastructure/rdb/dao/gen/app/{model,query}/<table>.gen.go` — aggregate の表の、生成した model と DAO（列・Go の型・NULL の可否）
+- `internal/infrastructure/rdb/dao/gen/` — aggregate の表の、生成した model と DAO。`app` の組の `model` と `query` のパッケージに在る（列・Go の型・NULL の可否）
 - `internal/infrastructure/rdb/README.md` — 実装規則と、`make go-dao-typecheck-ci` が認める DAO の書き方（`dao` の節）
 - `internal/infrastructure/README.md` — infra 層規約
 - `internal/infrastructure/rdb/pgerror/README.md` — エラー正規化規則（SQLSTATE mapping、single-normalization-point 原則）
@@ -49,7 +49,7 @@
 skill が書き込み前に検証:
 
 1. `internal/domain/<aggregate>/<aggregate>_repository.go` 存在、Repository interface 含む
-2. `internal/infrastructure/rdb/dao/gen/app/` に aggregate の表の model と DAO がある
+2. `internal/infrastructure/rdb/dao/gen/` の `app` の組に aggregate の表の model と DAO がある
 3. `internal/infrastructure/rdb/repository/<aggregate>/` **未存在**（あれば中断）
 
 前提未充足時は明示メッセージで中断（`/scaffold-domain`、`make gen-query`、手動 cleanup 等の案内付き）。
@@ -67,7 +67,7 @@ skill が書き込み前に検証:
 ## Step 1. 入力読み込み
 
 1. `internal/domain/<aggregate>/<aggregate>_repository.go` を読んで Repository interface method 一覧抽出（signature 付き）
-2. aggregate の表の `internal/infrastructure/rdb/dao/gen/app/model/<table>.gen.go` を読んで、列・Go の型・NULL の可否を抽出
+2. `internal/infrastructure/rdb/dao/gen/` の `app` の組の、`model` パッケージから aggregate の表の `<table>.gen.go` を読んで、列・Go の型・NULL の可否を抽出
 3. `internal/infrastructure/rdb/README.md` から実装規則と、`dao` の節の、検査が認める問い合わせの書き方を取得
 4. `internal/infrastructure/README.md` から layer 規約取得
 5. `internal/infrastructure/rdb/pgerror/README.md` を読んで SQLSTATE → apperror mapping と single-normalization-point 原則（全 DB エラーは必ず `pgerror.NormalizeError` 経由）を確認
