@@ -11,8 +11,10 @@ import (
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
+	"go-boilerplate/internal/infrastructure/rdb/repository/product/productfixture"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/pkg/decimal"
+	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
 	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 
@@ -55,17 +57,15 @@ func newSearchProbe(id, name string) searchProbe {
 	}
 }
 
-func insertSearchProbes(ctx context.Context, t *testing.T, db driver.DBTX, probes ...searchProbe) {
+func insertSearchProbes(ctx context.Context, t *testing.T, db driver.DatabaseDriver, probes ...searchProbe) {
 	t.Helper()
 	for _, p := range probes {
-		_, err := db.Exec(ctx,
-			"INSERT INTO products (id, name, description, price, quantity, stock_warning_threshold, "+
-				"status_id, category_id, published_at, created_at, discontinued_at) "+
-				"VALUES ($1,$2,$3,$4::text::numeric,$5,$6,$7,$8,$9,$10,$11)",
-			p.id, p.name, p.description, p.price, p.quantity, p.threshold,
-			p.statusID, p.categoryID, p.publishedAt, p.createdAt, p.discontinuedAt,
-		)
-		require.NoError(t, err)
+		productfixture.InsertProduct(ctx, t, db, productfixture.Product{
+			ID: mustParse(t, p.id), Name: p.name, Description: p.description, Price: decimaltestkit.MustParse(t, p.price),
+			Quantity: p.quantity, StockWarningThreshold: p.threshold,
+			StatusID: mustParse(t, p.statusID), CategoryID: mustParse(t, p.categoryID),
+			PublishedAt: p.publishedAt, CreatedAt: p.createdAt, DiscontinuedAt: p.discontinuedAt,
+		})
 	}
 }
 
@@ -102,7 +102,7 @@ func matchedNames(t *testing.T, f domainproduct.SearchFilter, probes ...searchPr
 	testDB := testkit.NewTestDB(t)
 	var names []string
 	testkit.NewTestTransactionRunner(t).WithinTx(func(ctx context.Context) {
-		insertSearchProbes(ctx, t, driver.New(ctx, testDB), probes...)
+		insertSearchProbes(ctx, t, testDB, probes...)
 		q := query.Use(driver.Gorm(ctx, testDB))
 		rows, err := q.Product.WithContext(driver.WithQueryName(ctx, "product.test_conditions")).
 			Where(q.Product.ID.In(allProbeIDs(t)...)).
@@ -480,7 +480,7 @@ func Test_afterPublished(t *testing.T) {
 			for _, edit := range edits {
 				edit(probes)
 			}
-			insertSearchProbes(ctx, t, driver.New(ctx, testDB), probes...)
+			insertSearchProbes(ctx, t, testDB, probes...)
 			q := query.Use(driver.Gorm(ctx, testDB))
 			rows, err := q.Product.WithContext(driver.WithQueryName(ctx, "product.test_after_published")).
 				Where(q.Product.ID.In(allProbeIDs(t)...)).
@@ -530,7 +530,7 @@ func Test_afterCreated(t *testing.T) {
 			for _, edit := range edits {
 				edit(probes)
 			}
-			insertSearchProbes(ctx, t, driver.New(ctx, testDB), probes...)
+			insertSearchProbes(ctx, t, testDB, probes...)
 			q := query.Use(driver.Gorm(ctx, testDB))
 			rows, err := q.Product.WithContext(driver.WithQueryName(ctx, "product.test_after_created")).
 				Where(q.Product.ID.In(allProbeIDs(t)...)).
@@ -575,7 +575,7 @@ func Test_publishedOrder(t *testing.T) {
 			probes := boundaryProbes()
 			// 登録日時の前後を公開日時と逆にして、登録日時で並べる誤りを見つけられるようにします。
 			probes[0].createdAt, probes[4].createdAt = probes[4].createdAt, probes[0].createdAt
-			insertSearchProbes(ctx, t, driver.New(ctx, testDB), probes...)
+			insertSearchProbes(ctx, t, testDB, probes...)
 			q := query.Use(driver.Gorm(ctx, testDB))
 			rows, err := q.Product.WithContext(driver.WithQueryName(ctx, "product.test_published_order")).
 				Where(q.Product.ID.In(allProbeIDs(t)...)).
@@ -616,7 +616,7 @@ func Test_createdOrder(t *testing.T) {
 			probes := boundaryProbes()
 			// 公開日時の前後を登録日時と逆にして、公開日時で並べる誤りを見つけられるようにします。
 			probes[0].publishedAt, probes[4].publishedAt = probes[4].publishedAt, probes[0].publishedAt
-			insertSearchProbes(ctx, t, driver.New(ctx, testDB), probes...)
+			insertSearchProbes(ctx, t, testDB, probes...)
 			q := query.Use(driver.Gorm(ctx, testDB))
 			rows, err := q.Product.WithContext(driver.WithQueryName(ctx, "product.test_created_order")).
 				Where(q.Product.ID.In(allProbeIDs(t)...)).
