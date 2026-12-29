@@ -9,7 +9,6 @@ include .makefiles/docker/compose.mk
 # DB関連
 include .makefiles/database/vars.mk
 # Go言語関連
-include .makefiles/go/vars.mk
 # Node関連
 include .makefiles/node/vars.mk
 # 負荷配分（重いターゲットが参照するため、それらより前に読む）
@@ -18,7 +17,6 @@ include .makefiles/load.mk
 # 依存されないファイル
 # DB関連
 include .makefiles/database/migrate.mk
-include .makefiles/database/dml-merge.mk
 include .makefiles/database/seed.mk
 include .makefiles/database/fix.mk
 include .makefiles/database/gen.mk
@@ -52,7 +50,6 @@ include .makefiles/go/dao-typecheck.mk
 include .makefiles/go/installer.mk
 include .makefiles/go/lib.mk
 include .makefiles/go/test.mk
-include .makefiles/go/sqlc.mk
 # ドキュメント関連
 include .makefiles/docs/gen.mk
 # OpenAPI関連

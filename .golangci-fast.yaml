@@ -356,7 +356,6 @@ formatters:
   exclusions:
     paths:
       - ".*\\.gen\\.go$"
-      - ".*\\.sql\\.go$"
       - ".*mock_.*\\.go$"
       - "vendor/.*"
       - "node_modules/.*"

@@ -233,7 +233,7 @@ flowchart TB
 
 ### Don’t
 
-- DB ドライバや sqlc の Querier を Controller で直接触る（Infra の責務）
+- DB ドライバや生成した DAO を Controller で直接触る（Infra の責務）
 - Repository を Controller で直接呼ぶ（Usecase を飛ばさない）
 - ドメインエンティティの生成・永続化ロジックを Controller に書く
 - OTel SDK を直接触る（sdktrace.NewTracerProvider() 等を Controller で書かない）

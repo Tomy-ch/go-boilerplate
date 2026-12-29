@@ -103,7 +103,7 @@ func NewSequenceAllocator(provider driver.DatabaseDriver, tf observability.Trace
 
 ## 構成
 
-運用上の関心事ごとに 1 つのディレクトリを置き、`database/dml/system_cqrs/` の同じ関心事と同じ名前を付ける。
+運用上の関心事ごとに 1 つのディレクトリを置き、その関心事の名前を付ける。
 
 ## 設計方針
 

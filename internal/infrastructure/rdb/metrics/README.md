@@ -46,7 +46,7 @@ Namespace: `rdb` / Subsystem: `query`
 
 Label semantics (kept low-cardinality, never carrying secrets):
 
-- `query_name`: the sqlc query name (e.g. `ListActiveUsers`), set automatically. SQL that does not go through sqlc is named with `driver.WithQueryName(ctx, "user.find_by_id")`, which also overrides the automatic name; pass only a fixed string. Neither → `unknown`.
+- `query_name`: the name given with `driver.WithQueryName(ctx, "user.find_by_id")`; pass only a fixed string. Without one → `unknown`.
 - `operation`: normalized from the SQL leading token only (`select` / `insert` / `update` / `delete` / `begin` / `commit` / `rollback` / `copy` / `other`).
 - `status`: `success` / `error`.
 - `error_class`: `constraint` / `timeout` / `retryable` / `connection` / `unknown`, derived from `pgerror` normalization. `retryable` covers `serialization_failure` (40001) / `deadlock_detected` (40P01) — retryable transaction conflicts.

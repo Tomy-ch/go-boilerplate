@@ -63,7 +63,7 @@ func NewGenerator(logger logging.Logger, workDir string) *Generator {
 	}
 }
 
-// RunDump は、DSN 解決・スキーマダンプ・整形を行い、schema.gen.sql を sqlc が読み込める形で書き出します。
+// RunDump は、DSN 解決・スキーマダンプ・整形を行い、整形した DDL を schema.gen.sql へ書き出します。
 // loadDSN は (パスワード非含有 DSN, パスワード) を返します。
 func (g *Generator) RunDump(ctx context.Context, loadDSN func() (string, string, error)) error {
 	dbURL, password, err := loadDSN()
@@ -73,7 +73,6 @@ func (g *Generator) RunDump(ctx context.Context, loadDSN func() (string, string,
 	return g.dumpSchema(ctx, dbURL, password)
 }
 
-// dumpSchema は、ダンプコマンドを実行してスキーマのDDLを取得し、sqlc 向けに整形して schema.gen.sql として保存します。
 func (g *Generator) dumpSchema(ctx context.Context, dbURL, password string) error {
 	args := append([]string{dbURL}, g.dumpArgs...)
 	env := []string{"PGPASSWORD=" + password}
@@ -103,8 +102,6 @@ func (g *Generator) dumpSchema(ctx context.Context, dbURL, password string) erro
 	return nil
 }
 
-// sanitizeSchema は、pg_dump 出力を sqlc 向けに整形して返します。
-// trimPrefixes 一致のメタ行に加え、空行（空白のみ・元から空）も除去します（空行除去まで含むのは意図的）。
 func sanitizeSchema(raw []byte) []byte {
 	lines := strings.Split(string(raw), "\n")
 	out := make([]string, 0, len(lines))

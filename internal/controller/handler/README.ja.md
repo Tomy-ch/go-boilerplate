@@ -466,7 +466,7 @@ type server struct {
 
 - Usecase に `http.Status`, `*echo.Context`, `*http.Request` などの HTTP 要素を渡す
 - Usecase で `limit/offset` を直に決めるために **HTTP のパラメータ生値**を渡す  
-- `sqlc` 生成型やDB列名をControllerにそのまま持ち込む
+- GORM Gen のモデルや DAO の型、DB列名をControllerにそのまま持ち込む
 - 一覧0件で `ErrNotFound` を返して404にする  
 - 自動判定しているステータスコードを変更するために、エラーを握りつぶして独自に返す
 - ログは **Zap ミドルウェア**（リクエストID, ルート, ステータス, 所要時間）

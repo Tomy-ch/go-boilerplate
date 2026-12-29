@@ -7,7 +7,7 @@
 This directory has the following responsibilities.
 
 - Connection management to PostgreSQL
-- SQL execution (sqlc, GORM Gen DAO)
+- SQL execution (GORM Gen DAO)
 - Repository / QueryService implementation
 - SQL execution logging and tracing (Observability)
 - PostgreSQL error normalization
@@ -38,7 +38,6 @@ The following exist as supporting components.
 
 |Component|Role|
 |---|---|
-|sqlc|Type-safe query execution code generated from SQL|
 |dao|GORM Gen models and DAOs generated from the tables|
 |daoexpr|PostgreSQL expressions that the DAO does not have|
 |like|Escaping and patterns for LIKE / ILIKE searches|
@@ -49,12 +48,13 @@ The following exist as supporting components.
 
 ## Directory Structure
 
-The data-access directories mirror the DML categories under `database/dml/`, one for one —
-`repository/`, `query_service/`, `command_service/`, `system_cqrs/` — because a category that
-exists in SQL and not in Go (or the reverse) is a category nobody decided on.
+The data-access directories are a closed set of four — `repository/`, `query_service/`,
+`command_service/`, `system_cqrs/` — one for each construct in
+[data-access-pattern](../../../docs/design/data-access-pattern.md#2-the-four-constructs). A fifth is a design
+decision, and it starts there.
 
 The rest are what those four need: `driver/` for connections, transactions and the pgx tracer,
-`sqlc/` and `dao/gen/` for generated code, `dao/generator/` for the generator of the latter, `daoexpr/` for the expressions it lacks, `like/` for LIKE search patterns, `pgerror/` for normalizing PostgreSQL errors, `metrics/` for pool and
+`dao/gen/` for generated code, `dao/generator/` for its generator, `daoexpr/` for the expressions it lacks, `like/` for LIKE search patterns, `pgerror/` for normalizing PostgreSQL errors, `metrics/` for pool and
 query instrumentation, and `testkit/` for the test harness.
 
 ## Repository
@@ -63,7 +63,7 @@ Repository is the layer that **implements the Domain Repository Interface**.
 
 Main responsibilities
 
-- sqlc and DAO query execution
+- DAO query execution
 - Row → Domain entity conversion
 - DB error normalization
 
@@ -92,18 +92,6 @@ See details below.
 
 [query_service directory README](query_service/README.md)
 
-## sqlc
-
-`sqlc` is a tool that generates Go code from SQL.
-
-Generated code is placed at:
-
-`internal/infrastructure/rdb/sqlc/gen`
-
-See details below.
-
-[sqlc directory README](sqlc/README.md)
-
 ## like
 
 `like` builds the patterns for `LIKE` / `ILIKE` searches. Escape the keyword first, then build the pattern:
@@ -123,8 +111,8 @@ pattern := like.WrapContainsLikePattern(escaped)
 
 ## dao
 
-`dao/gen/` holds the GORM Gen models and DAOs that will replace `sqlc` (#1829). Data accesses move over one at
-a time: one that has not been migrated goes through `sqlc`.
+`dao/gen/` holds the GORM Gen models and DAOs that Repository, QueryService,
+CommandService and `system_cqrs` write their queries with.
 
 |Directory|Tables|
 |---|---|
@@ -314,7 +302,7 @@ Main functions
 - DatabaseDriver abstraction
 - DB connection pool management
 - Transaction management (tx.Manager)
-- DBTX interface for sqlc
+- DBTX, the minimal pgx interface for running SQL
 - SQL logging / tracing via a pgx query tracer (see below)
 
 Important: **Transaction boundaries are managed by the Usecase layer**
@@ -327,7 +315,7 @@ See details below.
 
 SQL logging and tracing are wired at the **pgx connection level** (`ConnConfig.Tracer`) by
 `driver.NewQueryTracer`, not in a separate wrapper layer. Repository / QueryService talk to the
-driver directly via `driver.New(ctx, db)`, or `driver.Gorm(ctx, db)` for the DAO; instrumentation is transparent and also covers
+driver directly via `driver.Gorm(ctx, db)`; instrumentation is transparent and also covers
 transaction-bound queries.
 
 ```mermaid
@@ -362,7 +350,7 @@ Main conversions
 
 ```mermaid
 flowchart TB
-    A["pgx.ErrNoRows"] -->|→| B["ErrNotFound"]
+    A["gorm.ErrRecordNotFound"] -->|→| B["ErrNotFound"]
     C["unique violation"] -->|→| D["ErrConflict"]
     E["connection error"] -->|→| F["ErrUnavailable"]
     G["others"] -->|→| H["ErrInternal"]
@@ -440,7 +428,7 @@ do not grow with the number of coupons.
 A CommandService executes writes on the transaction supplied via the `ctx` (it never opens its own —
 the Usecase owns the boundary, nested under `idempotency.Run`) and does **not** emit outbox events
 (that is a Usecase responsibility, `system_cqrs` category). Its methods take the decided Domain
-aggregate and normalize every sqlc error with `pgerror.NormalizeError`.
+aggregate and normalize every database error with `pgerror.NormalizeError`.
 
 **One exception to "take the decided aggregate", and only this one.** When the rows to write are
 defined by a predicate with no upper bound, the aggregates cannot exist before the write reads which
@@ -509,8 +497,7 @@ PostgreSQL-specific errors are converted into application-wide errors by `pgerro
 
 ### 5. SQL Type Safety
 
-A data access that has been moved to GORM uses the DAO, or [fixed SQL](#fixed-sql) that the check compares with its list. Every other SQL
-execution is performed through `sqlc`.
+Every data access uses the DAO, or [fixed SQL](#fixed-sql) that the check compares with its list.
 
 ### 6. Observability
 
@@ -529,7 +516,7 @@ This is safely implemented using `testkit`.
 Each Repository / QueryService test verifies:
 
 - SQL execution paths — every query / branch the method dispatches
-- `pgerror.NormalizeError` application on every error that sqlc or the DAO returns (raw `pg` / connection errors → `apperror`)
+- `pgerror.NormalizeError` application on every error that the DAO returns (raw `pg` / connection errors → `apperror`)
 - row → entity conversion (column → field mapping, NULL handling)
 
 A CommandService test additionally verifies:
@@ -550,7 +537,7 @@ Concurrency / lock contention cannot be reproduced with the default `testkit` he
 
 #### Coverage exceptions (infallible defensive branches)
 
-Domain values are narrowed to the sqlc column width through `pkg/safecast`, so each write site
+Domain values are narrowed to the width of the column in the generated model through `pkg/safecast`, so each write site
 carries an `if err != nil` that a caller cannot reach once the domain guarantees the range. The
 range check itself lives in `pkg/safecast` and is fully branch-tested there; what remains at the
 call site is error plumbing, and per

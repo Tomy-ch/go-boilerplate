@@ -27,14 +27,9 @@ case "$target" in
   ai-go-test-scripts-cached|ai-go-cooldown-audit|ai-tool-cooldown-audit|ai-tool-cooldown-outdated|\
   ai-build-scripts|ai-slot-status|ai-go-fix|ai-tidy-lib|ai-gen-go-code|ai-py-lock|\
   ai-gen-api-docs|ai-gen-portal-build|ai-gen-docs|ai-gen-docs-json|ai-sync-versions|\
-  ai-sqlc-generate-ci|\
   ai-tool-runners-build|ai-pnpm-cooldown-check|ai-gate-fix)
     [ "$#" -eq 0 ] || usage
     exec make "$target"
-    ;;
-  ai-merge-dml-ci)
-    [ "$#" -eq 0 ] || usage
-    exec make "$target" work-dir=.
     ;;
   ai-slot-acquire)
     [ "$#" -eq 0 ] || usage

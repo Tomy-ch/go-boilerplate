@@ -7,7 +7,7 @@
 このディレクトリは次の責務を持ちます。
 
 - PostgreSQL への接続管理
-- SQL 実行（sqlc、GORM Gen の DAO）
+- SQL 実行（GORM Gen の DAO）
 - Repository / QueryService 実装
 - SQL 実行ログとトレース（Observability）
 - PostgreSQL エラーの正規化
@@ -38,7 +38,6 @@ flowchart TB
 
 |Component|役割|
 |---|---|
-|sqlc|SQL から生成された型安全なクエリ実行コード|
 |dao|表から生成した GORM Gen の model と DAO|
 |daoexpr|DAO に無い PostgreSQL の式|
 |like|LIKE / ILIKE 検索のエスケープとパターン|
@@ -49,12 +48,12 @@ flowchart TB
 
 ## ディレクトリ構成
 
-データアクセスのディレクトリは `database/dml/` の DML 区分と 1 対 1 で対応する
-（`repository/` / `query_service/` / `command_service/` / `system_cqrs/`）。SQL 側にあって Go 側に
-無い区分（またはその逆）は、誰も決めていない区分だからである。
+データアクセスのディレクトリは 4 つで閉じた集合（`repository/` / `query_service/` / `command_service/` /
+`system_cqrs/`）で、[data-access-pattern](../../../docs/design/data-access-pattern.ja.md#2-4-つの構築物) の構築物
+1 つにつき 1 つある。5 つ目を足すのは設計の決定であり、その文書から始める。
 
 残りはこの 4 つが必要とするものである。`driver/` は接続・トランザクション・pgx のトレーサ、
-`sqlc/` と `dao/gen/` は生成コード、`dao/generator/` は後者の生成器、`daoexpr/` は DAO に無い式、`like/` は LIKE 検索のパターン、`pgerror/` は PostgreSQL エラーの正規化、`metrics/` はプールとクエリの計装、
+`dao/gen/` は生成コード、`dao/generator/` はその生成器、`daoexpr/` は DAO に無い式、`like/` は LIKE 検索のパターン、`pgerror/` は PostgreSQL エラーの正規化、`metrics/` はプールとクエリの計装、
 `testkit/` はテスト用の足場を担う。
 
 ## Repository
@@ -63,7 +62,7 @@ Repository は **Domain の Repository Interface を実装する層**です。
 
 主な責務
 
-- sqlc と DAO のクエリ実行
+- DAO のクエリ実行
 - Row → Domain エンティティ変換
 - DB エラー正規化
 
@@ -92,16 +91,6 @@ QueryService は検索用途に特化します。
 
 [query_service ディレクトリの README](query_service/README.ja.md)
 
-## sqlc
-
-`sqlc` は SQL から Go コードを生成するツールです。
-
-`internal/infrastructure/rdb/sqlc/gen` に生成コードが配置されます。
-
-詳細は以下を参照してください。
-
-[sqlc ディレクトリの README](sqlc/README.ja.md)
-
 ## like
 
 `like` は `LIKE` / `ILIKE` 検索のパターンを作ります。先にキーワードをエスケープし、その後にパターンを作ります。
@@ -121,8 +110,8 @@ pattern := like.WrapContainsLikePattern(escaped)
 
 ## dao
 
-`dao/gen/` には、`sqlc` を置き換える予定の GORM Gen の model と DAO があります（#1829）。データアクセスは
-1 つずつ移します。まだ移していないものは `sqlc` を通します。
+`dao/gen/` には、Repository・QueryService・CommandService・`system_cqrs` がクエリを書くのに使う GORM Gen の model と DAO が
+あります。
 
 |ディレクトリ|表|
 |---|---|
@@ -292,7 +281,7 @@ err := driver.Gorm(driver.WithQueryName(ctx, "idempotency.count_by_scope"), s.db
 - DatabaseDriver 抽象
 - DB 接続プール管理
 - トランザクション管理（tx.Manager）
-- sqlc 用 DBTX インターフェース
+- pgx で SQL を実行するための最小のインターフェース（DBTX）
 - pgx クエリトレーサーによる SQL ログ / トレース（後述）
 
 重要: **トランザクション境界は Usecase 層が管理する**
@@ -304,7 +293,7 @@ err := driver.Gorm(driver.WithQueryName(ctx, "idempotency.count_by_scope"), s.db
 ## SQL ログ / トレース（pgx クエリトレーサー）
 
 SQL のログとトレースは、専用のラッパー層ではなく **pgx の接続レベル**（`ConnConfig.Tracer`）で
-`driver.NewQueryTracer` により結線します。Repository / QueryService は `driver.New(ctx, db)`（DAO は `driver.Gorm(ctx, db)`）で
+`driver.NewQueryTracer` により結線します。Repository / QueryService は `driver.Gorm(ctx, db)` で
 driver を直接利用し、計装は透過的で、トランザクション内のクエリも対象になります。
 
 ```mermaid
@@ -339,7 +328,7 @@ pgerror.NormalizeError(err)
 
 ```mermaid
 flowchart TB
-    A["pgx.ErrNoRows"] -->|→| B["ErrNotFound"]
+    A["gorm.ErrRecordNotFound"] -->|→| B["ErrNotFound"]
     C["unique violation"] -->|→| D["ErrConflict"]
     E["connection error"] -->|→| F["ErrUnavailable"]
     G["others"] -->|→| H["ErrInternal"]
@@ -415,7 +404,7 @@ Domain のコンストラクタ経由で組み立てるため、集約の不変�
 
 CommandService は `ctx` で渡されたトランザクション上で書き込みを実行し（自前では開かない。境界は
 Usecase が所有し、`idempotency.Run` の内側に入る）、outbox イベントは発行しません（Usecase の責務で
-`system_cqrs` カテゴリ）。メソッドは決定済みの Domain 集約を受け取り、sqlc のエラーは
+`system_cqrs` カテゴリ）。メソッドは決定済みの Domain 集約を受け取り、DB のエラーは
 `pgerror.NormalizeError` で正規化します。
 
 **ここに置いてよいもの。** 集約を読み込んで保存する形では表現できない書き込みだけです。相対更新、
@@ -477,7 +466,7 @@ PostgreSQL 固有エラーは`pgerror`でアプリケーション共通エラー
 
 ### 5. SQL 型安全
 
-GORM へ移したデータアクセスは、DAO か、台帳と照らし合わせる[固定の SQL](#固定の-sql) を使います。それ以外の SQL は、すべて `sqlc` を通して実行します。
+データアクセスはすべて、DAO か、検査が台帳と照らし合わせる[固定の SQL](#固定の-sql) を使います。
 
 ### 6. 可観測性
 
@@ -497,7 +486,7 @@ Repository / QueryService / CommandService テストは
 各 Repository / QueryService テストが検証する観点:
 
 - SQL 実行経路 — メソッドが dispatch する各クエリ / 分岐
-- sqlc と DAO が返すすべてのエラーへの `pgerror.NormalizeError` 適用（生 `pg` / 接続エラー → `apperror`）
+- DAO が返すすべてのエラーへの `pgerror.NormalizeError` 適用（生 `pg` / 接続エラー → `apperror`）
 - row → entity 変換（カラム → フィールド対応、NULL 処理）
 
 CommandService テストは加えて次を検証します:
@@ -518,7 +507,7 @@ CommandService テストは加えて次を検証します:
 
 #### カバレッジ例外（到達不能な防御分岐）
 
-ドメインの値は `pkg/safecast` を通して sqlc のカラム幅へ絞り込むため、各書き込み箇所には
+ドメインの値は `pkg/safecast` を通して、生成したモデルの列の幅へ絞り込むため、各書き込み箇所には
 `if err != nil` が付きます。ドメインが範囲を保証している以上、呼び出し側からこの分岐へは到達
 できません。範囲チェック本体は `pkg/safecast` にあり全分岐がテスト済みで、呼び出し側に残るのは
 エラープラミングだけなので、[`testing-conventions.md` §9](../../../docs/testing-conventions.md)
