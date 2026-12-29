@@ -644,7 +644,7 @@ The build and sign jobs in `deploy-app.yaml` share the registry host and image r
 
 |Workflow|File|Trigger|Description|
 |---|---|---|---|
-|Go Test Cache Warm|`go-test-cache-warm.yaml`|push to `release/*` or `epic/*` branches|Compile what Go Test compiles, without running a test, and save it for Go Test to restore. See [Cache safety](#cache-safety)|
+|Go Test Cache Warm|`go-test-cache-warm.yaml`|push to `release/*` or `epic/*` branches|Compile what Go Test compiles, without running a test, and save it for Go Test to restore. A second job saves the entry that jobs with `setup-go` caching on share. See [Cache safety](#cache-safety)|
 
 ### Documentation (Push)
 
@@ -765,3 +765,9 @@ The action installs the caller's optional `tools` input after the binary passes 
 - **What Go Test restores.** An entry of the pull request's base branch, or else one of the default branch. On either branch, an entry with the same dependencies comes first, then the newest one.
 - **What makes an entry usable.** Go reuses a compiled package only when the arguments are the same. Both targets, `make go-test-cover-ci` and `make go-test-warm-ci`, therefore take their command from one variable in `.makefiles/go/test.mk`.
 - **When there is no entry.** Go Test compiles from scratch, and it does the same when a restore fails or takes more than three minutes: files left half way are discarded first. The verdict does not change; the run only takes longer. A failed warm run blocks no pull request.
+
+**The base branch also holds the entry that `setup-go` shares.** The `setup-go-cache-warm` job of the same workflow saves one that holds the downloaded modules only. The key follows `go.mod`, and `setup-go` saves whenever it finds no entry for its key. Without one on the base branch, every pull request saves its own, and those can fill the repository's cache limit, which evicts entries that are still in use.
+
+- **What it does not cover.** A pull request that changes `go.mod` has a new key, so it still saves its own entry.
+- **What it costs.** The entry holds no compiled packages, so a later run of the same pull request compiles again what its own entry would have held.
+- **Manual runs of Sample Removal Check use no `setup-go` cache.** Theirs would be about 800 MB, and only later runs on the same branch could restore it. <!-- sample-api:line -->
