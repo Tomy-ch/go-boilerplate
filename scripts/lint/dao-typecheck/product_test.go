@@ -179,7 +179,7 @@ func Test_checkProduct(t *testing.T) {
 				v.File = name
 				files[name] = append(files[name], v)
 			}
-			require.Len(t, files, 2)
+			assert.Len(t, files, 2)
 			requireWanted(t, "testdata/product/bad/bad.go", files["bad.go"])
 			requireWanted(t, "testdata/product/bad/external_test.go", files["external_test.go"])
 		})
@@ -256,7 +256,7 @@ func Test_checkUnit(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("正しい書き方の見本では、違反が無い", func(t *testing.T) {
+		t.Run("正しい書き方の見本では、すべての操作を数え、違反が無い", func(t *testing.T) {
 			t.Parallel()
 			c := checkSample(t, "good")
 			assert.Equal(t, 7, c.operations)
@@ -271,7 +271,7 @@ func Test_checkUnit(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("誤った書き方の見本では、期待した違反だけを返す", func(t *testing.T) {
+		t.Run("誤った書き方の見本では、すべての操作を数え、期待した違反だけを返す", func(t *testing.T) {
 			t.Parallel()
 			c := checkSample(t, "bad")
 			assert.Equal(t, 12, c.operations)
