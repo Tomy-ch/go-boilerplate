@@ -63,7 +63,7 @@ func (c *checker) clauseDecl(fn *ast.FuncDecl) bool {
 			c.report(e.Pos(), ruleExpr, "句を返す部品に書けない文字列")
 		}
 		call, ok := e.(*ast.CallExpr)
-		if !ok || c.info.Types[call.Fun].IsBuiltin() {
+		if !ok || c.info.Types[call.Fun].IsBuiltin() || c.info.Types[call.Fun].IsType() {
 			return true
 		}
 		if !c.clauseCall(call, known.calls) {

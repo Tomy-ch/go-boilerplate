@@ -153,6 +153,9 @@ func Test_checker_isBuiltSQL(t *testing.T) {
 		t.Parallel()
 
 		t.Run("GORM が組んだ SQL を書く", declared(build+"u.rows.Statement.SQL.String()) }", ""))
+		t.Run("同じ形の部品に型を変えて渡す", declared(
+			"type subquery struct{ rows *gorm.DB }\n"+unionType+"func (u union) Build(b clause.Builder) { b.AddVar(b, subquery(u)) }", "",
+		))
 		t.Run("決めた文字列を書く", declared(unionType+"func (u union) Build(b clause.Builder) { _, _ = b.WriteString(\"UNION \") }", ""))
 	})
 
