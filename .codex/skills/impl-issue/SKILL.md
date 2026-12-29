@@ -612,11 +612,11 @@ For checks still running, use Codex's background/yield-and-notify mechanism when
 receive the result. Bring any conflict or unverified checks back to the shared procedure.
 
 Before asking to merge, use `submit-pr` to recheck Development links for the issues fulfilled by the
-PR and resolve any pending verification within the authorized scope. Then use Codex's
-`ask the user explicitly` interaction to ask before merging. Row 5 of the stopping
-list puts the merge itself with the user, so green checks are the precondition for the question rather
-than the answer to it: report what CI said and what runtime verification found, and merge with
-`gh pr merge <n> --merge` once that is approved.
+PR and resolve any pending verification within the authorized scope. Report what CI and runtime
+verification found, and include the PR number and verified full head SHA in the merge approval
+question. After approval, use `sh .codex/scripts/gh-pr-merge.sh <PR number> <approved head SHA>`
+from a checkout whose merge check matches the PR base. If the head changes, repeat verification
+and obtain approval for the new head.
 
 ## Step 9 — Close out
 

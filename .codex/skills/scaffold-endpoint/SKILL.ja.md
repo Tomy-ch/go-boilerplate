@@ -140,10 +140,10 @@ Phase 4 完了時に Phase 5+ の前提が成立し、（無改変の）コア�
 
 ### Phase 5. spec 検証（自動 chain）
 
-`verify-spec` skill を Phase 0 で収集した 2 つのパッケージパス指定で起動。`verify-spec` が `violations > 0` を報告したら chain 中断:
+`verify-spec` に Phase 0 の `domainPkg` と `usecasePkg` を渡す。指定した両方の spec が検証済みで `violations = 0` のときだけ続行する。欠落、検証未完了、違反のいずれかがあれば中断する。
 
 ```text
-scaffold can not safely proceed: verify-spec で <N> 件の違反が検出されました。
+scaffold-endpoint を中断しました。verify-spec の未検証項目または違反を確認してください。
 spec を修正してから再度 /scaffold-endpoint を実行してください。
 ```
 
