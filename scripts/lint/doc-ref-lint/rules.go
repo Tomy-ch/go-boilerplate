@@ -21,7 +21,7 @@ var (
 	generatedDocPrefixes = []string{
 		"docs/openapi/", "docs/coverage/", "docs/db-schema/", "docs/godoc/", "docs/portal/",
 	}
-	generatedSuffixes = []string{".gen.go", ".gen.sql", ".sql.go", ".gen.yaml"}
+	generatedSuffixes = []string{".gen.go", ".gen.sql", ".gen.yaml"}
 
 	eligiblePattern      = regexp.MustCompile(`\.(?:md|go|sql|ya?ml|[cm]?js|ts)$`)
 	adrFilePattern       = regexp.MustCompile(`^docs/adr/(\d{4})-(.+)\.md$`)

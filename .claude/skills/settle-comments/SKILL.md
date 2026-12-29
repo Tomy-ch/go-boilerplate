@@ -208,7 +208,7 @@ Exclude generated files; they are not this skill's business:
 
 ```sh
 find <scope> -name '*.go' \
-  ! -name '*.gen.go' ! -name '*.sql.go' ! -name '*_mock.go'
+  ! -name '*.gen.go' ! -name '*_mock.go'
 ```
 
 Test files (`*_test.go`) are in scope. What differs there is the canonical direction, not the
@@ -438,7 +438,7 @@ because no human read the edits one at a time.
   consolidated content either. When the fragments really do add up to a package-level statement, that
   is a 移設 to the package README, which is already a supported destination and is where a reader
   looking for package-level prose goes.
-- **Generated files** (`**/*.gen.go`, `*.sql.go`, `*_mock.go`).
+- **Generated files** (`**/*.gen.go`, `*_mock.go`).
 - **Functional / directive comments** — `//go:generate`, `//nolint`, `//go:build`, `//go:embed`,
   `// Code generated ... DO NOT EDIT`, shebangs, tool directives. These are not prose.
 - **Docs prose quality** — `doc-reviewer` owns it. This skill only *adds* to a destination document;

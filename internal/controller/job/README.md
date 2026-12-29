@@ -233,7 +233,7 @@ The following naming policy is stable.
 
 ### Don’t
 
-- Directly touch DB drivers or sqlc Querier in the Controller (Infra's responsibility)
+- Directly touch DB drivers or the generated DAO in the Controller (Infra's responsibility)
 - Call Repository directly in the Controller (do not skip Usecase)
 - Write logic for creating/persisting domain entities in the Controller
 - Directly touch OTel SDK (do not write sdktrace.NewTracerProvider() etc. in the Controller)

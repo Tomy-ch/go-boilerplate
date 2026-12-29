@@ -2,7 +2,7 @@
 // モジュールルートであり、godoc のランディングを兼ねます。
 //
 // アーキテクチャは controller → usecase → domain の依存方向で構成し、infrastructure が
-// domain のインターフェースを実装します。OpenAPI ファースト・sqlc による型安全な DB アクセスを
+// domain のインターフェースを実装します。OpenAPI ファースト・生成した DAO（GORM Gen）による DB アクセスを
 // 採用し、ビジネスロジックは internal/ 配下に閉じます。各レイヤの詳細は README.md および
 // docs/architecture.md を参照してください。
 //

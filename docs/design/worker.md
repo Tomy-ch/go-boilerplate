@@ -231,7 +231,7 @@ flowchart LR
     H["① business Handler<br/>Handle(ctx,m) idempotent"]:::need
     C["② Consumer adapter<br/>wire a bundled one / other brokers: new"]:::need
     FW["③ Worker impl<br/>bundle Name/Consumer/Handler/FailureHandler + constructor"]:::need
-    R["④ register in WorkerModule<br/>provideWorkers(<pkg>.New)"]:::need
+    R["④ register in WorkerModule<br/>one registration function per worker"]:::need
     W["⑤ DI-provide the broker client/config<br/>(client, adapter Config)"]:::need
     ENVV["⑥ env / IaC<br/>WORKER_*(optional) + broker auth + redrive(max receive count→DLQ)"]:::need
     H --> FW
@@ -245,14 +245,14 @@ flowchart LR
 | ① | business `Handler` (idempotent, calls usecases) | `internal/controller/worker/<name>/` | `worker.Handler` IF |
 | ② | `Consumer` (+ `FailureHandler`) adapter | wire a bundled package under `internal/infrastructure/queue/` / new package there otherwise | `worker.Consumer` / `worker.FailureHandler` IF |
 | ③ | `Worker` (returns Name/Consumer/Handler/FailureHandler) + `New(...)` | `internal/controller/worker/<name>/` | `worker.Worker` IF |
-| ④ | add the constructor to `provideWorkers(...)` in `WorkerModule()` | `internal/di/module/worker.go` | same shape as `provideJobs` |
-| ⑤ | `fx.Provide` the broker client and adapter `Config` | `internal/di/...` | the adapter package's README |
+| ④ | write one function that returns `fx.Options` of ⑤, `provideWorkers(...)` and, when the adapter reports depth, `provideQueueStatsTargets(...)`; call it on one line in `WorkerModule()` | `internal/di/module/<name>.go` and `worker.go` | `internal/di/worker/README.md` |
+| ⑤ | `fx.Provide` the broker client and adapter `Config` | `internal/di/module/<name>.go`, in the function of ④ | the adapter package's README |
 | ⑥ | env (`WORKER_*` have defaults, override optional) / broker auth / DLQ & redrive (IaC) | `env/` & IaC | `CONSUMER_QUEUE_*` / `WorkerConfig` defaults |
 
 > `CONSUMER_QUEUE_*` names *a* consumer queue, not *the* consumer queue — it is sized for the one worker shipped here. A second worker consuming a different queue gets its own prefix carrying the worker's name (`<WORKER_NAME>_QUEUE_*`); do not overload the existing one. `WORKER_*` stays shared, because engine-core settings are broker-agnostic and per-process.
 
 <!-- sample-api:begin -->
-> A worked example of all six ships as part of the removable sample set: `internal/controller/worker/withdrawalarchive` consumes the withdrawal event the outbox emits and archives it to object storage. `make setup-remove-sample-api` removes it and leaves `provideWorkers()` empty again.
+> A worked example of all six ships as part of the removable sample set: `internal/controller/worker/withdrawalarchive` consumes the withdrawal event the outbox emits and archives it to object storage. `make setup-remove-sample-api` removes it and leaves `WorkerModule()` with no worker registered.
 <!-- sample-api:end -->
 
 > A wired broker adapter links its SDK into the binary, and `serve` / `worker` / `outbox-relay` share one binary, so linkage cannot be scoped to the role that consumes a queue. Isolation is therefore defined over **coupling**: a concrete broker is named only by its adapter package and the wiring that selects it ([E3](#5-worker-invariants), the isolation of a concrete broker; [ADR-0053 (broker-sdk-isolation-measured-as-coupling)](../adr/0053-broker-sdk-isolation-measured-as-coupling.md)).

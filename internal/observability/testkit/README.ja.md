@@ -15,7 +15,7 @@ OTel SDK だけを import し、`internal/` のパッケージは import しま�
 
 ## 補助
 
-- `SpanStateOf(ctx) SpanState` - `ctx` の span が有効か、記録中かを返します。OTel を import できないパッケージのためのものです。`SpanIDsOf(ctx)` は、その trace ID と span ID を、`ParentSpanIDOf(ctx)` は、記録された親の span ID を返します。
+- `SpanStateOf(ctx) SpanState` - `ctx` の span が有効か、記録中かを返します。OTel を import できないパッケージのためのものです。`SpanIDsOf(ctx)` は、その trace ID と span ID を返します。
 - `BaggageOf(ctx) string` - `ctx` の Baggage を、W3C のヘッダーの形で返します。
 - `WithUnsampledSpan(ctx)` - 有効だが採取しない、別プロセスの span を持つ Context を返します。親が記録しないと決めたときに何が出るかを確かめるためのものです。
 - `PreserveGlobalProviders(t)` - テストの終了時に、global の provider と propagator を元へ戻します。先に OTel の既定値から取得した tracer や meter は、プロセスが終わるまで no-op のままで、後で登録した provider へは切り替わりません。global はプロセス全体で共有されるので、これを使うテストは、global を読む・差し替えるほかのテストと並列に走らせられません。

@@ -42,7 +42,6 @@ RUN --mount=type=secret,id=github_token \
     mise install aqua:golang-migrate/migrate \
     && mise install go:go.uber.org/mock/mockgen \
     && mise install oapi-codegen \
-    && mise install sqlc \
     && mise install aqua:aquasecurity/trivy \
     && mise install actionlint \
     && mise install shellcheck \
@@ -55,7 +54,6 @@ RUN mkdir /out \
     && cp "$(mise which migrate)" /out/ \
     && cp "$(mise which mockgen)" /out/ \
     && cp "$(mise which oapi-codegen)" /out/ \
-    && cp "$(mise which sqlc)" /out/ \
     && cp "$(mise which trivy)" /out/ \
     && cp "$(mise which actionlint)" /out/ \
     && cp "$(mise which shellcheck)" /out/ \
@@ -65,7 +63,7 @@ RUN mkdir /out \
     && cp "$(mise which godoc-static)" /out/
 
 # ------------------------------
-# Go ツールボックス：migrate / mockgen / oapi-codegen / sqlc / trivy / actionlint / shellcheck / hadolint / gitleaks / godoc / godoc-static を mise の固定バージョンで提供
+# Go ツールボックス（mise の固定バージョンを提供）
 # ------------------------------
 FROM golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868 AS go_tools
 

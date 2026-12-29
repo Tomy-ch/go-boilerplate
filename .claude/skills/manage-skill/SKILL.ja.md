@@ -24,7 +24,7 @@
 
 ## スコープ注記（AGENTS.md）
 
-`AGENTS.md` は通常 `.claude/**` をスコープ外として扱います。**このスキルを起動することが、それを緩和する明示的なユーザー指示** ですが、緩和は `.claude/skills/**` に限定され、この実行の間だけです。`AGENTS.md` の hard-protected パスはここでも保護されたままです。`AGENTS.md`・生成ファイル（`**/*.gen.go`, `*.sql.go`, `*_mock.go`, `**/openapi.gen.yaml`）・生成された `docs/` 配下・`permissions.deny` 配下には決して触れないこと。
+`AGENTS.md` は通常 `.claude/**` をスコープ外として扱います。**このスキルを起動することが、それを緩和する明示的なユーザー指示** ですが、緩和は `.claude/skills/**` に限定され、この実行の間だけです。`AGENTS.md` の hard-protected パスはここでも保護されたままです。`AGENTS.md`・生成ファイル（`**/*.gen.go`, `*_mock.go`, `**/openapi.gen.yaml`）・生成された `docs/` 配下・`permissions.deny` 配下には決して触れないこと。
 
 ## Step 0 — 公式手法の担保と読み込み（最初に行う）
 

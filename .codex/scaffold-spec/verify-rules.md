@@ -9,7 +9,7 @@ spec のパスは `docs/spec/domain/<pkgpath>.md` / `docs/spec/usecase/<pkgpath>
 lean A では controller / infra に spec を持たないため、`verify-spec` の責務は:
 
 1. **format 検査** — 必須節の有無、YAML パース可否
-2. **派生元との整合性** — spec が SQL / OpenAPI / sqlc gen など外部入力と矛盾しないか
+2. **派生元との整合性** — spec が SQL / OpenAPI / 生成した DAO など外部入力と矛盾しないか
 3. **cross-spec 参照整合性** — usecase spec の `calls:` / 展開形節の `dependencies:` が参照先の domain spec の Repository / Behavior / Domain Service、または Dependencies の boundary に存在するか、および `## Interface` の全メソッドに手順があるか
 
 ## 層ごとの責務
@@ -77,13 +77,13 @@ Interface に無いのは `suggestion` — その節が同じ feature の**別�
 | `database/migrations/<latest>.sql` の `CREATE TABLE` | domain spec の Entity フィールド名（snake_case → camelCase）+ Go 型マッピングが対応 | spec-validator-domain |
 | `internal/usecase/README.md` + sibling pkg | usecase spec の Interface 命名規約（動詞接頭辞、Usecase interface 命名）に準拠 | spec-validator-usecase |
 | OpenAPI gen (`internal/controller/handler/<path>/gen/server.gen.go`) | `ServerInterface` operationId ↔ usecase method の mapping 確立 | **scaffold-controller**（verify-spec ではなく、scaffold 時に検査。依存方向に整合） |
-| sqlc gen (`internal/infrastructure/rdb/sqlc/gen/*.gen.go`) | Repository method ↔ sqlc 関数の対応 | **scaffold-infra-db**（compile 時 catch も併用） |
+| 生成した DAO (`internal/infrastructure/rdb/dao/gen/**`) | Repository method が使う表と列が在るか | **scaffold-infra-db**（compile 時 catch も併用） |
 
 これらは scaffold-X skill が input として直接読むため、spec / 既存 doc が drift していると scaffold が崩れる。spec 内部の整合は verify-spec が、scaffold 入力との整合は scaffold-X 自身が scaffold 時に検査する役割分担。
 
 ## 検出粒度
 
-format + cross-layer 参照整合性まで。sqlc gen 関数が実在するかは検査しない — compile 時に catch されるため。
+format + cross-layer 参照整合性まで。DAO の表や列が実在するかは検査しない — compile 時に catch されるため。
 
 ## scaffold-X skill 内では pre-check しない
 

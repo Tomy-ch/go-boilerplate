@@ -164,7 +164,6 @@ Configuration files for the SQL linter (sqlfluff). Different rules are applied p
 
 |File|Target|Notes|
 |---|---|---|
-|`.dml.sqlfluff`|`database/dml/` (sqlc queries)|`@param` placeholder support, some rules excluded|
 |`.migrations.sqlfluff`|`database/migrations/`|Max line length 150|
 |`.seed.sqlfluff`|Seed data|Max line length 500|
 

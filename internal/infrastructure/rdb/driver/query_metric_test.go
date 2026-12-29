@@ -2,7 +2,6 @@ package driver
 
 import (
 	"context"
-	"strings"
 	"testing"
 	"time"
 
@@ -225,31 +224,31 @@ func Test_buildQueryAttrs(t *testing.T) {
 			assert.Empty(t, got.ErrorClass)
 		})
 
-		t.Run("明示名が無い場合はsqlcの生成SQLの名前になる", func(t *testing.T) {
+		t.Run("明示名が空文字の場合は、指定なしと同じになる", func(t *testing.T) {
+			t.Parallel()
+
+			ctx := WithQueryName(context.Background(), "")
+			got := buildQueryAttrs(ctx, "SELECT 1", time.Millisecond, nil)
+
+			assert.Equal(t, queryNameUnknown, got.QueryName)
+		})
+
+		t.Run("SQL の先頭のコメントは名前として採らない", func(t *testing.T) {
 			t.Parallel()
 
 			got := buildQueryAttrs(context.Background(), "-- name: GetUser :one\nSELECT 1", time.Millisecond, nil)
 
-			assert.Equal(t, "GetUser", got.QueryName)
+			assert.Equal(t, queryNameUnknown, got.QueryName)
 			assert.Equal(t, operationSelect, got.Operation)
 		})
 
-		t.Run("明示名はsqlcの生成SQLの名前より優先される", func(t *testing.T) {
+		t.Run("SQL の先頭にコメントが在っても、明示名を使う", func(t *testing.T) {
 			t.Parallel()
 
 			ctx := WithQueryName(context.Background(), "user.find_by_id")
 			got := buildQueryAttrs(ctx, "-- name: GetUser :one\nSELECT 1", time.Millisecond, nil)
 
 			assert.Equal(t, "user.find_by_id", got.QueryName)
-		})
-
-		t.Run("明示名が空文字の場合はsqlcの生成SQLの名前になる", func(t *testing.T) {
-			t.Parallel()
-
-			ctx := WithQueryName(context.Background(), "")
-			got := buildQueryAttrs(ctx, "-- name: GetUser :one\nSELECT 1", time.Millisecond, nil)
-
-			assert.Equal(t, "GetUser", got.QueryName)
 		})
 
 		t.Run("ラベルにSQL本文やbind値を含めない", func(t *testing.T) {
@@ -297,75 +296,6 @@ func Test_queryNameFromContext(t *testing.T) {
 			t.Parallel()
 
 			assert.Empty(t, queryNameFromContext(context.Background()))
-		})
-	})
-}
-
-func Test_queryNameFromSQL(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("sqlcの形の1行目から名前を取り出す", func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, "ListActiveUsers", queryNameFromSQL("-- name: ListActiveUsers :many\nSELECT 1"))
-		})
-
-		t.Run("数字とアンダースコアを含む名前を取り出す", func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, "Get_User2", queryNameFromSQL("-- name: Get_User2 :execrows\nSELECT 1"))
-		})
-
-		t.Run("長さが上限ちょうどの名前を取り出す", func(t *testing.T) {
-			t.Parallel()
-
-			name := strings.Repeat("a", 64)
-			assert.Equal(t, name, queryNameFromSQL("-- name: "+name+" :one\nSELECT 1"))
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("長さが上限を超える名前は採らない", func(t *testing.T) {
-			t.Parallel()
-			assert.Empty(t, queryNameFromSQL("-- name: "+strings.Repeat("a", 65)+" :one\nSELECT 1"))
-		})
-
-		t.Run("名前の行が無いSQLからは採らない", func(t *testing.T) {
-			t.Parallel()
-			assert.Empty(t, queryNameFromSQL("SELECT id FROM users"))
-		})
-
-		t.Run("2行目以降の名前の行は採らない", func(t *testing.T) {
-			t.Parallel()
-			assert.Empty(t, queryNameFromSQL("SELECT 1\n-- name: GetUser :one"))
-		})
-
-		t.Run("1行目の途中にある名前は採らない", func(t *testing.T) {
-			t.Parallel()
-			assert.Empty(t, queryNameFromSQL("SELECT 1 -- name: GetUser :one"))
-		})
-
-		t.Run("種類が無い行は採らない", func(t *testing.T) {
-			t.Parallel()
-			assert.Empty(t, queryNameFromSQL("-- name: GetUser\nSELECT 1"))
-		})
-
-		t.Run("種類の後に余分な文字がある行は採らない", func(t *testing.T) {
-			t.Parallel()
-			assert.Empty(t, queryNameFromSQL("-- name: GetUser :one user@example.com\nSELECT 1"))
-		})
-
-		t.Run("英数字とアンダースコア以外を含む名前は採らない", func(t *testing.T) {
-			t.Parallel()
-			assert.Empty(t, queryNameFromSQL("-- name: user@example.com :one\nSELECT 1"))
-		})
-
-		t.Run("空文字からは採らない", func(t *testing.T) {
-			t.Parallel()
-			assert.Empty(t, queryNameFromSQL(""))
 		})
 	})
 }

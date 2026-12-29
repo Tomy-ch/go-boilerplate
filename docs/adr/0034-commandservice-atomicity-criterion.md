@@ -385,7 +385,7 @@ Rejected for now; not excluded as a future evolution.
 <!-- = - Which rows a given workflow locks, and which business rule each lock protects, is feature content -->
 <!-- =   rather than an architectural decision, so it is specified with the feature. -->
 <!-- sample-api:replace-end -->
-- Related: [ADR-0033](0033-system-cqrs-dml-category.md) (`system_cqrs` category that carries
+- Related: [ADR-0033](0033-system-cqrs-category.md) (`system_cqrs` category that carries
   the outbox DML, outside the CQRS split); [ADR-0054](0054-transactional-outbox.md) (the
   outbox pattern, which addresses the dual-write anomaly between the database and an external
   endpoint — it is how a decomposed cascade is *delivered*, not what makes decomposition

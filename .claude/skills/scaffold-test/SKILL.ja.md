@@ -16,7 +16,7 @@
 - **HTTP 境界の統合テスト**（`internal/integration/` 配下）→ `scaffold-integration-test` を使う。本スキルは同一パッケージ内ユニットテスト専用。
 - 既存テストファイル全体の書き直し → 手で編集する。
 - 実装コードの生成 → 本スキルは test ファイルしか書かない。
-- 生成ファイル (`*.gen.go` / `*_mock.go` / `*.sql.go`) に対するテスト。
+- 生成ファイル (`*.gen.go` / `*_mock.go`) に対するテスト。
 
 ## 読む / 書く
 
@@ -48,7 +48,7 @@
 **触らない**:
 
 - 対象ソースファイル本体（`<subject>.go`）。
-- 生成成果物（`**/*.gen.go` / `*_mock.go` / `*.sql.go`）。
+- 生成成果物（`**/*.gen.go` / `*_mock.go`）。
 - `*/mock/` 配下（読むだけ）。
 - 他パッケージの test ファイル。
 
@@ -257,7 +257,7 @@ chain モードでは以下をスキップ:
 - ❌ table-driven `for` ループ（禁止 — 常にケース毎の逐次 `t.Run` sibling で書く）。
 - ❌ 手書き mock（`<package>/mock/*_mock.go` を使う）。
 - ❌ subject ソースファイルの編集。
-- ❌ 生成物の編集（`*.gen.go` / `*_mock.go` / `*.sql.go`）。
+- ❌ 生成物の編集（`*.gen.go` / `*_mock.go`）。
 - ❌ `assert.ErrorIs` / `assert.NoError`（testifylint `require-error`）。
 - ❌ コメント付き `-race` 理由なしでの `t.Parallel()` 省略。
 - ❌ サブケースでの `t.Run` 省略。

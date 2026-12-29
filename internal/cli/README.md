@@ -17,7 +17,6 @@ live in `cmd/` (package `main`). This split keeps the core unit-testable and the
 |`job`|`job/`|`cmd/job.go`|Execute a registered job (`job <job-name> [args...]`)|
 |`fix-collation`|`fixcollation/`|`cmd/fix_collation.go`|Fix PostgreSQL collation version mismatch|
 |`dump-schema`|`dumpschema/`|`cmd/dump_schema.go`|Dump and format DB schema|
-|`merge-dml`|`mergedml/`|`cmd/merge_dml.go`|Merge DML directory SQL files by type|
 |`worker`|`worker/`|`cmd/worker.go`|Run a registered worker (`worker <worker-name>`)|
 |`outbox-relay`|`outbox/`|`cmd/outbox_relay.go`|Run the outbox relay; `replay` subcommand returns dead rows to pending|
 |`realtime-init`|`realtimeinit/`|`cmd/realtime_init.go`|Create the Realtime Delivery tables (EventLog / StreamTicket / InstanceLease) in the DynamoDB-compatible store and the fan-out topic on the SNS-compatible broker; idempotent one-shot, never run at application start|

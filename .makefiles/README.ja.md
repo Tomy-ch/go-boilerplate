@@ -7,7 +7,7 @@
 Make ターゲットは主に以下の単位で整理されています。
 
 - `.makefiles/app` : アプリケーション起動・常駐プロセス(worker / outbox-relay)・Job 実行・埋め込み env 材料化
-- `.makefiles/database` : DB 初期化 / マイグレーション / シード / DML / スキーマ
+- `.makefiles/database` : DB 初期化 / マイグレーション / シード / スキーマ / DAO
 - `.makefiles/sql` : SQL Lint / Fix
 - `.makefiles/markdown` : Markdown Lint / Fix
 - `.makefiles/security` : Trivy 依存脆弱性スキャン
@@ -134,7 +134,7 @@ make outbox-relay ARGS="replay --message-id=<id>"
 ## `.makefiles/database` 系
 
 DB 操作全般を扱うターゲット群です。
-マイグレーション、シード投入、DML マージ、スキーマ生成、DB 初期化などを提供します。
+マイグレーション、シード投入、スキーマと DAO の生成、DB 初期化などを提供します。
 
 ### DB 初期化関連
 
@@ -199,36 +199,13 @@ make db-migrate-up-10 DB=local
 | `make gen-db-schema` | 当該ブランチの migration から、SchemaCrawler の HTML を `docs/db-schema/` に生成します。出力はコミットします。 | `schema-gen-db` を実行し、そのデータベースに対して `gen-db-schema-pages-ci` を実行します。共有 PostgreSQL が起動している必要があります（`make infra-up`）。`DB=` は無視します。スロットの無い worktree では止まります。 |
 | `make gen-db-schema-pages-ci` | マイグレーション済みの PostgreSQL から SchemaCrawler の HTML を生成します。 | CI 用（GitHub Pages と差分の検査）。`SCHEMA_DOCS_DIR` に出力先の絶対パス、`SCHEMA_DOCS_NETWORK` に PostgreSQL のサービスネットワークを指定します。 |
 | `make schema-gen-db` | 所有者ごとの使い捨てデータベース（`gen_schema`、スロット保持中は `gen_schema_wt<N>`）を当該ブランチの migration から作り直します。 | `dump-schema`・`gen-db-schema`・`gen-dao` の前提です。データベースごと削除します。名前は保持中のスロットから決まり（`db-slot env`）、`make` の変数では変わりません。別の生成がこのデータベースを使っている間は待ちます。 |
-| `make dump-schema` | スキーマダンプを実行します。 | SQLC 生成や DML マージの前処理として利用します。`schema-gen-db` を実行し、そのデータベースをダンプします。 |
+| `make dump-schema` | スキーマダンプを実行します。 | `make go-dao-typecheck-ci` が読む `database/gen/schema.gen.sql` を書き出します。`schema-gen-db` を実行し、そのデータベースをダンプします。 |
 | `make dump-schema-ci` | Docker を介さず、直接 `cmd/main.go dump-schema` を実行します。 | CI 用ターゲットです。 |
 | `make gen-dao` | `internal/infrastructure/rdb/dao/gen/` の GORM Gen の model と DAO を作り直します。 | `schema-gen-db` を実行し、そのデータベースの、`schema_migrations` を除くすべての表を読みます。migration を足しても、直す一覧はありません。`gen-query` からも実行します。 |
 | `make gen-dao-ci` | Docker を介さず、`DB_NAME` が指すデータベースから作り直します。 | CI 用ターゲットです。 |
 | `make sql-fix-collation` | この checkout が所有するデータベース 1 つの索引を作り直し、コラテーションのバージョンを更新します。 | この checkout が所有する別のデータベースを `DB=<name>` で指定しなければ、local のデータベースを使います。スロットの無い worktree では断ります。`template1` には `fix-collation --database template1` を直接実行します。 |
 | `make sql-fix-collation-ci` | Docker を介さず、直接コラテーション修正処理を実行します。 | CI 用ターゲットです。`DB=<name>` を、所有者を確かめずに使います。 |
 | `make db-ensure` | `DB` が指すデータベースを、無ければ作成し、`pg_trgm` 拡張を初期化します。 | 冪等です。データベースの所有を必要とします。 |
-
-### DML マージ関連
-
-| コマンド | 説明 | 補足 |
-| --- | --- | --- |
-| `make merge-dml` | すべての DML マージ処理を実行します。 | `merge-dml-repo` → `merge-dml-qs` → `merge-dml-sysq` → `merge-dml-cs` を順に実行します。 |
-| `make merge-dml-repo` | Repository 用 DML をマージします。 | なし |
-| `make merge-dml-qs` | Query Service 用 DML をマージします。 | なし |
-| `make merge-dml-cs` | Command Service 用 DML をマージします。 | なし |
-| `make merge-dml-sysq` | System Query 用 DML をマージします。 | なし |
-| `make merge-dml-core type="<type>" work-dir="<dir>"` | 指定した種別の DML マージを実行します。 | Docker コンテナ経由で `make merge-dml-ci-core` を呼び出します。 |
-| `make merge-dml-ci` | すべての DML マージ処理を直接実行します。 | CI 用ターゲットです。 |
-| `make merge-dml-ci-repo` | Repository 用 DML をマージします。 | CI 用ターゲットです。 |
-| `make merge-dml-ci-qs` | Query Service 用 DML をマージします。 | CI 用ターゲットです。 |
-| `make merge-dml-ci-cs` | Command Service 用 DML をマージします。 | CI 用ターゲットです。 |
-| `make merge-dml-ci-sysq` | System Query 用 DML をマージします。 | CI 用ターゲットです。 |
-| `make merge-dml-ci-core type="<type>" work-dir="<dir>"` | `cmd/main.go merge-dml` を直接実行します。 | CI 用ターゲットです。 |
-
-例:
-
-```sh
-make merge-dml-core type="repository" work-dir="/app"
-```
 
 ### DB スロットプール（worktree）関連
 
@@ -244,32 +221,28 @@ make merge-dml-core type="repository" work-dir="/app"
 ## `.makefiles/sql` 系
 
 SQL ファイルに対する静的検査と自動修正を扱うターゲット群です。
-対象は Migration / DML / Seed SQL です。
+対象は Migration / Seed SQL です。
 
 ### SQL Lint 関連
 
 | コマンド | 説明 | 補足 |
 | --- | --- | --- |
-| `make sql-lint` | SQL の Lint を一括実行します。 | `sql-lint-migrations` → `sql-lint-dml` → `sql-lint-seed` を順に実行します。 |
+| `make sql-lint` | SQL の Lint を一括実行します。 | `sql-lint-migrations` → `sql-lint-seed` を順に実行します。 |
 | `make sql-lint-migrations` | マイグレーション SQL の Lint を実行します。 | なし |
-| `make sql-lint-dml` | DML SQL の Lint を実行します。 | なし |
 | `make sql-lint-seed` | シードデータ SQL の Lint を実行します。 | なし |
-| `make sql-lint-ci` | 全カテゴリの SQL Lint を 1 コンテナで実行します。 | CI 用ターゲット。`sql-lint-migrations-ci` / `sql-lint-dml-ci` / `sql-lint-seed-ci` に依存します。 |
+| `make sql-lint-ci` | 全カテゴリの SQL Lint を 1 コンテナで実行します。 | CI 用ターゲット。`sql-lint-migrations-ci` / `sql-lint-seed-ci` に依存します。 |
 | `make sql-lint-migrations-ci` | `database/migrations/` に対して `sqlfluff lint` を実行します。 | CI 用ターゲットです。 |
-| `make sql-lint-dml-ci` | `database/dml/` に対して `sqlfluff lint` を実行します。 | CI 用ターゲットです。 |
 | `make sql-lint-seed-ci` | `database/seed/` に対して `sqlfluff lint` を実行します。 | CI 用ターゲットです。 |
 
 ### SQL Fix 関連
 
 | コマンド | 説明 | 補足 |
 | --- | --- | --- |
-| `make sql-fix` | SQL の自動修正を一括実行します。 | `sql-fix-migrations` → `sql-fix-dml` → `sql-fix-seed` を順に実行します。 |
+| `make sql-fix` | SQL の自動修正を一括実行します。 | `sql-fix-migrations` → `sql-fix-seed` を順に実行します。 |
 | `make sql-fix-migrations` | マイグレーション SQL の自動修正を実行します。 | なし |
-| `make sql-fix-dml` | DML SQL の自動修正を実行します。 | なし |
 | `make sql-fix-seed` | シードデータ SQL の自動修正を実行します。 | なし |
-| `make sql-fix-ci` | 全カテゴリの SQL 自動修正を 1 コンテナで実行します。 | CI 用ターゲット。`sql-fix-migrations-ci` / `sql-fix-dml-ci` / `sql-fix-seed-ci` に依存します。 |
+| `make sql-fix-ci` | 全カテゴリの SQL 自動修正を 1 コンテナで実行します。 | CI 用ターゲット。`sql-fix-migrations-ci` / `sql-fix-seed-ci` に依存します。 |
 | `make sql-fix-migrations-ci` | `database/migrations/` に対して `sqlfluff fix` を実行します。 | CI 用ターゲットです。 |
-| `make sql-fix-dml-ci` | `database/dml/` に対して `sqlfluff fix` を実行します。 | CI 用ターゲットです。 |
 | `make sql-fix-seed-ci` | `database/seed/` に対して `sqlfluff fix` を実行します。 | CI 用ターゲットです。 |
 
 ## `.makefiles/markdown` 系
@@ -415,11 +388,6 @@ Trivy スキャン）は放置します。ループで回すものではない�
 | --- | --- | --- |
 | `make gen-go-code` | Go のコード生成を実行します。 | Docker コンテナ内で `go generate ./...` を実行します。 |
 | `make gen-go-code-ci` | Docker を介さず、`go generate ./...` を直接実行します。 | CI 用ターゲットです。 |
-| `make gen-sqlc` | SQLC のコード生成をまとめて実行します。 | `remove-generated-sqlc` → `sqlc-generate` を順に実行します。 |
-| `make remove-generated-sqlc` | 既存の SQLC 生成コードを削除します。 | なし |
-| `make sqlc-generate` | SQLC によるコード生成を実行します。 | なし |
-| `make remove-generated-sqlc-ci` | `$(SQLC_OUT)` 配下の `*.gen.sql.go` を削除します。 | CI 用ターゲットです。 |
-| `make sqlc-generate-ci` | `sqlc generate -f sqlc.yaml` を直接実行します。 | CI 用ターゲットです。 |
 
 ### Go フォーマット・Lint・依存更新関連
 
@@ -428,7 +396,7 @@ Trivy スキャン）は放置します。ループで回すものではない�
 | `make fmt` | Go コードをフォーマットします。 | `go fmt ./...` を実行します。 |
 | `make go-lint` | GolangCI-Lint による静的解析を実行します。 | なし |
 | `make go-lint-config-check` | golangci の 3 設定が構文として妥当か検証します（`golangci-lint config verify`）。 | CI が重い lint の前に実行します。ゲートが読むのは `.golangci.yaml` だけなので、残る 2 つが受ける唯一の検査です（ADR-0088）。 |
-| `make go-dao-typecheck-ci` | GORM に依存するすべてのパッケージが、生成された DAO を許した形だけで使っているかを、型まで調べます。DAO を生成・接続するパッケージと SQL の監査は、名前を挙げて除きます。 | CI 用ターゲットで（`.makefiles/go/dao-typecheck.mk`）、`go-lint.yaml` と `sample-removal-check.yaml` が実行します。DB は不要です。DAO の操作が 1 つも見つからなければ失敗します。`DAO_TYPECHECK_FLAGS` に `-allow-empty` があるときは合格にします。 |
+| `make go-dao-typecheck-ci` | GORM に依存するすべてのパッケージが、生成された DAO を許した形だけで使っているかを、型まで調べます。DAO を生成・接続するパッケージは、名前を挙げて除きます。 | CI 用ターゲットで（`.makefiles/go/dao-typecheck.mk`）、`go-lint.yaml` と `sample-removal-check.yaml` が実行します。DB は不要です。DAO の操作が 1 つも見つからなければ失敗します。`DAO_TYPECHECK_FLAGS` に `-allow-empty` があるときは合格にします。 |
 | `make go-dao-typecheck-cover-ci` | `scripts/lint/dao-typecheck` だけのカバレッジが `SCRIPTS_COVERAGE_THRESHOLD` を下回ると失敗します。 | CI 用ターゲットです（`.makefiles/go/dao-typecheck.mk`）。`go-test.yaml` が実行します。`cover-scripts` は全部の道具をまとめて測るので、この検査だけの低下が隠れます。 |
 | `make go-lint-fast` | `.golangci-fast.yaml` で静的解析を実行します（違反が波及する規則だけ）。 | ゲートではありません。可否は `go-lint` と CI が決めます。`go-test-arch` と対の、手元の答えが要るときに使う軽い組です（ADR-0088）。 |
 | `make go-fix` | GolangCI-Lint の自動修正を実行します。 | なし |
@@ -440,15 +408,13 @@ Trivy スキャン）は放置します。ループで回すものではない�
 | コマンド | 説明 | 補足 |
 | --- | --- | --- |
 | `make go-test-arch` | `internal/architest` だけを実行します。 | DB 不要・約 1 秒。depguard が表現できない検査（集約間 import の隔離、DI パリティ、route パリティ）を受け持ちます。`go-lint-fast` と対の、手元の答えが要るときに使う軽い組です。 |
-| `make go-test` | CI 用のテストを実行します。 | `gen` / `cmd` / `mock` / `apperror` / `scripts` を除外したパッケージ群に対して `go test` を実行します（`internal/cli` コアは計測対象に含まれます）。SQL の監査（`rdb/sqlaudit/live`）は、1 回だけ走るように `go-test-sqlaudit-ci` に任せます。 |
+| `make go-test` | CI 用のテストを実行します。 | `gen` / `cmd` / `mock` / `apperror` / `scripts` を除外したパッケージ群に対して `go test` を実行します（`internal/cli` コアは計測対象に含まれます）。 |
 | `make go-test-cached` | ローカル用にテストキャッシュを有効にしてテストを実行します。 | 手元で繰り返し走らせるとき向け。除外パッケージは `test` と同じですが、`-count=1` を付けずキャッシュ結果を再利用します。 |
 | `make gen-test-repo` | テストを実行し、HTML カバレッジレポートを生成します。 | 出力先は `docs/coverage/index.html` です。 |
 | `make go-test-cover-ci` | カバレッジ付きでテストを実行します。 | CI 用ターゲットで、`coverage.out` を出力します。 |
 | `make go-test-apperror-ci` | `internal/apperror` のテストを実行します。カバレッジの対象から外れていて、ほかのターゲットでは走りません。 | CI 用ターゲットです。`go-test.yaml` が実行します。 |
 | `make go-test-warm-ci` | `go-test-cover-ci` がコンパイルする物を、テストを走らせずにコンパイルします。 | ビルドキャッシュのための CI 用ターゲットです（[`go-test-cache-warm.yaml`](../.github/workflows/README.ja.md#キャッシュの安全性)）。DB は要りません。リンク済みのテストのバイナリは Go がキャッシュしないため、リンクは毎回やり直します。 |
 | `make cover-gate` | 総カバレッジが閾値を下回ると fail します。 | CI ゲート。`COVERAGE_THRESHOLD`（既定 90）。`coverage.out` が必要（先に `go-test-cover-ci`）。 |
-| `make go-test-sqlaudit-ci` | SQL の監査（`internal/infrastructure/rdb/sqlaudit/live` の `^TestSQLAudit`）を実行し、ライブラリの動きの実測を `SQLAUDIT_RAW_DIR`（既定 `tmp/sqlaudit/raw`）へ、監査する区間ごとの記録を、走らせた commit を添えて `SQLAUDIT_RECORDS_DIR`（既定 `tmp/sqlaudit/records`）へ書きます。 | CI 用ターゲットです（`.makefiles/go/sqlaudit.mk`）。`go test` の標準出力と標準エラーは、どちらも画面に出さず、生のフォルダの隣のファイルへ書きます。`go-test` と同じく、この checkout が持つテスト用のデータベースを使うので、手元で監査を走らせるときもこれを使います。 |
-| `make sqlaudit-records-verify-ci` | 秘匿のケースが入れた値がどれかの出力ファイルに残っていれば失敗します。次に、記録を `sqlaudit/testdata/audit_expectations.json` と照合し、すべて一致し、どれも checkout した commit で書かれたときだけ `SQLAUDIT_VERIFIED`（既定 `tmp/sqlaudit/verified.json`）を書きます。出力には、その commit と木、親、workflow の run を添えます。commit していない変更は見分けないので、手元の結果はその commit の証明にはなりません。食い違いは理由と場所だけを出し、観測した値は出しません。 | CI 用ターゲットで、`go-test-sqlaudit-ci` の後に実行します。 |
 | `make go-test-scripts` | CI 用に `scripts/` 配下ツールのテストを実行します。 | `scripts/` は上記のカバレッジ対象から除外されているため、専用の実行経路が必要です。`cover-gate` の対象には入りません。`actions-shellcheck` のテストは host の `shellcheck`（`install-tools` が導入）を必要とし、無ければ自分で skip します。CI は `REQUIRE_SHELLCHECK` を立てて、その skip を失敗に変えます。 |
 | `make go-test-fails` | `go test` のログから、成功しか報告していない行 — `ok` 行 / `[no test files]` 行 / 単独の `coverage:` 行 — をすべて落として表示します。絶対パスはリポジトリ相対へ縮め、`gh run view --log` が各行へ付ける `<job>/<step>/<timestamp>` 接頭辞も剥がします（1 行が短くなるうえ、接頭辞に潰されていた行頭アンカーが復活します）。`LOG=` でログを指定でき（既定は `make ai-go-test` が残す `tmp/ai-logs/go-test.txt`）、`LOG=-` は標準入力を読むため、`gh run view --log-failed \| make go-test-fails LOG=-` で CI のログにも同じ絞り込みを当てられます。 | `coverage:` 行こそがこのターゲットの存在理由です。`go-test-cover-ci` と `gen-test-repo` は対象パッケージ全部を `-coverpkg` に渡すため、`go test` はカバレッジを報告するたびにそのリスト全体を複製します。結果として 1 回の失敗 run が数 MB を出力し、そのなかで失敗は数十バイトしかありません。`::group::` で折りたたんでも代わりにはなりません。折りたたむのはブラウザの表示だけで、`gh run view` が取得するログには全バイトが残ります。捨てても失うものはありません — `cover-gate` が読むのは標準出力ではなく `coverage.out` です。許可リストではなく拒否リストなので、落とすのは「通った」としか言っていない行だけであり、想定外の panic / ビルドエラー / race レポートはそのまま通ります。元のログもディスクに残ります。ログを読むだけで、何も実行しません。 |
 | `make cover-scripts` | `scripts/` 配下ツールの総カバレッジを計測し、`SCRIPTS_COVERAGE_THRESHOLD` を下回ったら失敗します。 | `make cover-gate` とは分けています。ツールは専用のプロファイルとしきい値を持つので、片方の総計がもう片方の低下を隠しません。`shellcheck` が PATH に必要です。無いとそのテストが skip され、総計が下がります。プロファイルは実行後に削除されます。 |
@@ -578,10 +544,7 @@ make graphify-query Q="transaction boundary" GRAPH=graphify-out/shared/graph.jso
 | `make gen-api` | API 関連の生成処理をまとめて実行します。 | `gen-bundle-oapi` →  `gen-api-docs` → `gen-go-code` を実行します。 |
 | `make gen-docs` | ドキュメント関連の生成処理をまとめて実行します。 | `gen-portal-docs`、`gen-docs-json`、`gen-portal-build` を実行します。 |
 | `make gen-all-docs` | ローカルの表示用ドキュメントを生成します。 | `gen-api-docs`、`gen-db-schema`、`gen-docs`、`gen-test-repo` をこの順に実行します（ポータルの目次は、DB レポートが既に在るときだけリンクを作ります）。公開用 DB レポートは、Pages CI が別に生成します。 |
-| `make gen-query` | SQLC コード、DAO、DB スキーマのページの生成をまとめて実行します。 | `dump-schema`・`gen-db-schema`・`gen-dao` → `merge-dml` → `gen-sqlc` → `fmt` を順に実行します。範囲を絞った `gen-query-*` は、スキーマのページを更新しません。 |
-| `make gen-query-repo` | Repository 用 SQLC コード生成を実行します。 | `dump-schema` → `merge-dml-repo` → `gen-sqlc` を実行します。 |
-| `make gen-query-qs` | Query Service 用 SQLC コード生成を実行します。 | `dump-schema` → `merge-dml-qs` → `gen-sqlc` を実行します。 |
-| `make gen-query-sysq` | System Query 用 SQLC コード生成を実行します。 | `dump-schema` → `merge-dml-sysq` → `gen-sqlc` を実行します。 |
+| `make gen-query` | スキーマダンプ、DB スキーマのページ、DAO をまとめて生成します。 | migration から作った 1 つの使い捨てデータベースから 3 つとも生成し、その後に `fmt` を実行します。 |
 
 ## `.makefiles/github` 系
 

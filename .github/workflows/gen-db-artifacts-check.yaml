@@ -4,20 +4,14 @@ run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', 
 on:
   pull_request:
     paths:
-      - '.github/actions/setup-mise/**'
       - 'makefile'
       - '.github/workflows/gen-db-artifacts-check.yaml'
       - '.github/actions/setup-postgres/**'
       - 'database/**.sql'
       - 'docker/database/**.sql'
       - '.makefiles/**.mk'
-      - 'sqlc.yaml'
-      - 'mise.toml'
-      - 'mise.tool.toml'
       - 'internal/cli/dumpschema/**'
-      - 'internal/cli/mergedml/**'
       - 'cmd/dump_schema.go'
-      - 'cmd/merge_dml.go'
       - 'cmd/migrate.go'
       - 'go.mod'
       - 'go.sum'
@@ -25,7 +19,6 @@ on:
       - 'embed.go'
       - 'docker/schemacrawler/**'
       - 'docs/db-schema/**'
-      - 'internal/infrastructure/rdb/sqlc/gen/**'
       - 'internal/infrastructure/rdb/dao/**'
       - 'scripts/app/dao-gen/**'
       - 'env/.env'
@@ -103,7 +96,6 @@ jobs:
             dl.google.com
             go.dev
             golang.org
-            downloads.sqlc.dev
             nodejs.org
             registry.npmjs.org
             get.pnpm.io
@@ -148,12 +140,6 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-
-      - name: Setup mise and required tools
-        uses: ./.github/actions/setup-mise
-        with:
-          tools: sqlc
-          github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Setup DB
         id: setup_db
@@ -211,12 +197,6 @@ jobs:
         env:
           SCHEMA_DOCS_NETWORK: ${{ job.services.database.network }}
         run: SCHEMA_DOCS_DIR="$GITHUB_WORKSPACE/docs/db-schema" make gen-db-schema-pages-ci
-      - name: Merge DML
-        run: make merge-dml-ci work-dir="."
-      - name: Remove generated SQLC code
-        run: make remove-generated-sqlc-ci
-      - name: Generate SQLC code
-        run: make sqlc-generate-ci
       - name: Format generated code
         run: make fmt
       # The materialized env/.env is not generated output, so exclude it from the drift check.
@@ -265,12 +245,12 @@ jobs:
           else
             echo "source_modified=false" >> "$GITHUB_OUTPUT"
           fi
-          if grep -qE '^(docker/schemacrawler/|\.github/actions/setup-(mise|postgres)/|\.github/workflows/gen-db-artifacts-check\.yaml$|env/\.env(\.ci)?$|\.makefiles/.*\.mk$|makefile$|go\.(mod|sum)$|sqlc\.yaml$|mise(\.tool)?\.toml$|embed\.go$|cmd/(dump_schema|merge_dml|migrate)\.go$|internal/cli/(dumpschema|mergedml|migrate)/|internal/infrastructure/rdb/dao/generator/|scripts/app/dao-gen/)' <<< "$changed"; then
+          if grep -qE '^(docker/schemacrawler/|\.github/actions/setup-postgres/|\.github/workflows/gen-db-artifacts-check\.yaml$|env/\.env(\.ci)?$|\.makefiles/.*\.mk$|makefile$|go\.(mod|sum)$|embed\.go$|cmd/(dump_schema|migrate)\.go$|internal/cli/(dumpschema|migrate)/|internal/infrastructure/rdb/dao/generator/|scripts/app/dao-gen/)' <<< "$changed"; then
             echo "generator_modified=true" >> "$GITHUB_OUTPUT"
           else
             echo "generator_modified=false" >> "$GITHUB_OUTPUT"
           fi
-          if grep -qE '^(database/gen/|docs/db-schema/|internal/infrastructure/rdb/(sqlc/gen|dao)/)' <<< "$changed"; then
+          if grep -qE '^(database/gen/|docs/db-schema/|internal/infrastructure/rdb/dao/)' <<< "$changed"; then
             echo "artifact_modified=true" >> "$GITHUB_OUTPUT"
           else
             echo "artifact_modified=false" >> "$GITHUB_OUTPUT"

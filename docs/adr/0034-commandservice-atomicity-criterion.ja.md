@@ -377,7 +377,7 @@ failure として顕在化させて操作ごとの判断を不要にする案。
 <!-- = - どのワークフローがどの行をロックし、各ロックがどの業務ルールを守るのかは、アーキテクチャ -->
 <!-- =   上の決定ではなく機能の内容であり、機能とともに記述する。 -->
 <!-- sample-api:replace-end -->
-- 関連: [ADR-0033](0033-system-cqrs-dml-category.ja.md)（CQRS 分割の外側で outbox の
+- 関連: [ADR-0033](0033-system-cqrs-category.ja.md)（CQRS 分割の外側で outbox の
   DML を担う `system_cqrs` カテゴリ）、
   [ADR-0054](0054-transactional-outbox.ja.md)（DB への書き込みと外部エンドポイントへの
   publish の間の dual-write anomaly を解く outbox パターン。分解したカスケードを*配送する*
