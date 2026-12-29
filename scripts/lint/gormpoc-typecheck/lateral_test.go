@@ -148,8 +148,8 @@ func Test_checker_keepOpen(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("読み取りの行を、部品の関数で選ぶ In", selects(readRows+chosenRows+").Find()", ""))
-		t.Run("読み取りの行を、部品の関数で選ぶ Exists", selects(readRows+foundRows+").Find()", ""))
+		t.Run("読み取りの行を、部品の関数で選ぶ In", producesPart(readRows+chosenRows+").Find()", ""))
+		t.Run("読み取りの行を、部品の関数で選ぶ Exists", producesPart(readRows+foundRows+").Find()", ""))
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -158,13 +158,13 @@ func Test_checker_keepOpen(t *testing.T) {
 		t.Run("外側の列を使わない Exists で、書き込みの行を選ぶ", produces("_, "+outbox(
 			"Where(gen.Exists(q.RealtimeStreamSequence.WithContext(ctx).Where(q.RealtimeStreamSequence.StreamID.Eq(name)))).Delete()",
 		), "empty"))
-		t.Run("書き込みの行を、部品の関数で選ぶ In", selects(readRows+chosenRows+").Delete()", "empty"))
-		t.Run("書き込みの行を、部品の関数で選ぶ Exists", selects(readRows+foundRows+").Delete()", "empty"))
-		t.Run("書き込みの行を選ぶ副問い合わせの中の、部品の関数で選ぶ Exists", selects(
+		t.Run("書き込みの行を、部品の関数で選ぶ In", producesPart(readRows+chosenRows+").Delete()", "empty"))
+		t.Run("書き込みの行を、部品の関数で選ぶ Exists", producesPart(readRows+foundRows+").Delete()", "empty"))
+		t.Run("書き込みの行を選ぶ副問い合わせの中の、部品の関数で選ぶ Exists", producesPart(
 			`q.RealtimeStreamSequence.WithContext(driver.WithQueryName(ctx, "f")).Where(gen.Exists(o.WithContext(ctx).Where(o.AggregateID.EqCol(q.RealtimeStreamSequence.StreamID), `+foundRows+"))).Delete()",
 			"empty",
 		))
-		t.Run("書き込みの行を選ぶ Exists の中の、部品の関数で選ぶ In", selects(
+		t.Run("書き込みの行を選ぶ Exists の中の、部品の関数で選ぶ In", producesPart(
 			`q.RealtimeStreamSequence.WithContext(driver.WithQueryName(ctx, "f")).Where(gen.Exists(o.WithContext(ctx).Where(o.AggregateID.EqCol(q.RealtimeStreamSequence.StreamID), `+chosenRows+"))).Delete()",
 			"empty",
 		))
