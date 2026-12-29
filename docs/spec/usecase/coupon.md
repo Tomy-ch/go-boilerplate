@@ -184,6 +184,7 @@ output:
     - ロックを取らないため、返した値は返した瞬間から古くなる
   errors:
     - 未認証: 401
+    - 購入の小計か値引き額が、決済スケールに収まらない: 422
 
 - name: IssueCoupon
   tx_required: true
