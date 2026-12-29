@@ -574,6 +574,13 @@ CommandService テストは加えて次を検証します:
 |`repository/product/product_repository.go`|`UpdateStock`|`safecast.IntToInt32(p.Quantity())` のエラー|同上|
 |`repository/product/product_repository.go`|`insertImages`|`safecast.IntToInt16(img.DisplaySort())` のエラー|`product` が `displaySort` を `[1, math.MaxInt16]` に検証済み|
 |`repository/product/product_repository.go`|`syncImages`|`safecast.IntToInt16(img.DisplaySort())` のエラー|同上|
+|`repository/cart/cart_repository.go`|`Create`|`safecast.IntToInt32(item.Quantity())` のエラー|`cart` が各明細の `quantity` を `[1, 99]` に検証済み|
+|`repository/cart/cart_repository.go`|`Update`|`safecast.IntToInt32(item.Quantity())` のエラー|同上|
+|`repository/campaign/campaign_repository.go`|`Create`|`c.PerUserLimit()` / `c.IssuedCount()` の `safecast.IntToInt32` のエラー|`campaign` がどちらも `totalLimit` 以下に保ち、`totalLimit` の変換が先に失敗する|
+|`repository/coupon/coupon_repository.go`|`Create`|`safecast.IntToInt16(...Kind().Code())` のエラー|`DiscountKind` / `ScopeKind` は決まった値だけの集合で、コードは 1 桁|
+|`command_service/product/product_discontinue_command_service.go`|`IssueDiscontinuationCoupons`|`uuid.New()` のエラー|`crypto/rand` が失敗したときだけ|
+|`command_service/coupon/coupon_bulk_issue_command_service.go`|`IssuePromotionalCoupons`|`uuid.New()` のエラー|`crypto/rand` が失敗したときだけ|
+|`command_service/coupon/insert_coupons.go`|`InsertCoupons`|`safecast.IntToInt16(...Kind().Code())` のエラー|`DiscountKind` / `ScopeKind` は決まった値だけの集合で、コードは 1 桁|
 <!-- sample-api:replace-with -->
 <!-- = |ファイル|関数|未被覆の分岐|到達不能な理由| -->
 <!-- = |---|---|---|---| -->
