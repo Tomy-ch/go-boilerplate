@@ -142,6 +142,31 @@ func Test_usecase_ListUsersByKeywordWithTotal(t *testing.T) {
 			assert.Equal(t, prefectureDomain.Name(), actual.Items[0].PrefectureName)
 		})
 
+		t.Run("総件数が一覧の件数を下回っても、補正もエラーもせずそのまま返す", func(t *testing.T) {
+			t.Parallel()
+
+			prefectureDomain, err := prefecture.New(prefectureID, "Tokyo", 1)
+			require.NoError(t, err)
+
+			ctrl := gomock.NewController(t)
+			userRepo := mock_user.NewMockRepository(ctrl)
+			userRepo.EXPECT().
+				SearchByKeyword(gomock.Any(), keywords, active, p.Limit32(), p.Offset32()).
+				Return(user.Users{newSearchTestUser(t, prefectureID, now)}, nil)
+			userRepo.EXPECT().CountByKeyword(gomock.Any(), keywords, active).Return(int64(0), nil)
+			pftRepo := mock_prefecture.NewMockRepository(ctrl)
+			pftRepo.EXPECT().
+				FindByIDs(gomock.Any(), []uuid.UUID{prefectureID}).
+				Return(prefecture.Prefectures{prefectureDomain}, nil)
+
+			u := &usecase{tracer: lt, userRepo: userRepo, pftRepo: pftRepo, authorizer: newAllowAuthorizer(ctrl)}
+
+			actual, err := u.ListUsersByKeywordWithTotal(ctx, newTestAuthn(t), filter, p)
+			require.NoError(t, err)
+			assert.Len(t, actual.Items, 1)
+			assert.Equal(t, int64(0), actual.Total)
+		})
+
 		t.Run("該当ユーザーが0件の場合、空リストと総件数0が返る", func(t *testing.T) {
 			t.Parallel()
 

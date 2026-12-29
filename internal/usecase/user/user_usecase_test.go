@@ -447,6 +447,24 @@ func Test_usecase_ListUsersWithTotal(t *testing.T) {
 			assert.Equal(t, int64(10), actual.Total)
 		})
 
+		t.Run("総件数が一覧の件数を下回っても、補正もエラーもせずそのまま返す", func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+
+			userRepo := mock_user.NewMockRepository(ctrl)
+			userRepo.EXPECT().FindByActive(gomock.Any(), nil, p.Limit32(), p.Offset32()).Return(user.Users{userDomain}, nil)
+			userRepo.EXPECT().CountByActive(gomock.Any(), nil).Return(int64(0), nil)
+			pftRepo := mock_prefecture.NewMockRepository(ctrl)
+			pftRepo.EXPECT().FindByIDs(gomock.Any(), []uuid.UUID{prefectureID}).Return(prefecture.Prefectures{prefectureDomain}, nil)
+
+			uc := &usecase{tracer: lt, userRepo: userRepo, pftRepo: pftRepo, authorizer: newAllowAuthorizer(ctrl)}
+
+			actual, err := uc.ListUsersWithTotal(ctx, newTestAuthn(t), nil, p)
+			require.NoError(t, err)
+			assert.Len(t, actual.Items, 1)
+			assert.Equal(t, int64(0), actual.Total)
+		})
+
 		t.Run("該当ユーザーが0件の場合、空リストと総件数0が返る", func(t *testing.T) {
 			t.Parallel()
 			ctrl := gomock.NewController(t)

@@ -104,6 +104,51 @@ func Test_usecase_SetItem(t *testing.T) {
 			assert.Equal(t, int64(2000), actual.SubtotalAmount)
 		})
 
+		t.Run("トークンを持たないゲストが同じ要求を送り直すと別のカートとトークンになる", func(t *testing.T) {
+			t.Parallel()
+
+			const resentSessionToken = "resent-session-token-for-tests-000000000000"
+
+			ctrl := gomock.NewController(t)
+			var saved []*cart.Cart
+			cartRepo := mock_cart.NewMockRepository(ctrl)
+			cartRepo.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil).Times(2)
+			cartRepo.EXPECT().Update(gomock.Any(), gomock.Any()).
+				DoAndReturn(func(_ context.Context, c *cart.Cart) error {
+					saved = append(saved, c)
+					return nil
+				}).Times(2)
+
+			productRepo := mock_product.NewMockRepository(ctrl)
+			productRepo.EXPECT().FindPublishedByID(gomock.Any(), productID).
+				Return(newTestProduct(t, productID, "10.00", 5), nil).Times(2)
+			productRepo.EXPECT().FindByIDs(gomock.Any(), []uuid.UUID{productID}).
+				Return(product.Products{newTestProduct(t, productID, "10.00", 5)}, nil).Times(2)
+
+			tokenGen := mock_token.NewMockGenerator(ctrl)
+			gomock.InOrder(
+				tokenGen.EXPECT().Generate().Return(issuedSessionToken, nil),
+				tokenGen.EXPECT().Generate().Return(resentSessionToken, nil),
+			)
+
+			uc := newSetItemUsecase(t, cartRepo, productRepo, tokenGen, now)
+			params := SetItemParams{ProductID: productID, Quantity: 2}
+
+			first, err := uc.SetItem(t.Context(), params)
+			require.NoError(t, err)
+			resent, err := uc.SetItem(t.Context(), params)
+			require.NoError(t, err)
+
+			require.NotNil(t, first.SessionToken)
+			require.NotNil(t, resent.SessionToken)
+			require.Len(t, saved, 2)
+			assert.NotEqual(t, saved[0].ID(), saved[1].ID())
+			assert.Equal(t, issuedSessionToken, *first.SessionToken)
+			assert.Equal(t, issuedSessionToken, saved[0].SessionToken().Value())
+			assert.Equal(t, resentSessionToken, *resent.SessionToken)
+			assert.Equal(t, resentSessionToken, saved[1].SessionToken().Value())
+		})
+
 		t.Run("作成が競合しても勝った側のカートへ設定する", func(t *testing.T) {
 			t.Parallel()
 
