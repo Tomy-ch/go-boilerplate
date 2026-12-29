@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -236,7 +237,7 @@ func Test_run(t *testing.T) {
 				[]string{"-out", t.TempDir()},
 				&bytes.Buffer{},
 			)
-			require.ErrorContains(t, err, "本文を書き出せません")
+			require.ErrorIs(t, err, syscall.EISDIR)
 		})
 
 		t.Run("警告を書き出せなければ失敗する", func(t *testing.T) {
@@ -466,7 +467,7 @@ func Test_appendTitle(t *testing.T) {
 		t.Run("出力のファイルを開けなければ失敗する", func(t *testing.T) {
 			t.Parallel()
 
-			require.ErrorContains(t, appendTitle(t.TempDir(), "## T"), "見出し")
+			require.ErrorIs(t, appendTitle(t.TempDir(), "## T"), syscall.EISDIR)
 		})
 	})
 }

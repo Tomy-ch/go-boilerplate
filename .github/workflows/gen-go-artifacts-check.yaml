@@ -129,7 +129,6 @@ jobs:
       # Keep this step non-blocking. The staged file list alone decides the verdict.
       - name: Build PR comment body
         id: comment
-        if: github.event_name == 'pull_request'
         continue-on-error: true
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -139,8 +138,10 @@ jobs:
           COMMAND: make gen-go-code
           SOURCE: '\.go$|^openapi/.+\.yaml$'
           GENERATED: '\.gen\.go$|/mock/.+\.go$|^internal/controller/ctxhelper/.+_ctx(_test)?\.go$'
-          GENERATOR: '\.tpl$|^go\.(mod|sum)$|^mise(\.tool)?\.toml$|^makefile$|^\.makefiles/.+\.mk$|^\.github/(actions/setup-mise/|workflows/gen-go-artifacts-check\.yaml$)'
-        run: go run ./scripts/workflow/gen-diff-report -out /tmp/gen-go-comment.md
+          GENERATOR: '^scripts/codegen/genctxkey/|\.tpl$|^go\.(mod|sum)$|^mise(\.tool)?\.toml$|^makefile$|^\.makefiles/.+\.mk$|^\.github/(actions/setup-mise/|workflows/gen-go-artifacts-check\.yaml$)'
+        run: |
+          go run ./scripts/workflow/gen-diff-report -out /tmp/gen-go-comment.md
+          cat /tmp/gen-go-comment.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Comment generated artifacts result on PR
         if: always() && github.event_name == 'pull_request'

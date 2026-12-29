@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -245,7 +246,7 @@ func Test_isGenerated(t *testing.T) {
 			t.Parallel()
 
 			_, err := isGenerated(t.TempDir())
-			require.ErrorContains(t, err, "読めません")
+			require.ErrorIs(t, err, syscall.EISDIR)
 		})
 	})
 }

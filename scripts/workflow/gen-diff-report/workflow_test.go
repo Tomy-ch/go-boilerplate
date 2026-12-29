@@ -56,8 +56,15 @@ func requireVerdictApart(t *testing.T, kind string) {
 
 	assert.Equal(t, "true", reportStep(t, kind).Field("continue-on-error").Text())
 
+	detected := false
+
 	for _, step := range checkSteps(t, kind) {
+		if step.Field("id").Text() == "gen_diff" {
+			detected = strings.Contains(step.Field("run").Text(), `echo "has_diff=true" >> "$GITHUB_OUTPUT"`)
+		}
+
 		if step.Field("name").Text() == "Fail if diff exists" {
+			assert.True(t, detected, "差分を検出するステップが、合否のステップより前に無い")
 			assert.Equal(t, "steps.gen_diff.outputs.has_diff == 'true'", step.Field("if").Text())
 			assert.Equal(t, "exit 1", step.Field("run").Text())
 
@@ -106,6 +113,16 @@ func TestWorkflowRules(t *testing.T) {
 				causeGenerator,
 				classify(workflowRules(t, "go"), []string{"mise.tool.toml"}, []drift{{status: "M", path: "pkg/exec/mock/mock_exec.go.gen.go"}}),
 			)
+		})
+
+		t.Run("Go: 生成器の実装は、源でなく生成器とする", func(t *testing.T) {
+			t.Parallel()
+
+			generated := "internal/controller/ctxhelper/recovered_ctx.gen.go"
+
+			assert.Equal(t, causeGenerator, classify(
+				workflowRules(t, "go"), []string{"scripts/codegen/genctxkey/generator.go"}, []drift{{status: "M", path: generated}},
+			))
 		})
 
 		t.Run("Go: テンプレートは生成器とする", func(t *testing.T) {

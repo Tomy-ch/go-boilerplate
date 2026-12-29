@@ -35,7 +35,7 @@ type rules struct {
 	note       string
 
 	source    *regexp.Regexp
-	generated *regexp.Regexp // source にも当たるパスは、こちらを優先する
+	generated *regexp.Regexp // source にも当たるパスは、こちらと generator を優先する
 	generator *regexp.Regexp
 }
 

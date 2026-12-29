@@ -125,7 +125,6 @@ jobs:
       # Keep this step non-blocking. The staged file list alone decides the verdict.
       - name: Build PR comment body
         id: comment
-        if: github.event_name == 'pull_request'
         continue-on-error: true
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -136,7 +135,9 @@ jobs:
           SOURCE: '^openapi/'
           GENERATED: '^(openapi/openapi\.gen\.yaml|docs/openapi/index\.html)$'
           GENERATOR: '^(redocly\.yaml|mise(\.tool)?\.toml|makefile)$|^\.makefiles/.+\.mk$|^\.github/(actions/setup-mise/|workflows/gen-oapi-artifacts-check\.yaml$)'
-        run: go run ./scripts/workflow/gen-diff-report -out /tmp/gen-oapi-comment.md
+        run: |
+          go run ./scripts/workflow/gen-diff-report -out /tmp/gen-oapi-comment.md
+          cat /tmp/gen-oapi-comment.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Comment generated artifacts result on PR
         if: always() && github.event_name == 'pull_request'

@@ -219,7 +219,6 @@ jobs:
       # Keep this step non-blocking. The staged file list alone decides the verdict.
       - name: Build PR comment body
         id: comment
-        if: github.event_name == 'pull_request'
         continue-on-error: true
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -231,7 +230,9 @@ jobs:
           SOURCE: '^(database|docker/database)/.*\.sql$'
           GENERATED: '^(database/gen/|docs/db-schema/|internal/infrastructure/rdb/dao/gen/)'
           GENERATOR: '^(docker/schemacrawler/|\.github/actions/setup-postgres/|\.github/workflows/gen-db-artifacts-check\.yaml$|env/\.env(\.ci)?$|\.makefiles/.*\.mk$|makefile$|go\.(mod|sum)$|embed\.go$|cmd/(dump_schema|migrate)\.go$|internal/cli/(dumpschema|migrate)/|internal/infrastructure/rdb/(dao/generator|driver)/|scripts/app/dao-gen/)'
-        run: go run ./scripts/workflow/gen-diff-report -out /tmp/gen-db-comment.md
+        run: |
+          go run ./scripts/workflow/gen-diff-report -out /tmp/gen-db-comment.md
+          cat /tmp/gen-db-comment.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Comment generated artifacts result on PR
         if: always() && github.event_name == 'pull_request'

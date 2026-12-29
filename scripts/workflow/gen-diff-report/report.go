@@ -28,7 +28,7 @@ type cause int
 func classify(want rules, changed []string, drifted []drift) cause {
 	switch {
 	case slices.ContainsFunc(changed, func(rel string) bool {
-		return want.source.MatchString(rel) && !want.generated.MatchString(rel)
+		return want.source.MatchString(rel) && !want.generated.MatchString(rel) && !want.generator.MatchString(rel)
 	}):
 		return causeSource
 	case slices.ContainsFunc(changed, want.generator.MatchString):
@@ -72,7 +72,7 @@ func explain(why cause) (string, string) {
 	switch why {
 	case causeUnknown:
 		return detected, "The committed output does not match what the generator produces. " +
-			"What this PR changed could not be read, so the cause is unknown. " + regenerate
+			"What changed could not be read, so the cause is unknown. " + regenerate
 	case causeSource:
 		return detected, "This PR changes %SOURCE%, but the committed output does not match it. " + regenerate
 	case causeGenerator:
