@@ -141,19 +141,22 @@ func Test_gcUsecase_SweepExpired(t *testing.T) {
 			assert.Equal(t, int64(0), total)
 		})
 
-		t.Run("途中バッチ成功後の削除失敗は累計件数とエラーを返す", func(t *testing.T) {
+		t.Run("途中バッチ成功後の削除失敗は累計件数とエラーを返し、成功した分と失敗を1回ずつ計上する", func(t *testing.T) {
 			t.Parallel()
 			ctrl := gomock.NewController(t)
 			store := mock_idempotency.NewMockStore(ctrl)
+			metrics := mock_idempotencyuc.NewMockGCMetrics(ctrl)
 			now := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
 			wantErr := idempotencybndry.ErrLockTimeout
 
 			gomock.InOrder(
 				store.EXPECT().DeleteExpired(gomock.Any(), now, int32(5)).Return(int64(5), nil),
+				metrics.EXPECT().IncExpiredCleanup(gomock.Any(), int64(5)),
 				store.EXPECT().DeleteExpired(gomock.Any(), now, int32(5)).Return(int64(0), wantErr),
+				metrics.EXPECT().IncExpiredCleanupFailure(gomock.Any()),
 			)
 
-			total, err := idempotency.NewGC(store, testkit.NewMockClock(t, now), nil).SweepExpired(context.Background(), 5)
+			total, err := idempotency.NewGC(store, testkit.NewMockClock(t, now), metrics).SweepExpired(context.Background(), 5)
 
 			require.ErrorIs(t, err, wantErr)
 			assert.Equal(t, int64(5), total)
