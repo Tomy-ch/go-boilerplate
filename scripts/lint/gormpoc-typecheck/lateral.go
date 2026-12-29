@@ -65,11 +65,7 @@ func (c *checker) clauseDecl(fn *ast.FuncDecl) bool {
 		if c.isExprSQL(e) || c.isLooseExpr(e) {
 			c.report(e.Pos(), ruleExpr, "句を返す部品の clause.Expr の SQL が、決めた文字列でないか、作った後に使っている")
 		}
-		call, ok := e.(*ast.CallExpr)
-		if !ok || c.info.Types[call.Fun].IsBuiltin() || c.info.Types[call.Fun].IsType() && c.isPart(c.typeOf(call.Fun)) {
-			return true
-		}
-		if !c.clauseCall(call, known.calls) {
+		if call, ok := e.(*ast.CallExpr); ok && !c.clauseCall(call, known.calls) {
 			c.report(e.Pos(), ruleExpr, "句を返す部品で呼べないもの: "+types.ExprString(call.Fun))
 		}
 		return true
@@ -101,6 +97,9 @@ func (c *checker) isLooseExpr(e ast.Expr) bool {
 
 // clauseCall は、call が句を返す部品で呼べるものなら真を返します。文字列をそのまま SQL に書く WriteString には、定数か、GORM が組んだ SQL だけを渡せます。
 func (c *checker) clauseCall(call *ast.CallExpr, calls []string) bool {
+	if fun := c.info.Types[call.Fun]; fun.IsBuiltin() || fun.IsType() && c.isPart(c.typeOf(call.Fun)) {
+		return true
+	}
 	called := c.function(call)
 	if isIn(called, "slices") {
 		return slices.Contains(calls, "slices."+called.Name())
