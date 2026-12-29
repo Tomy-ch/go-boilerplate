@@ -67,6 +67,13 @@ func Test_usecase_GetPurchaseDetail(t *testing.T) {
 				TaxAmount:      16000,
 				ShippingFee:    500,
 				TotalAmount:    176500,
+				AppliedCoupon: &query.AppliedCouponReadModel{
+					ID:                uuidtestkit.NewTestFromSalt(t, "gd_coupon"),
+					DiscountKind:      domaincoupon.DiscountKindRate.Code(),
+					DiscountValue:     decimaltestkit.MustParse(t, "0.10"),
+					DiscountMaxAmount: ptr.To(int64(17000)),
+					ScopeKind:         domaincoupon.ScopeKindAll.Code(),
+				},
 				Items: []query.PurchaseDetailItem{
 					{ProductID: uuidtestkit.NewTestFromSalt(t, "gd_product"), ProductName: "商品A", Quantity: 2, UnitPrice: mustPrice(t, "800")},
 				},
@@ -104,6 +111,8 @@ func Test_usecase_GetPurchaseDetail(t *testing.T) {
 			require.Len(t, view.Details, 1)
 			assert.Equal(t, "商品A", view.Details[0].ProductName)
 			assert.Equal(t, "800", view.Details[0].UnitPrice.String())
+			require.NotNil(t, view.AppliedCoupon)
+			assert.Equal(t, ptr.To(int64(17000)), view.AppliedCoupon.DiscountMaxAmount)
 		})
 	})
 

@@ -213,7 +213,13 @@ func TestV1CouponsBulkIssue_Integration(t *testing.T) {
 
 			mockUC := mock_coupon.NewMockUsecase(gomock.NewController(t))
 			mockUC.EXPECT().IssuePromotionalCoupons(gomock.Any(), gomock.Any(), gomock.Any()).
-				Return(couponuc.IssuePromotionalCouponsView{}, domaincoupon.ErrInvalidMaxAmount)
+				DoAndReturn(func(
+					_ context.Context, _ *auth.Authn, params couponuc.IssuePromotionalCouponsParams,
+				) (couponuc.IssuePromotionalCouponsView, error) {
+					assert.Equal(t, ptr.To(int64(0)), params.MaxAmount)
+
+					return couponuc.IssuePromotionalCouponsView{}, domaincoupon.ErrInvalidMaxAmount
+				})
 
 			couponsbulkissue.BindHandler(e, tf, mockUC, newIdempotencyDeps(t, 1, 0))
 
