@@ -592,6 +592,67 @@ func Test_lockByIDsLocksSmallerIDFirst(t *testing.T) {
 	assert.Equal(t, "55P03", pgErr.Code)
 }
 
+func Test_lockByIDsExcludesProductCreatedWhileWaiting(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+	testkit.HoldSuiteSerialization(t, testDB)
+	repo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: testDB}
+	txManager := newRaceTxManager(t, testDB)
+	ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
+	defer cancel()
+	existingID := mustParse(t, "cccccccc-0000-4000-800b-000000000001")
+	createdID := mustParse(t, "cccccccc-0000-4000-800b-000000000002")
+	deleteRaceProductsAfterTest(t, testDB, existingID, createdID)
+	productfixture.InsertProduct(ctx, t, testDB, productfixture.Product{
+		ID: existingID, Name: probeKeyword + "-LOCKS-EXISTING", Price: decimal.FromInt(1999), Quantity: 10,
+	})
+
+	var (
+		existingHeld = make(chan struct{})
+		waiterPID    = make(chan int, 1)
+		waiterEnd    = make(chan struct{})
+
+		locked    domainproduct.Products
+		waiterErr error
+	)
+	signalExistingHeld := sync.OnceFunc(func() { close(existingHeld) })
+	go func() {
+		defer close(waiterEnd)
+		<-existingHeld
+		waiterErr = txManager.Do(ctx, func(txCtx context.Context) error {
+			if err := testkit.SendBackendPID(txCtx, testDB, waiterPID); err != nil {
+				return err
+			}
+			var err error
+			locked, err = repo.LockByIDs(txCtx, []uuid.UUID{existingID, createdID})
+
+			return err
+		})
+	}()
+	holderErr := txManager.Do(ctx, func(txCtx context.Context) error {
+		if _, err := repo.LockByID(txCtx, existingID); err != nil {
+			return err
+		}
+		signalExistingHeld()
+		if err := testkit.WaitUntilBlocked(txCtx, testDB, waiterPID, waiterEnd); err != nil {
+			return err
+		}
+		productfixture.InsertProduct(txCtx, t, testDB, productfixture.Product{
+			ID: createdID, Name: probeKeyword + "-LOCKS-CREATED", Price: decimal.FromInt(1999), Quantity: 10,
+		})
+
+		return nil
+	})
+	signalExistingHeld()
+	<-waiterEnd
+
+	require.NoError(t, holderErr)
+	require.NoError(t, waiterErr)
+	require.Len(t, locked, 1)
+	assert.Equal(t, existingID, locked[0].ID())
+}
+
 func findProductRows(ctx context.Context, db driver.DatabaseDriver, id uuid.UUID) (productRows, error) {
 	q := query.Use(driver.Gorm(ctx, db))
 	row, err := q.Product.WithContext(driver.WithQueryName(ctx, "product.test_take_race_product")).
