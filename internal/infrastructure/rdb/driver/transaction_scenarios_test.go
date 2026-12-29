@@ -892,12 +892,20 @@ func continuesAfterConversionError(t *testing.T) {
 	var (
 		rejected, converted error
 		text                string
+		before, after       backendTx
 	)
 	err := s.do(ctx, t, s.manager(t, clocktestkit.NewNoopSleeper(t)), func(ctx context.Context) error {
+		var err error
+		if before, err = s.identify(ctx); err != nil {
+			return err
+		}
 		rejected = s.exec(ctx, "SELECT ?::text", failingArg{})
 		var n int
 		converted = driver.Gorm(ctx, s.db).Raw("SELECT 'x'::text").Scan(&n).Error
 		if err := driver.Gorm(ctx, s.db).Raw("SELECT 'x'::text").Scan(&text).Error; err != nil {
+			return err
+		}
+		if after, err = s.identify(ctx); err != nil {
 			return err
 		}
 		return s.exec(ctx, insertOutboxSQL, "a")
@@ -905,9 +913,11 @@ func continuesAfterConversionError(t *testing.T) {
 
 	require.ErrorIs(t, rejected, errScenario)
 	require.Error(t, converted)
+	require.NotErrorIs(t, converted, errScenario)
 	assert.Empty(t, sqlState(converted))
 	require.NoError(t, err)
 	assert.Equal(t, "x", text)
+	assert.Equal(t, before, after)
 	assert.Equal(t, 1, s.outboxRows(t, "a"))
 }
 
