@@ -4,34 +4,21 @@ package idempotencygc
 
 import (
 	"context"
-	"strconv"
-	"strings"
 
+	controllerjob "go-boilerplate/internal/controller/job"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/boundary/job"
 	"go-boilerplate/internal/usecase/idempotency"
-	"go-boilerplate/pkg/xerrors"
 )
 
 const jobName = "idempotency-gc"
-
-const batchSizeFlagPrefix = "--batch-size="
 
 const (
 	// resultMessage は、完走時の結果ログのメッセージです。
 	resultMessage = "Result: expired idempotency keys deleted"
 	// abortedMessage は、中断時の結果ログのメッセージです。
 	abortedMessage = "Result: idempotency GC aborted, the reported keys are already deleted"
-)
-
-var (
-	// errUnknownFlag は、未知のフラグが指定された場合のエラーです。
-	errUnknownFlag = xerrors.New("unknown flag")
-	// errDuplicateFlag は、同一フラグが複数回指定された場合のエラーです。
-	errDuplicateFlag = xerrors.New("duplicate flag")
-	// errInvalidBatchSize は、--batch-size に正の整数以外が指定された場合のエラーです。
-	errInvalidBatchSize = xerrors.New("invalid batch size")
 )
 
 type jobImpl struct {
@@ -64,7 +51,7 @@ func (j *jobImpl) Execute(ctx context.Context, args []string) error {
 	ctx, endSpan := j.tracer.Start(ctx)
 	defer endSpan()
 
-	batchSize, err := parseBatchSize(args)
+	batchSize, err := controllerjob.ParseBatchSize(args)
 	if err != nil {
 		return err
 	}
@@ -77,26 +64,4 @@ func (j *jobImpl) Execute(ctx context.Context, args []string) error {
 
 	j.logging.Named(jobName).Info(ctx, resultMessage, logging.Int64(logging.JobResultKey, deleted))
 	return nil
-}
-
-// parseBatchSize は、--batch-size=N フラグを解釈します。未指定なら 0（usecase 側で既定値）。
-func parseBatchSize(args []string) (int32, error) {
-	var batchSize int32
-	seen := false
-	for _, a := range args {
-		if !strings.HasPrefix(a, batchSizeFlagPrefix) {
-			return 0, xerrors.Wrap(errUnknownFlag, a)
-		}
-		if seen {
-			return 0, xerrors.Wrap(errDuplicateFlag, batchSizeFlagPrefix)
-		}
-		seen = true
-
-		n, err := strconv.ParseInt(strings.TrimPrefix(a, batchSizeFlagPrefix), 10, 32)
-		if err != nil || n <= 0 {
-			return 0, xerrors.Wrap(errInvalidBatchSize, a)
-		}
-		batchSize = int32(n)
-	}
-	return batchSize, nil
 }

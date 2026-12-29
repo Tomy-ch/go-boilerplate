@@ -140,6 +140,8 @@ u.logging.Named(jobName).Info(
 
 For simple jobs, you may parse `args` directly.
 
+A job whose only flag is `--batch-size=N` calls `ParseBatchSize` (`flags.go`) instead of parsing it again.
+
 For complex jobs, it is recommended to use `flag` or `pflag`.
 
 ```mermaid
