@@ -312,6 +312,34 @@ func runLoopStopsExtendingWhenDeadLetterFails(t *testing.T) {
 	})
 }
 
+func runLoopSurvivesFailureHandlerPanic(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		h := newDrainTest(t, extendEvery10s, "a", "b", "c")
+		h.onFail = func() error { panic("secret boom") }
+		h.start(context.Background())
+		defer h.close()
+		h.receive(bw.Message{ID: "a", PartitionKey: "k"}, bw.Message{ID: "b", PartitionKey: "k"})
+
+		after(15 * time.Second)
+		startedBefore := h.startedIDs()
+		h.finish("a", apperror.ErrPermanent)
+		after(30 * time.Second)
+		h.finish("b", nil)
+		inflight, conc := len(h.r.inflight), len(h.r.conc)
+		h.receive(bw.Message{ID: "c"})
+		h.finish("c", nil)
+		h.stop()
+		require.NoError(t, h.wait())
+
+		assert.Equal(t, []string{"a"}, startedBefore)
+		assert.Zero(t, inflight)
+		assert.Zero(t, conc)
+		assert.Equal(t, []string{"fail:a", "ack:b", "ack:c"}, h.settled())
+		assert.Equal(t, []time.Duration{10 * time.Second}, h.extendedAt("a"))
+	})
+}
+
 func runLoopHoldsInFlightUntilExtendReturns(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {

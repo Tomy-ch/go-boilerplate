@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"go-boilerplate/internal/logging"
+	"go-boilerplate/internal/usecase/boundary/worker"
 	"go-boilerplate/pkg/retry"
 )
 
@@ -64,7 +65,7 @@ func (r *run) handleResult(ctx context.Context, d delivery, err error) {
 // routePermanent は、Permanent を FailureHandler へ退避して計上し、Ack します。
 // 退避に失敗した場合は Ack せず、その error を返します（呼び出し元が circuit / ログを分岐する）。
 func (r *run) routePermanent(ctx context.Context, d delivery, cause error) error {
-	if err := r.failure.Fail(ctx, d.msg, cause); err != nil {
+	if err := r.safeFail(ctx, d.msg, cause); err != nil {
 		r.logErr(ctx, "worker.failure", "failure handler error", err)
 		return err
 	}
@@ -77,6 +78,17 @@ func (r *run) routePermanent(ctx context.Context, d delivery, cause error) error
 	)
 	r.ack(ctx, d)
 	return nil
+}
+
+// safeFail は、per-message recover（A6）付きで FailureHandler へ退避します。
+func (r *run) safeFail(ctx context.Context, m worker.Message, cause error) (err error) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			err = r.recovered(ctx, m, rec, "panic recovered in failure handler")
+		}
+	}()
+
+	return r.failure.Fail(ctx, m, cause)
 }
 
 // ack は、可視性の延長を止めてから Ack を試み、試みたかを返します。drain の期限を過ぎていれば試みません。
