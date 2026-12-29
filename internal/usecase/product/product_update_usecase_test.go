@@ -22,6 +22,7 @@ import (
 	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
+	"go-boilerplate/pkg/xerrors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -389,16 +390,18 @@ func Test_usecase_UpdateProduct(t *testing.T) {
 		t.Run("認可が拒否された場合、権限エラー(403)を返す", func(t *testing.T) {
 			t.Parallel()
 
+			authn := newTestAuthn(t)
+			denied := xerrors.Wrap(authz.ErrForbidden, "denied")
 			u, deps := newUpdateTestUsecase(t)
 			deps.authorizer.EXPECT().
-				Authorize(gomock.Any(), gomock.Any(), authz.ActionProductUpdate, gomock.Any()).
-				Return(apperror.ErrPermissionDenied)
+				Authorize(gomock.Any(), authn, authz.ActionProductUpdate, authz.NewResource("product", nil)).
+				Return(denied)
 			deps.txm.EXPECT().Do(gomock.Any(), gomock.Any()).Times(0)
 
-			actual, err := u.UpdateProduct(context.Background(), &auth.Authn{},
+			actual, err := u.UpdateProduct(context.Background(), authn,
 				uuidtestkit.NewTestFromSalt(t, "update_forbidden"), UpdateProductParams{Version: currentVersion})
-			require.ErrorIs(t, err, apperror.ErrPermissionDenied)
-			assert.Equal(t, ProductView{}, actual)
+			require.ErrorIs(t, err, denied)
+			assert.Empty(t, actual)
 		})
 
 		t.Run("statusIdに対応するマスタが存在しない場合、整合性異常(500)を返し更新を実行しない", func(t *testing.T) {

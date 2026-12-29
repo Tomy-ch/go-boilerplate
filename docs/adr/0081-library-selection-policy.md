@@ -29,6 +29,8 @@ Libraries that stand between **two independently-versioned upstreams** (a framew
 single-responsibility criterion and are treated as explicit, individually-justified
 exceptions (see [ADR-0082](0082-bridge-instrumentation-exceptions.md)).
 
+One exception outside ADR-0082 is accepted: the dependencies that GORM Gen and its generated DAO bring in, for the reasons in [ADR-0027](0027-gorm-gen-dao.md#exception-to-the-library-selection-policy).
+
 ## Consequences
 
 ### Positive Consequences

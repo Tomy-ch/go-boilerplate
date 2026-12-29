@@ -51,12 +51,12 @@ feature を「今いる地点」— ラフなアイデアでも、書き上げ�
 | 2 | spec format 有効 + cross-spec 参照整合 + 命名規約充足 | verify-spec |
 | 3 | OpenAPI YAML 書き込み済み + `make gen-api` で `internal/controller/handler/<path>/gen/` 生成済み | scaffold-controller 前提 |
 | 4 | migration 書き込み済み + `make gen-query` でその表の DAO 生成済み | scaffold-infra-db 前提 |
-| 5 | DB 起動中 + migrate + seed 済み（DB スキーマが新 SQL と一致） | 手動: `make infra-start` → `make db-init` |
+| 5 | 共有インフラが起動中で、worktree では DB スロットを持っている | 手動: `make infra-start`。スロットの無い worktree では、続けて `make slot-acquire` |
 | 6 | usecase spec が依存する boundary interface が `internal/usecase/boundary/` 配下に存在 | scaffold-usecase 前提 |
 
 コア開始時に前提未充足なら、該当 child skill が surface し本 skill が chain 中断。
 
-> **環境に関する注記（前提 3〜5）:** `make gen-query` は `pg_dump` で稼働中の DB スキーマをダンプするため、**DB が起動している必要がある**（未起動だと `make gen-query` / `make go-test` が `could not translate host name "database"` で失敗する）。環境は**生 `docker compose` ではなく専用 make ターゲット**で起動すること: `make infra-start`（共有インフラを起動。`database` サービス含む）→ **`make db-init`**（local/test 両 DB を migrate **かつ seed**。テストは seed 前提のため、`db-*-migrate-up` 単体では不十分）→ その後に `make gen-query` / `make gen-api`。
+> **環境に関する注記（前提 4〜5）:** `make gen-query` は、local も test も読まない。このブランチの migration から使い捨てのデータベースを作り直し、そこから生成する。要るのは、共有の PostgreSQL が動いていることと、worktree では DB スロットを持っていることだけ。準備は**生 `docker compose` ではなく専用 make ターゲット**で行う: `make infra-start`。スロットの無い worktree では、続けて `make slot-acquire`。`make db-init` は生成の前提では**ない**。DB を使うテストとランタイム確認には、migrate と seed の済んだデータベースが要る。準備のしかたは Phase 7 に書いてある。
 >
 > **ツールチェーンに関する注記（手元でターゲットを走らせる場合）:** `make go-fix` や `make go-lint` が**ツールのバージョン不整合**（例: `golangci-lint` の "you are using a configuration file for golangci-lint v2 with golangci-lint v1"）で失敗した場合は回避策を取らず、`make install-tools` でローカルのツールを `mise.toml` 固定バージョンに揃えてから再実行する（`mise.toml` 自体を変更した場合は先に `make sync-versions`）。`PATH` の手動書き換えやバージョン指定バイナリの直叩きで代替しないこと。
 
@@ -183,7 +183,7 @@ layer ごとにユーザー確認を挟むので、判断を要する箇所で h
 前提:
 
 - `make dev-up` で起動中で `api_server` ログが `[Fx] RUNNING` 到達（`scaffold-controller` の DI 起動確認）。
-- `make db-init` 実行済み（local + test を seed する正準セットアップ）。
+- この checkout の 2 つのデータベースに、この変更の migration **と seed** が入っている。`make slot-acquire` は、実行した時点の migration までをこの状態にする。その後に migration を足したときと、主 checkout では、アプリを起動する前（`scaffold-controller` の起動確認も含む）に `make db-init` を実行する（`db-*-migrate-up` だけでは seed が入らない）。2 つのデータベースを作り直すので、入っていたデータは消える。
 
 手順:
 

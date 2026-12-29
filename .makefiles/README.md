@@ -7,7 +7,7 @@
 Make targets are mainly organized into the following units.
 
 - `.makefiles/app` : Application startup / Long-running process (worker / outbox-relay) / Job execution / Embedded env materialization
-- `.makefiles/database` : DB initialization / Migration / Seed / DML / Schema
+- `.makefiles/database` : DB initialization / Migration / Seed / Schema / DAO
 - `.makefiles/sql` : SQL Lint / Fix
 - `.makefiles/markdown` : Markdown Lint / Fix
 - `.makefiles/security` : Trivy dependency vulnerability scan
@@ -134,7 +134,7 @@ that step (and its undo for drift checks).
 ## `.makefiles/database` group
 
 This is a group of targets that handle all DB operations.
-Provides migration, seed insertion, DML merge, schema generation, DB initialization, etc.
+Provides migration, seed insertion, schema and DAO generation, DB initialization, etc.
 
 ### DB initialization related
 
@@ -199,36 +199,13 @@ make db-migrate-up-10 DB=local
 | `make gen-db-schema` | Generates SchemaCrawler HTML from this branch's migrations into `docs/db-schema/`, which is committed. | Runs `schema-gen-db`, then `gen-db-schema-pages-ci` against that database. The shared PostgreSQL must be up (`make infra-up`). `DB=` is ignored, and a worktree without a slot is refused. |
 | `make gen-db-schema-pages-ci` | Generates SchemaCrawler HTML from migrated PostgreSQL. | CI target for GitHub Pages and the drift check. Set the absolute output path in `SCHEMA_DOCS_DIR` and the PostgreSQL service network in `SCHEMA_DOCS_NETWORK`. |
 | `make schema-gen-db` | Rebuilds the owner's throwaway database (`gen_schema`, or `gen_schema_wt<N>` while a slot is held) from this branch's migrations. | Prerequisite of `dump-schema`, `gen-db-schema` and `gen-dao`. Drops the whole database. The name comes from the held slot (`db-slot env`), and no `make` variable changes it. Waits while another generation uses the database. |
-| `make dump-schema` | Executes schema dump. | Used as preprocessing for SQLC generation and DML merge. Runs `schema-gen-db` and dumps that database. |
+| `make dump-schema` | Executes schema dump. | Writes `database/gen/schema.gen.sql`, which `make go-dao-typecheck-ci` reads. Runs `schema-gen-db` and dumps that database. |
 | `make dump-schema-ci` | Executes `cmd/main.go dump-schema` directly without Docker. | CI target |
 | `make gen-dao` | Regenerates the GORM Gen models and DAOs under `internal/infrastructure/rdb/dao/gen/`. | Runs `schema-gen-db` and reads every table of that database except `schema_migrations`, so a new migration needs no list to be edited. Also run by `gen-query`. |
 | `make gen-dao-ci` | Regenerates them from the database named by `DB_NAME`, without Docker. | CI target |
 | `make sql-fix-collation` | Reindexes one database this checkout owns and refreshes its collation version. | Uses the local database unless `DB=<name>` names another one this checkout owns; a worktree without a slot is refused. For `template1`, run `fix-collation --database template1` directly. |
 | `make sql-fix-collation-ci` | Executes collation fix directly without Docker. | CI target. Takes `DB=<name>` without checking who owns it. |
 | `make db-ensure` | Creates the database named by `DB` if it does not exist, then initializes the `pg_trgm` extension. | Idempotent. Requires a database owner. |
-
-### DML merge related
-
-| Command | Description | Notes |
-| --- | --- | --- |
-| `make merge-dml` | Executes all DML merge processes. | Executes `merge-dml-repo` → `merge-dml-qs` → `merge-dml-sysq` → `merge-dml-cs`. |
-| `make merge-dml-repo` | Merges DML for Repository. | None |
-| `make merge-dml-qs` | Merges DML for Query Service. | None |
-| `make merge-dml-cs` | Merges DML for Command Service. | None |
-| `make merge-dml-sysq` | Merges DML for System Query. | None |
-| `make merge-dml-core type="<type>" work-dir="<dir>"` | Executes DML merge for specified type. | Calls `make merge-dml-ci-core` via Docker container. |
-| `make merge-dml-ci` | Executes all DML merge processes directly. | CI target |
-| `make merge-dml-ci-repo` | Merges DML for Repository. | CI target |
-| `make merge-dml-ci-qs` | Merges DML for Query Service. | CI target |
-| `make merge-dml-ci-cs` | Merges DML for Command Service. | CI target |
-| `make merge-dml-ci-sysq` | Merges DML for System Query. | CI target |
-| `make merge-dml-ci-core type="<type>" work-dir="<dir>"` | Executes `cmd/main.go merge-dml` directly. | CI target |
-
-Example:
-
-```sh
-make merge-dml-core type="repository" work-dir="/app"
-```
 
 ### DB slot pool (worktree) related
 
@@ -247,32 +224,28 @@ invariants live in [db-worktree-pool.md](../docs/maintenance/db-worktree-pool.md
 ## `.makefiles/sql` group
 
 This group handles static analysis and auto-fix for SQL files.
-Targets include Migration / DML / Seed SQL.
+Targets include Migration / Seed SQL.
 
 ### SQL Lint related
 
 | Command | Description | Notes |
 | --- | --- | --- |
-| `make sql-lint` | Executes SQL lint in batch. | Executes `sql-lint-migrations` → `sql-lint-dml` → `sql-lint-seed`. |
+| `make sql-lint` | Executes SQL lint in batch. | Executes `sql-lint-migrations` → `sql-lint-seed`. |
 | `make sql-lint-migrations` | Lints migration SQL. | None |
-| `make sql-lint-dml` | Lints DML SQL. | None |
 | `make sql-lint-seed` | Lints seed SQL. | None |
-| `make sql-lint-ci` | Runs every SQL category's lint in one container. | CI target. Depends on `sql-lint-migrations-ci` / `sql-lint-dml-ci` / `sql-lint-seed-ci`. |
+| `make sql-lint-ci` | Runs every SQL category's lint in one container. | CI target. Depends on `sql-lint-migrations-ci` / `sql-lint-seed-ci`. |
 | `make sql-lint-migrations-ci` | Executes `sqlfluff lint` on `database/migrations/`. | CI target |
-| `make sql-lint-dml-ci` | Executes `sqlfluff lint` on `database/dml/`. | CI target |
 | `make sql-lint-seed-ci` | Executes `sqlfluff lint` on `database/seed/`. | CI target |
 
 ### SQL Fix related
 
 | Command | Description | Notes |
 | --- | --- | --- |
-| `make sql-fix` | Executes SQL auto-fix in batch. | Executes `sql-fix-migrations` → `sql-fix-dml` → `sql-fix-seed`. |
+| `make sql-fix` | Executes SQL auto-fix in batch. | Executes `sql-fix-migrations` → `sql-fix-seed`. |
 | `make sql-fix-migrations` | Auto-fixes migration SQL. | None |
-| `make sql-fix-dml` | Auto-fixes DML SQL. | None |
 | `make sql-fix-seed` | Auto-fixes seed SQL. | None |
-| `make sql-fix-ci` | Runs every SQL category's auto-fix in one container. | CI target. Depends on `sql-fix-migrations-ci` / `sql-fix-dml-ci` / `sql-fix-seed-ci`. |
+| `make sql-fix-ci` | Runs every SQL category's auto-fix in one container. | CI target. Depends on `sql-fix-migrations-ci` / `sql-fix-seed-ci`. |
 | `make sql-fix-migrations-ci` | Executes `sqlfluff fix` on `database/migrations/`. | CI target |
-| `make sql-fix-dml-ci` | Executes `sqlfluff fix` on `database/dml/`. | CI target |
 | `make sql-fix-seed-ci` | Executes `sqlfluff fix` on `database/seed/`. | CI target |
 
 ## `.makefiles/markdown` group
@@ -420,11 +393,6 @@ generation, Trivy scans) is left alone — it is not what saturates a host, beca
 | --- | --- | --- |
 | `make gen-go-code` | Executes Go code generation. | Runs `go generate ./...` inside a Docker container. |
 | `make gen-go-code-ci` | Executes `go generate ./...` directly without Docker. | CI target |
-| `make gen-sqlc` | Executes SQLC code generation in batch. | Executes `remove-generated-sqlc` → `sqlc-generate`. |
-| `make remove-generated-sqlc` | Deletes existing SQLC generated code. | None |
-| `make sqlc-generate` | Executes SQLC code generation. | None |
-| `make remove-generated-sqlc-ci` | Deletes `*.gen.sql.go` under `$(SQLC_OUT)`. | CI target |
-| `make sqlc-generate-ci` | Executes `sqlc generate -f sqlc.yaml` directly. | CI target |
 
 ### Go format / lint / dependency update related
 
@@ -433,7 +401,7 @@ generation, Trivy scans) is left alone — it is not what saturates a host, beca
 | `make fmt` | Formats Go code. | Executes `go fmt ./...`. |
 | `make go-lint` | Executes static analysis via GolangCI-Lint. | None |
 | `make go-lint-config-check` | Verifies that all three golangci configs parse (`golangci-lint config verify`). | CI runs it before the heavy lint. Only `.golangci.yaml` is consumed by a gate, so this is the one check the other two get (ADR-0088). |
-| `make go-dao-typecheck-ci` | Checks, down to the types, that every package depending on GORM uses the generated DAO only in the allowed forms. Packages that generate or connect the DAO, and the SQL audit, are excluded by name. | CI target (`.makefiles/go/dao-typecheck.mk`), run by `go-lint.yaml` and `sample-removal-check.yaml`. Needs no DB. Fails when it finds no DAO operation, unless `DAO_TYPECHECK_FLAGS` has `-allow-empty`. |
+| `make go-dao-typecheck-ci` | Checks, down to the types, that every package depending on GORM uses the generated DAO only in the allowed forms. Packages that generate or connect the DAO are excluded by name. | CI target (`.makefiles/go/dao-typecheck.mk`), run by `go-lint.yaml` and `sample-removal-check.yaml`. Needs no DB. Fails when it finds no DAO operation, unless `DAO_TYPECHECK_FLAGS` has `-allow-empty`. |
 | `make go-dao-typecheck-cover-ci` | Fails when the coverage of `scripts/lint/dao-typecheck` alone is below `SCRIPTS_COVERAGE_THRESHOLD`. | CI target (`.makefiles/go/dao-typecheck.mk`), run by `go-test.yaml`. `cover-scripts` measures all tools together, which would hide it. |
 | `make go-lint-fast` | Static analysis with `.golangci-fast.yaml` — only the rules whose violation propagates. | Not a gate; `go-lint` / CI decide. With `go-test-arch`, the light pair for when you need a local answer (ADR-0088). |
 | `make go-fix` | Executes auto-fix via GolangCI-Lint. | None |
@@ -445,15 +413,13 @@ generation, Trivy scans) is left alone — it is not what saturates a host, beca
 | Command | Description | Notes |
 | --- | --- | --- |
 | `make go-test-arch` | Runs only `internal/architest`. | No DB required, ~1s. Carries the checks depguard cannot express (cross-aggregate import isolation, DI parity, route parity). With `go-lint-fast`, the light pair for when you need a local answer. |
-| `make go-test` | Executes tests for CI. | Runs `go test` on packages excluding `gen` / `cmd` / `mock` / `apperror` / `scripts` (the `internal/cli` core is now included). The SQL audit (`rdb/sqlaudit/live`) is left to `go-test-sqlaudit-ci`, so that it runs once. |
+| `make go-test` | Executes tests for CI. | Runs `go test` on packages excluding `gen` / `cmd` / `mock` / `apperror` / `scripts` (the `internal/cli` core is now included). |
 | `make go-test-cached` | Executes tests locally with the test cache enabled. | For repeated local runs. Same excluded packages as `test`, but omits `-count=1` so cached results are reused. |
 | `make gen-test-repo` | Executes tests and generates HTML coverage report. | Output is `docs/coverage/index.html`. |
 | `make go-test-cover-ci` | Executes tests with coverage. | CI target, outputs `coverage.out`. |
 | `make go-test-apperror-ci` | Runs the `internal/apperror` tests, which are left out of the coverage targets and run nowhere else. | CI target, run by `go-test.yaml`. |
 | `make go-test-warm-ci` | Compiles what `go-test-cover-ci` compiles, without running a test. | CI target for the build cache: [`go-test-cache-warm.yaml`](../.github/workflows/README.md#cache-safety). Needs no DB. Linking is repeated on every run, because Go does not cache the linked test binaries. |
 | `make cover-gate` | Fails if total coverage is below the threshold. | CI gate. `COVERAGE_THRESHOLD` (default 90). Requires `coverage.out` (run `go-test-cover-ci` first). |
-| `make go-test-sqlaudit-ci` | Runs the SQL audit (`^TestSQLAudit` in `internal/infrastructure/rdb/sqlaudit/live`), writing what the libraries were measured to do under `SQLAUDIT_RAW_DIR` (default `tmp/sqlaudit/raw`) and one record per audited section, with the commit it ran on, under `SQLAUDIT_RECORDS_DIR` (default `tmp/sqlaudit/records`). | CI target (`.makefiles/go/sqlaudit.mk`). Both output streams of `go test` go to files beside the raw directory, never to the console. Uses the test database this checkout owns, like `go-test`, so it is also the way to run the audit locally. |
-| `make sqlaudit-records-verify-ci` | Fails when a value planted by the secrecy case appears in any output file, then checks the records against `sqlaudit/testdata/audit_expectations.json` and writes `SQLAUDIT_VERIFIED` (default `tmp/sqlaudit/verified.json`) only when every one of them matches and was written on the checked-out commit. The output names that commit, its tree and parents, and the workflow run. Uncommitted changes are not detected, so a local result does not vouch for the commit. A mismatch is printed as its reason and location, without the observed value. | CI target, run after `go-test-sqlaudit-ci`. |
 | `make go-test-scripts` | Executes the `scripts/` tool tests for CI. | `scripts/` is excluded from the coverage targets above, so its tests need their own entry point. Not part of `cover-gate`. `actions-shellcheck`'s tests need `shellcheck` on the host (installed by `install-tools`) and skip themselves without it; CI sets `REQUIRE_SHELLCHECK` so those skips fail instead. |
 | `make go-test-fails` | Prints a `go test` log with everything that only reports success removed — `ok` lines, `[no test files]` lines, and every standalone `coverage:` line — with absolute paths shortened to repo-relative and the per-line `<job>/<step>/<timestamp>` prefix that `gh run view --log` adds stripped, which both shrinks each line and restores the line anchors the prefix would otherwise defeat. `LOG=` selects the log (default `tmp/ai-logs/go-test.txt`, the most recently published completed `ai-go-test` log); `LOG=-` reads stdin, so `gh run view --log-failed \| make go-test-fails LOG=-` narrows a CI log the same way. | The `coverage:` lines are the reason this exists: `go-test-cover-ci` and `gen-test-repo` pass every target package to `-coverpkg`, and `go test` repeats that whole list on each coverage report, so one failing run prints megabytes in which the failure is a handful of bytes. Folding them with `::group::` would not help: it folds in the browser and leaves every byte in the log that `gh run view` fetches. Dropping them costs nothing — `cover-gate` reads `coverage.out`, not stdout. A deny list, not an allow list: only lines that say nothing but "passed" go, so an unanticipated panic, build error, or race report still comes through, and the full log stays on disk. Reads a log; runs nothing. |
 | `make cover-scripts` | Measures the total coverage of the `scripts/` tools and fails when it falls below `SCRIPTS_COVERAGE_THRESHOLD`. | Kept apart from `make cover-gate`: the tools have their own profile and threshold, so neither total can hide a drop in the other. Needs `shellcheck` on PATH: without it those tests skip and the total drops. The profile is deleted afterwards. |
@@ -645,10 +611,7 @@ and a rewritten ADR are not the same amount of work to re-extract.
 | `make gen-api` | Executes API-related generation in batch. | Executes `gen-bundle-oapi` →  `gen-api-docs` → `gen-go-code`. |
 | `make gen-docs` | Executes documentation-related generation in batch. | Executes `gen-portal-docs` and `gen-docs-json`. Use `gen-portal-build` to preview the static index. |
 | `make gen-all-docs` | Generates local documentation previews. | Executes `gen-api-docs`, `gen-db-schema`, `gen-docs`, and `gen-test-repo`, in that order: the portal index links the DB report only when it already exists. Pages CI generates its own copy of the DB report. |
-| `make gen-query` | Executes SQLC and DAO code generation and the DB schema page in batch. | Executes `dump-schema`, `gen-db-schema` and `gen-dao` → `merge-dml` → `gen-sqlc` → `fmt`. The narrower `gen-query-*` targets leave the schema page alone. |
-| `make gen-query-repo` | Executes SQLC code generation for Repository. | Executes `dump-schema` → `merge-dml-repo` → `gen-sqlc`. |
-| `make gen-query-qs` | Executes SQLC code generation for Query Service. | Executes `dump-schema` → `merge-dml-qs` → `gen-sqlc`. |
-| `make gen-query-sysq` | Executes SQLC code generation for System Query. | Executes `dump-schema` → `merge-dml-sysq` → `gen-sqlc`. |
+| `make gen-query` | Generates the schema dump, the DB schema page and the DAO in batch. | Generates all three from one throwaway database built from the migrations, then runs `fmt`. |
 
 ## `.makefiles/github` group
 

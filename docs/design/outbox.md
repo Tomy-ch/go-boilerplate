@@ -25,7 +25,7 @@ Responsibility split (who owns what):
 | **outbox-gc job** (`controller/job/outboxgc`) | controller | one-shot GC entry point for an external scheduler | the loop (it is a cron, not a daemon) |
 | **httpPublisher** (`infrastructure/publisher`) | infrastructure | `Publisher` HTTP impl: POST + `Idempotency-Key` + non-standard client profile | retry (the poll loop is the retry) |
 | **realtime publisher** (`infrastructure/realtime`) | infrastructure | `Publisher` impl for the `realtime` channel: EventLog append (idempotent on `eventId`) → SNS wakeup publish; permanent on an event that is unreadable, invalid or oversized, on an `eventId` mismatch, on a sequence conflict and on a wakeup that cannot be encoded; retryable on a substrate failure ([Realtime Delivery](realtime-delivery.md)) | retry, the Streamer |
-| **outbox store** (`infrastructure/rdb/system_cqrs/outbox`) | infrastructure | `Store` impl over sqlc gen + `pgerror.NormalizeError` | business decisions |
+| **outbox store** (`infrastructure/rdb/system_cqrs/outbox`) | infrastructure | `Store` impl over the generated DAO + `pgerror.NormalizeError` | business decisions |
 | **DI / cli / cmd** | di / cli / cmd(main) | relay-process composition / subcommands / lifecycle | business logic |
 | **OutboxConfig** | config | relay tuning (`OUTBOX_*`) | broker/endpoint internals |
 
@@ -136,7 +136,7 @@ flowchart TD
         CLK["clock.Clock / Sleeper"]
     end
     subgraph infraL["internal/infrastructure"]
-        SQ["rdb/system_cqrs/outbox: Store impl (sqlc gen + pgerror)"]
+        SQ["rdb/system_cqrs/outbox: Store impl (generated DAO + pgerror)"]
         HTTP["publisher/http_publisher.go: httpPublisher (POST, Idempotency-Key)"]
     end
     subgraph crossL["cross-cutting"]
@@ -283,7 +283,7 @@ fields are present; only the arithmetic proves they still agree.
 | **transactional outbox** | The pattern of recording "intent to publish" as a DB row in the same tx as the domain change, then delivering it asynchronously. Avoids the dual-write anomaly. |
 | **emit** | The synchronous half: `EmitUsecase.Emit` INSERTs one row inside the caller's business tx (`internal/usecase/outbox/emit.go`). |
 | **relay** | The asynchronous half: a resident `Engine` poll loop that claims, publishes, and marks pending rows (`controller/outbox` + `usecase/outbox/relay.go`). |
-| **Store** | The persistence port for the outbox table (`usecase/boundary/outbox`). Implemented over sqlc gen in `infrastructure/rdb/system_cqrs/outbox`. |
+| **Store** | The persistence port for the outbox table (`usecase/boundary/outbox`). Implemented over the generated DAO in `infrastructure/rdb/system_cqrs/outbox`. |
 | **Publisher** | The send port (`usecase/boundary/publisher`). The HTTP impl POSTs to `ENDPOINT_OUTBOX`. |
 | **status** | The row's lifecycle column — exactly `pending` / `published` / `dead` (CHECK-constrained). There is no `failed` status; a publish that failed for a transient reason stays `pending`. |
 | **attempts / last_error** | Publish try count and latest failure reason. `MarkFailed` advances both; `attempts` sets the length of the next backoff and is kept for diagnosis; it never decides that a row becomes `dead`. |

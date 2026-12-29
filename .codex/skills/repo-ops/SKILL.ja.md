@@ -158,19 +158,12 @@ COMPOSE_PROJECT_NAME=gobp-shared docker compose run --rm --user root go_tool_run
 
 ## 5. スロット取得後・ブランチ切り替え後に別 DB を見てしまう
 
-`make slot-acquire` は `.gobp-db-slot` を書き出し、make がそこから `DB_NAME_LOCAL` / `DB_NAME_TEST`（`wt<N>_local` / `wt<N>_test`）を伝播する。ここに2つの罠がある:
+`make slot-acquire` は `.gobp-db-slot` を書き出し、make がそこから `DB_NAME_LOCAL` / `DB_NAME_TEST`（`wt<N>_local` / `wt<N>_test`）を伝播する。ここに2つの注意がある:
 
-- **`db-init` / `db-local-reinit` / `db-test-reinit` は `DB=local` / `DB=test` を直書きしている。** スロット取得後にこれらを叩くと自分のではなく*共有*データベースを作り直す＝それを使っている相手に対して破壊的。自分の DB は明示して指定する:
-
-  ```bash
-  set -a; . ./.gobp-db-slot; set +a
-  make db-reinit DB="$DB_NAME_LOCAL"      # drop tables → migrate-up → seed
-  make db-reinit DB="$DB_NAME_TEST"
-  ```
-
+- **`db-init` / `db-local-reinit` / `db-test-reinit` は、この checkout が持つデータベースを作り直す。** スロットを持つ間はスロットの物、主 checkout では `local` / `test`。入っていたデータは消える。スロットの無い worktree では失敗するので、先に `make slot-acquire` を実行する。
 - **素の `go test ./...` には `DB_NAME_TEST` が渡らない** — export しているのは make であってシェルではない — ため、黙って共有 `test` データベースへ繋ぐ。そこは別ブランチの migration が当たっているかもしれない。`make go-test` を使う（あるいは自分で export する）。
 
-統合テスト（`internal/integration`・`internal/infrastructure/rdb/**`）は自分でマイグレーションしない。migrate + seed 済みのデータベースを前提にする。migration の異なるブランチへ切り替えたら先に作り直すこと。スロットの DB は `make slot-acquire` が、共有 `test` は `make db-test-reinit` が担当する。`db-init` より `db-reinit` を優先すること: `db-init` は先に `migrate-down` を走らせるため、`.down.sql` が失われたダーティスキーマからは復帰できない。
+統合テスト（`internal/integration`・`internal/infrastructure/rdb/**`）は自分でマイグレーションしない。migrate + seed 済みのデータベースを前提にする。migration の異なるブランチへ切り替えたら先に作り直すこと。スロットの DB は `make slot-acquire` が、共有 `test` は `make db-test-reinit` が担当する。`db-init` より `db-local-reinit` / `db-test-reinit` を優先すること: `db-init` は先に `migrate-down` を走らせるため、`.down.sql` が失われたダーティスキーマからは復帰できない。
 
 ## 6. pre-push の `secret-scan` が自分の追加していない秘密を検出する
 

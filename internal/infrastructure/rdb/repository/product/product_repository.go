@@ -22,6 +22,8 @@ import (
 	"gorm.io/gorm/clause"
 )
 
+const productNotFoundMessage = "product was not found"
+
 type (
 	repository struct {
 		db     driver.DatabaseDriver
@@ -243,7 +245,7 @@ func (r *repository) FindByIDs(ctx context.Context, ids []uuid.UUID) (product.Pr
 		Select(q.Product.ALL, q.ProductStatus.Name.As("status_name"), q.ProductCategory.Name.As("category_name")).
 		Join(q.ProductStatus, q.Product.StatusID.EqCol(q.ProductStatus.ID)).
 		Join(q.ProductCategory, q.Product.CategoryID.EqCol(q.ProductCategory.ID)).
-		Where(q.Product.ID.In(ids...)).
+		Where(daoexpr.EqAny(q.Product.ID, ids)).
 		Order(q.Product.ID).
 		Scan(&rows)
 	if err != nil {
@@ -258,40 +260,42 @@ func (r *repository) LockByID(ctx context.Context, id uuid.UUID) (*product.Produ
 	defer endSpan()
 
 	q := query.Use(driver.Gorm(ctx, r.db))
-	var rows []productRow
-	err := q.Product.WithContext(driver.WithQueryName(ctx, "product.lock_by_id")).
-		Select(q.Product.ALL, q.ProductStatus.Name.As("status_name"), q.ProductCategory.Name.As("category_name")).
-		Join(q.ProductStatus, q.Product.StatusID.EqCol(q.ProductStatus.ID)).
-		Join(q.ProductCategory, q.Product.CategoryID.EqCol(q.ProductCategory.ID)).
+	rows, err := q.Product.WithContext(driver.WithQueryName(ctx, "product.lock_by_id")).
+		Select(q.Product.ID).
 		Where(q.Product.ID.Eq(id)).
-		Clauses(clause.Locking{Strength: "UPDATE", Table: clause.Table{Name: "products"}}).
-		Scan(&rows)
+		Clauses(clause.Locking{Strength: "UPDATE"}).
+		Find()
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
+	if len(rows) == 0 {
+		return nil, xerrors.Wrap(apperror.ErrNotFound, productNotFoundMessage)
+	}
 
-	return r.buildSingle(ctx, rows)
+	return r.FindByID(ctx, id)
 }
 
 func (r *repository) LockByIDs(ctx context.Context, ids []uuid.UUID) (product.Products, error) {
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	var rows []productRow
 	q := query.Use(driver.Gorm(ctx, r.db))
-	err := q.Product.WithContext(driver.WithQueryName(ctx, "product.lock_by_ids")).
-		Select(q.Product.ALL, q.ProductStatus.Name.As("status_name"), q.ProductCategory.Name.As("category_name")).
-		Join(q.ProductStatus, q.Product.StatusID.EqCol(q.ProductStatus.ID)).
-		Join(q.ProductCategory, q.Product.CategoryID.EqCol(q.ProductCategory.ID)).
+	rows, err := q.Product.WithContext(driver.WithQueryName(ctx, "product.lock_by_ids")).
+		Select(q.Product.ID).
 		Where(daoexpr.EqAny(q.Product.ID, ids)).
 		Order(q.Product.ID).
-		Clauses(clause.Locking{Strength: "UPDATE", Table: clause.Table{Name: "products"}}).
-		Scan(&rows)
+		Clauses(clause.Locking{Strength: "UPDATE"}).
+		Find()
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
 
-	return r.buildProducts(ctx, rows)
+	lockedIDs := make([]uuid.UUID, len(rows))
+	for i, row := range rows {
+		lockedIDs[i] = row.ID
+	}
+
+	return r.FindByIDs(ctx, lockedIDs)
 }
 
 func (r *repository) UpdateStock(ctx context.Context, p *product.Product) (int, error) {
@@ -558,7 +562,7 @@ func (r *repository) buildProducts(ctx context.Context, rows []productRow) (prod
 
 func (r *repository) buildSingle(ctx context.Context, rows []productRow) (*product.Product, error) {
 	if len(rows) == 0 {
-		return nil, xerrors.Wrap(apperror.ErrNotFound, "product was not found")
+		return nil, xerrors.Wrap(apperror.ErrNotFound, productNotFoundMessage)
 	}
 	products, err := r.buildProducts(ctx, rows)
 	if err != nil {

@@ -29,7 +29,7 @@ ADR は 1 時点における単一の決定を記録する: コンテキスト�
 - **テンプレート**: [`template.ja.md`](template.ja.md) をコピーする。
 - **メタ**: [`0000-record-architecture-decisions.ja.md`](0000-record-architecture-decisions.ja.md) は ADR の使用とこの分類の決定を記録する。
 - **翻訳**: 各 ADR は隣に `<name>.ja.md` を持つ（`canonicalize-doc` フローを経由）。
-- **上流の逸脱**: 本リポジトリがボイラープレートとして配布される間は上記への例外の下で運用されており、それは [`docs/get-started/boilerplate-only-conventions.md`](../get-started/boilerplate-only-conventions.ja.md) に記録されている。そこから作られたプロジェクトには適用されない。 <!-- boilerplate-only:line -->
+- **上流の逸脱**: 本リポジトリがボイラープレートとして配布される間は、同じ決定の改訂を、`accepted` な ADR をその場で書き直して行う。結論が変わるときは、前の立場とそれを退けた理由を「検討した代替案」に書く。これと、上記へのほかの例外は [`docs/get-started/boilerplate-only-conventions.md`](../get-started/boilerplate-only-conventions.ja.md) に記録されている。そこから作られたプロジェクトには適用されない。 <!-- boilerplate-only:line -->
 
 ## ログ
 
@@ -70,22 +70,22 @@ Exclusion ADR（意図的な「X はしない」）は、リポジトリセッ�
 | [0023](0023-priority-ordered-middleware-chain.ja.md) | ミドルウェアチェーンを優先順位付きのデータ駆動リストとして構築する | accepted |
 | [0024](0024-outbound-http-resilience.ja.md) | アウトバウンドHTTPレジリエンス基盤の提供（リトライ / サーキットブレーカー / リトライバジェット / デュアルタイムアウト） | accepted |
 | [0025](0025-egress-ssrf-guard.ja.md) | アウトバウンドHTTPに対するエグレスSSRF / ダイヤルガードセキュリティポスチャの採用 | accepted |
-| [0026](0026-sql-first-data-access.ja.md) | SQLファーストのデータアクセス | accepted |
-| [0027](0027-sqlc-type-safe-sql.ja.md) | sqlcによる型安全なSQLアクセスの生成 | accepted |
-| [0028](0028-merged-dml-schema-as-sqlc-input.ja.md) | マージされたDMLおよびダンプされたスキーマをsqlcの単一入力として使用する | accepted |
+| [0026](0026-sql-schema-generated-queries.ja.md) | スキーマは SQL で定義し、クエリはそこから生成したコードで組み立てる | accepted |
+| [0027](0027-gorm-gen-dao.ja.md) | 型付きのクエリに GORM Gen を使い、検査が認める書き方に絞る | accepted |
+| [0028](0028-dao-from-migrated-database.ja.md) | マイグレーションで作ったデータベースから DAO を生成する | accepted |
 | [0029](0029-append-only-immutable-migrations.ja.md) | マイグレーションを追記専用かつイミュータブルとして扱う | accepted |
 | [0030](0030-sequential-migration-ids.ja.md) | CIで強制するギャップ・ペアチェックを伴う6桁連番マイグレーションIDの使用 | accepted |
 | [0031](0031-master-data-via-migration.ja.md) | マスターデータをマイグレーション経由で投入する。トランザクショナルシードを本番から除外する | accepted |
 | [0032](0032-lightweight-cqrs.ja.md) | 軽量CQRSの採用 — 書き込みにRepository、読み込みにQueryService | accepted |
-| [0033](0033-system-cqrs-dml-category.ja.md) | CQRSの分割の外に位置する第4のDMLカテゴリとしてsystem_cqrsを導入する | accepted |
+| [0033](0033-system-cqrs-category.ja.md) | CQRSの分割の外に位置する第4のデータアクセスカテゴリとしてsystem_cqrsを導入する | accepted |
 | [0034](0034-commandservice-atomicity-criterion.ja.md) | 集約を跨ぐ操作の判定 — 既定は usecase + outbox、ガードが陳腐化してはならないなら同期ロック、CommandService は単一トランザクション原子性のときだけ | accepted |
-| [0035](0035-transaction-retry-idempotent-callers.ja.md) | シリアライゼーション競合時はトランザクションをリトライする。呼び出し元は冪等性を保証しなければならない | accepted |
+| [0035](0035-transaction-retry-idempotent-callers.ja.md) | 競合したトランザクションはリトライし、結果が不明なものは決してリトライしない | accepted |
 | [0036](0036-ordered-pessimistic-row-locks.ja.md) | 競合する書き込みを、守る条件より前に取る単一順序の悲観行ロックで直列化する | accepted |
 | [0037](0037-uuidv7-identifiers.ja.md) | すべてのエンティティ主キーに UUIDv7（時刻順）識別子を使用する | accepted |
 | [0038](0038-two-scale-quantity-model.ja.md) | 量を 2 つのスケールで保持する — 精度は正確な十進、決済は最小単位の整数 | accepted |
 | [0039](0039-domain-lexicon.ja.md) | 集約横断の値オブジェクトはキュレートされたドメイン語彙集に置く | accepted |
 | [0040](0040-uber-fx-di.ja.md) | 依存性注入とライフサイクル管理に Uber Fx を採用する | accepted |
-| [0041](0041-fx-neutral-di-abstraction.ja.md) | ニュートラルな DI 抽象（Registrar / Shutdowner）の背後に fx を封じ込める | accepted |
+| [0041](0041-fx-neutral-di-abstraction.ja.md) | ニュートラルな DI 抽象（Registrar）の背後に fx を封じ込める | accepted |
 | [0042](0042-env-gated-wiring.ja.md) | DI を通じて環境ごとに実装を切り替える（環境ゲート結線） | accepted |
 | [0043](0043-subsystem-typed-config-loaders.ja.md) | サブシステムスコープの envPrefix 型付き設定ローダー | accepted |
 | [0044](0044-config-default-vs-required-governance.ja.md) | ガバナンス: コードデフォルト（不変）対ファイル必須（可変） | accepted |
@@ -93,10 +93,10 @@ Exclusion ADR（意図的な「X はしない」）は、リポジトリセッ�
 | [0046](0046-embedded-self-contained-binary.ja.md) | go:embed で設定（.env）とマイグレーションをバンドルし、自己完結型バイナリを実現する | accepted |
 | [0047](0047-apperror-protocol-agnostic-errors.ja.md) | プロトコル非依存の集約エラー分類 (apperror) | accepted |
 | [0048](0048-error-metadata-code-message-details.ja.md) | apperror の上に載せるプロトコル中立なエラーメタ情報（code / message / details） | accepted |
-| [0049](0049-error-details-opt-in-gate.ja.md) | スキーマ分割によるエラー details の opt-in ゲート（0043 を精緻化） | accepted |
+| [0049](0049-error-details-opt-in-gate.ja.md) | スキーマ分割によるエラー details の opt-in ゲート（0048 を精緻化） | accepted |
 | [0050](0050-broker-agnostic-worker-scaffold.ja.md) | ブローカー非依存のプル・アック型ワーカースキャフォールド | accepted |
 | [0051](0051-out-of-scope-push-streaming-brokers.ja.md) | プッシュ型ブローカーとストリーミングログ基盤はワーカーポートのスコープ外 | accepted (exclusion) |
-| [0052](0052-sqs-adapter-opt-in.ja.md) | SQS アダプターはオプトインであり、デフォルトバイナリにリンクしない | superseded by [0052](0053-broker-sdk-isolation-measured-as-coupling.ja.md) |
+| [0052](0052-sqs-adapter-opt-in.ja.md) | SQS アダプターはオプトインであり、デフォルトバイナリにリンクしない | superseded by [0053](0053-broker-sdk-isolation-measured-as-coupling.ja.md) |
 | [0053](0053-broker-sdk-isolation-measured-as-coupling.ja.md) | ブローカー SDK の分離はリンクではなく結合で測る | accepted |
 | [0054](0054-transactional-outbox.ja.md) | トランザクショナルアウトボックス — ビジネストランザクション内でイベントを発行する | accepted |
 | [0055](0055-at-least-once-outbox-poll.ja.md) | ポーリングによる少なくとも1回のデリバリー（トランスポートレベルのリトライを無効化） | accepted |

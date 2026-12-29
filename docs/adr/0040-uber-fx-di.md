@@ -60,5 +60,5 @@ management, which this application needs.
 
 ## Notes
 
-- fx is confined behind neutral DI abstractions (Registrar / Shutdowner) — recorded separately (see the DI ADRs in [the ADR log](README.md)).
+- fx is confined behind a neutral DI abstraction (Registrar) — recorded separately (see the DI ADRs in [the ADR log](README.md)).
 - Migrated from the former `docs/decisions.md`.

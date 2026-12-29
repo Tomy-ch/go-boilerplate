@@ -673,6 +673,7 @@ func nextRequestAfterTermination(t *testing.T) {
 		return s.exec(ctx, "SELECT 1")
 	})
 	require.Equal(t, "57P01", sqlState(err))
+	require.ErrorIs(t, err, apperror.ErrUnavailable)
 	err = s.do(ctx, t, m, func(ctx context.Context) error {
 		var err error
 		next, err = s.identify(ctx)

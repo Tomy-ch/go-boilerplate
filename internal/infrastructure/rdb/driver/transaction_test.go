@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	sqldriver "database/sql/driver"
 	"fmt"
+	"io"
 	"net"
 	"runtime"
 	"strconv"
@@ -24,6 +25,7 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/config"
+	"go-boilerplate/internal/infrastructure/rdb/pgerror"
 	"go-boilerplate/internal/infrastructure/rdb/testkit/pgrelay"
 	"go-boilerplate/internal/infrastructure/system"
 	"go-boilerplate/internal/logging"
@@ -452,6 +454,44 @@ func Test_normalizeTxResult(t *testing.T) {
 			t.Parallel()
 			got := normalizeTxResult(context.DeadlineExceeded)
 			require.ErrorIs(t, got, apperror.ErrUnavailable)
+		})
+
+		t.Run("サーバの停止(57P01)はErrUnavailableへ正規化される", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, normalizeTxResult(&pgconn.PgError{Code: "57P01"}), apperror.ErrUnavailable)
+		})
+
+		t.Run("サーバが閉じた接続の読み取りはErrUnavailableへ正規化される", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, normalizeTxResult(io.ErrUnexpectedEOF), apperror.ErrUnavailable)
+		})
+
+		t.Run("送る前に分かった閉じた接続はErrUnavailableへ正規化される", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, normalizeTxResult(closedConnError{}), apperror.ErrUnavailable)
+		})
+
+		t.Run("COMMITの結果不明は、原因がサーバの停止(57P01)でもErrUnavailableにしない", func(t *testing.T) {
+			t.Parallel()
+			err := xerrors.Join(apperror.ErrOutcomeUnknown, pgerror.SafeError(&pgconn.PgError{Severity: "FATAL", Code: "57P01"}))
+			got := normalizeTxResult(err)
+			require.ErrorIs(t, got, apperror.ErrOutcomeUnknown)
+			require.NotErrorIs(t, got, apperror.ErrUnavailable)
+		})
+
+		t.Run("COMMITの結果不明は、原因がサーバが閉じた接続の読み取りでもErrUnavailableにしない", func(t *testing.T) {
+			t.Parallel()
+			err := xerrors.Join(apperror.ErrOutcomeUnknown, pgerror.SafeError(io.ErrUnexpectedEOF))
+			got := normalizeTxResult(err)
+			require.ErrorIs(t, got, apperror.ErrOutcomeUnknown)
+			require.NotErrorIs(t, got, apperror.ErrUnavailable)
+		})
+
+		t.Run("分類済みのエラーは、原因がio.ErrUnexpectedEOFでも分類を変えない", func(t *testing.T) {
+			t.Parallel()
+			got := normalizeTxResult(xerrors.Join(apperror.ErrInternal, io.ErrUnexpectedEOF))
+			require.ErrorIs(t, got, apperror.ErrInternal)
+			require.NotErrorIs(t, got, apperror.ErrUnavailable)
 		})
 
 		t.Run("fnが返した非DBエラーは正規化せず素通しする", func(t *testing.T) {
@@ -1193,6 +1233,14 @@ func Test_txManager_commit(t *testing.T) {
 			err := commit(lost)
 			require.ErrorIs(t, err, apperror.ErrOutcomeUnknown)
 			require.ErrorIs(t, err, lost)
+			assert.False(t, isRetryableAttempt(err))
+		})
+
+		t.Run("応答の途中でサーバが閉じた接続は、結果不明にして再試行しない", func(t *testing.T) {
+			t.Parallel()
+			err := commit(io.ErrUnexpectedEOF)
+			require.ErrorIs(t, err, apperror.ErrOutcomeUnknown)
+			require.ErrorIs(t, err, io.ErrUnexpectedEOF)
 			assert.False(t, isRetryableAttempt(err))
 		})
 

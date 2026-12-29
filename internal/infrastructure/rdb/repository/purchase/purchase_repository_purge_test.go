@@ -2,6 +2,7 @@ package purchase
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"go-boilerplate/internal/apperror"
@@ -81,6 +82,23 @@ func Test_repository_FindUserIDsWithPurchases(t *testing.T) {
 				insertPurchaseForUser(ctx, t, testDB, withPurchase, "dd000000-0000-4000-8000-000000000001")
 
 				got, err := repo.FindUserIDsWithPurchases(ctx, []uuid.UUID{withPurchase, withoutPurchase})
+				require.NoError(t, err)
+
+				assert.Equal(t, []uuid.UUID{withPurchase}, got)
+			})
+		})
+
+		t.Run("引数の上限の65535個を超えるIDを渡しても、購入を持つユーザーIDだけを返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				purchasefixture.ClearPurchases(ctx, t, testDB)
+				withPurchase := mustParse(t, seedUserID)
+				insertPurchaseForUser(ctx, t, testDB, withPurchase, "dd000000-0000-4000-8000-000000000007")
+
+				got, err := repo.FindUserIDsWithPurchases(
+					ctx, slices.Repeat([]uuid.UUID{withPurchase, mustParse(t, seedUserWithoutPurchaseID)}, 32768),
+				)
 				require.NoError(t, err)
 
 				assert.Equal(t, []uuid.UUID{withPurchase}, got)

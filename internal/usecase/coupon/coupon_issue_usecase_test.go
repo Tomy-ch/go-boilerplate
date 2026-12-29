@@ -10,6 +10,7 @@ import (
 	"go-boilerplate/internal/domain/user"
 	"go-boilerplate/internal/usecase/boundary/auth"
 	"go-boilerplate/internal/usecase/boundary/authz"
+	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 	"go-boilerplate/pkg/xerrors"
@@ -100,6 +101,34 @@ func Test_usecase_IssueCoupon(t *testing.T) {
 			assert.False(t, view.ID.IsNil())
 		})
 
+		t.Run("定率の値引きに上限を指定した場合、上限を持つクーポンを発行し、同じ上限を返す", func(t *testing.T) {
+			t.Parallel()
+
+			u, deps := newTestUsecase(t)
+
+			deps.authorizer.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
+			deps.clock.EXPECT().Now().Return(testNow)
+			deps.txm.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(runIssueInTx)
+			deps.userRepo.EXPECT().FindByID(gomock.Any(), recipientID).Return(newTestRecipient(t, recipientID), nil)
+			deps.couponRepo.EXPECT().
+				Create(gomock.Any(), gomock.Any()).
+				DoAndReturn(func(_ any, c *domaincoupon.Coupon) error {
+					assert.Equal(t, ptr.To(int64(2000)), c.Discount().MaxAmount())
+
+					return nil
+				})
+
+			params := newIssueParams(t, recipientID)
+			params.DiscountKind = domaincoupon.DiscountKindRate.Name()
+			params.DiscountValue = newDecimal(t, "0.15")
+			params.MaxAmount = ptr.To(int64(2000))
+
+			view, err := u.IssueCoupon(t.Context(), &auth.Authn{}, params)
+
+			require.NoError(t, err)
+			assert.Equal(t, ptr.To(int64(2000)), view.MaxAmount)
+		})
+
 		t.Run("適用範囲が商品限定のときは対象の存在を確かめてから発行する", func(t *testing.T) {
 			t.Parallel()
 
@@ -173,16 +202,18 @@ func Test_usecase_IssueCoupon(t *testing.T) {
 		t.Run("認可されない場合は発行せずエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
+			authn, _ := newTestAuthn(t)
+			denied := xerrors.Wrap(authz.ErrForbidden, "denied")
 			u, deps := newTestUsecase(t)
 
-			authn, _ := newTestAuthn(t)
 			deps.authorizer.EXPECT().
 				Authorize(gomock.Any(), authn, authz.ActionCouponIssue, authz.NewResource("coupon", nil)).
-				Return(apperror.ErrPermissionDenied)
+				Return(denied)
 
-			_, err := u.IssueCoupon(t.Context(), authn, newIssueParams(t, recipientID))
+			actual, err := u.IssueCoupon(t.Context(), authn, newIssueParams(t, recipientID))
 
-			require.ErrorIs(t, err, apperror.ErrPermissionDenied)
+			require.ErrorIs(t, err, denied)
+			assert.Empty(t, actual)
 		})
 
 		t.Run("値引きの種別が未知の場合は検証エラーを返す", func(t *testing.T) {
@@ -198,6 +229,37 @@ func Test_usecase_IssueCoupon(t *testing.T) {
 			_, err := u.IssueCoupon(t.Context(), &auth.Authn{}, params)
 
 			require.ErrorIs(t, err, domaincoupon.ErrInvalidDiscountKind)
+		})
+
+		t.Run("値引きの値と上限の両方が不正な場合は値の検証エラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			u, deps := newTestUsecase(t)
+			deps.authorizer.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
+
+			params := newIssueParams(t, recipientID)
+			params.DiscountKind = domaincoupon.DiscountKindRate.Name()
+			params.DiscountValue = newDecimal(t, "2")
+			params.MaxAmount = ptr.To(int64(0))
+
+			_, err := u.IssueCoupon(t.Context(), &auth.Authn{}, params)
+
+			require.ErrorIs(t, err, domaincoupon.ErrInvalidDiscountValue)
+		})
+
+		t.Run("値引きの上限と適用範囲の両方が不正な場合は上限の検証エラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			u, deps := newTestUsecase(t)
+			deps.authorizer.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
+
+			params := newIssueParams(t, recipientID)
+			params.MaxAmount = ptr.To(int64(2000))
+			params.ScopeKind = "unknown"
+
+			_, err := u.IssueCoupon(t.Context(), &auth.Authn{}, params)
+
+			require.ErrorIs(t, err, domaincoupon.ErrInvalidMaxAmount)
 		})
 
 		t.Run("適用範囲が全体なのに対象を指定した場合は検証エラーを返す", func(t *testing.T) {

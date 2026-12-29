@@ -17,7 +17,7 @@ Responsibility split (who owns what):
 | **middleware** (`httpstack/idempotency`) | controller | extract + validate `Idempotency-Key`, require authn, compute the request **fingerprint**, thread `Request` into ctx | transaction, persistence, replay decision |
 | **Run[T]** orchestrator | usecase (`usecase/idempotency`) | `claim → businessFn → complete` in **one tx** / replay·409·422 routing / TTL stamping / metrics | HTTP parsing, SQL, business rules |
 | **Store** (seam) | usecase/boundary | persistence contract: `Claim` / `Get` / `Complete` / `DeleteExpired` + `Status` / `Record` / `ErrLockTimeout` | implementation, business policy |
-| **store** impl | infrastructure (`rdb/system_cqrs`) | sqlc wrap / `SET LOCAL lock_timeout` / `ON CONFLICT DO NOTHING` / `pgerror.NormalizeError` | replay decision, HTTP |
+| **store** impl | infrastructure (`rdb/system_cqrs`) | generated DAO / lock wait limit through `driver` / `ON CONFLICT DO NOTHING` / `pgerror.NormalizeError` | replay decision, HTTP |
 | **GCUsecase + `idempotencygc` job** | usecase + controller/job | batch-delete expired keys (TTL housekeeping) | the request path |
 | **`idempotency_keys` table** | database | persisted state (scope / key / fingerprint / status / response / `expires_at`) | — |
 
@@ -142,11 +142,11 @@ flowchart TD
         MOCK["idempotency/mock/: generated mock"]
     end
     subgraph infraL["internal/infrastructure/rdb"]
-        IMPL["system_cqrs/idempotency: store impl<br/>SET LOCAL lock_timeout='3s' + ON CONFLICT + pgerror"]
-        SQLC["sqlc/gen: ClaimIdempotencyKey/Get/Complete/DeleteExpired"]
+        IMPL["system_cqrs/idempotency: store impl<br/>lock wait limit 3s + ON CONFLICT + pgerror"]
+        DAO["dao/gen/system: IdempotencyKey model + DAO"]
+        DRV["driver: SetLocalLockTimeout / ResetLocalLockTimeout"]
     end
     subgraph dbL["database"]
-        DML["dml/system_cqrs/idempotency/*.sql"]
         MIG["migrations: idempotency_keys (UNIQUE(scope,key), expires_at idx)"]
     end
     subgraph crossL["cross-cutting"]
@@ -167,15 +167,15 @@ flowchart TD
     GC --> CLK
     JOB --> GC
     IMPL -- implements --> PORT
-    IMPL --> SQLC
-    SQLC --> DML
-    DML --> MIG
+    IMPL --> DAO
+    IMPL --> DRV
+    DAO --> MIG
 
     classDef done fill:#e6ffed,stroke:#2da44e;
-    class MW,JOB,RUN,CTX,DEPS,GC,PORT,TXP,CLK,MOCK,IMPL,SQLC,DML,MIG,APPERR,AUTHN done;
+    class MW,JOB,RUN,CTX,DEPS,GC,PORT,TXP,CLK,MOCK,IMPL,DAO,DRV,MIG,APPERR,AUTHN done;
 ```
 
-> Dependencies point inward (`controller→usecase`, `infrastructure→usecase/boundary`). The orchestrator (`Run`) knows nothing about SQL — it depends only on the `Store` seam and the `tx.Manager`; the RDB `store` implements `Store` and is the only place that touches sqlc and `pgerror`.
+> Dependencies point inward (`controller→usecase`, `infrastructure→usecase/boundary`). The orchestrator (`Run`) knows nothing about SQL — it depends only on the `Store` seam and the `tx.Manager`; the RDB `store` implements `Store` and is the only place that touches the generated DAO and `pgerror`.
 
 ### 3.2 Per-request action sequence (a `POST` adopting idempotency)
 

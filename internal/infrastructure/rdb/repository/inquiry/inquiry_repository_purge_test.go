@@ -70,6 +70,20 @@ func Test_repository_FindUserIDsWithInquiries(t *testing.T) {
 			})
 		})
 
+		t.Run("引数の上限の65535個を超えるIDを渡しても、問い合わせに関わった人だけを返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				unrelated := takeSeedUser(ctx, t, testDB, 1)
+				i := createInquiry(ctx, t, repo, testDB, 0)
+
+				got, err := repo.FindUserIDsWithInquiries(ctx, slices.Repeat([]uuid.UUID{i.UserID(), unrelated}, 32768))
+				require.NoError(t, err)
+
+				assert.Equal(t, []uuid.UUID{i.UserID()}, got)
+			})
+		})
+
 		t.Run("メッセージが無くても、問い合わせを開始した退会者を返す", func(t *testing.T) {
 			t.Parallel()
 
