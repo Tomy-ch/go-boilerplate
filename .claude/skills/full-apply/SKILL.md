@@ -21,7 +21,7 @@ verify → commit → record into the ledger and mod."
 
 - Fixes use `internal/` `pkg/` `database/` `openapi/` as the base scope, but if the user explicitly
   expands the range (`cmd/` `scripts/` `internal/cli/` `internal/system/` etc.), follow that.
-- **Never change protected targets**: `AGENTS.md`, generated artifacts (`**/*.gen.go` / `*.sql.go` /
+- **Never change protected targets**: `AGENTS.md`, generated artifacts (`**/*.gen.go` /
   `*_mock.go` / `**/openapi.gen.yaml`), `docs/` generated content (`docs/openapi` `docs/coverage`
   `docs/db-schema` portal build outputs), and anything under
   `permissions.deny` in `.claude/settings.json`. For a finding on a generated artifact, either "fix

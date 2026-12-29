@@ -48,7 +48,7 @@ Do NOT use it for:
 `AGENTS.md` normally treats `.codex/**` as out of scope. **Invoking this skill is the explicit user
 instruction that relaxes that** — but only for `.codex/skills/**`, and only for the duration of this
 run. The hard-protected paths from `AGENTS.md` stay protected even here: never touch `AGENTS.md`,
-generated files (`**/*.gen.go`, `*.sql.go`, `*_mock.go`, `**/openapi.gen.yaml`), or generated
+generated files (`**/*.gen.go`, `*_mock.go`, `**/openapi.gen.yaml`), or generated
 `docs/` content.
 
 ## Step 0 — Resolve optional external methodology (do this first)

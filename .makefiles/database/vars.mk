@@ -3,5 +3,3 @@
 DB ?= $(DB_LOCAL)
 # 作業ディレクトリ
 work-dir ?= /app
-# マージDMLタイプ
-type ?=

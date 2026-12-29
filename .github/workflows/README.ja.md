@@ -171,12 +171,12 @@ PR 会話のコメントとインラインレビューのスレッドは別々�
 |Go Lint|`go-lint.yaml`|golangci-lint による Go コードの静的解析と、生成された DAO を許した形だけで使っているかの検査|
 |Go Test|`go-test.yaml`|Go テスト実行とカバレッジレポート。`scripts/` ツールのテストは Scripts Check で実行する|
 |Module Tidy Check|`tidy-check.yaml`|go.mod / go.sum の整合性検証|
-|SQL Lint|`sql-lint.yaml`|sqlfluff による migration / DML / seed SQL の検証|
+|SQL Lint|`sql-lint.yaml`|sqlfluff による migration / seed SQL の検証|
 |Actions Lint|`actions-lint.yaml`|actionlint によるワークフロー定義の検証、composite action の `run:` スクリプトの shellcheck 検査、PR コメント本文への secret 混入・固定長フェンスの検査、ジョブ打ち切り時の振る舞いの検査、宣言した pull request の起動条件との照合（[pull request の起動条件](#pull-request-の起動条件)を参照）|
 |Migration Check|`migration-check.yaml`|マイグレーションファイルの検証（重複、欠番、up/down ペア）|
 |Sync Versions Check|`sync-versions-check.yaml`|mise.toml のバージョンが go.mod / 各 Dockerfile / README へ伝播済みか検証|
 |Generated Go Artifacts Check|`gen-go-artifacts-check.yaml`|生成済み Go コードとコミット済み成果物の一致検証|
-|Generated Database Artifacts Check|`gen-db-artifacts-check.yaml`|生成済みの sqlc コード、DAO、DB スキーマのページが、コミット済み成果物と一致するかの検証|
+|Generated Database Artifacts Check|`gen-db-artifacts-check.yaml`|生成済みの DAO、スキーマダンプ、DB スキーマのページが、コミット済み成果物と一致するかの検証|
 |Generated OpenAPI Artifacts Check|`gen-oapi-artifacts-check.yaml`|OpenAPI バンドルとドキュメントの一致検証|
 |Scripts Check|`scripts-check.yaml`|リポジトリの TypeScript 補助スクリプト（`scripts/**/*.ts`）の型検査と単体テストを実行し、文書の静的目次を生成した後、Go ツールの単体テストとそのカバレッジゲートを実行します。Go Test はほかのワークフローだけの変更では起動しないため、全ワークフローを読むタイムゾーンのテスト 2 件もここで実行します|
 |OpenAPI Lint|`oapi-lint.yaml`|1 つのジョブの中の 2 つの検査で、判定は別々。OpenAPI 定義を `redocly lint` で検証（命名 / casing / description / 未使用コンポーネント）し、フロントエンドのジェネレータの契約も検査する。後者は、利用側のジェネレータ（orval）が SSE の契約のコンポーネントを型にできることを確かめる。redocly と Spectral は仕様を文書として見るため、どちらもこれには答えられない（[`scripts/codegen/README.md`](../../scripts/codegen/README.md) の `openapi-client-check/` の行を参照）|
@@ -283,9 +283,9 @@ PR 会話のコメントとインラインレビューのスレッドは別々�
 | OWASP ZAP（DAST） | `zap-api-scan.yaml` / `.github/zap/**` 変更時 | `develop` / `staging` / `production` / `release/*` | 週次 |
 | trustabl（エージェント設定） | — | — | 週次 |
 
-週次実行は月曜未明（UTC）に **15 分刻み**で 1 スロット 1 本ずつずらしています。同一時刻に全スキャナが並ぶのを避けるためです。スロットの割り当ては `00:00` Trivy FS、`00:15` govulncheck、`00:30` TruffleHog、`00:45` OSV-Scanner、`01:00` Scorecard、`01:15` CodeQL、`01:30` Image Scan、`01:45` gitleaks（全履歴）、`02:00` zizmor（オンライン監査）、`02:15` Go cooldown（月曜だけでなく毎日）、`02:30` Opengrep、`02:45` fuzz、`03:00` ZAP（DAST）、`03:15` Grype、`03:30` DevSkim、`03:45` ESLint、`04:00` Bearer、`04:15` Checkov、`04:30` trustabl、`04:45` tool cooldown、`05:00` pnpm cooldown、`05:15` Closed Loop Weekly、`05:30` Pinned Dependency Updates。
+週次実行は月曜未明（UTC）に **15 分刻み**で 1 スロット 1 本ずつずらしています。同一時刻に全スキャナが並ぶのを避けるためです。スロットの割り当ては `00:00` Trivy FS、`00:15` govulncheck、`00:30` TruffleHog、`00:45` OSV-Scanner、`01:00` Scorecard、`01:15` CodeQL、`01:30` Image Scan、`01:45` gitleaks（全履歴）、`02:00` zizmor（オンライン監査）、`02:15` Go cooldown（月曜だけでなく毎日）、`02:30` Opengrep、`02:45` fuzz、`03:00` ZAP（DAST）、`03:15` Grype、`03:30` DevSkim、`03:45` ESLint、`04:00` Bearer、`04:15` Checkov、`04:30` trustabl、`04:45` tool cooldown、`05:00` pnpm cooldown、`05:15` Closed Loop Weekly、`05:30` Pinned Dependency Updates、`05:45` Tool Version Report。
 
-刻みが 1 時間でなく 15 分なのは、対象が 21 本まで増えたためです。1 時間刻みだと最後の 1 本が翌日の夜まで始まらず、並べて読むべき検出どうしが 1 日離れてしまいます。定期実行のワークフローを追加するときは次の空きスロットを取ります。2 本が同じスロットを共有しているのは好みの問題ではなく欠陥です。順序には意図があるので、追加は末尾ではなく相応しい位置へ入れます。
+刻みが 1 時間でなく 15 分なのは、対象が 24 本まで増えたためです。1 時間刻みだと最後の 1 本が 23:00（UTC）まで始まらず、並べて読むべき検出どうしがほぼ 1 日離れてしまいます。定期実行のワークフローを追加するときは次の空きスロットを取ります。2 本が同じスロットを共有しているのは好みの問題ではなく欠陥です。順序には意図があるので、追加は末尾ではなく相応しい位置へ入れます。
 
 GitHub は指定時刻を厳密には守らず、負荷次第でスロットよりかなり遅れて始まることがあります。このずらしは重なりを減らすものであって無くすものではありません。スケジューラが保証しない間隔を細かく調整しても意味がありません。
 
@@ -295,7 +295,7 @@ SonarQube Cloud は pull request でのみ実行し、対象 PR の所見を取�
 
 #### 検出通知のトリガー
 
-週次スケジュールを持つスキャナは、ジョブが `failure` または `cancelled` で終わったときに `notify.yaml` を呼び出します。PR の失敗は作成者に見えていますが、定期実行の失敗は誰にも見えないためです。`cancelled` を含めるのは、タイムアウトやランナー障害で打ち切られたジョブが `failure` ではなくこちらになるからです。
+定期実行を持つワークフローはすべて、定期実行のジョブが `failure` または `cancelled` で終わったときに `notify.yaml` を呼び出します。PR の失敗は作成者に見えていますが、定期実行の失敗は誰にも見えないためです。`cancelled` を含めるのは、タイムアウトやランナー障害で打ち切られたジョブが `failure` ではなくこちらになるからです。
 
 押し出す価値があるのは失敗だけではありません。報告専用のスキャナは検出してもジョブが green で終わるため、失敗モードは検出に対して決して発火しません。それらは代わりに `notify.yaml` を検出モードで呼び出し、actor / ref / commit と検出内容そのものを添えて通知します。どちらのモードも webhook secret が未設定なら送信をスキップして run を green のままにするため、送信先を持たない作成先が通知のせいで落ちることはありません。
 
@@ -558,7 +558,7 @@ SARIF アップロードと sticky な PR コメントはどちらも切って�
 | クラス | エンドポイント | 対象 |
 | --- | --- | --- |
 | `base` | GitHub の API / web / codeload、`objects` / `raw` / `release-assets.githubusercontent.com`、`*.actions.githubusercontent.com`、`*.blob.core.windows.net` | **全ジョブへ暗黙に適用**（checkout、action の取得、artifact のアップロード）。`classes` へは書きません |
-| `mise` | mise 自身の配布元と、`mise.toml` が解決に使う全 backend: aqua / GitHub リリース、Go のツールチェーンと module proxy、`downloads.sqlc.dev`、npm レジストリと `get.pnpm.io`、mise の npm インストーラが確かめる advisory の情報源、`astral.sh` と PyPI。加えて Sigstore（mise は各ツールの GitHub artifact attestation をここで検証します） | ツールを入れる全ジョブ。`setup-go` しか使わないジョブもこのクラスを名指しします。module proxy はここに居り、Go 専用の細いクラスを設ければ判定を 1 つ増やすだけだからです |
+| `mise` | mise 自身の配布元と、`mise.toml` が解決に使う全 backend: aqua / GitHub リリース、Go のツールチェーンと module proxy、npm レジストリと `get.pnpm.io`、mise の npm インストーラが確かめる advisory の情報源、`astral.sh` と PyPI。加えて Sigstore（mise は各ツールの GitHub artifact attestation をここで検証します） | ツールを入れる全ジョブ。`setup-go` しか使わないジョブもこのクラスを名指しします。module proxy はここに居り、Go 専用の細いクラスを設ければ判定を 1 つ増やすだけだからです |
 | `uv` | GitHub の TUF の信頼の元（`tuf-repo.github.com`。mise が uv の attestation を検証するときに読みます）と、uv が Python を取る既定の配布元 `releases.astral.sh` | mise で `uv` を入れ、それで環境を作るジョブ。`mise` も併せて名指しします |
 | `image` | Docker Hub の各ホストと、イメージを配る CDN 2 種と S3 のホスト、`mirror.gcr.io`、`ghcr.io`、`pkg-containers.githubusercontent.com`、および Alpine / Debian のパッケージミラー。`mise` を継承します（イメージのビルドがコンテナ内で `mise install` を走らせるため） | ハードニングの後にイメージを pull または build するジョブ。Docker を起動する `make` ターゲットも含む |
 | `claude` | Anthropic の API とサービスのホスト、Statsig、Sentry | Claude Code Action を実行するジョブ |
@@ -715,7 +715,7 @@ mise 管理下のツールを要するワークフローはすべて [`.github/a
 
 **`setup-go` が共有する物は、毎日の Go Cooldown の run が残す**。キーは `go.mod` とランナーのイメージで決まり、`setup-go` のキャッシュを有効にしたジョブは、自分のキーの物を復元できなかったとき、成功した後に保存を試みる。base のブランチにもデフォルトブランチにも無いと、pull request が 1 本ごとに自分の分を保存し、それがリポジトリのキャッシュの上限を埋めて、まだ使っている物まで消えることがある。定期の run は、その 1 個をデフォルトブランチに保存する。
 
-- **無い間**。`go.mod` が変わってから次の定期の run が成功するまで、pull request は自分の分を保存する。期限の切れたバイパスなどで失敗した run は、何も保存せず、その失敗を知らせる通知もつないでいない。直した後は、デフォルトブランチで Go Cooldown を手動で起動する。
+- **無い間**。`go.mod` が変わってから次の定期の run が成功するまで、pull request は自分の分を保存する。期限の切れたバイパスなどで失敗した run は、何も保存しない。直した後は、デフォルトブランチで Go Cooldown を手動で起動する。
 - **`go.mod` が違う base のブランチ**。定期の run はデフォルトブランチでしか動かない。その base の `go.mod` が変わったら、そこで Go Cooldown を手動で起動する。
 - **かかる費用**。入っているのは、そのジョブが取得してコンパイルした物だけである。ほかのジョブは足りないモジュールを取得し、同じ pull request の 2 回目以降の run は、自分の分に入っていたはずの物をもう一度コンパイルする。
 - **Sample Removal Check の手動の run は、`setup-go` のキャッシュを復元も保存もしない**。保存すると約 800 MB になり、作業用のブランチに置いても、使うのはほぼ同じブランチの後の run だけである。 <!-- sample-api:line -->

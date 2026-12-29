@@ -10,7 +10,7 @@
 決定そのものは ADR に記録されている ——
 [ADR-0032 (lightweight-cqrs)](../adr/0032-lightweight-cqrs.ja.md)（構築物とその構造、CommandService の
 eligibility と derivation の規則）、
-[ADR-0033 (system-cqrs-dml-category)](../adr/0033-system-cqrs-dml-category.ja.md)（分割の外側にある
+[ADR-0033 (system-cqrs-category)](../adr/0033-system-cqrs-category.ja.md)（分割の外側にある
 第 4 のカテゴリ）、
 [ADR-0034 (commandservice-atomicity-criterion)](../adr/0034-commandservice-atomicity-criterion.ja.md)
 （集約を跨ぐ操作の判定手順）。ADR は*何を決めたか・何を却下したか*を記録する。この文書は*個別のケースを
@@ -43,10 +43,10 @@ Repository は両方向の既定である。集約の system-of-record な状態
 構成された通常の usecase も含まれる —— §5 はそれ自体が 1 つの枝である。
 
 **`system_cqrs` はこの表の外側にある。** ヘルスチェック、冪等性の強制、outbox の配信は
-インフラ運用のクエリであり、ユーザー向けユースケースに駆動されず、集約の所有者も usecase インターフェースも
+インフラ運用のクエリであり、ユーザー向けユースケースに駆動されず、集約の所有者を
 持たない。読み / 書きの問いの難しいケースなのではなく、そもそもその問いの中に無い。`repository/` へ置くと
-ドメイン集約との 1:1 対応が壊れる。[ADR-0033](../adr/0033-system-cqrs-dml-category.ja.md) を参照。DML は
-`database/dml/system_cqrs/`、実装は `internal/infrastructure/rdb/system_cqrs/` にある。
+ドメイン集約との 1:1 対応が壊れる。[ADR-0033](../adr/0033-system-cqrs-category.ja.md) を参照。実装は
+`internal/infrastructure/rdb/system_cqrs/` にある。
 
 ## 3. 読み側 —— 分解が禁じられるのはどんなときか
 
@@ -254,12 +254,12 @@ CommandService が強制する条件は、**ドメイン不変条件から導出
 
 ## 8. 各構築物の置き場所
 
-| 構築物 | インターフェース | 実装 | DML |
-| --- | --- | --- | --- |
-| Repository | domain —— `internal/domain/<aggregate>/` | `internal/infrastructure/rdb/repository/<aggregate>/` | `database/dml/repository/` |
-| QueryService | usecase —— `internal/usecase/<aggregate>/query/` | `internal/infrastructure/rdb/query_service/<aggregate>/` | `database/dml/query_service/` |
-| CommandService | usecase —— `internal/usecase/<workflow>/command/` | `internal/infrastructure/rdb/command_service/<aggregate>/` | `database/dml/command_service/` |
-| system_cqrs | ——（usecase インターフェースを持たない） | `internal/infrastructure/rdb/system_cqrs/` | `database/dml/system_cqrs/` |
+| 構築物 | インターフェース | 実装 |
+| --- | --- | --- |
+| Repository | domain —— `internal/domain/<aggregate>/` | `internal/infrastructure/rdb/repository/<aggregate>/` |
+| QueryService | usecase —— `internal/usecase/<aggregate>/query/` | `internal/infrastructure/rdb/query_service/<aggregate>/` |
+| CommandService | usecase —— `internal/usecase/<workflow>/command/` | `internal/infrastructure/rdb/command_service/<aggregate>/` |
+| system_cqrs | usecase —— `internal/usecase/boundary/`、または必要とする usecase の `query/` | `internal/infrastructure/rdb/system_cqrs/` |
 
 どちらの Service インターフェースも domain ではなく usecase 層に置く。リードモデルと原子的な書き込みの形は
 usecase の関心事であって集約の不変条件ではないからである —— その結果、domain 層は永続化の契約をちょうど

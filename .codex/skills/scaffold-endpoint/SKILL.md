@@ -29,7 +29,7 @@ Do NOT use this skill for:
 | Mode | Trigger | Upstream phases (1–4) | Core (Phases 5–7) |
 | --- | --- | --- | --- |
 | **A. idea-first** | User starts from an idea / requirement; the domain or the usecase spec is missing from its tree | **runs** — clarify → explore → design → draft inputs | runs |
-| **B. specs-ready** | `docs/spec/domain/<domainPkg>.md` + `docs/spec/usecase/<usecasePkg>.md` + OpenAPI gen + sqlc gen already exist | **skipped** (fast path) | runs |
+| **B. specs-ready** | `docs/spec/domain/<domainPkg>.md` + `docs/spec/usecase/<usecasePkg>.md` + OpenAPI gen + the generated DAO already exist | **skipped** (fast path) | runs |
 
 Never force the upstream phases on a user who already has valid inputs; detect and skip. Conversely, never skip straight to `verify-spec` when the specs don't exist yet — that is the gap the upstream phases fill.
 
@@ -38,14 +38,14 @@ Never force the upstream phases on a user who already has valid inputs; detect a
 **Reads (always)**:
 
 - `docs/spec/domain/<domainPkg>.md` + `docs/spec/usecase/<usecasePkg>.md` — via child skills (lean A: 2 spec files only).
-- OpenAPI gen + sqlc gen + domain Repository IF — derivation sources for controller / infra (no spec).
+- OpenAPI gen + the generated DAO + domain Repository IF — derivation sources for controller / infra (no spec).
 - `.codex/scaffold-spec/lifecycle.md` — for the canonical workflow / scaffold execution order.
 - Layer `README.md` + `docs/` at runtime (the upstream phases read them as the source of truth for existing patterns; does not hardcode design rules that would drift).
 
 **Writes**:
 
 - **Mode B**: nothing directly. All writes happen inside the chained child skills, each within its own scope.
-- **Mode A (upstream phases, Phase 4 only)**: *draft* input artifacts for user review — `openapi/**` (OpenAPI YAML), `database/migrations/**` (new files only) + `database/dml/**` (SQL), `docs/spec/domain/<domainPkg>.md` + `docs/spec/usecase/<usecasePkg>.md` (via `new-spec`, then filled). These are all inside the AI modification scope in `AGENTS.md`. These upstream phases never write Go source; that stays with the core's child skills.
+- **Mode A (upstream phases, Phase 4 only)**: *draft* input artifacts for user review — `openapi/**` (OpenAPI YAML), `database/migrations/**` (new files only), `docs/spec/domain/<domainPkg>.md` + `docs/spec/usecase/<usecasePkg>.md` (via `new-spec`, then filled). These are all inside the AI modification scope in `AGENTS.md`. These upstream phases never write Go source; that stays with the core's child skills.
 
 ## Preconditions for the core (Phases 5+)
 
@@ -56,7 +56,7 @@ These must be true before the **core** runs. In Mode A they are the *output* of 
 | 1 | The domain spec and the usecase spec exist in their trees (lean A: 2 spec files only) | verify-spec |
 | 2 | Spec format valid + cross-spec references consistent + naming convention satisfied | verify-spec |
 | 3 | OpenAPI YAML written and `make gen-api` produced `internal/controller/handler/<path>/gen/` | scaffold-controller precondition |
-| 4 | SQL files under `database/dml/...` written and `make gen-query` produced sqlc gen files | scaffold-infra-db precondition |
+| 4 | The migration written and `make gen-query` produced the DAO of its tables | scaffold-infra-db precondition |
 | 5 | DB running + migrated + seeded (DB schema matches the new SQL) | manual: `make infra-start`, then `make db-init` |
 | 6 | Boundary interfaces the usecase spec depends on exist under `internal/usecase/boundary/` | scaffold-usecase precondition |
 
@@ -109,7 +109,7 @@ Launch 2–3 **`Explore`** agents in parallel (single message), each on a differ
 
 - "Find the endpoint(s) most similar to `<feature>` and trace the full controller→usecase→domain→infra flow; return the 5–10 key files."
 - "Map the domain + usecase conventions relevant to `<feature>` (entity/VO/Repository IF shape, boundary interfaces, DTO mapping); return key files."
-- "Identify the OpenAPI + sqlc + DI wiring an endpoint like `<feature>` touches (spec layout, migration/dml layout, `internal/di/module/*`); return key files."
+- "Identify the OpenAPI + DAO + DI wiring an endpoint like `<feature>` touches (spec layout, migration layout, `internal/di/module/*`); return key files."
 
 When the agents return, **read the key files they surface** to build first-hand context. Present a concise summary of the patterns found (with `file:line` references) before designing.
 
@@ -120,8 +120,8 @@ When the agents return, **read the key files they surface** to build first-hand 
 Launch the **`Plan`** agent (1–3 focuses, e.g. minimal-change / clean-boundaries / pragmatic) to produce candidate approaches. **Constrain every approach to the fixed architecture** — the design space is *within* these rails, never around them:
 
 - Onion layering: `controller → usecase → domain`; infrastructure implements domain interfaces; no layer bypass (enforced by depguard).
-- lean A constitution: only the domain and usecase layers are spec-driven; controller is derived from OpenAPI gen, infra from sqlc gen.
-- OpenAPI-first for the HTTP contract; sqlc for queries; no new frameworks or architectural patterns (per `AGENTS.md`).
+- lean A constitution: only the domain and usecase layers are spec-driven; controller is derived from OpenAPI gen, infra from the generated DAO as far as its queries allow.
+- OpenAPI-first for the HTTP contract; the generated DAO for queries; no new frameworks or architectural patterns (per `AGENTS.md`).
 
 So the approaches differ on *repo-legal* axes — e.g. where a computed value lives (domain method vs VO), repository vs query-service for a read path, synchronous write vs outbox, pagination style, how invariants are enforced — not on framework-level choices. Present each approach's trade-offs plus your recommendation, then **`ask the user explicitly` for which approach to use**.
 
@@ -132,11 +132,11 @@ So the approaches differ on *repo-legal* axes — e.g. where a computed value li
 Following the chosen approach:
 
 1. Chain `new-spec` to scaffold the domain + usecase spec templates, then **fill them** with the designed content (entities/invariants/behaviors/VOs/Repository methods; usecase interface/DTOs/dependencies/workflow). `new-spec` only creates identity-level templates — the design content comes from Phases 1–3.
-2. Draft the **OpenAPI YAML** under `openapi/**` (OpenAPI-first) and the **SQL** under `database/dml/**` + a **new** migration under `database/migrations/**` (new files only — never edit an existing migration).
+2. Draft the **OpenAPI YAML** under `openapi/**` (OpenAPI-first) and a **new** migration under `database/migrations/**` (new files only — never edit an existing migration).
 3. **Present the drafts to the user for review** (`ask the user explicitly`: 「このドラフトで生成に進みますか？」 / 修正指摘 / キャンセル). These are drafts — the user is the author-of-record and must approve before generation.
-4. After approval, run `make gen-api` + `make gen-query` (DB must be up — see the environment note) so the generated `gen/` + sqlc files exist for the core.
+4. After approval, run `make gen-api` + `make gen-query` (DB must be up — see the environment note) so the generated `gen/` + the DAO exist for the core.
 
-Do **not** hand-write or edit any generated file (`*.gen.go`, `*.sql.go`, `*_mock.go`, `openapi.gen.yaml`). If a draft can't be completed without a decision only the user can make, stop and ask rather than inventing business content.
+Do **not** hand-write or edit any generated file (`*.gen.go`, `*_mock.go`, `openapi.gen.yaml`). If a draft can't be completed without a decision only the user can make, stop and ask rather than inventing business content.
 
 When Phase 4 completes, the Phase-5+ preconditions hold and the flow continues into the (unchanged) core.
 
@@ -160,7 +160,7 @@ If only warnings are reported, continue (warnings do not block).
 Invoke each child skill in turn, passing that layer's package path in context so each child resolves its spec path from it — the feature name does not determine a spec path:
 
 1. **`scaffold-domain`** — entity + Repository IF + VOs + constants + errors + tests (+ `make gen-api` for mock).
-2. **`scaffold-infra-db`** — Repository impl wrapping sqlc gen (requires `make gen-query` already run, verified internally).
+2. **`scaffold-infra-db`** — Repository impl over the generated DAO; methods with a query of their own stay TODO stubs, and the endpoint is not finished until they are written (requires `make gen-query` already run, verified internally).
 3. **`scaffold-usecase`** — Application Service + DTOs + tests (+ `make gen-api` for Usecase mock).
 4. **`scaffold-controller`** — Handler implementing `ServerInterface` + tests.
 
@@ -261,15 +261,15 @@ Do NOT commit. Do NOT push.
 ## AI Modification Scope
 
 - **Mode B**: this skill writes no files. All scope is delegated to child skills, each within their own constraints (see their SKILL.md).
-- **Mode A**: additionally, the upstream phases draft input artifacts in Phase 4 — only under `openapi/**`, `database/dml/**`, `database/migrations/**` (new files only), and `docs/spec/domain/**` / `docs/spec/usecase/**` (all inside the `AGENTS.md` AI modification scope). It never writes Go source and never touches generated files.
+- **Mode A**: additionally, the upstream phases draft input artifacts in Phase 4 — only under `openapi/**`, `database/migrations/**` (new files only), and `docs/spec/domain/**` / `docs/spec/usecase/**` (all inside the `AGENTS.md` AI modification scope). It never writes Go source and never touches generated files.
 
 ## Constraints
 
 - ❌ Force the upstream phases (Phases 1–4) when Mode B inputs already exist — detect and skip.
 - ❌ Skip straight to `verify-spec` when the specs do not exist yet — the upstream phases must produce them first (Mode A).
-- ❌ Let an architecture approach (Phase 3) step outside the onion / lean A / OpenAPI-first / sqlc rails — the design space is within them.
+- ❌ Let an architecture approach (Phase 3) step outside the onion / lean A / OpenAPI-first / generated DAO rails — the design space is within them.
 - ❌ Invent business content in Phase 4 — draft from the confirmed design; stop and ask on a genuine gap.
-- ❌ Edit generated files (`*.gen.go`, `*.sql.go`, `*_mock.go`, `openapi.gen.yaml`) or an existing migration.
+- ❌ Edit generated files (`*.gen.go`, `*_mock.go`, `openapi.gen.yaml`) or an existing migration.
 - ❌ Modify any Go source directly (delegate to child skills).
 - ❌ Skip `verify-spec` (Phase 5) — it is the safety net for spec consistency.
 - ❌ Proceed past a failing child skill — halt and surface FB.

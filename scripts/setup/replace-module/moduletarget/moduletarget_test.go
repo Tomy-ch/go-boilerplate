@@ -92,7 +92,7 @@ func Test_Is(t *testing.T) {
 			t.Parallel()
 
 			assert.True(t, Is("internal/infrastructure/rdb/dao/gen/system/query/outbox.gen.go"))
-			assert.False(t, Is("internal/infrastructure/rdb/sqlc/gen/models.gen.go"))
+			assert.False(t, Is("internal/infrastructure/rdb/other/gen/models.gen.go"))
 			assert.False(t, Is("internal/infrastructure/rdb/dao/genx/outbox.gen.go"))
 		})
 	})
@@ -111,7 +111,6 @@ func Test_Is(t *testing.T) {
 			t.Parallel()
 
 			assert.False(t, Is("internal/gen/server.gen.go"))
-			assert.False(t, Is("internal/gen/user.gen.sql.go"))
 			assert.False(t, Is("openapi/openapi.gen.yaml"))
 			assert.False(t, Is("internal/domain/user/user_repository_mock.go"))
 		})
@@ -147,7 +146,7 @@ func Test_isGenerated(t *testing.T) {
 			t.Parallel()
 
 			for _, rel := range []string{
-				"internal/gen/server.gen.go", "internal/gen/user.gen.sql.go", "openapi/openapi.gen.yaml",
+				"internal/gen/server.gen.go", "openapi/openapi.gen.yaml",
 				"internal/usecase/user/mock_user.go", "internal/domain/user/user_repository_mock.go",
 			} {
 				assert.True(t, isGenerated(rel), rel)

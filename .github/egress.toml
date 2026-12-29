@@ -55,7 +55,6 @@ hosts = [
   "dl.google.com",
   "go.dev",
   "golang.org",
-  "downloads.sqlc.dev",
   "nodejs.org",
   "registry.npmjs.org",
   "get.pnpm.io",
@@ -139,6 +138,12 @@ extra = [
 ]
 
 [job."closed-loop-weekly.yaml:weekly"]
+classes = ["mise"]
+
+[job."closed-loop-weekly.yaml:propose"]
+classes = ["mise", "claude"]
+
+[job."closed-loop-weekly.yaml:publish"]
 classes = ["mise"]
 
 [job."checkov.yaml:checkov"]

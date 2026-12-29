@@ -75,8 +75,8 @@ without changing the subsystem contract.
 
 - Source: [`docs/design/idempotency.md`](../design/idempotency.md) §4 (operational notes, "PII
   caveat").
-- The `response_payload` column type and `Complete` SQL are defined in
-  `database/dml/system_cqrs/idempotency/`.
+- The `response_payload` column is defined in `database/migrations/`, and `Complete` writes it in
+  `internal/infrastructure/rdb/system_cqrs/idempotency/`.
 - The 24-hour TTL that bounds PII retention is decided in ADR-0064.
 - Integrators with PII-bearing DTOs should ensure their database backup encryption and
   access controls cover the `idempotency_keys` table.

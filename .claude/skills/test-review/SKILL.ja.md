@@ -47,7 +47,7 @@ Go ユニットテストファイル (`*_test.go`) の adversarial / low-bias �
 
 - test ファイル（自動 fix なし → `scaffold-test` or 手編集の領分）。
 - subject ソース。
-- 生成成果物 (`*.gen.go` / `*_mock.go` / `*.sql.go`)。
+- 生成成果物 (`*.gen.go` / `*_mock.go`)。
 - `.claude/` 配下。
 
 ## First Step: スコープ解決
@@ -97,7 +97,7 @@ Go ユニットテストファイル (`*_test.go`) の adversarial / low-bias �
 - エラーは `require.*`（testifylint `require-error`）、終端値は `assert.*`。`require.NotNil` / `require.True` 等は、**後続コードをガードする**場合（そのまま使うと panic / 無意味になる。例: `require.NotNil(fn); fn(...)` や `require.NotNil(rec); _ = rec.Field`）のみ正しい。値を以降で使わないなら終端なので `assert.*` にすべき — 終端の `require.NotNil` / `require.True` / `require.Equal` は違反として指摘。
 - 生成 mock を駆動するサブテストは mock controller 経由で assert している扱い: `EXPECT()`（メソッドが呼ばれないことを示す意図的な *no-EXPECT* や `.Times(0)` を含む）がアサーション。`assert.*` / `require.*` 行が無いというだけで「アサーション無し」と指摘しない。
 - **table-driven `for` ループは違反**（`scaffold-test/SKILL.md` Rule 5）。`(input, expected)` 構造体スライスを `for _, tc := range cases { t.Run(...) }` で回すブロックは、可読性や `dupl` 回避を理由にしても指摘する。正しい形はケース毎の逐次 `t.Run` sibling（重複は許容）。長いゲッター/境界リストでも同様。
-- **subject 関数 ↔ `TestXxx` の 1:1 対応。** ここでの *subject* はペアになる本番ソース — バイナリにビルドされる非テスト・非生成の `.go` ファイル。`*.gen.go` / `*.sql.go` / `*_mock.go` とテスト専用ヘルパは対象外（手書き `TestXxx` を期待しない）。両方向を確認:
+- **subject 関数 ↔ `TestXxx` の 1:1 対応。** ここでの *subject* はペアになる本番ソース — バイナリにビルドされる非テスト・非生成の `.go` ファイル。`*.gen.go` / `*_mock.go` とテスト専用ヘルパは対象外（手書き `TestXxx` を期待しない）。両方向を確認:
   - *順方向*: 各 `TestXxx` は 1 subject 関数 / メソッド対応。複数 subject を束ねる `TestXxx`（統合された `*_Accessors` / `*_Getters` 等）は 1:1 違反で、rationale コメントによる免除は無い。subject ごとに `TestXxx` を分解する。唯一の免除は **検証不可能であるために到達できない** subject で、その場合も規約名の `TestXxx` を宣言し `t.Skip("<なぜ検証不可能か>")` を呼ぶ — 束ねは常に指摘し、決して受け入れない（`docs/testing-conventions.md` §1、`internal/architest` が強制）。
   - *逆方向*: 各 subject 関数 / メソッドは 1 つの `TestXxx` に対応。1 つの subject が複数 `TestXxx` に分裂している（例: `TestFoo` + `TestFoo_Metrics` + `TestFoo_CloseError`、または `Test_foo` / `TestFoo_foo` の命名ゆらぎペア）のは finding → `正常系` / `異常系` group で variant を吸収する単一 `TestXxx` へ統合する (Rule 7)。`TestXxx` が 1 つも無い public subject 関数は **Lens 5（シンボル網羅）の所管** — 本レンズは既に存在する `TestXxx` の *形*（命名ゆらぎ / 束ね / 分裂）だけを指摘し、存在しないこと自体は Lens 5 に委ねて二重報告しない。
 - mock は `<package>/mock/*_mock.go` から（手書き mock 禁止）。
@@ -157,7 +157,7 @@ Output: subject ごとに、(1) 未カバー分岐 + 提案 `t.Run` ケース名
 
 手順:
 
-1. **subject シンボル表を構築する。** ペアの `<subject>.go`（非生成・非 `*_test.go`）から、その層の規約が `TestXxx` を期待する全シンボルを列挙: 公開 func / メソッド / コンストラクタ、および層が直接テストする分岐ロジックを持つパッケージレベルの非公開 func（期待は層 README の Test Strategy + `docs/testing-conventions.md` §1 が定義。`*.gen.go` / `*.sql.go` / `*_mock.go` とテスト専用ヘルパは対象外）。 getter / accessor / provider func / env ゲートヘルパも数える — これらこそ見落とされやすい低可視性シンボル。
+1. **subject シンボル表を構築する。** ペアの `<subject>.go`（非生成・非 `*_test.go`）から、その層の規約が `TestXxx` を期待する全シンボルを列挙: 公開 func / メソッド / コンストラクタ、および層が直接テストする分岐ロジックを持つパッケージレベルの非公開 func（期待は層 README の Test Strategy + `docs/testing-conventions.md` §1 が定義。`*.gen.go` / `*_mock.go` とテスト専用ヘルパは対象外）。 getter / accessor / provider func / env ゲートヘルパも数える — これらこそ見落とされやすい低可視性シンボル。
 2. **各シンボルを `TestXxx` に対応付ける。** シンボルが*充足*なのは、規約名の `TestXxx` が実際にそれをテストしている場合のみ。 本体が `t.Skip` だけの `TestXxx` が充足なのは、理由が「なぜ subject を検証できないか」を述べている場合に限り、他テストがカバーしていることを理由にした skip は**未充足**（`docs/testing-conventions.md` §1）。
 3. **充足しない全シンボルを** **シンボル未カバー** finding として挙げる → severity **補完推奨**（コード要素まるごとテストが無い — Lens 4 の*関数内*分岐ギャップとは別の構造的カバレッジ穴）。 subject `symbol @ file:line` を引用し `TestXxx` 名（と `正常系` / `異常系` 骨子）を提案。 Lens 4 軸A と同じ **criticality（1-10）** 本番影響スコアを付し降順に並べる — 完全に未テストの認証・認可 / 永続化シンボルは、未テストの些末な getter より上位。
 

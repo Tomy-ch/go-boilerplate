@@ -5,7 +5,7 @@
 DAO_TYPECHECK_RDB := go-boilerplate/internal/infrastructure/rdb
 DAO_TYPECHECK_TOOLS := go-boilerplate/scripts/app
 # DAO を使う側のパッケージは足さない。
-DAO_TYPECHECK_SKIP := $(DAO_TYPECHECK_RDB)/dao/gen,$(DAO_TYPECHECK_RDB)/dao/generator,$(DAO_TYPECHECK_RDB)/daoexpr/internal/sample,$(DAO_TYPECHECK_RDB)/driver,$(DAO_TYPECHECK_RDB)/testkit,$(DAO_TYPECHECK_RDB)/sqlaudit,$(DAO_TYPECHECK_TOOLS)/dao-gen
+DAO_TYPECHECK_SKIP := $(DAO_TYPECHECK_RDB)/dao/gen,$(DAO_TYPECHECK_RDB)/dao/generator,$(DAO_TYPECHECK_RDB)/daoexpr/internal/sample,$(DAO_TYPECHECK_RDB)/driver,$(DAO_TYPECHECK_RDB)/testkit,$(DAO_TYPECHECK_TOOLS)/dao-gen
 # DAO の操作が 1 つも見つからないと失敗する。検査の対象が外れたことに気づくため。
 DAO_TYPECHECK_FLAGS ?=
 DAO_TYPECHECK_COVERAGE ?= tmp/dao-typecheck/coverage.out

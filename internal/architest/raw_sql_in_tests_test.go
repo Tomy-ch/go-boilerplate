@@ -14,7 +14,6 @@ import (
 var rawSQLSubjects = []string{
 	"internal/infrastructure/rdb/driver/",
 	"internal/infrastructure/rdb/fixed_sql_test.go",
-	"internal/infrastructure/rdb/sqlaudit/",
 	"internal/infrastructure/rdb/testkit/",
 	"internal/integration/v1_inquiries_me_messages_db_test.go", // sample-api:line
 }

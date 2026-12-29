@@ -1,11 +1,11 @@
 ---
 status: accepted
-date: 2026-07-04
+date: 2026-12-30
 deciders: [maintainers]
 tags: [persistence, transaction, concurrency]
 ---
 
-# ADR-0035: Retry transactions on serialization conflict; require callers to be idempotent
+# ADR-0035: Retry transactions on conflict; never retry an unknown outcome
 
 ## Status
 
@@ -13,114 +13,147 @@ accepted
 
 ## Context
 
-PostgreSQL's REPEATABLE READ and SERIALIZABLE isolation levels can abort transactions with:
+PostgreSQL can abort a transaction because of what another one is doing:
 
-- `serialization_failure` (SQLSTATE 40001) — concurrent transactions produced a
-  serialization anomaly
-- `deadlock_detected` (SQLSTATE 40P01) — a circular wait was broken by aborting one
-  transaction
+- `serialization_failure` (SQLSTATE 40001): concurrent transactions could not be put in an
+  order. It occurs at the REPEATABLE READ and SERIALIZABLE isolation levels.
+- `deadlock_detected` (SQLSTATE 40P01): PostgreSQL broke a circular wait by aborting one
+  transaction. It occurs at every level.
 
-Both are expected conditions under concurrent write load, not application bugs. PostgreSQL's
-own documentation recommends retrying these transactions at the application layer.
+Both are expected under concurrent writes, and PostgreSQL's documentation tells applications
+to retry them. The transaction manager sets no isolation level, so the database's default
+applies; at PostgreSQL's own default, READ COMMITTED, deadlocks are the case to expect.
 
-Without automatic retry, these errors propagate as transient failures that every usecase
-must handle individually. The resulting per-usecase handling is inconsistent, error-prone,
-and easy to omit.
+Without automatic retry, every usecase has to handle these errors itself, which is easy to
+forget and easy to do differently each time.
 
-However, automatic retry introduces a subtle safety constraint: the transaction body
-function `fn` may be executed multiple times if the transaction is retried. Any non-database
-side effect inside `fn` — sending an email, publishing a message to a broker, calling an
-external API — would also execute multiple times, producing duplicates. An unconditional
-retry guarantee is unsound without a corresponding constraint on what `fn` may do.
+Retrying is safe only under two conditions:
+
+- **The function can run more than once.** An e-mail sent or a message published inside it
+  would be sent again.
+- **The previous attempt did not commit.** If the connection is lost after `COMMIT` was sent,
+  the application cannot tell whether the transaction was committed. Running the function
+  again could then apply the same change twice.
 
 ## Decision
 
-`tx.Manager.Do` (implemented in `internal/infrastructure/rdb/driver/transaction.go`)
-**automatically retries the full transaction body** a bounded number of times when
-`serialization_failure` (40001) or `deadlock_detected` (40P01) is detected, using
-exponential backoff with full jitter via `pkg/retry` and `pkg/backoff`.
+### Retry a conflict
 
-Retry parameters are configurable without code changes:
+`tx.Manager.Do` (implemented in `internal/infrastructure/rdb/driver/transaction.go`) **runs
+the whole transaction again**, in a new transaction, when an attempt fails with 40001 or
+40P01. The number of attempts is bounded. The wait between them is random, up to a limit that
+grows exponentially (full jitter). If the request ends during the wait, the error of the
+previous attempt is returned.
+
+This includes a conflict returned by `COMMIT` itself. PostgreSQL raises these errors before it
+records the commit, so the attempt is known not to have committed.
 
 | Config key | Default |
 | --- | --- |
-| `DB_TX_MAX_RETRIES` | 3 attempts |
+| `DB_TX_MAX_RETRIES` | 3 attempts, the first one included |
 | `DB_TX_RETRY_BASE_BACKOFF` | 5 ms initial |
 | `DB_TX_RETRY_MAX_BACKOFF` | 100 ms cap |
 
-**Callers must ensure `fn` is idempotent for all non-database side effects**, because `fn`
-may run up to `maxAttempts` times. The canonical pattern for external side effects is to
-write them as **outbox rows within the same transaction**: a rolled-back attempt discards
-the outbox rows, and only the committed attempt's rows are delivered downstream, making
-retries safe by construction.
+**Callers must make `fn` idempotent for every side effect outside the database.** The
+standard way is to write the side effect as an **outbox row in the same transaction**: a
+rolled-back attempt discards its rows, and only the rows of the committed attempt are
+delivered. The outbox relay is the one sanctioned exception: it publishes inside its
+transaction, so a retry can publish a message again
+([ADR-0111](0111-outbox-relay-hardening-delegated.md)).
 
-Nested `Manager.Do` calls (where a transaction already exists in context) reuse the outer
-transaction and run exactly once — they are not retried. Only the outermost `Do` call
-retries.
+A `Do` called inside another one uses the outer transaction and runs once. Only the outermost
+`Do` retries.
 
-The retry predicate inspects the raw error chain using `errors.As` to find
-`*pgconn.PgError`, which remains accessible even after `pgerror.NormalizeError` because
-the project uses `xerrors.Join` rather than string-flattening wraps (see
-[`docs/rules.md`](../rules.md) § "Error Handling Rules").
+### Never retry an unknown outcome
+
+An error from `COMMIT` is an **unknown outcome** unless it is certain that nothing was
+committed. The manager treats three cases as certain: `COMMIT` returned 40001 or 40P01,
+PostgreSQL answered it with a rollback, or pgx reports that nothing was sent. Everything else
+is unknown: a connection lost after sending, no answer within the time limit, and any other
+error returned by `COMMIT`.
+
+`Do` then returns an error that contains `apperror.ErrOutcomeUnknown` and does not retry. The
+HTTP response is the ordinary **500**.
+
+### Do not interrupt COMMIT
+
+Statements that use the context given to `fn` stop when the request ends. After `fn`, the
+manager checks the request once more and attempts a rollback if it has ended. Past that check,
+the end of the request no longer interrupts `COMMIT`: the manager waits for the result, up to a
+fixed limit of its own. Giving up on a `COMMIT` that was already sent could leave its outcome
+unknown.
 
 ## Consequences
 
 ### Positive Consequences
 
-- Serialization and deadlock errors are handled automatically and consistently. Usecases do
-  not need a per-call retry loop of their own.
-- Retry parameters are tunable per deployment without code changes.
-- The outbox pattern (write side effects transactionally) makes the idempotency constraint
-  easy to satisfy and auditable: retry safety is visible in the schema, not hidden in
-  application code.
-- Nested transactions are safe: only the outermost `Do` retries; inner calls inherit the
-  outer transaction and run once.
+- Conflicts are handled in one place, in one way. Usecases need no retry loop.
+- The manager never runs a committed transaction again, so its own retry does not apply a
+  database change twice.
+- Inside the application, an unknown outcome can be told apart from a failure. An HTTP client
+  sees an ordinary 500.
+- Retry parameters can be changed per deployment without changing code.
+- With the outbox, whether a side effect is safe to retry is visible in the schema.
 
 ### Negative Consequences
 
-- Callers must actively understand and satisfy the idempotency constraint. A violation (e.g.
-  publishing to a broker directly inside `fn` rather than via an outbox row) produces
-  silent duplicates that are hard to detect in testing.
-- Under high contention, retry adds latency and can hold connections for longer than a
-  single attempt. A high `maxAttempts` without backoff cap could worsen contention.
-- The idempotency contract is enforced by convention and code review, not by a type-system
-  guarantee.
+- A caller has to understand the idempotency rule. Publishing to a broker inside `fn`
+  produces duplicates that tests rarely show. Convention and review enforce the rule, not the
+  type system.
+- Under heavy contention, retries add latency and database work. The connection is returned
+  between attempts.
+- Outside the three certain cases, an error from `COMMIT` is reported as an unknown outcome
+  even where PostgreSQL did roll back. A deferred constraint that failed is one example.
+- After an unknown outcome, the client has to find out what happened. Where the operation
+  supports an `Idempotency-Key`, the client can send the same request with the same key again
+  while the key is kept, because the key is stored in the same transaction as the change
+  ([ADR-0062](0062-single-tx-at-most-once-idempotency.md),
+  [ADR-0064](0064-idempotency-fixed-ttl.md)). Elsewhere it depends on the operation.
+- A request that has ended can hold its connection until `COMMIT` answers or the limit
+  passes.
 
 ## Alternatives Considered
 
-### No automatic retry — let callers handle it
+### Let callers retry
 
-Each usecase or handler would implement its own retry loop on detecting 40001 or 40P01.
-Error-prone (easy to forget), inconsistent (different retry counts and backoff strategies),
-and verbose. Serialization failures are the expected mechanism for conflict resolution under
-SERIALIZABLE isolation — surfacing them directly to callers is architectural noise that
-belongs in the infrastructure layer.
+Rejected: every usecase would need its own loop, with its own count and backoff, and
+forgetting one is silent.
 
-### Unlimited retries
+### Retry without a limit
 
-Without a bound, a high-contention scenario can starve other transactions indefinitely via
-repeated failed attempts. A bounded retry with exponential backoff is the standard safe
-pattern and matches PostgreSQL's own recommendation to retry a finite number of times before
-returning an error.
+Rejected: under contention, attempts that keep failing would hold resources indefinitely.
 
-### Opt-in retry (separate DoWithRetry method)
+### Retry only when the caller asks for it
 
-Callers explicitly choose `Manager.DoWithRetry` when they want retry behavior.
-More explicit but adds friction to the common case. All production transactions should be
-retry-safe by default (side effects via outbox), so opt-in creates pressure to use the
-non-retrying path as a shortcut rather than a deliberate choice. An opt-out model (retry is
-the default, nested path is opt-out automatically) is more appropriate.
+Rejected: every transaction should be safe to retry, and a separate method makes it easy to
+use the one that does not retry without deciding to.
 
-### Savepoint-based nested retries
+### Retry nested calls with savepoints
 
-Retry nested `Do` calls independently using PostgreSQL savepoints. Adds significant
-complexity for the nested case; the outer transaction's retry is already sufficient because
-the whole transaction (including nested calls) is retried atomically.
+Rejected: retrying the outermost transaction already repeats everything inside it.
+
+### Treat every error from COMMIT as an unknown outcome
+
+Rejected: it is the simpler rule, but 40001 and 40P01 say that nothing was committed.
+Reporting them as unknown would give up a retry that is safe, and SERIALIZABLE can report a
+conflict only at `COMMIT`.
+
+### Answer 503 for an unknown outcome
+
+Rejected: 503 tells clients and proxies that the request can be sent again later, and for an
+operation without an idempotency key that can apply the change twice.
+
+### A separate error code for an unknown outcome
+
+Not adopted: a client could tell this case from other 500 responses, but it would add a case
+to the API contract. It can be added later without changing the rest of this decision.
 
 ## Notes
 
-- Source: [`internal/usecase/boundary/tx/README.md`](../../internal/usecase/boundary/tx/README.md)
-  § "Notes" (retry and idempotency contract).
-- Source: [`internal/infrastructure/rdb/driver/transaction.go`](../../internal/infrastructure/rdb/driver/transaction.go)
-  — `Do` (retry loop) and `doOnce` (single attempt, returns raw error for retry predicate).
-- Related: retry and backoff are implemented in `pkg/retry` and `pkg/backoff`.
+- The error keeps its `*pgconn.PgError` in the chain, so the retry check can read the SQLSTATE:
+  Error Handling Rules in [`docs/rules.md`](../rules.md#error-handling-rules).
+- Contract for callers:
+  [`internal/usecase/boundary/tx/README.md`](../../internal/usecase/boundary/tx/README.md).
+- Cancellation and time limits: *Cancellation and COMMIT* in
+  [`internal/infrastructure/rdb/driver/README.md`](../../internal/infrastructure/rdb/driver/README.md#cancellation-and-commit).
+- Retry and backoff are implemented in `pkg/retry` and `pkg/backoff`.

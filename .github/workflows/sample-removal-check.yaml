@@ -106,7 +106,6 @@ jobs:
             dl.google.com
             go.dev
             golang.org
-            downloads.sqlc.dev
             nodejs.org
             registry.npmjs.org
             get.pnpm.io
@@ -180,7 +179,6 @@ jobs:
           CODE_OWNERS: "@example-org/tech-leads"
         run: |
           bash scripts/setup/verify-setup/localize-ci.sh
-          make gen-sqlc
           make setup-verify
       # setup-localize:end
 
@@ -219,9 +217,7 @@ jobs:
       # 撤去の直後に再生成し、残ったサンプル API を古い埋め込み仕様が隠すのを防ぐ。
 
       # `gen-query` is deliberately not included: it dumps the schema of a live DB, which this
-      # job only builds further down. Nothing reads its artifacts (`models.gen.go`,
-      # `*.gen.sql.go`) from a test, and the code that did is deleted with the sample, so
-      # `go build` covers the same ground.
+      # job only builds further down. The DAO is regenerated and compared there.
       - name: Regenerate from the shrunken spec
         run: make gen-bundle-oapi gen-go-code
 
