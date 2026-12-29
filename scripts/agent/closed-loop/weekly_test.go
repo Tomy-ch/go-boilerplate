@@ -132,7 +132,7 @@ func Test_runWeekly(t *testing.T) {
 			var out bytes.Buffer
 
 			require.NoError(t, runWeekly(t.Context(), weeklyOptions{consolidate: true}, env, &out))
-			assert.Equal(t, []string{"origin", "repo", "common-dir", "feedback", "integrations", "create", "view", "comment", "close"}, answers.calls)
+			assert.Equal(t, []string{"origin", "repo", "common-dir", "feedback", "integrations", "integrations", "create", "view", "comment", "close"}, answers.calls)
 			assert.Equal(t, "\n  統合先 1: 作成済み #900 手順 (元 Issue #1)\n  元 Issue #1: クローズ済み\n", out.String())
 		})
 

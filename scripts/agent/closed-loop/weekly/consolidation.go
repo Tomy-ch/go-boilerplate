@@ -180,7 +180,7 @@ func (c Consolidator) previous(ctx context.Context, numbers []int) ([]int, error
 	var previous []int
 
 	for _, item := range existing {
-		if slices.ContainsFunc(sourcesIn(item.Body), func(n int) bool { return slices.Contains(numbers, n) }) {
+		if slices.ContainsFunc(integrationSources(item.Body), func(n int) bool { return slices.Contains(numbers, n) }) {
 			previous = append(previous, item.Number)
 		}
 	}

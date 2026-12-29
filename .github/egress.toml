@@ -141,6 +141,12 @@ extra = [
 [job."closed-loop-weekly.yaml:weekly"]
 classes = ["mise"]
 
+[job."closed-loop-weekly.yaml:propose"]
+classes = ["mise", "claude"]
+
+[job."closed-loop-weekly.yaml:publish"]
+classes = ["mise"]
+
 [job."checkov.yaml:checkov"]
 classes = ["mise"]
 
