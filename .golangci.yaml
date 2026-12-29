@@ -651,6 +651,11 @@ run:
   relative-path-mode: wd
   concurrency: 4
 
+issues:
+  # 既定の上限（リンターごとに 50 件、同じ文は 3 件）は、残りの指摘を黙って隠す。
+  max-issues-per-linter: 0
+  max-same-issues: 0
+
 formatters:
   enable:
     - goimports

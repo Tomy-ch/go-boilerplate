@@ -46,7 +46,7 @@ import (
 
 const (
 	lockFile        = "docker/images-pin.toml"
-	filePerm        = 0o644
+	filePerm        = 0o600
 	inspectTimeout  = 60 * time.Second
 	hoursPerDay     = 24
 	createdTimeCols = 3 // "2006-01-02 15:04:05.000 +0000 UTC" を最初の 3 フィールドで再構成

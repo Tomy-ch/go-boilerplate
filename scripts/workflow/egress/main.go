@@ -23,7 +23,7 @@ import (
 
 const (
 	ssotFile = ".github/egress.toml"
-	filePerm = 0o644
+	filePerm = 0o600
 	// policyAudit は許可リストを持たない唯一の egress-policy。
 	policyAudit = "audit"
 	policyBlock = "block"

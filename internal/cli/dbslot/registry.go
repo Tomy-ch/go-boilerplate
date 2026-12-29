@@ -96,7 +96,7 @@ func (r *Registry) EnsureDir() error {
 	if err := os.MkdirAll(r.dir, dirPerm); err != nil {
 		return xerrors.Wrap(err, "failed to create pool dir")
 	}
-	_ = os.Chmod(r.dir, dirPerm)
+	_ = os.Chmod(r.dir, dirPerm) //nolint:gosec // ディレクトリに入るには実行の権限が要る
 	return nil
 }
 

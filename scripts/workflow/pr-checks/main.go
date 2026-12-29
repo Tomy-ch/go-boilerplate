@@ -27,7 +27,7 @@ const (
 	declarationFile = ".github/settings/checks.json"
 	workflowDir     = ".github/workflows"
 	gateFile        = "ci-gate.yaml"
-	filePerm        = 0o644
+	filePerm        = 0o600
 )
 
 const (

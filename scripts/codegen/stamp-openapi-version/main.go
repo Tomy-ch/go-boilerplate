@@ -18,7 +18,7 @@ import (
 
 const (
 	openAPIPath = "openapi/openapi.yaml"
-	fileMode    = 0o644
+	fileMode    = 0o600
 )
 
 var errVersionMissing = xerrors.New("openapi/openapi.yaml に info.version 行が見つかりません")

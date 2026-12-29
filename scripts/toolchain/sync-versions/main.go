@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	filePerm fs.FileMode = 0o644
+	filePerm fs.FileMode = 0o600
 	// fromRegexpGroups は FROM タグ書き換え regex の capture group 数 + 1（全体マッチ含む）。
 	fromRegexpGroups = 3
 	// drift 検出の下限件数。現実装の出現箇所数に揃えており、下回ると abort する。
