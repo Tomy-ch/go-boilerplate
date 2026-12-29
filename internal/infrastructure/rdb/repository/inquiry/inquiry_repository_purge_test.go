@@ -112,20 +112,43 @@ func Test_repository_FindUserIDsWithInquiries(t *testing.T) {
 			})
 		})
 
-		t.Run("対象が空なら空を返す", func(t *testing.T) {
+		t.Run("対象がnilなら、nilでない空を返す", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
 				createInquiry(ctx, t, repo, testDB, 0)
 
-				for _, none := range [][]uuid.UUID{nil, {}} {
-					got, err := repo.FindUserIDsWithInquiries(ctx, none)
-					require.NoError(t, err)
+				got, err := repo.FindUserIDsWithInquiries(ctx, nil)
+				require.NoError(t, err)
 
-					assert.NotNil(t, got)
-					assert.Empty(t, got)
-				}
+				assert.Equal(t, []uuid.UUID{}, got)
 			})
+		})
+
+		t.Run("対象が空なら、nilでない空を返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				createInquiry(ctx, t, repo, testDB, 0)
+
+				got, err := repo.FindUserIDsWithInquiries(ctx, []uuid.UUID{})
+				require.NoError(t, err)
+
+				assert.Equal(t, []uuid.UUID{}, got)
+			})
+		})
+
+		t.Run("2つの表を、1つの文で読む", func(t *testing.T) {
+			t.Parallel()
+
+			var queries []testkit.ObservedQuery
+			observed := testkit.NewObservedTestDB(t, func(q testkit.ObservedQuery) { queries = append(queries, q) })
+			observedRepo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: observed}
+
+			_, err := observedRepo.FindUserIDsWithInquiries(t.Context(), []uuid.UUID{mustNewUUID(t)})
+			require.NoError(t, err)
+
+			assert.Equal(t, []testkit.ObservedQuery{{Name: "inquiry.find_user_ids_with_inquiries", Status: "success"}}, queries)
 		})
 
 		t.Run("対象が、1つの文で送れる引数の数より多くても読める", func(t *testing.T) {

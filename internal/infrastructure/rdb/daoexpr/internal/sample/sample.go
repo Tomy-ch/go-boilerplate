@@ -174,14 +174,14 @@ func Named(name string) clause.Where {
 	return clause.Where{Exprs: []clause.Expression{Name.Eq(name)}}
 }
 
-// ModifyStatement は、onAdd ならエラーを足します。
+// ModifyStatement は、問い合わせに付けるときの失敗です。
 func (f failing) ModifyStatement(s *gorm.Statement) {
 	if f.onAdd {
 		_ = s.AddError(ErrClause)
 	}
 }
 
-// Build は、エラーを足します。
+// Build は、文に書くときの失敗です。
 func (failing) Build(b clause.Builder) { _ = b.AddError(ErrClause) }
 
 // FailsOnAdd は、問い合わせに付けるときに ErrClause になる句を返します。
@@ -199,6 +199,13 @@ func Read(ctx context.Context, db driver.DatabaseDriver, clauses ...clause.Expre
 		read = read.Clauses(c)
 	}
 	return read
+}
+
+// IDs は、rows を送り、読んだ行の ID を返します。
+func IDs(rows *gorm.DB) ([]int64, error) {
+	var ids []int64
+	err := rows.Pluck("id", &ids).Error
+	return ids, err
 }
 
 // Built は、rows を、送らずに文にします。

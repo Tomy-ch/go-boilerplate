@@ -7,7 +7,6 @@ import (
 
 const ruleUnion = "union"
 
-// united は、Union に渡した問い合わせと、読んだ中身です。
 type united struct {
 	at  ast.Expr
 	sub *operation
@@ -32,15 +31,24 @@ func (c *checker) union(e ast.Expr) bool {
 	return true
 }
 
+// unitable は、o が 1 回の Select と、Where と、clauses 回の Clauses だけで、中の副問い合わせで行をロックしないかを返します。
+// 中の副問い合わせのエラーは、GORM が捨てるので、Union が送る前に気づけません。
+func (o *operation) unitable(clauses int) bool {
+	counts := map[string]int{}
+	for _, s := range o.steps {
+		counts[s]++
+	}
+	return !o.nested && counts["Select"] == 1 && counts["Clauses"] == clauses && counts["Select"]+counts["Where"]+clauses == len(o.steps)
+}
+
 // finishUnion は、Union の両側が、Where で絞った 1 つの列を選ぶだけで、Scan で終わるかを調べます。
 func (c *checker) finishUnion(name *ast.Ident) {
 	if c.op.union == nil || c.op.union.sub == nil {
 		return
 	}
 	at, sub := c.op.union.at, c.op.union.sub
-	other := func(s string) bool { return s != "Select" && s != "Where" && s != "Clauses" }
-	if name.Name != scanMethod || c.op.clauses != 1 || sub.clauses > 0 || slices.ContainsFunc(slices.Concat(c.op.steps, sub.steps), other) {
-		c.report(name.Pos(), ruleUnion, "Union を、Select と Where のほかと一緒に使っているか、2 回使っているか、Scan のほかで終えている")
+	if name.Name != scanMethod || c.op.clauses != 1 || !c.op.unitable(1) || !sub.unitable(0) {
+		c.report(name.Pos(), ruleUnion, "Union を、1 回の Select と Where のほかと一緒に使っているか、2 回使っているか、中に行のロックがあるか、Scan のほかで終えている")
 	}
 	if len(c.op.selected) != 1 || c.op.selected[0].col == nil || c.op.selected[0].result != nil || c.op.loose {
 		c.report(name.Pos(), ruleUnion, "Union のある操作が、Select で列を 1 つだけ選んでいないか、Where に空になり得る部品の関数を使っている")

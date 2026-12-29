@@ -177,6 +177,28 @@ func TestRead(t *testing.T) {
 	})
 }
 
+func TestIDs(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+	txm := testkit.NewTestTransactionRunner(t)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("問い合わせを送り、行のIDを返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				Create(ctx, t, testDB, Row{ID: 1, Name: "a"}, Row{ID: 2, Name: "b"})
+				got, err := IDs(Read(ctx, testDB, Named("b")))
+				require.NoError(t, err)
+				assert.Equal(t, []int64{2}, got)
+			})
+		})
+	})
+}
+
 func TestBuilt(t *testing.T) {
 	t.Parallel()
 
@@ -431,7 +453,7 @@ func Test_failing_ModifyStatement(t *testing.T) {
 
 			s := &gorm.Statement{DB: &gorm.DB{Config: &gorm.Config{}}}
 			failing{}.ModifyStatement(s)
-			assert.NoError(t, s.Error)
+			require.NoError(t, s.Error)
 		})
 	})
 
@@ -443,7 +465,7 @@ func Test_failing_ModifyStatement(t *testing.T) {
 
 			s := &gorm.Statement{DB: &gorm.DB{Config: &gorm.Config{}}}
 			failing{onAdd: true}.ModifyStatement(s)
-			assert.ErrorIs(t, s.Error, ErrClause)
+			require.ErrorIs(t, s.Error, ErrClause)
 		})
 	})
 }
@@ -459,7 +481,7 @@ func Test_failing_Build(t *testing.T) {
 
 			s := &gorm.Statement{DB: &gorm.DB{Config: &gorm.Config{}}}
 			failing{}.Build(s)
-			assert.ErrorIs(t, s.Error, ErrClause)
+			require.ErrorIs(t, s.Error, ErrClause)
 		})
 	})
 }

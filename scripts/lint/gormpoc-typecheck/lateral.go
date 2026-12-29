@@ -32,7 +32,6 @@ var clauseParts = map[string]*clausePart{
 	},
 }
 
-// clausePart は、句を返す部品 1 つの中に書ける文字列と、呼べるものです。
 type clausePart struct{ texts, calls []string }
 
 func (c *checker) clausePartOf(fn *ast.FuncDecl) *clausePart {
