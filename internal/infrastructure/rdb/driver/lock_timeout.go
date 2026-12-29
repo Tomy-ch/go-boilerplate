@@ -22,21 +22,21 @@ func SetLocalLockTimeout(db *gorm.DB, d time.Duration) error {
 	if ms < 1 || ms > math.MaxInt32 || d%time.Millisecond != 0 {
 		return xerrors.Wrap(errLockTimeoutRange, d.String())
 	}
-	return execLockTimeout(db, "= "+strconv.FormatInt(ms, 10))
+	return execLockTimeout(db, "SELECT set_config('lock_timeout', ?, true)", strconv.FormatInt(ms, 10))
 }
 
 // ResetLocalLockTimeout は、ロックを待つ時間の上限を、接続を開いたときの値に戻します。
 // トランザクションの外では、文を送らずにエラーを返します。
 func ResetLocalLockTimeout(db *gorm.DB) error {
-	return execLockTimeout(db, "TO DEFAULT")
+	return execLockTimeout(db, "SET LOCAL lock_timeout TO DEFAULT")
 }
 
-func execLockTimeout(db *gorm.DB, value string) error {
+func execLockTimeout(db *gorm.DB, statement string, args ...any) error {
 	if err := db.Statement.Context.Err(); err != nil {
 		return err
 	}
 	if _, ok := db.Statement.ConnPool.(gorm.TxCommitter); !ok {
 		return errLockTimeoutOutsideTx
 	}
-	return db.Exec("SET LOCAL lock_timeout " + value).Error
+	return db.Exec(statement, args...).Error
 }
