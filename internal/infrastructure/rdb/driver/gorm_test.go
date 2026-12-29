@@ -63,19 +63,21 @@ func TestGorm(t *testing.T) {
 			assert.Zero(t, outside.Stats().AcquiredConns())
 		})
 
-		t.Run("tx の中では、橋渡しと同じ接続を使う", func(t *testing.T) {
+		t.Run("tx の中では、*sql.Tx と同じ接続を使う", func(t *testing.T) {
 			t.Parallel()
 
-			var bridged, viaGorm int
+			var direct, viaGorm int
 			require.NoError(t, m.Do(context.Background(), func(ctx context.Context) error {
-				if err := New(ctx, db).QueryRow(ctx, backendPIDSQL).Scan(&bridged); err != nil {
+				tx, ok := ctx.Value(txKey{}).(*sql.Tx)
+				require.True(t, ok)
+				if err := tx.QueryRowContext(ctx, backendPIDSQL).Scan(&direct); err != nil {
 					return err
 				}
 				return Gorm(ctx, db).Raw(backendPIDSQL).Scan(&viaGorm).Error
 			}))
 
-			assert.Positive(t, bridged)
-			assert.Equal(t, bridged, viaGorm)
+			assert.Positive(t, direct)
+			assert.Equal(t, direct, viaGorm)
 		})
 
 		t.Run("tx の中で呼んでも、pool に結んだ元の *gorm.DB は変わらない", func(t *testing.T) {

@@ -184,8 +184,7 @@ func TestDatabaseModule_Stop(t *testing.T) {
 			done <- txm.Do(context.Background(), func(ctx context.Context) error {
 				close(holding)
 				<-gate
-				_, err := driver.New(ctx, db).Exec(ctx, "SELECT 1")
-				return err
+				return driver.Gorm(ctx, db).Exec("SELECT 1").Error
 			})
 		}()
 		select {

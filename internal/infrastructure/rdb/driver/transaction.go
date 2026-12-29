@@ -132,7 +132,7 @@ func normalizeTxResult(err error) error {
 // 参照できる必要があるためで、apperror への写像は呼出元 Do がリトライ後に 1 度だけ行います
 // （chain に PgError が残る理由は ADR-0035）。COMMIT のエラーの扱いは、commit が決めます。
 //
-// ctx の確認は、fn と bridge.End の後、COMMIT の直前に置きます（README の Cancellation and COMMIT）。
+// ctx の確認は、fn の後、COMMIT の直前に置きます（README の Cancellation and COMMIT）。
 func (t *txManager) doOnce(ctx context.Context, fn func(ctx context.Context) error) error {
 	conn, err := t.db.Conn(ctx)
 	if err != nil {
@@ -147,14 +147,12 @@ func (t *txManager) doOnce(ctx context.Context, fn func(ctx context.Context) err
 	if err != nil {
 		return err
 	}
-	bridge := NewBridge(conn, func() { cancelTx(nil) })
 
 	completed := false
 	defer func() {
 		if completed {
 			return
 		}
-		bridge.End()
 		if p := recover(); p != nil {
 			t.rollback(txCtx, cancelTx, sqlTx, panicField(p))
 			panic(p)
@@ -163,8 +161,7 @@ func (t *txManager) doOnce(ctx context.Context, fn func(ctx context.Context) err
 		t.rollback(txCtx, cancelTx, sqlTx)
 	}()
 
-	err = fn(WithBridge(withTx(ctx, sqlTx), bridge))
-	bridge.End()
+	err = fn(withTx(ctx, sqlTx))
 	completed = true
 
 	if err != nil {
@@ -174,10 +171,6 @@ func (t *txManager) doOnce(ctx context.Context, fn func(ctx context.Context) err
 	if err := ctx.Err(); err != nil {
 		t.rollback(txCtx, cancelTx, sqlTx, logging.Error(logging.OriginalErrorKey, pgerror.SafeError(err)))
 		return err
-	}
-	if txCtx.Err() != nil {
-		t.rollback(txCtx, cancelTx, sqlTx)
-		return sql.ErrTxDone
 	}
 	return t.commit(txCtx, cancelTx, sqlTx)
 }

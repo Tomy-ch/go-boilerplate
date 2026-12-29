@@ -16,11 +16,3 @@ type DBTX interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
-
-// New は、ctx に Bridge があればそれを、無ければ db を返します。
-func New(ctx context.Context, db DatabaseDriver) DBTX {
-	if b, ok := ctx.Value(bridgeKey{}).(*Bridge); ok {
-		return b
-	}
-	return db
-}

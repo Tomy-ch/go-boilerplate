@@ -47,9 +47,12 @@ type TransactionRunner interface {
 	WithinTxE(fn func(ctx context.Context) error)
 }
 
+// execFunc は、1 つのトランザクションの中で文を実行します。
+type execFunc func(ctx context.Context, sql string, args ...any) error
+
 type testTxRunner struct {
 	inner tx.Manager
-	db    driver.DatabaseDriver
+	exec  execFunc
 	suite *suiteSerializer
 	t     *testing.T
 }
@@ -88,7 +91,7 @@ func NewTestTransactionRunner(t *testing.T) TransactionRunner {
 
 	runner := &testTxRunner{
 		inner: innerTxm,
-		db:    db,
+		exec:  execIn(db),
 		suite: suite,
 		t:     t,
 	}
@@ -137,7 +140,7 @@ func (t *testTxRunner) withinTx(fn func(ctx context.Context) error) error {
 	defer deadline.stop()
 
 	err := t.inner.Do(ctx, func(txCtx context.Context) error {
-		if lockErr := lockSuiteSerialization(txCtx, driver.New(txCtx, t.db)); lockErr != nil {
+		if lockErr := lockSuiteSerialization(txCtx, t.exec); lockErr != nil {
 			return lockErr
 		}
 		if !deadline.timer.Stop() {
@@ -217,7 +220,7 @@ func (s *suiteSerializer) hold(ctx context.Context, db driver.DatabaseDriver) (f
 		}
 	}()
 
-	if err := lockSuiteSerialization(acquireCtx, holder); err != nil {
+	if err := lockSuiteSerialization(acquireCtx, execOf(holder)); err != nil {
 		return nil, s.acquireError(acquireCtx, err)
 	}
 
@@ -270,22 +273,36 @@ func (d *acquireDeadline) stop() {
 	d.cancel(nil)
 }
 
-// lockSuiteSerialization は、q が属するトランザクションでスイート直列化用の advisory lock を取ります。
-func lockSuiteSerialization(ctx context.Context, q driver.DBTX) error {
+// execIn は、ctx のトランザクションで文を実行する関数を返します。
+func execIn(db driver.DatabaseDriver) execFunc {
+	return func(ctx context.Context, sql string, args ...any) error {
+		return driver.Gorm(ctx, db).Exec(sql, args...).Error
+	}
+}
+
+// execOf は、q で文を実行する関数を返します。
+func execOf(q driver.DBTX) execFunc {
+	return func(ctx context.Context, sql string, args ...any) error {
+		_, err := q.Exec(ctx, sql, args...)
+		return err
+	}
+}
+
+// lockSuiteSerialization は、exec が文を実行するトランザクションでスイート直列化用の advisory lock を取ります。
+func lockSuiteSerialization(ctx context.Context, exec execFunc) error {
 	// advisory lock 待ちは lock_timeout の対象で、高負荷で超過すると 55P03（非リトライ）で
 	// 落ちる。このトランザクションの間は無効化する。
-	if _, err := q.Exec(ctx, "SET LOCAL lock_timeout = 0"); err != nil {
+	if err := exec(ctx, "SET LOCAL lock_timeout = 0"); err != nil {
 		return err
 	}
 	// statement_timeout も待ちに掛かり、直列化の待ちだと分からないエラーで先に落ちる。待つ長さは ctx の期限で決める。
-	if _, err := q.Exec(ctx, "SET LOCAL statement_timeout = 0"); err != nil {
+	if err := exec(ctx, "SET LOCAL statement_timeout = 0"); err != nil {
 		return err
 	}
-	if _, err := q.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", txAdvisoryLockKey); err != nil {
+	if err := exec(ctx, "SELECT pg_advisory_xact_lock($1)", txAdvisoryLockKey); err != nil {
 		return err
 	}
-	_, err := q.Exec(ctx, "SET LOCAL statement_timeout TO DEFAULT")
-	return err
+	return exec(ctx, "SET LOCAL statement_timeout TO DEFAULT")
 }
 
 // getTestDB は、テスト用の共有データベースドライバーを返します（初回呼び出し時のみ生成）。

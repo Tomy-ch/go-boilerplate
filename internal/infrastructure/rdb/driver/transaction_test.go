@@ -303,10 +303,30 @@ func (r *relayedTx) requireConnReturned(t *testing.T) {
 	require.Eventually(t, func() bool { return r.db.Stats().AcquiredConns() == 0 }, 30*time.Second, 10*time.Millisecond)
 }
 
+func requirePgCode(t *testing.T, err error, code string) {
+	t.Helper()
+
+	var pgErr *pgconn.PgError
+	require.ErrorAs(t, err, &pgErr)
+	assert.Equal(t, code, pgErr.Code)
+}
+
+// closedConnError は、pgx が閉じた接続で返すエラーと同じく、pgconn.SafeToRetry に「SQL を送っていない」と答えます。
+type closedConnError struct{}
+
+func (closedConnError) Error() string     { return pgconn.ErrConnClosed.Error() }
+func (closedConnError) Unwrap() error     { return pgconn.ErrConnClosed }
+func (closedConnError) SafeToRetry() bool { return true }
+
+// panickingArg は、pgx が文の引数に直すときに panic します。
+type panickingArg struct{}
+
+func (panickingArg) Value() (sqldriver.Value, error) { panic("boom") }
+
 func currentXID(ctx context.Context, t *testing.T, db DatabaseDriver) string {
 	t.Helper()
 	var xid string
-	require.NoError(t, New(ctx, db).QueryRow(ctx, "SELECT pg_current_xact_id()::text").Scan(&xid))
+	require.NoError(t, Gorm(ctx, db).Raw("SELECT pg_current_xact_id()::text").Scan(&xid).Error)
 	return xid
 }
 
@@ -488,18 +508,16 @@ func Test_txManager_doOnce(t *testing.T) {
 
 			r := newRelayedTx(t)
 
-			var hasTx, hasBridge bool
+			var hasTx bool
 			var xid string
 			err := r.m.doOnce(context.Background(), func(ctx context.Context) error {
 				_, hasTx = ctx.Value(txKey{}).(*sql.Tx)
-				_, hasBridge = ctx.Value(bridgeKey{}).(*Bridge)
 				xid = currentXID(ctx, t, r.db)
 				return nil
 			})
 
 			require.NoError(t, err)
 			assert.True(t, hasTx)
-			assert.True(t, hasBridge)
 			assert.Equal(t, 1, r.relay.Counts().Commit)
 			assert.Equal(t, 0, r.relay.Counts().Rollback)
 			requireXactStatus(t, "committed", xid)
@@ -563,7 +581,7 @@ func Test_txManager_doOnce(t *testing.T) {
 			})
 			err := r.bounded(t, func() error {
 				return r.m.doOnce(ctx, func(ctx context.Context) error {
-					return New(ctx, r.db).QueryRow(ctx, "SELECT pg_current_xact_id()::text").Scan(&xid)
+					return Gorm(ctx, r.db).Raw("SELECT pg_current_xact_id()::text").Scan(&xid).Error
 				})
 			})
 
@@ -765,7 +783,7 @@ func Test_txManager_doOnce(t *testing.T) {
 			r.requireConnReturned(t)
 		})
 
-		t.Run("橋渡しが tx を取り消した後に fn が nil を返しても、COMMIT を送らずエラーを返す", func(t *testing.T) {
+		t.Run("fn が文の途中の panic を回収して nil を返すと、panic の前の書き込みが確定する", func(t *testing.T) {
 			t.Parallel()
 
 			r := newRelayedTx(t)
@@ -774,14 +792,14 @@ func Test_txManager_doOnce(t *testing.T) {
 			err := r.m.doOnce(context.Background(), func(ctx context.Context) error {
 				xid = currentXID(ctx, t, r.db)
 				assert.Panics(t, func() {
-					_, _ = New(ctx, r.db).Exec(ctx, "SELECT $1::text", injectedArg{func() error { panic("boom") }})
+					_ = Gorm(ctx, r.db).Exec("SELECT $1::text", panickingArg{}).Error
 				})
 				return nil
 			})
 
-			require.ErrorIs(t, err, sql.ErrTxDone)
-			assert.Equal(t, 0, r.relay.Counts().Commit)
-			requireXactStatus(t, "aborted", xid)
+			require.NoError(t, err)
+			assert.Equal(t, 1, r.relay.Counts().Commit)
+			requireXactStatus(t, "committed", xid)
 			r.requireConnReturned(t)
 		})
 
@@ -793,7 +811,7 @@ func Test_txManager_doOnce(t *testing.T) {
 			var xid string
 			err := r.m.doOnce(context.Background(), func(ctx context.Context) error {
 				xid = currentXID(ctx, t, r.db)
-				return FailCommitWith(ctx, New(ctx, r.db), "40P01")
+				return FailCommitWith(ctx, r.db, "40P01")
 			})
 
 			requirePgCode(t, err, "40P01")
@@ -810,7 +828,7 @@ func Test_txManager_doOnce(t *testing.T) {
 			r := newRelayedTx(t)
 
 			err := r.m.doOnce(context.Background(), func(ctx context.Context) error {
-				return FailCommitWith(ctx, New(ctx, r.db), "23505")
+				return FailCommitWith(ctx, r.db, "23505")
 			})
 
 			requirePgCode(t, err, "23505")
@@ -832,7 +850,7 @@ func Test_txManager_doOnce(t *testing.T) {
 			err := r.bounded(t, func() error {
 				return r.m.Do(context.Background(), func(ctx context.Context) error {
 					attempts++
-					return New(ctx, r.db).QueryRow(ctx, "SELECT pg_current_xact_id()::text").Scan(&xid)
+					return Gorm(ctx, r.db).Raw("SELECT pg_current_xact_id()::text").Scan(&xid).Error
 				})
 			})
 
@@ -857,12 +875,12 @@ func Test_txManager_doOnce(t *testing.T) {
 			err := r.bounded(t, func() error {
 				return r.m.Do(context.Background(), func(ctx context.Context) error {
 					var xid string
-					if err := New(ctx, r.db).QueryRow(ctx, "SELECT pg_current_xact_id()::text").Scan(&xid); err != nil {
+					if err := Gorm(ctx, r.db).Raw("SELECT pg_current_xact_id()::text").Scan(&xid).Error; err != nil {
 						return err
 					}
 					xids = append(xids, xid)
 					if len(xids) == 1 {
-						return FailCommitWith(ctx, New(ctx, r.db), "40001")
+						return FailCommitWith(ctx, r.db, "40001")
 					}
 					held, _ = r.hold(t, txpoc.CommandCommit)
 					return nil
@@ -966,9 +984,9 @@ func Test_txManager_doOnce(t *testing.T) {
 			ended := <-captured
 			before := len(r.relay.Events())
 
-			_, err := New(ended, r.db).Exec(ended, "SELECT 1")
+			err := Gorm(ended, r.db).Exec("SELECT 1").Error
 
-			require.ErrorIs(t, err, ErrBridgeEnded)
+			require.ErrorIs(t, err, sql.ErrTxDone)
 			assert.Len(t, r.relay.Events(), before)
 		})
 

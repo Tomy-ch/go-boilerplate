@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	gomock "go.uber.org/mock/gomock"
+	"gorm.io/gorm"
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/config"
@@ -151,27 +152,25 @@ func Test_txManager_Do(t *testing.T) {
 			require.NoError(t, err)
 
 			var (
-				oldDB driver.DBTX
+				oldDB *gorm.DB
 				oldTx *sql.Tx
 				xids  []string
 			)
 			err = m.Do(context.Background(), func(ctx context.Context) error {
 				var xid string
-				require.NoError(t, driver.New(ctx, db).QueryRow(ctx, "SELECT pg_current_xact_id()::text").Scan(&xid))
+				require.NoError(t, driver.Gorm(ctx, db).Raw("SELECT pg_current_xact_id()::text").Scan(&xid).Error)
 				xids = append(xids, xid)
-				_, err := driver.New(ctx, db).Exec(ctx, "INSERT INTO "+table+" VALUES ($1)", len(xids))
-				require.NoError(t, err)
+				require.NoError(t, driver.Gorm(ctx, db).Exec("INSERT INTO "+table+" VALUES ($1)", len(xids)).Error)
 				if len(xids) == 1 {
 					var ok bool
-					oldDB = driver.New(ctx, db)
+					oldDB = driver.Gorm(ctx, db)
 					oldTx, ok = driver.TxFromContext(ctx)
 					require.True(t, ok)
 					return retryablePgErr
 				}
 
-				_, err = oldDB.Exec(ctx, "SELECT 1")
-				require.ErrorIs(t, err, driver.ErrBridgeEnded)
-				_, err = oldTx.ExecContext(ctx, "SELECT 1")
+				require.ErrorIs(t, oldDB.WithContext(ctx).Exec("SELECT 1").Error, sql.ErrTxDone)
+				_, err := oldTx.ExecContext(ctx, "SELECT 1")
 				require.ErrorIs(t, err, sql.ErrTxDone)
 				return nil
 			})
@@ -204,7 +203,7 @@ func Test_txManager_Do(t *testing.T) {
 			attempts := 0
 			err := m.Do(context.Background(), func(ctx context.Context) error {
 				attempts++
-				require.NoError(t, driver.FailCommitWith(ctx, driver.New(ctx, db), "40P01"))
+				require.NoError(t, driver.FailCommitWith(ctx, db, "40P01"))
 				return nil
 			})
 
@@ -233,7 +232,7 @@ func Test_txManager_Do(t *testing.T) {
 			attempts := 0
 			err := m.Do(context.Background(), func(ctx context.Context) error {
 				attempts++
-				require.NoError(t, driver.FailCommitWith(ctx, driver.New(ctx, db), "40001"))
+				require.NoError(t, driver.FailCommitWith(ctx, db, "40001"))
 				return nil
 			})
 
@@ -252,7 +251,7 @@ func Test_txManager_Do(t *testing.T) {
 			attempts := 0
 			err := m.Do(context.Background(), func(ctx context.Context) error {
 				attempts++
-				require.NoError(t, driver.FailCommitWith(ctx, driver.New(ctx, db), "23505"))
+				require.NoError(t, driver.FailCommitWith(ctx, db, "23505"))
 				return nil
 			})
 
@@ -408,7 +407,7 @@ func Test_txManager_Do(t *testing.T) {
 
 			ctx := context.Background()
 			err := manager.Do(ctx, func(txCtx context.Context) error {
-				_, _ = driver.New(txCtx, db).Exec(txCtx, "SELECT 1/0")
+				_ = driver.Gorm(txCtx, db).Exec("SELECT 1/0").Error
 				return nil
 			})
 			require.ErrorIs(t, err, pgx.ErrTxCommitRollback)
@@ -518,11 +517,11 @@ func assertCommitConflictWritesOnce(t *testing.T, db driver.DatabaseDriver) {
 	attempts := 0
 	err = m.Do(context.Background(), func(ctx context.Context) error {
 		attempts++
-		if _, err := driver.New(ctx, db).Exec(ctx, "INSERT INTO "+table+" VALUES ($1)", attempts); err != nil {
+		if err := driver.Gorm(ctx, db).Exec("INSERT INTO "+table+" VALUES ($1)", attempts).Error; err != nil {
 			return err
 		}
 		if attempts == 1 {
-			require.NoError(t, driver.FailCommitWith(ctx, driver.New(ctx, db), "40001"))
+			require.NoError(t, driver.FailCommitWith(ctx, db, "40001"))
 		}
 		return nil
 	})
@@ -553,7 +552,7 @@ func assertConflictsShareLimit(t *testing.T, db driver.DatabaseDriver) {
 		if attempts == 1 {
 			return &pgconn.PgError{Code: "40001"}
 		}
-		require.NoError(t, driver.FailCommitWith(ctx, driver.New(ctx, db), "40001"))
+		require.NoError(t, driver.FailCommitWith(ctx, db, "40001"))
 		return nil
 	})
 
