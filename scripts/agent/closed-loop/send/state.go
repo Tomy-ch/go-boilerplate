@@ -146,6 +146,22 @@ func (s state) removeAttempt(windowID string) error {
 	return os.Remove(s.attemptFile(windowID))
 }
 
+func (s state) saveFiltered(windowID string) error {
+	if !IsWindowID(windowID) {
+		return errWindowID
+	}
+	dir := filepath.Join(s.records.Marks, windowID)
+	found, err := reachable(s.records.Base, dir)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return fs.ErrNotExist
+	}
+
+	return atomicwrite.File(filepath.Join(dir, "feedbackFiltered"), []byte("true\n"), privateFile)
+}
+
 func (s state) attemptFile(windowID string) string {
 	return filepath.Join(s.records.Attempts, windowID+attemptSuffix)
 }

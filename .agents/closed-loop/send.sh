@@ -32,12 +32,12 @@ requested=""
 usage() {
   cat <<'USAGE'
 Usage:
-  send.sh            Send closed, unsent windows with a summary read by the local Claude CLI
+  send.sh            Send closed, unsent windows with evidence and a suggested improvement
                      (blocking; prints the result)
   send.sh --no-summary
-                     Send observations only; never call the model
+                     Send saved findings without calling the model
   send.sh --hook     Same, detached and silent (SessionStart)
-  send.sh --dry-run  Print the observations that would be sent; no model call, no write
+  send.sh --dry-run  Preview the candidate observations without a model call or write
   send.sh --retry-unconfirmed <window-id> [--no-summary]
                      After confirming no issue was created and the prior sender and gh stopped,
                      recheck and retry this window only
@@ -45,7 +45,7 @@ Usage:
                      Send selected excerpts to the model and display the summary locally
 
 All modes build the sender with Go. Normal sending needs an authenticated gh;
-without a usable Claude CLI it sends the observations alone.
+without a usable Claude CLI it sends only saved findings.
 Summary preview uses the configured Claude CLI and does not use gh.
 USAGE
 }

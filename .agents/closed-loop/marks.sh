@@ -105,6 +105,7 @@ Usage:
   marks.sh --names    Print the writable mark names
   marks.sh --checkout Record a branch switch in the open windows working in this checkout
   marks.sh --collect  File the marks a sandbox left in this checkout
+  marks.sh --feedback-note  Save the current session's finding from stdin
   marks.sh --hook <event>
                       Called from a hook. <event> is one of:
                         session-start  rotate when `source` ends a window, else continue
@@ -369,6 +370,45 @@ stage_mark() {
     echo "打刻の置き場にも一時置き場にも書けないため、打刻しません。" >&2
 }
 
+record_feedback_note() {
+  [ -n "${session_id}" ] || {
+    echo "所見を記録するセッションを確認できません。" >&2
+    return 1
+  }
+  note_id=$(current_window_unsafe) || note_id=""
+  case "${note_id}" in ''|*[!a-zA-Z0-9_-]*) return 1 ;; esac
+  if is_window_closed "${note_id}"; then
+    echo "窓が閉じているため、所見を記録できません。" >&2
+    return 1
+  fi
+
+  [ ! -L "${STAGED_ROOT}" ] && [ ! -L "${STAGED_DIR}" ] || return 1
+  mkdir -p "${STAGED_DIR}"
+  note_tmp="${STAGED_DIR}/.feedbackNote.$$"
+  (umask 077; head -c 4097 >"${note_tmp}") || return 1
+  if [ "$(wc -c <"${note_tmp}")" -gt 4096 ]; then
+    rm -f "${note_tmp}"
+    echo "所見は 4096 バイト以下で入力してください。" >&2
+    return 1
+  fi
+  mv -f "${note_tmp}" "${STAGED_DIR}/feedbackNote.${note_id}"
+  if writable && acquire_lock; then
+    collect_staged
+    release_lock
+  fi
+}
+
+collect_feedback_note() {
+  note_id=${1##*.}
+  case "${note_id}" in ''|*[!a-zA-Z0-9_-]*) return 0 ;; esac
+  note_dir="${LOOP_DIR}/marks/${note_id}"
+  [ -n "${session_id}" ] && [ -d "${note_dir}" ] && [ ! -L "${note_dir}" ] || return 0
+  [ "$(cat "${note_dir}/${client}SessionId" 2>/dev/null || :)" = "${session_id}" ] || return 0
+  [ ! -d "${note_dir}/feedbackNote" ] || return 0
+  mv -f "$1" "${note_dir}/feedbackNote" &&
+    rm -f "${note_dir}/feedbackFiltered"
+}
+
 # The caller holds the lock.
 collect_staged() {
   [ -d "${STAGED_DIR}" ] && [ ! -L "${STAGED_DIR}" ] && [ ! -L "${STAGED_ROOT}" ] || return 0
@@ -376,6 +416,9 @@ collect_staged() {
   for entry in "${STAGED_DIR}"/*; do
     [ -f "${entry}" ] && [ ! -L "${entry}" ] || continue
     staged=${entry##*/}
+    case "${staged}" in
+      feedbackNote.*) collect_feedback_note "${entry}"; continue ;;
+    esac
     staged_at=${staged%%.*}
     staged=${staged#*.}
     staged_name=${staged%%.*}
@@ -522,6 +565,10 @@ case "${1:-}" in
     ;;
   --collect)
     collect_all
+    ;;
+  --feedback-note)
+    [ "$#" -eq 1 ] || exit 2
+    record_feedback_note
     ;;
   --list)
     id=$(current_window_unsafe) || id=""

@@ -74,6 +74,20 @@ func Test_marksScript(t *testing.T) {
 			assert.Equal(t, branchA+branchB+branchA, c.read(claude, "branchObservations"))
 		})
 
+		t.Run("Codex が書いた所見をそのセッションの窓に保存する", func(t *testing.T) {
+			t.Parallel()
+
+			c := newClone(t)
+			codex := session{codex: sessionID}
+			id := c.marks(c.dir, codex, "--window")
+			worker := c.marks(c.dir, session{claude: sessionID}, "--window")
+			codex.payload = "kind: tooling\n## Evidence\n再現ログの要旨\n"
+			c.marks(c.dir, codex, "--feedback-note")
+
+			assert.Equal(t, codex.payload, c.read(id, "feedbackNote"))
+			assert.Empty(t, c.read(worker, "feedbackNote"))
+		})
+
 		t.Run("枝の無い状態を記録し、閉じた窓に次の切替を足さない", func(t *testing.T) {
 			t.Parallel()
 
