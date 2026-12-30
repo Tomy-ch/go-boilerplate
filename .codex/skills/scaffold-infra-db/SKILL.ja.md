@@ -34,10 +34,6 @@
 - `internal/infrastructure/rdb/repository/<aggregate>/<aggregate>_repository_test.go`
 - `internal/di/module/persistence.go`（`fx.Provide(<aggregate>.New)` 追加）
 
-**Triggers (via `make`)**:
-
-- `make go-fix` + `make go-test` — 最終検証
-
 **触らない**:
 
 - migration / 生成した DAO（read-only 参照）
@@ -54,9 +50,9 @@ skill が書き込み前に検証:
 
 前提未充足時は明示メッセージで中断（`/scaffold-domain`、`make gen-query`、手動 cleanup 等の案内付き）。
 
-> **環境に関する注記:** `make gen-query` は、local も test も読まない。このブランチの migration から使い捨てのデータベースを作り直すので、要るのは、共有の PostgreSQL が動いていることと、worktree では DB スロットを持っていることだけ。準備は**生 `docker compose` ではなく専用 make ターゲット**で行う: `make infra-start`。スロットの無い worktree では、続けて `make slot-acquire`。本 skill が書く integration テスト（`make go-test`）を走らせるときは、migrate と **seed** の済んだ test DB が要る。`make slot-acquire` は、実行した時点の migration までをこの状態にする。その後に migration を足したときと、主 checkout では、`db-*-migrate-up` だけでなく `make db-init` を実行する。この checkout の 2 つのデータベースを作り直すので、入っていたデータは消える。
+> **環境に関する注記:** `make gen-query` は、local も test も読まない。このブランチの migration から使い捨てのデータベースを作り直すので、要るのは、共有の PostgreSQL が動いていることと、worktree では DB スロットを持っていることだけ。準備は**生 `docker compose` ではなく専用 make ターゲット**で行う: `make infra-start`。スロットの無い worktree では、続けて `make slot-acquire`。本 skill が書く integration テストを走らせるときは、migrate と **seed** の済んだ test DB が要る。`make slot-acquire` は、実行した時点の migration までをこの状態にする。その後に migration を足したときと、主 checkout では、`db-*-migrate-up` だけでなく `make db-init` を実行する。この checkout の 2 つのデータベースを作り直すので、入っていたデータは消える。
 >
-> **ツールチェーンに関する注記:** 最終の `make go-fix` / `make go-test`（または `make go-lint`）がツールのバージョン不整合（例: `golangci-lint` の v1/v2 config エラー）で失敗した場合は、`PATH` の手動書き換えではなく `make install-tools` でローカルのツールを揃えてから再実行する（`mise.toml` を変更した場合は先に `make sync-versions`）。
+> **ツールチェーンに関する注記:** ローカルで使うコマンドにバージョン不整合があれば、`AGENTS.md` のツールチェーン手順に従う。
 
 ## 最初のステップ: identity 確認
 
@@ -161,12 +157,13 @@ Codex delegation を起動して infra 層 test 観点を実装前に列挙:
 
 ## Step 6. 検証
 
-```sh
-make go-fix
-make go-test
+変更したパッケージを一度ビルドする。整形は /commit、lint・テスト・カバレッジは CI に委ねる。ビルドに失敗したら範囲内で直し、直せなければ編集を保って失敗を報告する。
+
+```bash
+go build ./path/to/pkg/...
 ```
 
-Repository package coverage 確認。infra 層は ≥85% target。失敗時は TODO + FB、自動 rollback なし。
+Repository のマッピングをテストと照合し、未検証の経路を補う。インフラ層のカバレッジ目標は85%以上。
 
 > **DI 検証（runtime）:** `go build` / `make go-test` は Fx グラフを構築しない — provider 欠落・`New` の未登録・コンストラクタのシグネチャ不整合は、コンパイル/テストではなく**アプリ起動時**に初めて失敗する。DI 登録（`fx.Provide(<aggregate>.New)`）後はアプリが実際に起動するか確認する: `make dev-up` で起動中なら保存で `air` が再ビルドするので、`api_server` のログが `[Fx] RUNNING`（"http server started"）に到達し、Fx の `provide` / `invoke` エラーが無いことを確認する。新規環境の注意: コンテナは **vendor モード**でビルドするため先に `make tidy-lib`（`vendor/` 生成）を実行する — 未生成だと Fx 実行前に `inconsistent vendoring` で失敗する。
 
@@ -176,7 +173,7 @@ Repository package coverage 確認。infra 層は ≥85% target。失敗時は T
 <Aggregate> infra-db 層を生成しました。<N> ファイル作成 + DI 1 行追加。
   mapped: <X> methods (生成した DAO を使用)
   unmapped: <Y> methods (TODO stub、問い合わせと実 DB の試験を手で書く)
-make go-test OK、coverage <Z>%。
+コンパイルは確認しました。lint・テスト・カバレッジは CI で確認します。
 次は scaffold-usecase で application service、または scaffold-endpoint で残層を続行できます。
 ```
 
@@ -226,6 +223,6 @@ commit しない。
 - [ ] 実装ファイル書き込み; mapped method は生成した DAO を使用、unmapped method は TODO stub
 - [ ] テストファイル書き込み; mapped method のみテスト
 - [ ] `internal/di/module/persistence.go` 更新（新 `fx.Provide`）
-- [ ] `make go-fix` + `make go-test` 実行; coverage 報告（or 失敗 surface）
+- [ ] 変更パッケージのビルド結果と、CI に委ねた項目を報告した。
 - [ ] 最終サマリで mapped count + unmapped count + 次手順案内を明示
 - [ ] commit / push なし
