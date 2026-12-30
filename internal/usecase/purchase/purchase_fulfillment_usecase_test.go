@@ -22,6 +22,7 @@ import (
 	"go-boilerplate/internal/usecase/testkit"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
+	"go-boilerplate/pkg/xerrors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -235,19 +236,24 @@ func Test_usecase_ShipPurchase(t *testing.T) {
 			require.ErrorIs(t, err, apperror.ErrUnauthenticated)
 		})
 
-		t.Run("非adminの場合、認可エラーを伝播しロックを行わない", func(t *testing.T) {
+		t.Run("認可が拒否された場合、認可エラーを伝播しロックを行わない", func(t *testing.T) {
 			t.Parallel()
 
+			authn := newTestAuthn(t)
+			denied := xerrors.Wrap(authz.ErrForbidden, "denied")
 			ctrl := gomock.NewController(t)
 			repo := mock_purchase.NewMockRepository(ctrl)
 			emit := mock_outbox.NewMockEmitUsecase(ctrl)
 			authorizer := mock_authz.NewMockAuthorizer(ctrl)
 
-			authorizer.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(authz.ErrForbidden)
+			authorizer.EXPECT().
+				Authorize(gomock.Any(), authn, authz.ActionPurchaseShip, authz.NewResource("purchase", nil)).
+				Return(denied)
 
 			u := newUC(t, repo, emit, authorizer)
-			_, err := u.ShipPurchase(context.Background(), &auth.Authn{}, purchaseCode)
-			require.ErrorIs(t, err, apperror.ErrPermissionDenied)
+			actual, err := u.ShipPurchase(context.Background(), authn, purchaseCode)
+			require.ErrorIs(t, err, denied)
+			assert.Empty(t, actual)
 		})
 
 		t.Run("二重発送（既に発送済み）の場合、ErrAlreadyShippedを伝播する", func(t *testing.T) {
@@ -656,19 +662,24 @@ func Test_usecase_DeliverPurchase(t *testing.T) {
 			require.ErrorIs(t, err, apperror.ErrUnauthenticated)
 		})
 
-		t.Run("非adminの場合、認可エラーを伝播しロックを行わない", func(t *testing.T) {
+		t.Run("認可が拒否された場合、認可エラーを伝播しロックを行わない", func(t *testing.T) {
 			t.Parallel()
 
+			authn := newTestAuthn(t)
+			denied := xerrors.Wrap(authz.ErrForbidden, "denied")
 			ctrl := gomock.NewController(t)
 			repo := mock_purchase.NewMockRepository(ctrl)
 			emit := mock_outbox.NewMockEmitUsecase(ctrl)
 			authorizer := mock_authz.NewMockAuthorizer(ctrl)
 
-			authorizer.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(authz.ErrForbidden)
+			authorizer.EXPECT().
+				Authorize(gomock.Any(), authn, authz.ActionPurchaseDeliver, authz.NewResource("purchase", nil)).
+				Return(denied)
 
 			u := newUC(t, repo, emit, authorizer)
-			_, err := u.DeliverPurchase(context.Background(), &auth.Authn{}, purchaseCode)
-			require.ErrorIs(t, err, apperror.ErrPermissionDenied)
+			actual, err := u.DeliverPurchase(context.Background(), authn, purchaseCode)
+			require.ErrorIs(t, err, denied)
+			assert.Empty(t, actual)
 		})
 
 		t.Run("二重配達（既に配達済み）の場合、ErrAlreadyDeliveredを伝播する", func(t *testing.T) {

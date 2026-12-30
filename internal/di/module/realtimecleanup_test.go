@@ -11,7 +11,6 @@ import (
 	"go-boilerplate/internal/cli/stopgrace"
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/di/lifecycle"
-	"go-boilerplate/internal/di/shutdowner"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
 	otelhttpclient "go-boilerplate/internal/observability/httpclient"
@@ -48,7 +47,6 @@ func TestRealtimeCleanupModule_GraphIsValid(t *testing.T) {
 	// 実際の配線と同じ組み合わせ（internal/di/job.go の NewJobCore）で検証する。
 	// realtimeModule() とは同じ graph に載らないので、ここでも同居させない。
 	validateGraph(t, append(commonDeps(),
-		shutdowner.Module(),
 		InfrastructureModule(), UsecaseModule(),
 		JobModule(stopgrace.New(time.Minute)), RealtimeCleanupModule(),
 	)...)

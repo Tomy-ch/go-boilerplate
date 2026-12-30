@@ -9,7 +9,6 @@ import (
 	cliworker "go-boilerplate/internal/cli/worker"
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/di/module"
-	"go-boilerplate/internal/di/shutdowner"
 	"go-boilerplate/internal/di/worker/hook"
 	"go-boilerplate/internal/logging"
 	workerboundary "go-boilerplate/internal/usecase/boundary/worker"
@@ -19,7 +18,6 @@ import (
 // grace は、プロセスの停止の猶予です（[hook.StopGrace]）。
 func NewWorkerCore(cfg config.Config, grace hook.StopGrace) fx.Option {
 	return fx.Options(
-		shutdowner.Module(),
 		fx.Options(commonOptions(cfg)...),
 		module.WorkerModule(grace),
 	)

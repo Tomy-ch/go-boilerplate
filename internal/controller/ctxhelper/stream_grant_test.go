@@ -27,7 +27,7 @@ func TestWithStreamGrant(t *testing.T) {
 		t.Run("スロットを仕込むとSetStreamGrantが成功する", func(t *testing.T) {
 			t.Parallel()
 			ctx := WithStreamGrant(context.Background())
-			_, ok := GetStreamGrant(ctx)
+			_, ok := getStreamGrant(ctx)
 			assert.False(t, ok, "仕込んだ直後のスロットは空")
 			assert.True(t, SetStreamGrant(ctx, newTestStreamGrant()))
 		})
@@ -40,14 +40,14 @@ func TestSetStreamGrant(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("スロットがあれば書き込めGetStreamGrantで読める", func(t *testing.T) {
+		t.Run("スロットがあれば書き込めgetStreamGrantで読める", func(t *testing.T) {
 			t.Parallel()
 			want := newTestStreamGrant()
 			ctx := WithStreamGrant(context.Background())
 
 			require.True(t, SetStreamGrant(ctx, want))
 
-			got, ok := GetStreamGrant(ctx)
+			got, ok := getStreamGrant(ctx)
 			assert.True(t, ok)
 			assert.Equal(t, want, got)
 		})
@@ -63,7 +63,7 @@ func TestSetStreamGrant(t *testing.T) {
 	})
 }
 
-func TestGetStreamGrant(t *testing.T) {
+func Test_getStreamGrant(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
@@ -74,7 +74,7 @@ func TestGetStreamGrant(t *testing.T) {
 			ctx := WithStreamGrant(context.Background())
 			require.True(t, SetStreamGrant(ctx, newTestStreamGrant()))
 
-			got, ok := GetStreamGrant(ctx)
+			got, ok := getStreamGrant(ctx)
 			assert.True(t, ok)
 			assert.Equal(t, "subject-1", got.Subject)
 		})
@@ -85,13 +85,13 @@ func TestGetStreamGrant(t *testing.T) {
 
 		t.Run("スロットはあるが未設定ならok=false", func(t *testing.T) {
 			t.Parallel()
-			_, ok := GetStreamGrant(WithStreamGrant(context.Background()))
+			_, ok := getStreamGrant(WithStreamGrant(context.Background()))
 			assert.False(t, ok)
 		})
 
 		t.Run("スロット未仕込みならok=false", func(t *testing.T) {
 			t.Parallel()
-			_, ok := GetStreamGrant(context.Background())
+			_, ok := getStreamGrant(context.Background())
 			assert.False(t, ok)
 		})
 	})

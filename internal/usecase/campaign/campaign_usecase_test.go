@@ -24,6 +24,7 @@ import (
 	"go-boilerplate/pkg/decimal"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
+	"go-boilerplate/pkg/xerrors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -374,16 +375,19 @@ func Test_usecase_DefineCampaign(t *testing.T) {
 		t.Run("認可に失敗した場合、コードを検証せずに返す", func(t *testing.T) {
 			t.Parallel()
 
+			authn, _ := newTestAuthn(t)
+			denied := xerrors.Wrap(authz.ErrForbidden, "denied")
 			u, deps := newTestUsecase(t)
 			deps.authorizer.EXPECT().
-				Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
-				Return(apperror.ErrPermissionDenied)
+				Authorize(gomock.Any(), authn, authz.ActionCampaignDefine, authz.NewResource("campaign", nil)).
+				Return(denied)
 			params := newDefineParams(t)
 			params.Code = "SHORT"
 
-			_, err := u.DefineCampaign(t.Context(), &auth.Authn{}, params)
+			actual, err := u.DefineCampaign(t.Context(), authn, params)
 
-			require.ErrorIs(t, err, apperror.ErrPermissionDenied)
+			require.ErrorIs(t, err, denied)
+			assert.Empty(t, actual)
 		})
 
 		t.Run("コードが規定の形式でない場合、ErrInvalidCodeを返し永続化しない", func(t *testing.T) {
@@ -716,14 +720,17 @@ func Test_usecase_ListCampaigns(t *testing.T) {
 		t.Run("認可に失敗した場合、取得しない", func(t *testing.T) {
 			t.Parallel()
 
+			authn, _ := newTestAuthn(t)
+			denied := xerrors.Wrap(authz.ErrForbidden, "denied")
 			u, deps := newTestUsecase(t)
 			deps.authorizer.EXPECT().
-				Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
-				Return(apperror.ErrPermissionDenied)
+				Authorize(gomock.Any(), authn, authz.ActionCampaignList, authz.NewResource("campaign", nil)).
+				Return(denied)
 
-			_, err := u.ListCampaigns(t.Context(), &auth.Authn{}, newPage(t))
+			actual, err := u.ListCampaigns(t.Context(), authn, newPage(t))
 
-			require.ErrorIs(t, err, apperror.ErrPermissionDenied)
+			require.ErrorIs(t, err, denied)
+			assert.Empty(t, actual)
 		})
 
 		t.Run("ページが未指定の場合、ErrInvalidArgumentを返す", func(t *testing.T) {
@@ -789,14 +796,17 @@ func Test_usecase_SuspendCampaign(t *testing.T) {
 		t.Run("認可に失敗した場合、行ロックを取らない", func(t *testing.T) {
 			t.Parallel()
 
+			authn, _ := newTestAuthn(t)
+			denied := xerrors.Wrap(authz.ErrForbidden, "denied")
 			u, deps := newTestUsecase(t)
 			deps.authorizer.EXPECT().
-				Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
-				Return(apperror.ErrPermissionDenied)
+				Authorize(gomock.Any(), authn, authz.ActionCampaignSuspend, authz.NewResource("campaign", nil)).
+				Return(denied)
 
-			_, err := u.SuspendCampaign(t.Context(), &auth.Authn{}, newTestUUID(t))
+			actual, err := u.SuspendCampaign(t.Context(), authn, newTestUUID(t))
 
-			require.ErrorIs(t, err, apperror.ErrPermissionDenied)
+			require.ErrorIs(t, err, denied)
+			assert.Empty(t, actual)
 		})
 
 		t.Run("停止の更新が競合した場合、そのまま返す", func(t *testing.T) {
