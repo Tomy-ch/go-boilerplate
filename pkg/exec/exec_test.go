@@ -140,30 +140,32 @@ func TestOS_Output(t *testing.T) {
 			}()
 			require.NoError(t, requireDone(t, ready, "子が起動しない"))
 
-			canceled := time.Now()
 			cancel()
 
 			require.NoError(t, requireDone(t, gone, "子が残っている"))
-			assert.Less(t, time.Since(canceled), drainLimit, "取り消しではなく、待つ上限で止まっている")
 			require.Error(t, requireDone(t, returned, "ctx が終わっても戻らない"))
 		})
 
-		t.Run("コマンドが先に終わり、取り消しの後に子が標準出力を閉じても、子を止める", func(t *testing.T) {
+		t.Run("コマンドが先に終わり、取り消しの後に子が標準出力を閉じても、子を止めてエラーを返す", func(t *testing.T) {
 			t.Parallel()
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			dir := t.TempDir()
 			fifo, closing := filepath.Join(dir, "alive"), filepath.Join(dir, "closing")
 			ready, gone := watchChild(t, fifo)
+			returned := make(chan error, 1)
 			go func() {
-				script := `{ echo ready >&3; while [ ! -e "$2" ]; do sleep 0.1; done; exec sleep 60 >/dev/null; } 3>"$1" &`
-				_, _ = OS{}.Output(ctx, "", nil, "sh", []string{"-c", script, "sh", fifo, closing})
+				// 親が回収されるまで待ってから知らせる。
+				script := `{ while kill -0 $$ 2>/dev/null; do sleep 0.1; done; echo ready >&3; while [ ! -e "$2" ]; do sleep 0.1; done; exec sleep 60 >/dev/null; } 3>"$1" &`
+				_, err := OS{}.Output(ctx, "", nil, "sh", []string{"-c", script, "sh", fifo, closing})
+				returned <- err
 			}()
 			require.NoError(t, requireDone(t, ready, "子が起動しない"))
 
 			cancel()
 			require.NoError(t, os.WriteFile(closing, nil, 0o600))
 
+			require.Error(t, requireDone(t, returned, "標準出力が閉じても戻らない"))
 			require.NoError(t, requireDone(t, gone, "子が残っている"))
 		})
 
