@@ -219,26 +219,40 @@ func TestAppRoleGrants(t *testing.T) {
 		t.Run("基盤の表の Migration は、役割が無いときだけ作り、宣言した操作を与える", func(t *testing.T) {
 			t.Parallel()
 
-			assertGrantMigration(t, "grant_app_readwrite_on_system_tables.up.sql", grantStatements{keyword: "GRANT", grants: systemGrants, rest: createRoleBlock})
+			assertGrantMigration(t, "grant_app_readwrite_on_system_tables.up.sql", grantStatements{
+				keyword: "GRANT",
+				grants:  systemGrants,
+				rest:    createRoleBlock,
+			})
 		})
 
 		t.Run("基盤の表の Migration を戻すと、役割が在るときだけ、与えた操作を外し、役割は残す", func(t *testing.T) {
 			t.Parallel()
 
-			assertGrantMigration(t, "grant_app_readwrite_on_system_tables.down.sql", grantStatements{keyword: "REVOKE", grants: systemGrants, rest: existingRoleBlock})
+			assertGrantMigration(t, "grant_app_readwrite_on_system_tables.down.sql", grantStatements{
+				keyword: "REVOKE",
+				grants:  systemGrants,
+				rest:    existingRoleBlock,
+			})
 		})
 
 		// sample-api:begin
 		t.Run("サンプルの表の Migration は、宣言した操作だけを与える", func(t *testing.T) {
 			t.Parallel()
 
-			assertGrantMigration(t, "grant_app_readwrite_on_sample_tables.up.sql", grantStatements{keyword: "GRANT", grants: sampleGrants})
+			assertGrantMigration(t, "grant_app_readwrite_on_sample_tables.up.sql", grantStatements{
+				keyword: "GRANT",
+				grants:  sampleGrants,
+			})
 		})
 
 		t.Run("サンプルの表の Migration を戻すと、与えた操作だけを外す", func(t *testing.T) {
 			t.Parallel()
 
-			assertGrantMigration(t, "grant_app_readwrite_on_sample_tables.down.sql", grantStatements{keyword: "REVOKE", grants: sampleGrants})
+			assertGrantMigration(t, "grant_app_readwrite_on_sample_tables.down.sql", grantStatements{
+				keyword: "REVOKE",
+				grants:  sampleGrants,
+			})
 		})
 		// sample-api:end
 	})
