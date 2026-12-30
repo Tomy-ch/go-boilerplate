@@ -33,7 +33,7 @@ func testRegistryAdmin(ctx context.Context, t *testing.T, purpose string) *PgxAd
 	setup := testAdmin()
 	drop := func() {
 		dropTestDB(ctx, t, setup, name)
-		_ = execMaintenance(ctx, setup, "DROP ROLE IF EXISTS "+pgx.Identifier{name}.Sanitize())
+		require.NoError(t, execMaintenance(ctx, setup, "DROP ROLE IF EXISTS "+pgx.Identifier{name}.Sanitize()))
 	}
 	drop()
 	t.Cleanup(drop)
@@ -97,13 +97,7 @@ func testDBName(t *testing.T, purpose string) string {
 
 func dropTestDB(ctx context.Context, t *testing.T, a *PgxAdmin, name string) {
 	t.Helper()
-	conn, err := a.connect(ctx, a.maintenanceDB)
-	if err != nil {
-		return
-	}
-	defer func() { _ = conn.Close(ctx) }()
-	_, _ = conn.Exec(ctx, "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1", name)
-	_, _ = conn.Exec(ctx, "DROP DATABASE IF EXISTS "+pgx.Identifier{name}.Sanitize())
+	require.NoError(t, execMaintenance(ctx, a, "DROP DATABASE IF EXISTS "+pgx.Identifier{name}.Sanitize()+" WITH (FORCE)"))
 }
 
 func countOf(values []string, want string) int {

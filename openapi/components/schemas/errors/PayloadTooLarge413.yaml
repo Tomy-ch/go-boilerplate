@@ -1,4 +1,4 @@
-description: ファイルサイズが大きすぎます。
+description: リクエスト本文が大きすぎます。
 content:
   application/json:
     schema:
