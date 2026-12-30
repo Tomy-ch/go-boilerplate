@@ -252,10 +252,10 @@ func Test_makeTargetIndex_names(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("段数付きの規則も宣言の名前のまま、名前の順に並べる", func(t *testing.T) {
+		t.Run("段数付きの規則も宣言の名前のまま、重ねずに名前の順に並べる", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, []string{"a", "b-%", "c"}, newMakeTargetIndex([]string{"c:\nb-%:\na:\nai-%:\n"}).names())
+			assert.Equal(t, []string{"a", "b-%", "c"}, newMakeTargetIndex([]string{".PHONY: b-%\nc:\nb-%:\na:\nai-%:\n"}).names())
 		})
 	})
 }

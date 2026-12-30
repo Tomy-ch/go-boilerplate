@@ -19,6 +19,8 @@ const (
 	codexSide  = "Codex"
 
 	setupTargetPrefix = "setup-"
+
+	anyStem = "\x00"
 )
 
 type makeDeny func(target string) bool
@@ -142,7 +144,8 @@ func checkMakeDenies(targets *makeTargetIndex, claude, codex makeDeny, declared 
 		at := slices.IndexFunc(declared, func(d oneSidedDeny) bool { return d.target == target })
 
 		for _, form := range targets.forms(target) {
-			deniedBy := denyingSide(claude(form), codex(form))
+			probe := strings.ReplaceAll(form, "%", anyStem)
+			deniedBy := denyingSide(claude(probe), codex(probe))
 
 			switch {
 			case at >= 0 && deniedBy != declared[at].deniedBy:

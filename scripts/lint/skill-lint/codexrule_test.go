@@ -202,16 +202,28 @@ func Test_newCodexRule(t *testing.T) {
 		t.Run("forbidden だけを禁止とする", func(t *testing.T) {
 			t.Parallel()
 
-			for decision, forbidden := range map[string]bool{"forbidden": true, "prompt": false, "allow": false, "": false} {
+			for decision, forbidden := range map[string]bool{"forbidden": true, "prompt": false, "allow": false} {
 				rule, ok := newCodexRule(map[string]ruleValue{"pattern": pattern, "decision": {text: decision}})
 				require.True(t, ok)
 				assert.Equal(t, codexRule{pattern: [][]string{{"make"}, {"a"}}, forbidden: forbidden}, rule, decision)
 			}
+			rule, ok := newCodexRule(map[string]ruleValue{"pattern": pattern})
+			require.True(t, ok)
+			assert.False(t, rule.forbidden)
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("判定の値を読み違えた規則を、禁止でないものとして通さない", func(t *testing.T) {
+			t.Parallel()
+
+			for _, decision := range []ruleValue{{text: "forbiden"}, {isList: true, list: []ruleValue{{text: "forbidden"}}}} {
+				_, ok := newCodexRule(map[string]ruleValue{"pattern": pattern, "decision": decision})
+				assert.False(t, ok)
+			}
+		})
 
 		t.Run("並びが無い・空・深すぎる規則を受け取らない", func(t *testing.T) {
 			t.Parallel()

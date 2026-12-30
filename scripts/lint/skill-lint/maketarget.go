@@ -92,7 +92,7 @@ func (m *makeTargetIndex) names() []string {
 
 	slices.Sort(names)
 
-	return names
+	return slices.Compact(names)
 }
 
 func (m *makeTargetIndex) forms(name string) []string {

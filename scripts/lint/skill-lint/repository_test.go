@@ -94,7 +94,7 @@ func addOneSidedDenies(files fstest.MapFS) {
 
 		for _, form := range []string{deny.target, quietPrefix + deny.target} {
 			if deny.deniedBy == claudeSide {
-				claude = append(claude, `"Bash(make `+form+`)"`)
+				claude = append(claude, `"Bash(make `+strings.ReplaceAll(form, "%", "*")+`)"`)
 			} else {
 				codex = append(codex, `"`+form+`"`)
 			}
@@ -224,7 +224,11 @@ func Test_repository_makefileSources(t *testing.T) {
 		t.Run("ルートの makefile と、置き場の下の断片だけを読む", func(t *testing.T) {
 			t.Parallel()
 
-			sources, err := soundRepository(t).makefileSources()
+			sources, err := openFiles(t, fstest.MapFS{
+				"makefile":              {Data: []byte("lint:\n")},
+				".makefiles/go/test.mk": {Data: []byte(".PHONY: go-test\n")},
+				".makefiles/README.md":  {Data: []byte("ghost:\n")},
+			}).makefileSources()
 			require.NoError(t, err)
 			assert.Equal(t, []string{".PHONY: go-test\n", "lint:\n"}, sources)
 		})

@@ -55,11 +55,23 @@ func Test_inspectMakeDenies(t *testing.T) {
 			repo := openFiles(t, denyFiles("serve:\ntools:\n", settings, `prefix_rule(pattern = ["make", "tools"], decision = "forbidden")`))
 			findings, err := inspectMakeDenies(repo, []oneSidedDeny{{"gone", codexSide, "理由"}})
 			require.NoError(t, err)
-			files := make([]string, 0, len(findings))
-			for _, f := range findings {
-				files = append(files, f.file)
+			assert.Equal(t, []finding{
+				missingMakeDeny("serve", claudeSide),
+				missingMakeDeny("tools", codexSide),
+				staleOneSidedDeny(oneSidedDeny{target: "gone"}, "という make ターゲットはありません（登録を削除してください）"),
+			}, findings)
+		})
+
+		t.Run("段数付きの名前は、どの段数も止める規則だけを禁止と数える", func(t *testing.T) {
+			t.Parallel()
+
+			for _, rule := range []string{"down-%", "down-1"} {
+				repo := openFiles(t, denyFiles(".PHONY: down-%\ndown-%:\n", `{"permissions":{"deny":["Bash(make down-*)"]}}`,
+					`prefix_rule(pattern = ["make", "`+rule+`"], decision = "forbidden")`))
+				findings, err := inspectMakeDenies(repo, nil)
+				require.NoError(t, err)
+				assert.Equal(t, []finding{missingMakeDeny("down-%", claudeSide)}, findings, rule)
 			}
-			assert.Equal(t, []string{codexMakeRules, claudeSettings, allowlistFile}, files)
 		})
 
 		t.Run("片方の設定が無ければ、もう片方の禁止を差として指摘する", func(t *testing.T) {
@@ -177,7 +189,7 @@ func Test_claudeCommandPattern(t *testing.T) {
 				{"Bash(make * serve)", []string{"make -s serve"}, []string{"make serve", "make -s serve-stop"}},
 				{"Bash(make * serve *)", []string{"make -s serve DB=a"}, []string{"make -s serve"}},
 				{"Bash(make a.b)", []string{"make a.b"}, []string{"make a-b"}},
-				{"Bash(make down-*)", []string{"make down-%"}, []string{"make down"}},
+				{"Bash(make down-*)", []string{"make down-1", "make down-" + anyStem}, []string{"make down"}},
 			} {
 				pattern, ok := claudeCommandPattern(tc.rule)
 				require.True(t, ok, tc.rule)
@@ -276,7 +288,7 @@ func Test_checkMakeDenies(t *testing.T) {
 		t.Run("素の名前・静かに走らせる名前・段数付きの名前のそれぞれで、足りない側を指摘する", func(t *testing.T) {
 			t.Parallel()
 
-			findings := checkMakeDenies(index, denies("serve", "ai-serve", "down-%"), denies("serve"), nil)
+			findings := checkMakeDenies(index, denies("serve", "ai-serve", "down-"+anyStem), denies("serve"), nil)
 			require.Len(t, findings, 2)
 			assert.Equal(t, codexMakeRules, findings[0].file)
 			assert.Contains(t, findings[0].message, "`make down-%` を禁止しているのは Claude だけです")

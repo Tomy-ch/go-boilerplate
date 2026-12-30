@@ -83,9 +83,9 @@ when the target does not exist. A `setup-` target may be absent, because `make s
 setup targets.
 
 The comparison covers `make <target>` alone. It does not see a target that neither side forbids, a Codex
-rule that asks for confirmation, or a word placed before the target, as in `make -s <target>`: a Codex rule
-matches words from the start and cannot express that form. A Codex rule file that uses anything other than
-`prefix_rule` with literal strings and lists fails instead of being skipped.
+rule that asks for confirmation, or a word placed before the target, as in `make -s <target>`. A Codex
+rule file that uses anything other than `prefix_rule` with literal strings and lists fails instead of
+being skipped.
 
 A skill this repository does not write is excluded from every check above through the
 `externalSkills` list in `skill-lint/allowlist.go`, also with a reason. Those skills are installed from

@@ -12,6 +12,8 @@ const (
 	codexForbidden    = "forbidden"
 )
 
+var codexDecisions = []string{"allow", "prompt", codexForbidden}
+
 type codexRule struct {
 	pattern   [][]string
 	forbidden bool
@@ -140,7 +142,12 @@ func (p *codexRuleParser) value() (ruleValue, bool) {
 }
 
 func newCodexRule(values map[string]ruleValue) (codexRule, bool) {
-	rule := codexRule{forbidden: values["decision"].text == codexForbidden}
+	decision, declared := values["decision"]
+	if declared && !slices.Contains(codexDecisions, decision.text) {
+		return codexRule{}, false
+	}
+
+	rule := codexRule{forbidden: decision.text == codexForbidden}
 
 	for _, item := range values["pattern"].list {
 		alternatives, ok := item.alternatives()
