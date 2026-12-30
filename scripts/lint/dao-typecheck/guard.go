@@ -77,6 +77,7 @@ func (c *checker) shared(f *ast.File, x types.Object, at token.Pos) bool {
 		case *ast.FuncLit:
 			outside := x.Pos() < n.Pos() || n.End() < x.Pos()
 			found = found || outside && (c.changes(n, x) || n.Pos() < at && at < n.End() && c.changes(f, x))
+		default:
 		}
 		return !found
 	})
@@ -93,6 +94,7 @@ func (c *checker) changes(n ast.Node, x types.Object) bool {
 			written = n.Lhs
 		case *ast.RangeStmt:
 			written = []ast.Expr{n.Key, n.Value}
+		default:
 		}
 		for _, e := range written {
 			if star, ok := ast.Unparen(e).(*ast.StarExpr); ok {

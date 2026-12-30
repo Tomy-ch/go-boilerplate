@@ -33,6 +33,72 @@ func Test_Contains(t *testing.T) {
 	})
 }
 
+func Test_First(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("prefix で始まる最初の行を、行の区切りを除いて返す", func(t *testing.T) {
+			t.Parallel()
+
+			for _, terminator := range []string{"\n", "\r\n", "\r", "\u2028", "\u2029"} {
+				got, found := First("a"+terminator+"# b"+terminator+"# c", "# ")
+				assert.True(t, found)
+				assert.Equal(t, "# b", got)
+			}
+		})
+
+		t.Run("改行で終わらない最後の行も返す", func(t *testing.T) {
+			t.Parallel()
+
+			got, found := First("a\n# b", "# ")
+			assert.True(t, found)
+			assert.Equal(t, "# b", got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("行の途中の一致は返さない", func(t *testing.T) {
+			t.Parallel()
+
+			got, found := First("MOCK_APP_NAME=mock\n", "APP_NAME=")
+			assert.False(t, found)
+			assert.Empty(t, got)
+		})
+	})
+}
+
+func Test_locate(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("行の先頭と、区切りの前の位置を返す", func(t *testing.T) {
+			t.Parallel()
+
+			got, found := locate("a\r\n# b\r\n", "# ")
+			assert.True(t, found)
+			assert.Equal(t, span{start: 3, end: 6}, got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("無ければ、空の位置を返す", func(t *testing.T) {
+			t.Parallel()
+
+			got, found := locate("a\nb", "# ")
+			assert.False(t, found)
+			assert.Equal(t, span{}, got)
+		})
+	})
+}
+
 func Test_Replace(t *testing.T) {
 	t.Parallel()
 
