@@ -436,6 +436,8 @@ var (
 				"openapi/components/schemas/carts",
 
 				"internal/usecase/cart",
+				"internal/controller/job/cartgc",
+				"internal/di/job_cart_gc_test.go",
 				"internal/controller/handler/v1/carts",
 				"internal/integration/v1_carts_me_test.go",
 				"internal/integration/v1_carts_items_test.go",

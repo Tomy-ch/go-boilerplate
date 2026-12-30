@@ -2,7 +2,7 @@
 status: accepted
 date: 2026-08-08
 deciders: [maintainers]
-supersedes: 0047
+supersedes: 0052
 tags: [worker, outbox, async, dependencies]
 ---
 

@@ -263,11 +263,14 @@ func (r *repository) DeleteExpired(ctx context.Context, now time.Time, limit int
 	q := query.Use(driver.Gorm(ctx, r.db))
 	c := q.Cart.As("c")
 	result, err := q.Cart.WithContext(driver.WithQueryName(ctx, "cart.delete_expired")).
-		Where(q.Cart.Columns(q.Cart.ID).In(c.WithContext(ctx).
-			Select(c.ID).
-			Where(c.ExpiresAt.Lt(now)).
-			Order(c.ExpiresAt, c.ID).
-			Limit(int(limit)))).
+		Where(
+			q.Cart.Columns(q.Cart.ID).In(c.WithContext(ctx).
+				Select(c.ID).
+				Where(c.ExpiresAt.Lt(now)).
+				Order(c.ExpiresAt, c.ID).
+				Limit(int(limit))),
+			q.Cart.ExpiresAt.Lt(now),
+		).
 		Delete()
 	if err != nil {
 		return 0, pgerror.NormalizeError(err)
