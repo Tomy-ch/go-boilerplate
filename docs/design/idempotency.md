@@ -147,7 +147,7 @@ flowchart TD
         DRV["driver: SetLocalLockTimeout / ResetLocalLockTimeout"]
     end
     subgraph dbL["database"]
-        MIG["migrations: idempotency_keys (UNIQUE(scope,key), expires_at idx)"]
+        MIG["migrations: idempotency_keys (UNIQUE(scope,idempotency_key), expires_at idx)"]
     end
     subgraph crossL["cross-cutting"]
         APPERR["apperror: ErrConflict / ErrValidation / ErrInvalidArgument / ErrInternal"]
@@ -175,7 +175,7 @@ flowchart TD
     class MW,JOB,RUN,CTX,DEPS,GC,PORT,TXP,CLK,MOCK,IMPL,DAO,DRV,MIG,APPERR,AUTHN done;
 ```
 
-> Dependencies point inward (`controller→usecase`, `infrastructure→usecase/boundary`). The orchestrator (`Run`) knows nothing about SQL — it depends only on the `Store` seam and the `tx.Manager`; the RDB `store` implements `Store` and is the only place that touches the generated DAO and `pgerror`.
+> Dependencies point inward (`controller→usecase`, `infrastructure→usecase/boundary`). The orchestrator (`Run`) knows nothing about SQL — it depends only on the `Store` seam, the `tx.Manager`, the `clock.Clock` and an optional `Metrics`; the RDB `store` implements `Store` and is the only place that touches the generated DAO and `pgerror`.
 
 ### 3.2 Per-request action sequence (a `POST` adopting idempotency)
 
@@ -243,7 +243,7 @@ Operational notes (no per-route config flags — these are coded constants):
 | Term | Meaning |
 | --- | --- |
 | **Idempotency-Key** | Client-supplied request header (≤255 printable-ASCII chars) identifying one logical operation within a scope. |
-| **scope** | The namespace for key uniqueness = the authenticated principal (`authn.Subject()`). `UNIQUE(scope, key)` prevents cross-user collision / IDOR. Every `Store` call requires it. |
+| **scope** | The namespace for key uniqueness = the authenticated principal (`authn.Subject()`). `UNIQUE(scope, idempotency_key)` prevents cross-user collision / IDOR. Every `Store` call requires it. |
 | **fingerprint** | `SHA-256(method + "\n" + path + "\n" + json(request))`. Detects the same key reused with a different request (→ 422). Computed fail-closed by the middleware. |
 | **Claim** | `INSERT ... ON CONFLICT DO NOTHING` under `SET LOCAL lock_timeout='3s'`. Returns `claimed=true` (new), `false` (exists), or `ErrLockTimeout`. Runs inside the business tx. |
 | **claimed / completed** | The two `status` values. `claimed` = reserved, result not yet saved; `completed` = `businessFn` succeeded and the response is stored. |
