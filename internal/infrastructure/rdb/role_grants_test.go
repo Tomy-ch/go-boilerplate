@@ -280,19 +280,6 @@ func assertConnectsAsApp(t *testing.T, envFile string) {
 	assert.Equal(t, appLoginPassword, values["DB_PASSWORD"])
 }
 
-func newOutboxRow(t *testing.T) *model.Outbox {
-	t.Helper()
-
-	id, err := uuid.New()
-	require.NoError(t, err)
-	now := time.Date(2026, time.May, 1, 0, 0, 0, 0, time.UTC)
-
-	return &model.Outbox{
-		MessageID: id, AggregateType: "role_grants", AggregateID: id.String(), EventType: "role_grants.v1",
-		Payload: "{}", Headers: "{}", Status: "pending", DeliveryChannel: "http", CreatedAt: now, NextAttemptAt: now,
-	}
-}
-
 func TestAppRoleGrants(t *testing.T) {
 	t.Parallel()
 
@@ -390,6 +377,10 @@ func TestAppLoginRole(t *testing.T) {
 			t.Parallel()
 
 			testkit.HoldSuiteSerialization(t, testkit.NewTestDB(t))
+			id, err := uuid.New()
+			require.NoError(t, err)
+			now := time.Date(2026, time.May, 1, 0, 0, 0, 0, time.UTC)
+
 			require.NoError(t, withinAppTx(t, func(ctx context.Context, db driver.DatabaseDriver) error {
 				user, err := readCurrentUser(ctx, db)
 				if err != nil {
@@ -398,7 +389,10 @@ func TestAppLoginRole(t *testing.T) {
 				assert.Equal(t, appLoginRole, user)
 
 				q := query.Use(driver.Gorm(ctx, db))
-				row := newOutboxRow(t)
+				row := &model.Outbox{
+					MessageID: id, AggregateType: "role_grants", AggregateID: id.String(), EventType: "role_grants.v1",
+					Payload: "{}", Headers: "{}", Status: "pending", Attempts: 0, DeliveryChannel: "http", CreatedAt: now, NextAttemptAt: now,
+				}
 				if err := q.Outbox.WithContext(driver.WithQueryName(ctx, "rdb.test_insert_outbox")).Create(row); err != nil {
 					return err
 				}
