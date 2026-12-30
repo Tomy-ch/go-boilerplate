@@ -48,6 +48,30 @@ func Test_rule_matches(t *testing.T) {
 	}
 }
 
+func Test_rule_acceptsWarnings(t *testing.T) {
+	t.Parallel()
+
+	r := rule{
+		Branches: []string{"release/a", "release/b"},
+		Warnings: []string{"warn {branch}", "other {branch}"},
+	}
+	for _, tc := range []struct {
+		name  string
+		lines string
+		want  bool
+	}{
+		{"登録済みの組み合わせだけなら順序を問わない", "other release/b\nwarn release/a", true},
+		{"未登録の警告が混ざれば除外しない", "warn release/a\nnew release/a", false},
+		{"未登録のブランチが混ざれば除外しない", "warn release/a\nwarn release/c", false},
+		{"空行が混ざれば除外しない", "warn release/a\n", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tc.want, r.acceptsWarnings(tc.lines))
+		})
+	}
+}
+
 func Test_run(t *testing.T) {
 	t.Parallel()
 
