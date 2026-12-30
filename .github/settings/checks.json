@@ -601,7 +601,7 @@
     {
       "name": "scripts-check",
       "workflow": "scripts-check.yaml",
-      "pathsReason": "道具のテストが読むのは、主に道具のコード、docs、workflow、make の定義と、対訳の撤去の宣言が照らすスキルの文書。SQL、OpenAPI や README だけの変更で結果が変わり得るのは、主に、初期化が終わると消える道具の試験",
+      "pathsReason": "道具のテストが読むのは、主に道具のコード、docs、workflow、make の定義と、初期化の道具の宣言が照らす文書（スキル、AGENTS、一部の README）と設定。SQL、OpenAPI や、宣言に無い README だけの変更で結果が変わり得るのは、主に、初期化が終わると消える道具の試験",
       "paths": [
         ".github/actions/setup-mise/**",
         "mise.toml",
@@ -638,7 +638,19 @@
         ".claude/scripts/graph-affected.ts",
         ".codex/hooks.json",
         ".agents/doc-router/**",
-        "docs/**"
+        "docs/**",
+        "AGENTS.md",
+        "AGENTS.ja.md",
+        ".claude/README.md",
+        ".claude/README.ja.md",
+        ".gitignore",
+        ".gitleaksignore",
+        ".graphifyignore",
+        ".agents/closed-loop/skill-meta.yaml",
+        "scripts/lint/README.md",
+        "scripts/setup/README.md",
+        "scripts/setup/README.ja.md",
+        "sonar-project.properties"
       ]
     },
     {

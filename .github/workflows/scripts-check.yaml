@@ -51,6 +51,18 @@ on:
       - '.codex/hooks.json'
       - '.agents/doc-router/**'
       - 'docs/**'
+      - 'AGENTS.md'
+      - 'AGENTS.ja.md'
+      - '.claude/README.md'
+      - '.claude/README.ja.md'
+      - '.gitignore'
+      - '.gitleaksignore'
+      - '.graphifyignore'
+      - '.agents/closed-loop/skill-meta.yaml'
+      - 'scripts/lint/README.md'
+      - 'scripts/setup/README.md'
+      - 'scripts/setup/README.ja.md'
+      - 'sonar-project.properties'
   workflow_dispatch:
 
 permissions:
