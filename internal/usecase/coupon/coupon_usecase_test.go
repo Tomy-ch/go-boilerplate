@@ -21,7 +21,6 @@ import (
 	mock_tx "go-boilerplate/internal/usecase/boundary/tx/mock"
 	mock_command "go-boilerplate/internal/usecase/coupon/command/mock"
 	"go-boilerplate/pkg/decimal"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 
@@ -166,7 +165,7 @@ func newTestProduct(t *testing.T, salt, price string, quantity int) *product.Pro
 		Quantity:    quantity,
 		Status:      status,
 		Category:    category,
-		PublishedAt: ptr.To(testIssuedAt),
+		PublishedAt: new(testIssuedAt),
 	}, testIssuedAt)
 	require.NoError(t, err)
 

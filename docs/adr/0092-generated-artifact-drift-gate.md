@@ -17,8 +17,8 @@ The project generates several categories of artifacts from source:
 
 - **Go code**: OpenAPI server stubs, mocks, and embedded validation spec
   (`make gen-go-code`).
-- **Database artifacts**: sqlc type-safe query code, schema dump, merged DML, the schema
-  page with its ER diagram (`make gen-query` and related targets).
+- **Database artifacts**: the GORM Gen models and DAO, the schema dump, and the schema page with
+  its ER diagram (`make gen-query` and related targets).
 - **Documentation**: the OpenAPI HTML page, which is committed; the documentation portal,
   generated when the site is built; and test coverage HTML and godoc, generated on demand and
   not committed.
@@ -41,21 +41,23 @@ Split the generated-artifact CI story into two complementary mechanisms:
 ### 1. PR-time drift gate (three workflows)
 
 **`gen-go-artifacts-check.yaml`**: On every PR that touches Go source, the OpenAPI
-definition, templates, `go.mod`, `go.sum`, or makefile files, run `make gen-go-code-ci` on the
-runner, then `git add -A` and inspect the diff. If generated files changed:
+definition, templates, `go.mod`, `go.sum`, or makefile files, delete the generated Go files, run
+`make gen-go-code-ci` on the runner, then `git add -A` and inspect the diff. Deleting first makes a
+file that no generator writes any more show up as a deletion. If generated files changed:
 
-- Determine whether the PR's source files (`.go`, excluding `*.gen.go`, `*.sql.go`,
-  `*_mock.go`) were themselves modified. If yes, the developer forgot to commit the
-  regenerated output. If no, the drift is in the generator itself (e.g. mockgen or
-  oapi-codegen version difference on base).
-- Post an upsert PR comment with the appropriate diagnosis and the list of drifted files.
+- Guess the likely cause from the files the PR changed since its branch was cut. A hand-written `.go`
+  file or the OpenAPI definition changed: the regenerated output was probably not committed. The
+  generator changed: its output has to be regenerated. Only a drifted file itself changed: it may
+  have been edited by hand. None of them: the drift may come from outside the PR, such as stale
+  output on the base. When the PR's changes could not be read, say that the cause is unknown. The
+  guess can be wrong, and it never decides the result of the check.
+- Post an upsert PR comment with that diagnosis and the list of drifted files.
 - Exit non-zero unconditionally if any diff exists.
 
 **`gen-db-artifacts-check.yaml`**: Same pattern for database artifacts. Runs the full
-DB generation pipeline (migrate, dump schema, render the schema page, merge DML,
-regenerate sqlc, format), then checks for drift. Distinguishes between a change to the
-SQL source or the generator in the PR (developer forgot to commit), a change to the
-generated output alone, and drift from outside the PR.
+DB generation pipeline (migrate, dump the schema, delete the generated `.gen.go` files of the DAO
+and generate them again, render the schema page, format), then checks for drift. The comment
+guesses the cause in the same way, with the SQL as the source.
 
 **`gen-oapi-artifacts-check.yaml`**: Same pattern for the OpenAPI bundle and its HTML page.
 
@@ -82,20 +84,22 @@ database report and the portal when it builds the site.
 
 ### Positive Consequences
 
-- Generated code drift is caught at PR time with a clear, actionable diagnosis (forgot
-  to regenerate vs. generator version mismatch).
+- Generated code drift is caught at PR time, with the drifted files and a likely cause in the
+  comment.
 - Nobody edits the contract version by hand; the bot takes it from the release branch and
   regenerates what embeds it.
 - The PR comment pinpoints exactly which files drifted, reducing investigation time.
 
 ### Negative Consequences
 
-- The DB drift gate requires a real Postgres container and a full sqlc pipeline, making
-  it the heaviest of the PR checks.
+- The DB drift gate needs a real Postgres container, every migration, the DAO generator and the
+  rendering of the schema page.
 - The auto-generation bot requires `contents: write` and `pull-requests: write`
   permissions on the release branch, which is a broader scope than read-only CI checks.
-- If the generator itself is broken (e.g. a new sqlc version produces invalid code), the
-  drift gate will fail but the error message may not be obvious.
+- The gate shows only that generation succeeds and that its result equals what is committed. It
+  does not show that the result is correct: when an update of a generator changes its output and
+  the new output is committed, the gate passes. Compilation, the DAO checker and the database tests
+  have to catch that.
 
 ## Alternatives Considered
 
@@ -124,5 +128,5 @@ files being present in the tree.
   `.github/workflows/deploy-docs.yaml`.
 - Related: [ADR-0012](0012-openapi-first.md) — the OpenAPI-first contract that drives Go
   code generation.
-- Related: [ADR-0027](0027-sqlc-type-safe-sql.md) — sqlc, the source of DB artifact
-  generation.
+- Related: [ADR-0028](0028-dao-from-migrated-database.md) — how the database artifacts are
+  generated.

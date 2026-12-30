@@ -712,6 +712,80 @@ func Test_github_waiting(t *testing.T) {
 	})
 }
 
+func Test_github_interrupted(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("今の回に取り消された job が在る実行だけを返す", func(t *testing.T) {
+			t.Parallel()
+
+			again := checkRun(3, "c", statusInProgress)
+			again.Attempt = 2
+			gh := newFakeGh(checkRun(1, "a", statusInProgress), checkRun(2, "b", statusInProgress), again)
+			gh.jobs[1] = []workflowJob{{Conclusion: conclusionSuccess}, {}}
+			gh.jobs[2] = []workflowJob{{}, {Conclusion: conclusionCancelled}}
+			gh.jobs[3] = []workflowJob{{Conclusion: conclusionCancelled}}
+
+			got, err := gh.github().interrupted(t.Context(), gh.runs)
+
+			require.NoError(t, err)
+			assert.Equal(t, gh.runs[1:], got)
+		})
+
+		t.Run("実行が無ければ、何も読まない", func(t *testing.T) {
+			t.Parallel()
+
+			gh := newFakeGh()
+
+			got, err := gh.github().interrupted(t.Context(), nil)
+
+			require.NoError(t, err)
+			assert.Empty(t, got)
+			assert.Empty(t, gh.calls)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("1 つでも読めなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			gh := newFakeGh(checkRun(1, "a", statusInProgress), checkRun(2, "b", statusInProgress))
+			gh.answer = answering("/runs/2/", "", errGh)
+
+			_, err := gh.github().interrupted(t.Context(), gh.runs)
+
+			require.ErrorIs(t, err, errGh)
+		})
+
+		t.Run("総数が無ければ、名前を出して失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			gh := newFakeGh(checkRun(1, "a", statusInProgress))
+			gh.answer = answering("/jobs?", `{"jobs":[]}`, nil)
+
+			_, err := gh.github().interrupted(t.Context(), gh.runs)
+
+			require.ErrorIs(t, err, errJobList)
+			require.ErrorContains(t, err, "a:")
+		})
+
+		t.Run("総数より少なければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			gh := newFakeGh(checkRun(1, "a", statusInProgress))
+			gh.answer = answering("/jobs?", `{"total_count":2,"jobs":[{"conclusion":"success"}]}`, nil)
+
+			_, err := gh.github().interrupted(t.Context(), gh.runs)
+
+			require.ErrorIs(t, err, errJobList)
+		})
+	})
+}
+
 func Test_github_post(t *testing.T) {
 	t.Parallel()
 

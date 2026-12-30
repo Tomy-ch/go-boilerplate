@@ -117,7 +117,7 @@ govulncheck ./...
 
 - `AGENTS.md` / `CLAUDE.md`
 - `node_modules/**`（追跡対象外のビルド生成物）、および上記 `go mod vendor` 経由を **除く** `vendor/**`
-- 手編集される生成ファイル（`**/*.gen.go`、`*.sql.go`、`*_mock.go`、`**/openapi.gen.yaml`、`docs/` 配下の生成物） — `make` 経由の再生成は可、手編集は不可。
+- 手編集される生成ファイル（`**/*.gen.go`、`*_mock.go`、`**/openapi.gen.yaml`、`docs/` 配下の生成物） — `make` 経由の再生成は可、手編集は不可。
 - 勧告リストに名指しされていない package。このスキルは対象限定であり、隣の依存を便乗バンプしてはならない。
 
 ## Execution Steps

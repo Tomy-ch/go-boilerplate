@@ -165,7 +165,6 @@ retry」ではなく「リトライ可能性を分類する任意の呼び出し
 
 |関数|説明|
 |---|---|
-|`To[T]`|値からポインタを生成|
 |`Copy[T]`|ポインタのコピー（nil安全）|
 |`Map[T,U]`|ポインタの指す値に関数を適用（nil は nil のまま）|
 |`Deref[T]`|ポインタをデリファレンスし、nil の場合はフォールバック値を返す|
@@ -231,7 +230,7 @@ UUIDv7 を生成し、データベース連携（`sql.Scanner` / `driver.Valuer`
 |`EqualPtr`|`*UUID` との比較（nil 安全）|
 |`Bytes`|生の `[16]byte` を返す|
 |`ToPtr`|値へのポインタを返す|
-|`ToPrimitive` / `FromPrimitive`|`github.com/google/uuid` との相互変換（sqlc 連携など）|
+|`ToPrimitive` / `FromPrimitive`|`github.com/google/uuid` との相互変換（OpenAPI との境界など）|
 |`MarshalJSON` / `UnmarshalJSON`|JSON 文字列のワイヤ表現（文字列以外は拒否、`null` は no-op）|
 |`Scan` / `Value`|DB 連携用インターフェース実装|
 

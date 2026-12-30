@@ -83,7 +83,7 @@ Query Service is a layer that provides **read-only queries such as search and li
 
 ```mermaid
 flowchart TB
-    Controller --> Usecase --> QS["QueryService"] --> Sqlc["sqlc"] --> DB["Database"]
+    Controller --> Usecase --> QS["QueryService"] --> DAO["generated DAO"] --> DB["Database"]
 ```
 
 The responsibilities of Query Service are as follows:
@@ -126,7 +126,7 @@ QueryService is responsible for **search-specific data retrieval**.
 
 ```mermaid
 flowchart TB
-    Query --> Sqlc --> Row --> Domain["Domain Entity or DTO"] --> Ret["return"]
+    Query --> DAO["generated DAO"] --> Row --> Domain["Domain Entity or DTO"] --> Ret["return"]
 ```
 
 QueryService does not perform the following:
@@ -136,39 +136,40 @@ QueryService does not perform the following:
 - Controller processing
 - Transaction management
 
-## sqlc Usage
+## Using the generated DAO
 
-QueryService uses **sqlc generated queries**.
+QueryService writes its queries in Go with the **generated DAO**.
 
 ```go
-rows, err := db.Search<Entities>(ctx, &gen.Search<Entities>Params{...})
+q := query.Use(driver.Gorm(ctx, s.db))
+rows, err := q.<Entity>.WithContext(driver.WithQueryName(ctx, "<aggregate>.search")).
+    Where(activeConditions(q, filter.Active)...).
+    Where(keywordConditions(q, filter.Keywords)...).
+    Find()
 ```
 
-## SQL Splitting Design
+The forms a query may take, how to read joined columns, and when fixed SQL is allowed instead are in
+[`../README.md`](../README.md) § dao.
 
-Search conditions (active / deleted / all) are not branched within SQL, but implemented as separate queries.
+## Building Search Conditions
 
-Example:
-
-- Search<Entities>
-- SearchActive<Entities>
-- SearchDeleted<Entities>
+Write one operation, and add in Go only the conditions the search asks for (active / deleted / keywords). Do
+not send a predicate for a filter that is absent.
 
 Reasons:
 
-- Improve SQL readability
-- Improve index efficiency
-- Simplify sqlc generated code
+- The whole search reads in one place
+- PostgreSQL plans each statement with only the conditions that apply
 
 ## LIKE Search Helper
 
-For keyword search, use helpers from `internal/infrastructure/rdb/sqlc`.
+For keyword search, use helpers from `internal/infrastructure/rdb/like`.
 
 Example
 
 ```go
-escaped := sqlc.EscapeForLike(keyword, sqlc.DefaultLikeEscapeChar)
-pattern := sqlc.WrapContainsLikePattern(escaped)
+escaped := like.EscapeForLike(keyword, like.DefaultLikeEscapeChar)
+pattern := like.WrapContainsLikePattern(escaped)
 ```
 
 Purpose:
@@ -180,33 +181,27 @@ Keyword search is executed with OR conditions (ILIKE ANY).
 
 ## Deleted State Control
 
-Filtering by deleted state is handled by branching in Go and calling dedicated queries.
+Filter by deleted state in Go, and add a condition only for the state that was asked for.
 
 ```go
-switch {
-case filter.Active == nil:
-    // all
-case *filter.Active:
-    // active
-case !*filter.Active:
-    // deleted
+if filter.Active != nil {
+    if *filter.Active {
+        out = append(out, q.<Entity>.DeletedAt.IsNull())
+    } else {
+        out = append(out, q.<Entity>.DeletedAt.IsNotNull())
+    }
 }
 ```
 
-With this design:
-
-- Prevent SQL complexity
-- Maintain index efficiency
-- Improve readability
-
 ## Row → Return Type Conversion
 
-Row structs returned by sqlc are **Infrastructure-specific types**.
+The model the DAO returns, and a struct that receives joined columns, are **Infrastructure-specific types**.
 
-However, in this project, type conversions are applied at generation time using sqlc override:
+The generator applies the following type conversions to the model:
 
 - nullable → pointer type
 - UUID → `pkg/uuid` type
+- NUMERIC → `pkg/decimal` type
 
 Therefore, QueryService can pass generated types directly to Domain constructors or DTOs with minimal additional conversion.
 
@@ -221,30 +216,30 @@ u, err := <aggregate>.New(
 
 Important rules:
 
-- Do not return sqlc Row directly to upper layers
+- Do not return a generated model or a row struct directly to upper layers
 - Convert to Domain Entity or DTO
 
 ## About UUID
 
-In this project, sqlc override aligns UUID in DB and `pkg/uuid` used in Domain.
+In this project, the DAO generator maps `uuid` columns to the `pkg/uuid` type used in Domain.
 
 Therefore, explicit UUID conversion in QueryService is generally unnecessary.
 
 ```go
-row.<Entity>.ID // usable as-is
+row.ID // usable as-is
 ```
 
 Use the `pkg/uuid` wrapper for UUID generation, comparison, and helper operations.
 
 ## About Nullable
 
-Nullable values are handled as pointer types via sqlc override.
+Nullable values are pointer types in the generated model.
 
 Therefore, additional conversion in QueryService is unnecessary.
 
 ```go
-row.<Entity>.OptionalText  // *string
-row.<Entity>.DeletedAt     // *time.Time
+row.OptionalText  // *string
+row.DeletedAt     // *time.Time
 ```
 
 ## DB Access (driver)
@@ -252,10 +247,10 @@ row.<Entity>.DeletedAt     // *time.Time
 QueryService accesses the DB through `driver.DatabaseDriver`.
 
 ```go
-db := gen.New(driver.New(ctx, s.db))
+q := query.Use(driver.Gorm(ctx, s.db))
 ```
 
-`driver.New(ctx, db)` provides:
+`driver.Gorm(ctx, db)` provides:
 
 - Transparent switching between DB / Tx (picks the tx in context if present)
 - Context-based connection retrieval
@@ -276,7 +271,7 @@ Main mappings:
 
 ```mermaid
 flowchart TB
-    A["pgx.ErrNoRows"] --> B["ErrNotFound"]
+    A["gorm.ErrRecordNotFound"] --> B["ErrNotFound"]
     C["unique violation"] --> D["ErrConflict"]
     E["connection error"] --> F["ErrUnavailable"]
     G["others"] --> H["ErrInternal"]
@@ -472,7 +467,7 @@ if entity.IsPremium() {
 }
 ```
 
-### 3. Returning sqlc Row
+### 3. Returning a generated model or a row struct
 
 NG
 
@@ -480,7 +475,7 @@ NG
 return rows
 ```
 
-Always convert to Domain.
+Always convert to a Domain Entity or DTO.
 
 ## Implementation Example
 
@@ -497,83 +492,78 @@ type service struct {
 func New(
     db driver.DatabaseDriver,
     tf observability.TracerFactory,
-) query.<Aggregate>QueryService {
+) <aggregate>query.<Aggregate>QueryService {
     return &service{
         db:     db,
         tracer: tf.Infra(),
     }
 }
 
-// buildLikeTokens converts keywords into LIKE patterns. Returns ["%"] (match-all) when empty.
-func buildLikeTokens(keywords []string) []string {
-    if len(keywords) == 0 {
-        return []string{"%"}
-    }
-    tokens := make([]string, len(keywords))
-    for i, kw := range keywords {
-        escaped := sqlc.EscapeForLike(kw, sqlc.DefaultLikeEscapeChar)
-        tokens[i] = sqlc.WrapContainsLikePattern(escaped)
-    }
-    return tokens
-}
-
 // FindByFilter searches based on keywords and deleted state.
-// - Keywords are converted to LIKE patterns
-// - Deleted state is branched in Go
-// - SQL uses dedicated queries
-func (s *service) FindByFilter(ctx context.Context, filter *query.<Aggregate>SearchFilter, limit, offset int32) (query.<Aggregate>SearchResults, error) {
+// The conditions are built in Go, so one operation covers every combination.
+func (s *service) FindByFilter(ctx context.Context, filter *<aggregate>query.<Aggregate>SearchFilter, limit, offset int32) (<aggregate>query.<Aggregate>SearchResults, error) {
     ctx, endSpan := s.tracer.Start(ctx)
     defer endSpan()
 
-    tokens := buildLikeTokens(filter.Keywords)
-    db := gen.New(driver.New(ctx, s.db))
-
-    // Switch queries based on deleted state
-    switch {
-    case filter.Active == nil:
-        return fetchSearchAll(ctx, db, &gen.Search<Entities>Params{
-            PatternsParam: tokens,
-            LimitParam:    limit,
-            OffsetParam:   offset,
-        })
-    case *filter.Active:
-        return fetchSearchActive(ctx, db, &gen.SearchActive<Entities>Params{
-            PatternsParam: tokens,
-            LimitParam:    limit,
-            OffsetParam:   offset,
-        })
-    default:
-        return fetchSearchDeleted(ctx, db, &gen.SearchDeleted<Entities>Params{
-            PatternsParam: tokens,
-            LimitParam:    limit,
-            OffsetParam:   offset,
-        })
+    // GORM leaves LIMIT / OFFSET out for a negative value, so reject it first.
+    if err := checkPage(ctx, limit, offset); err != nil {
+        return nil, err
     }
-}
 
-// fetchSearchAll is a helper function to search all rows.
-// It separates logic from the service method and clarifies responsibilities.
-func fetchSearchAll(
-    ctx context.Context,
-    db *gen.Queries,
-    params *gen.Search<Entities>Params,
-) (query.<Aggregate>SearchResults, error) {
-    rows, err := db.Search<Entities>(ctx, params)
+    q := query.Use(driver.Gorm(ctx, s.db))
+    rows, err := q.<Entity>.WithContext(driver.WithQueryName(ctx, "<aggregate>_search.find_by_filter")).
+        Where(activeConditions(q, filter.Active)...).
+        Where(keywordConditions(q, filter.Keywords)...).
+        Order(q.<Entity>.CreatedAt.Desc(), q.<Entity>.ID.Desc()).
+        Limit(int(limit)).
+        Offset(int(offset)).
+        Find()
     if err != nil {
         return nil, pgerror.NormalizeError(err)
     }
 
     // Row → DTO conversion
-    // sqlc override already maps nullable → pointer and UUID → pkg/uuid,
-    // so each column is copied into the DTO with minimal additional conversion.
-    results := make(query.<Aggregate>SearchResults, len(rows))
+    results := make(<aggregate>query.<Aggregate>SearchResults, len(rows))
     for i, row := range rows {
-        results[i] = &query.<Aggregate>SearchResult{
+        results[i] = &<aggregate>query.<Aggregate>SearchResult{
             // Field: row.Field,
             // ...
         }
     }
 
     return results, nil
+}
+
+// activeConditions returns no condition when active is nil.
+func activeConditions(q *query.Query, active *bool) []gen.Condition {
+    var out []gen.Condition
+    if active != nil {
+        if *active {
+            out = append(out, q.<Entity>.DeletedAt.IsNull())
+        } else {
+            out = append(out, q.<Entity>.DeletedAt.IsNotNull())
+        }
+    }
+    return out
+}
+
+// keywordConditions returns no condition when there is no keyword.
+// ILikeAny matches no row for an empty list, so it must be left out rather than given one.
+func keywordConditions(q *query.Query, keywords []string) []gen.Condition {
+    var out []gen.Condition
+    if len(keywords) > 0 {
+        out = append(out, daoexpr.ILikeAny(q.<Entity>.<TextColumn>, buildLikeTokens(keywords)))
+    }
+    return out
+}
+
+// buildLikeTokens converts keywords into LIKE patterns.
+func buildLikeTokens(keywords []string) []string {
+    tokens := make([]string, len(keywords))
+    for i, kw := range keywords {
+        escaped := like.EscapeForLike(kw, like.DefaultLikeEscapeChar)
+        tokens[i] = like.WrapContainsLikePattern(escaped)
+    }
+    return tokens
 }
 ```

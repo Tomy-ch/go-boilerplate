@@ -127,9 +127,17 @@ func TestNormalize(t *testing.T) {
 		t.Run("context の取り消しは ErrCanceled になる", func(t *testing.T) {
 			t.Parallel()
 
-			err := Normalize(xerrors.Wrap(context.DeadlineExceeded, "call"), "query")
+			err := Normalize(xerrors.Wrap(context.Canceled, "call"), "query")
 			require.ErrorIs(t, err, apperror.ErrCanceled)
 			assert.Contains(t, err.Error(), "query")
+		})
+
+		t.Run("context の期限切れは ErrUnavailable になる", func(t *testing.T) {
+			t.Parallel()
+
+			err := Normalize(xerrors.Wrap(context.DeadlineExceeded, "call"), "query")
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			require.NotErrorIs(t, err, apperror.ErrCanceled)
 		})
 
 		t.Run("それ以外は ErrUnavailable になる", func(t *testing.T) {
@@ -188,7 +196,8 @@ func dropTable(t *testing.T, c *dynamodb.Client, name string) {
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), tableWaitTimeout)
 		defer cancel()
-		_, _ = c.DeleteTable(ctx, &dynamodb.DeleteTableInput{TableName: aws.String(name)})
+		_, err := c.DeleteTable(ctx, &dynamodb.DeleteTableInput{TableName: aws.String(name)})
+		require.NoError(t, err)
 	})
 }
 
@@ -414,7 +423,7 @@ func Test_withCallTimeout(t *testing.T) {
 			})
 		})
 
-		t.Run("呼び出し元の期限切れは ErrCanceled に分類される", func(t *testing.T) {
+		t.Run("呼び出し元の期限切れは ErrUnavailable に分類される", func(t *testing.T) {
 			t.Parallel()
 
 			stack := smithymiddleware.NewStack("test", func() any { return nil })
@@ -424,7 +433,12 @@ func Test_withCallTimeout(t *testing.T) {
 
 			_, _, err := stack.HandleMiddleware(ctx, nil, waitForDone)
 
-			require.ErrorIs(t, Normalize(err, "find"), apperror.ErrCanceled)
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+			require.NotErrorIs(t, err, errCallTimedOut)
+
+			normalized := Normalize(err, "find")
+			require.ErrorIs(t, normalized, apperror.ErrUnavailable)
+			require.NotErrorIs(t, normalized, apperror.ErrCanceled)
 		})
 
 		t.Run("呼び出し元の取り消しは ErrCanceled に分類される", func(t *testing.T) {

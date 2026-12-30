@@ -20,15 +20,18 @@ func Test_normalize(t *testing.T) {
 		t.Run("context の取り消しは ErrCanceled", func(t *testing.T) {
 			t.Parallel()
 
-			err := normalize(context.Canceled, "op")
+			err := normalize(xerrors.Wrap(context.Canceled, "call"), "op")
 			require.ErrorIs(t, err, apperror.ErrCanceled)
+			require.ErrorIs(t, err, context.Canceled)
 			assert.Contains(t, err.Error(), "op: ")
 		})
 
-		t.Run("期限切れも ErrCanceled", func(t *testing.T) {
+		t.Run("期限切れは ErrUnavailable", func(t *testing.T) {
 			t.Parallel()
 
-			require.ErrorIs(t, normalize(context.DeadlineExceeded, "op"), apperror.ErrCanceled)
+			err := normalize(xerrors.Wrap(context.DeadlineExceeded, "call"), "op")
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			require.NotErrorIs(t, err, apperror.ErrCanceled)
 		})
 
 		t.Run("それ以外は ErrUnavailable", func(t *testing.T) {

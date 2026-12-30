@@ -83,6 +83,8 @@ Usecase → Boundary(interface) → Infrastructure
 
 ## 生成コードルール
 
+> 根拠: [ADR-0014 (oapi-codegen-strict-server)](adr/0014-oapi-codegen-strict-server.ja.md)、[ADR-0027 (gorm-gen-dao)](adr/0027-gorm-gen-dao.ja.md)、[ADR-0028 (dao-from-migrated-database)](adr/0028-dao-from-migrated-database.ja.md)。ドリフトは [ADR-0092 (generated-artifact-drift-gate)](adr/0092-generated-artifact-drift-gate.ja.md) のゲートが検出する。
+
 一部のファイルは **自動生成されるコード** です。
 
 これらのファイルは **手動で編集してはいけません**。
@@ -92,7 +94,7 @@ Usecase → Boundary(interface) → Infrastructure
 例：
 
 - OpenAPI から生成されたサーバコード
-- sqlc によって生成されたクエリバインディング
+- GORM Gen が生成した model と DAO
 - mock 生成ファイル
 
 ### ルール
@@ -107,7 +109,7 @@ Usecase → Boundary(interface) → Infrastructure
 |生成コード|ソース|
 |---|---|
 |OpenAPI server code|OpenAPI specification|
-|SQL bindings|SQL query files|
+|model と DAO|使い捨てデータベースへ適用した SQL マイグレーション|
 |Mocks|Interface definitions|
 
 ## OpenAPI-first
@@ -134,9 +136,13 @@ OpenAPI 定義は **APIの唯一のソース（Single Source of Truth）** で�
 
 ### マイグレーションルール
 
-- 既存の migration ファイルを **変更してはいけません**
+- 既存の migration の、実行される SQL とバージョン識別子は変更できません
+- 既存の migration は、lint や formatter の指摘に応じて体裁を直せます。その場合は、文の順序、SQL の
+  トークン、実行に影響する空白が、前後で同じことを機械的に確かめます。up と down の両方の migration に
+  当てはまります。
 - migration は **append-only（追記のみ）** です
 - スキーマ変更は必ず **migration から開始**します
+- 表を足す migration は、アプリケーションのグループ役割に、その表で必要な操作の権限も与えます
 
 <!-- boilerplate-only:begin -->
 **上流の例外 — 指示があれば採番のし直しを許します。** このリポジトリが boilerplate の正本として
@@ -157,7 +163,7 @@ OpenAPI 定義は **APIの唯一のソース（Single Source of Truth）** で�
 
 ```mermaid
 flowchart TB
-    Migration --> Schema["Schema change"] --> SQL["SQL query update"] --> Gen["sqlc regeneration"]
+    Migration --> Schema["Schema change"] --> Gen["DAO regeneration"] --> Query["Query update"]
 ```
 
 これにより、データベースの履歴を常に再現可能に保つことができます。
@@ -220,7 +226,7 @@ Infrastructure コンポーネントは
 > 判定基準: [`docs/design/data-access-pattern.md`](design/data-access-pattern.ja.md) —— ある操作が
 > どの構築物に属するのか、そしてなぜか。決定:
 > [ADR-0032 (lightweight-cqrs)](adr/0032-lightweight-cqrs.ja.md)、
-> [ADR-0033 (system-cqrs-dml-category)](adr/0033-system-cqrs-dml-category.ja.md)、
+> [ADR-0033 (system-cqrs-category)](adr/0033-system-cqrs-category.ja.md)、
 > [ADR-0034 (commandservice-atomicity-criterion)](adr/0034-commandservice-atomicity-criterion.ja.md)。
 
 Repository は読み・書きの両方向で既定である。QueryService と CommandService は、非機能要件が操作を集約単位の
@@ -253,7 +259,7 @@ Repository は読み・書きの両方向で既定である。QueryService と C
 
 ## Infrastructure 型漏洩禁止
 
-- sqlc の生成型を Usecase / Domain に渡してはいけない
+- GORM Gen の model や DAO の型を Usecase / Domain に渡してはいけない
 - 必ず Domain Entity または DTO に変換する
 
 ## 関数シグネチャルール
@@ -314,12 +320,6 @@ Repository は読み・書きの両方向で既定である。QueryService と C
     <!-- = （例: `<名詞><名詞>`）。既存の連結パッケージは現状維持とし、コンテキストに 2 つ目の -->
     <!-- sample-api:replace-end -->
     サブアグリゲートが加わった時点でネストを優先する。
-- データベース DML と sqlc 生成物のディレクトリは、Go パッケージ構成とは独立に、**テーブル名準拠の snake_case**
-  <!-- sample-api:replace-begin -->
-  を用いる（`product_category`、`user_identity`）。
-  <!-- sample-api:replace-with -->
-  <!-- = を用いる（`<名詞>_<名詞>`）。 -->
-  <!-- sample-api:replace-end -->
 - Controller ハンドラのディレクトリは Go パッケージ構成ではなく **HTTP リソース（route）名**に一致させる。
   <!-- 撤去後にこの箇所へ自分の例を置くための指針。
        目的: ルート名と Go パッケージ名がずれる実例が無いと、規則が空文に見える。
@@ -422,6 +422,7 @@ Usecase は **直接 Infrastructure に依存することを避けるべき**で
 - **関数内コメントは godoc の管轄外だが、このゲートの外ではない。** 他の追加コメントと同じトリガ（**変更はコメントを「獲得する」**）と、同じ前提テストで入場する — 実際にはほぼ常に、前提がまさにその場にある制約である。ゲートは 1 つで、上に一度だけ書かれている。この箇条書きが独自の基準を追加することはない。ノイズ一覧はそのまま適用される。
 - **言語スコープ**: godoc は Go のみを統べるが、この内容基準は**言語非依存** — 非 Go（shell, `.mjs` / `.jsx`, Dockerfile, Makefile, SQL, YAML）にも等しく適用する。非 Go は**高リスク**で対象外ではない: `revive` は Go しか見ないため、非 Go では `settle-comments` のパス（とそれが fan-out する `comment-reviewer` agent）が唯一のチェックになる。同基準で扱う — How ナレーション・経緯・言い換えは NG、前提がその場にある制約は残す。
 - **強制の分担**: `revive` の `exported` ルールは export 宣言の doc コメントの **有無**と **`Name` 前置の形式**しか保証しない。この **内容**ルール（godoc 準拠の契約 + 前提がその場にある制約 + ノイズなし + 既に何らかの機構が守っている事実の写しでないこと）は意味的で lint 不能 — `settle-comments` スキルが強制する。上記の問いと管轄の判定基準を適用し、他の機構が既に守っている内容を落とし、文書が管轄を持つ内容を移設する。このパスは、変更が触れた宣言に対して**すべての実装の最後に無条件で**走り（`AGENTS.md` の *タスク実行プロトコル*）、蓄積した在庫そのものが主題のときはパッケージ / レイヤ / リポジトリ単位で走る。レビューのレンズにしていないのは意図的である: この判定はコードを書き終えた検出の文脈で下される必要があり、同じ実行が散文をタダで生成している最中では効かない。
+- **`//nolint` には、その行で指摘が当たらない理由を書く。** linter の名前と説明が要ることは `nolintlint` が確かめるが、説明の中身は確かめられない。linter の指摘の言い換えではなく、ここでは問題にならない事実を書く。「同上」とせず、行ごとに書く。上の行は動いたり消えたりする。
 
 ## ドキュメントルール
 
@@ -442,7 +443,7 @@ Usecase は **直接 Infrastructure に依存することを避けるべき**で
   ディレクトリごとの一覧も、それを再掲したうえで腐る（このリポジトリでも、実在するディレクトリが抜けた木や、
   実在しないディレクトリを載せた木が繰り返し見つかっている）。木を箇条書きへ直しても何も変わらない
   — 列挙であることは同じで、同じ理由で古くなる。書くのは、名前が運べないものだけである。
-  - **閉じた設計上の集合** — その要素と、なぜその区切りなのか。`database/dml/` の区分が 4 つなのは設計が
+  - **閉じた設計上の集合** — その要素と、なぜその区切りなのか。`internal/infrastructure/rdb/` のデータアクセスの区分が 4 つなのは設計が
     そう決めたからであり、5 つ目を足すことはこの記述を動かすべき判断である。この 4 つの列挙は目録ではなく
     契約である。
   - **名前に存在理由が入っていないディレクトリ** — その理由を、そのディレクトリについてだけ書く。
@@ -475,7 +476,8 @@ AI エージェントは以下を守る必要があります。
 
 - レイヤ境界を守る
 - OpenAPI-first 開発を遵守する
-- SQL ファイルを契約として扱う
+- SQL マイグレーションをスキーマの契約として扱い、固定の SQL の定数とその `fixed_sql.yaml` の項目を、DAO でも `daoexpr` でも書けない文と、
+  それらで書くと大事な点が変わる文の契約として扱う
 - 生成コードを編集しない
 
 コード生成を行う前に、AI エージェントは以下のドキュメントを参照してください。

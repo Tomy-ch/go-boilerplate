@@ -12,6 +12,7 @@ import (
 	mock_purchase "go-boilerplate/internal/domain/purchase/mock"
 	mock_user "go-boilerplate/internal/domain/user/mock"
 	"go-boilerplate/internal/observability"
+	"go-boilerplate/internal/usecase/boundary/auth"
 	mock_authz "go-boilerplate/internal/usecase/boundary/authz/mock"
 	clocktestkit "go-boilerplate/internal/usecase/boundary/clock/testkit"
 	mock_outbox "go-boilerplate/internal/usecase/outbox/mock"
@@ -19,7 +20,6 @@ import (
 	"go-boilerplate/internal/usecase/testkit"
 	"go-boilerplate/pkg/decimal"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 
@@ -52,7 +52,7 @@ func lockedProducts(t *testing.T, id uuid.UUID, quantity int) domainproduct.Prod
 		Quantity:    quantity,
 		Status:      status,
 		Category:    category,
-		PublishedAt: ptr.To(testCreatedAt.Add(time.Minute)),
+		PublishedAt: new(testCreatedAt.Add(time.Minute)),
 	}, testCreatedAt)
 	require.NoError(t, err)
 	return domainproduct.Products{p}
@@ -119,6 +119,15 @@ func TestNew(t *testing.T) {
 	})
 }
 
+func newTestAuthn(t *testing.T) *auth.Authn {
+	t.Helper()
+	authn, err := auth.New("subject-1", auth.IssuerMock, nil, nil)
+	require.NoError(t, err)
+	resolved, err := authn.WithUserID(uuidtestkit.NewTestFromSalt(t, "authn_user"))
+	require.NoError(t, err)
+	return resolved
+}
+
 // newRedemptionCoupon は、引き換えのテストで使う未使用のクーポンを組み立てます。
 func newRedemptionCoupon(t *testing.T, salt string, userID uuid.UUID, scope domaincoupon.Scope) *domaincoupon.Coupon {
 	t.Helper()
@@ -134,6 +143,26 @@ func newRedemptionCoupon(t *testing.T, salt string, userID uuid.UUID, scope doma
 		Scope:     scope,
 		ExpiresAt: time.Date(2026, time.October, 1, 0, 0, 0, 0, time.UTC),
 		IssuedAt:  time.Date(2026, time.July, 1, 0, 0, 0, 0, time.UTC),
+	})
+	require.NoError(t, err)
+
+	return c
+}
+
+// newCappedRedemptionCoupon は、[newRedemptionCoupon] のクーポンに値引きの上限を付けて組み立てます。
+func newCappedRedemptionCoupon(t *testing.T, salt string, userID uuid.UUID, maxAmount int64) *domaincoupon.Coupon {
+	t.Helper()
+
+	base := newRedemptionCoupon(t, salt, userID, domaincoupon.NewAllScope())
+	discount, err := base.Discount().WithMaxAmount(maxAmount)
+	require.NoError(t, err)
+
+	c, err := domaincoupon.New(base.ID(), domaincoupon.Attributes{
+		UserID:    base.UserID(),
+		Discount:  discount,
+		Scope:     base.Scope(),
+		ExpiresAt: base.ExpiresAt(),
+		IssuedAt:  base.IssuedAt(),
 	})
 	require.NoError(t, err)
 

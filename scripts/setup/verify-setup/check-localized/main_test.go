@@ -486,7 +486,6 @@ func Test_keepsUpstreamName(t *testing.T) {
 			assert.True(t, keepsUpstreamName("scripts/setup/README.md"))
 			assert.True(t, keepsUpstreamName("scripts/setup/tool.ts"))
 			assert.True(t, keepsUpstreamName("internal/api.gen.go"))
-			assert.True(t, keepsUpstreamName("internal/query.sql.go"))
 			assert.True(t, keepsUpstreamName("internal/clock_mock.go"))
 			assert.True(t, keepsUpstreamName("internal/mock/mock_clock.go"))
 			assert.True(t, keepsUpstreamName("openapi/openapi.gen.yaml"))

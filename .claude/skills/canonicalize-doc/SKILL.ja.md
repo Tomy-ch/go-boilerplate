@@ -87,7 +87,7 @@ AGENTS.md の "Exception: Skill Execution" 節に基づき、このスキル実�
 スキル実行中でも保護対象として維持されるもの:
 
 - `AGENTS.md` / `CLAUDE.md`
-- 生成ファイル（`**/*.gen.go`, `*.sql.go`, `*_mock.go`, `**/openapi.gen.yaml`, `docs/` 配下の生成物）
+- 生成ファイル（`**/*.gen.go`, `*_mock.go`, `**/openapi.gen.yaml`, `docs/` 配下の生成物）
 - `.claude/settings.json` の `permissions.deny` に列挙された任意のパス
 
 ### 対訳側の読み取りについて

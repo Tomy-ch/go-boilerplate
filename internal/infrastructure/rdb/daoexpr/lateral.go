@@ -1,0 +1,43 @@
+package daoexpr
+
+import (
+	"slices"
+
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+)
+
+type lateral struct {
+	rows *gorm.DB
+	name string
+}
+
+// JoinLateral は、結合済みの表の行ごとに rows を実行し、その行を as の別名で内部結合する句を返します。
+// Clauses に渡します。rows が返す行の無い行は、結果に残りません。
+func JoinLateral(rows interface{ UnderlyingDB() *gorm.DB }, as interface{ Alias() string }) clause.Expression {
+	return lateral{rows: rows.UnderlyingDB(), name: as.Alias()}
+}
+
+// Name は、Gen の句の検査に渡る名前を返します。Gen は FROM を断ります。
+func (lateral) Name() string { return "JOIN LATERAL" }
+
+// MergeClause は、何もしません。
+func (lateral) MergeClause(*clause.Clause) {
+	// 句を足すのは ModifyStatement。
+}
+
+// ModifyStatement は、前からある結合を残して、結合を 1 つ足します。
+func (l lateral) ModifyStatement(s *gorm.Statement) {
+	from, _ := s.Clauses[clause.From{}.Name()].Expression.(clause.From)
+	from.Joins = append(slices.Clip(from.Joins), clause.Join{Expression: l})
+	s.AddClause(from)
+}
+
+// Build は、副問い合わせを引数として渡し、別名を引用符で囲みます。
+func (l lateral) Build(b clause.Builder) {
+	_, _ = b.WriteString("INNER JOIN LATERAL (")
+	b.AddVar(b, l.rows)
+	_, _ = b.WriteString(") AS ")
+	b.WriteQuoted(l.name)
+	_, _ = b.WriteString(" ON TRUE")
+}

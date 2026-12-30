@@ -24,7 +24,7 @@
 | 症状 | 修正がある場所 |
 | --- | --- |
 | `docker compose ps` が空 / "port 5432 already allocated" / サービスが見つからない | §1 |
-| `schema.gen.sql` や sqlc 出力がドリフトし `gen-db-artifacts-check` が落ちる | §2 |
+| `schema.gen.sql` や DAO がドリフトし `gen-db-artifacts-check` が落ちる | §2 |
 | `make gen-query` が DB に届かない / スロットの無い worktree がデータベースを所有していない | §3 |
 | `git add` / `restore` が生成ディレクトリで permission denied | §4 |
 | `make slot-acquire` 後にテスト・マイグレーションが別 DB を見る | §5 |
@@ -128,15 +128,15 @@ COMPOSE_PROJECT_NAME=gobp-shared docker compose exec -T database psql -U postgre
 
 ## 2. DB 生成物のドリフト → `gen-db-artifacts-check` が落ちる
 
-`database/gen/schema.gen.sql` と sqlc 出力（`internal/infrastructure/rdb/sqlc/gen/*.gen.sql.go`・`database/gen/*.gen.sql`）は `make gen-query` が生成する。`database/migrations/**`・`database/dml/**`・`docker/database/**` に触れば内容が変わるため、ソースだけコミットすると CI チェック（再生成 → `git diff`）が落ちる。
+`database/gen/schema.gen.sql` と DAO（`internal/infrastructure/rdb/dao/gen/**`）は `make gen-query` が生成する。`database/migrations/**`・`docker/database/**` に触れば内容が変わりうるため、ソースだけコミットすると CI チェック（再生成 → `git diff`）が落ちる。
 
 ```bash
 make infra-start
-make gen-query                     # dump-schema → merge-dml → sqlc generate → fmt
-git add database/gen internal/infrastructure/rdb/sqlc/gen
+make gen-query                     # dump-schema → gen-db-schema → gen-dao → fmt
+git add database/gen docs/db-schema internal/infrastructure/rdb/dao/gen
 ```
 
-原則: **スキーマ / DML に影響する変更と、その再生成物は同じ変更に含める。** PR が SQL ソースに触っていないのに CI がドリフトを報告する場合は generator 側のドリフト（sqlc バージョン差・base の生成物が古い）＝ローカルで再生成するか、base を最新化してマージする。
+原則: **スキーマに影響する変更と、その再生成物は同じ変更に含める。** PR が SQL ソースに触っていないのに CI がドリフトを報告する場合は generator 側のドリフト（GORM Gen のバージョン差・base の生成物が古い）＝ローカルで再生成するか、base を最新化してマージする。
 
 ## 3. `make gen-query` — インフラ起動と、この checkout が所有する DB が前提
 
@@ -160,19 +160,12 @@ COMPOSE_PROJECT_NAME=gobp-shared docker compose run --rm --user root go_tool_run
 
 ## 5. スロット取得後・ブランチ切り替え後に別 DB を見てしまう
 
-`make slot-acquire` は `.gobp-db-slot` を書き出し、make がそこから `DB_NAME_LOCAL` / `DB_NAME_TEST`（`wt<N>_local` / `wt<N>_test`）を伝播する。ここに2つの罠がある:
+`make slot-acquire` は `.gobp-db-slot` を書き出し、make がそこから `DB_NAME_LOCAL` / `DB_NAME_TEST`（`wt<N>_local` / `wt<N>_test`）を伝播する。ここに2つの注意がある:
 
-- **`db-init` / `db-local-reinit` / `db-test-reinit` は `DB=local` / `DB=test` を直書きしている。** スロット取得後にこれらを叩くと自分のではなく*共有*データベースを作り直す＝それを使っている相手に対して破壊的。自分の DB は明示して指定する:
-
-  ```bash
-  set -a; . ./.gobp-db-slot; set +a
-  make db-reinit DB="$DB_NAME_LOCAL"      # drop tables → migrate-up → seed
-  make db-reinit DB="$DB_NAME_TEST"
-  ```
-
+- **`db-init` / `db-local-reinit` / `db-test-reinit` は、この checkout が持つデータベースを作り直す。** スロットを持つ間はスロットの物、主 checkout では `local` / `test`。入っていたデータは消える。スロットの無い worktree では失敗するので、先に `make slot-acquire` を実行する。
 - **素の `go test ./...` には `DB_NAME_TEST` が渡らない** — export しているのは make であってシェルではない — ため、黙って共有 `test` データベースへ繋ぐ。そこは別ブランチの migration が当たっているかもしれない。`make go-test` を使う（あるいは自分で export する）。
 
-統合テスト（`internal/integration`・`internal/infrastructure/rdb/**`）は自分でマイグレーションしない。migrate + seed 済みのデータベースを前提にする。migration の異なるブランチへ切り替えたら先に作り直すこと。スロットの DB は `make slot-acquire` が、共有 `test` は `make db-test-reinit` が担当する。`db-init` より `db-reinit` を優先すること: `db-init` は先に `migrate-down` を走らせるため、`.down.sql` が失われたダーティスキーマからは復帰できない。
+統合テスト（`internal/integration`・`internal/infrastructure/rdb/**`）は自分でマイグレーションしない。migrate + seed 済みのデータベースを前提にする。migration の異なるブランチへ切り替えたら先に作り直すこと。スロットの DB は `make slot-acquire` が、共有 `test` は `make db-test-reinit` が担当する。`db-init` より `db-local-reinit` / `db-test-reinit` を優先すること: `db-init` は先に `migrate-down` を走らせるため、`.down.sql` が失われたダーティスキーマからは復帰できない。
 
 ## 6. pre-push の `secret-scan` が自分の追加していない秘密を検出する
 
@@ -410,14 +403,14 @@ backend ごとに決めており、影響範囲からではありません。定
 
 このリポジトリのマージには自明でない点が 2 つあり、どちらも手順を `resolve-merge` が所有する理由になっている。
 
-**マーカーの大半は、誰も編集してはいけないファイルに落ちる。** `*.gen.go`、`*.sql.go`、`*_mock.go`、
-`openapi.gen.yaml`、`database/gen/*.gen.sql`、生成された `docs/` ツリー、pin lockfile —— どれも生成器か
+**マーカーの大半は、誰も編集してはいけないファイルに落ちる。** `*.gen.go`、`*_mock.go`、
+`openapi.gen.yaml`、`database/gen/schema.gen.sql`、生成された `docs/` ツリー、pin lockfile —— どれも生成器か
 resolver を持つので、正しい「側」が存在しない。片方を選ぶと、マーカーが無くレビューも通るのに、もはや
 元から再現できないファイルができあがる。そして `gen-*-artifacts-check` が、他人の PR で、その人が
 触ってもいないコードで落ちる。
 
-**clean なマージは finished なマージではない。** `database/gen/*.gen.sql` は DML ファイルの連結物なので、
-2 つのブランチがそれぞれ 1 つ追加すれば、衝突は起きないまま連結物だけが古くなる。派生生成物すべてに
+**clean なマージは finished なマージではない。** スキーマのダンプと DAO は migration の全体から作るので、
+2 つのブランチがそれぞれ migration を 1 つ足せば、衝突は起きないまま両方が古くなる。派生生成物すべてに
 同じことが言える。
 
 どちらの場合も `resolve-merge` を回す —— パスをクラス分けし、生成物クラスを元から作り直し、lockfile を
@@ -429,7 +422,7 @@ resolver で解き直し、人間が要るものだけを差し戻す。ベー�
 
 `scripts/setup/remove-sample-api/manifest.go` は、テンプレート利用者がサンプル API を剥がすときに `make setup-remove-sample-api` が削除する全パスを宣言している。サンプルドメイン（user / product / purchase / …）配下でファイルを追加・移動・改名したのに登録しないと、削除後に参照が宙に浮く。CI はこれを、実際に削除を実行してから build / lint / test することで検出する。ローカルでは何も落ちない＝自分で走らせない限り CI 専用で見つかる。 <!-- skill-lint-ignore -->
 
-サンプルドメインにファイルを足したら（handler / usecase / domain / repository / DML / migration / seed / spec / 統合テスト / サンプル専用の生成物）、該当ドメインのエントリにパスを追記する。共有ファイルに混ざった行はパスではなく `sample-api` マーカーコメントで囲って扱う。削除せずに影響だけ見るには:
+サンプルドメインにファイルを足したら（handler / usecase / domain / repository / migration / seed / spec / 統合テスト / サンプル専用の生成物）、該当ドメインのエントリにパスを追記する。共有ファイルに混ざった行はパスではなく `sample-api` マーカーコメントで囲って扱う。削除せずに影響だけ見るには:
 
 ```bash
 DRY_RUN=1 make setup-remove-sample-api
@@ -442,5 +435,5 @@ DRY_RUN=1 make setup-remove-sample-api
 - ✅ 破壊的な操作の前に伝える: DB の作り直し（§5）・`chown -R`（§4）。`make infra-down` など全 checkout に影響する共有インフラ操作は、人間に任せる（§1）。
 - ✅ 素の `docker compose` より `make` を優先する。素の compose が避けられないときは `COMPOSE_PROJECT_NAME=gobp-shared` / `-p gobp-shared` を明示する（§1）。
 - ✅ ホストの `sudo` より docker の `--user root … chown` による復旧を優先する。
-- ❌ 生成物（`*.gen.go`・`*.sql.go`・`*_mock.go`・`openapi.gen.yaml`・`schema.gen.sql`・`docs/portal/guides/**`・固定済み digest / SHA）を手編集しない＝再生成するか、所管スキルを使う。
-- ❌ スキーマ / DML に影響する変更を再生成物なしにコミットしない（§2）。材料化された `env/.env` をコミットしない（§7）。
+- ❌ 生成物（`*.gen.go`・`*_mock.go`・`openapi.gen.yaml`・`schema.gen.sql`・`docs/portal/guides/**`・固定済み digest / SHA）を手編集しない＝再生成するか、所管スキルを使う。
+- ❌ スキーマに影響する変更を再生成物なしにコミットしない（§2）。材料化された `env/.env` をコミットしない（§7）。

@@ -201,6 +201,21 @@ func Test_orphanSweeper_Sweep(t *testing.T) {
 			assert.Equal(t, SweepResult{Detected: 1}, got)
 		})
 
+		t.Run("期限が切れていれば、1 件も引き受けず、取り消しとは分けて返す", func(t *testing.T) {
+			t.Parallel()
+
+			s, leases, _, clk := newOrphanSweeper(t)
+			expectListExpired(t, leases, clk, "inst-1")
+			ctx, cancel := context.WithTimeout(t.Context(), 0)
+			defer cancel()
+
+			got, err := s.Sweep(ctx)
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+			require.NotErrorIs(t, err, apperror.ErrCanceled)
+			assert.Equal(t, SweepResult{Detected: 1}, got)
+		})
+
 		t.Run("回収の途中で中断されたら、失敗に数えるのはその 1 件だけで、それまでの失敗も返す", func(t *testing.T) {
 			t.Parallel()
 

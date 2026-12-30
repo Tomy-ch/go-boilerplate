@@ -33,6 +33,8 @@ import (
 	"go.uber.org/mock/gomock"
 )
 
+var errDenied = xerrors.Wrap(authz.ErrForbidden, "denied")
+
 type txMarkKey struct{}
 
 // newAllowAuthorizer は、Authorize が常に許可（nil）を返す Authorizer モックを返します。
@@ -42,19 +44,24 @@ func newAllowAuthorizer(ctrl *gomock.Controller) *mock_authz.MockAuthorizer {
 	return a
 }
 
-// newDenyAuthorizer は、Authorize が常に拒否（ErrForbidden）を返す Authorizer モックを返します。
-func newDenyAuthorizer(ctrl *gomock.Controller) *mock_authz.MockAuthorizer {
+// newDenyAuthorizer は、authn による利用者 id への action を errDenied で拒否する Authorizer モックを返します。
+func newDenyAuthorizer(
+	ctrl *gomock.Controller, authn *authbd.Authn, action authz.Action, id *uuid.UUID,
+) *mock_authz.MockAuthorizer {
 	a := mock_authz.NewMockAuthorizer(ctrl)
-	a.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(authz.ErrForbidden)
+	a.EXPECT().Authorize(gomock.Any(), authn, action, authz.NewResource("user", id)).Return(errDenied)
 	return a
 }
 
 // newTestAuthn は、テスト用の認証主体（Authn）を返します。
 func newTestAuthn(t *testing.T) *authbd.Authn {
 	t.Helper()
-	authn, err := authbd.New(uuidtestkit.NewTestFromSalt(t, "caller").String(), authbd.IssuerMock, nil, nil)
+	callerID := uuidtestkit.NewTestFromSalt(t, "caller")
+	authn, err := authbd.New(callerID.String(), authbd.IssuerMock, nil, nil)
 	require.NoError(t, err)
-	return authn
+	resolved, err := authn.WithUserID(callerID)
+	require.NoError(t, err)
+	return resolved
 }
 
 func newActiveUser(t *testing.T, id, prefID uuid.UUID, ts time.Time) *user.User {
@@ -152,9 +159,10 @@ func Test_usecase_GetUser(t *testing.T) {
 			// 認可で弾かれるため repository は呼ばれない。
 			userRepo := mock_user.NewMockRepository(ctrl)
 
-			uc := &usecase{tracer: lt, authorizer: newDenyAuthorizer(ctrl), userRepo: userRepo}
-			_, err := uc.GetUser(ctx, authn, id)
-			require.ErrorIs(t, err, apperror.ErrPermissionDenied)
+			uc := &usecase{tracer: lt, authorizer: newDenyAuthorizer(ctrl, authn, authz.ActionUserGet, &id), userRepo: userRepo}
+			actual, err := uc.GetUser(ctx, authn, id)
+			require.ErrorIs(t, err, errDenied)
+			assert.Empty(t, actual)
 		})
 
 		t.Run("ユーザー取得でエラー", func(t *testing.T) {
@@ -312,9 +320,10 @@ func Test_usecase_UpdateUser(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			userRepo := mock_user.NewMockRepository(ctrl)
 
-			uc := &usecase{tracer: lt, txm: txm, authorizer: newDenyAuthorizer(ctrl), userRepo: userRepo}
-			_, err := uc.UpdateUser(ctx, authn, id, newUpdateDTO(prefName))
-			require.ErrorIs(t, err, apperror.ErrPermissionDenied)
+			uc := &usecase{tracer: lt, txm: txm, authorizer: newDenyAuthorizer(ctrl, authn, authz.ActionUserUpdate, &id), userRepo: userRepo}
+			actual, err := uc.UpdateUser(ctx, authn, id, newUpdateDTO(prefName))
+			require.ErrorIs(t, err, errDenied)
+			assert.Empty(t, actual)
 		})
 
 		t.Run("都道府県解決でエラー", func(t *testing.T) {
@@ -509,9 +518,10 @@ func Test_usecase_UpdateUserPartially(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			userRepo := mock_user.NewMockRepository(ctrl)
 
-			uc := &usecase{tracer: lt, txm: txm, authorizer: newDenyAuthorizer(ctrl), userRepo: userRepo}
-			_, err := uc.UpdateUserPartially(ctx, authn, id, &PatchParamsDTO{FirstName: new("X")})
-			require.ErrorIs(t, err, apperror.ErrPermissionDenied)
+			uc := &usecase{tracer: lt, txm: txm, authorizer: newDenyAuthorizer(ctrl, authn, authz.ActionUserUpdate, &id), userRepo: userRepo}
+			actual, err := uc.UpdateUserPartially(ctx, authn, id, &PatchParamsDTO{FirstName: new("X")})
+			require.ErrorIs(t, err, errDenied)
+			assert.Empty(t, actual)
 		})
 
 		t.Run("都道府県解決でエラー", func(t *testing.T) {
@@ -728,13 +738,13 @@ func Test_usecase_DeleteUser(t *testing.T) {
 		t.Run("認可が拒否される場合_ErrForbidden", func(t *testing.T) {
 			t.Parallel()
 			ctrl := gomock.NewController(t)
-			authorizer := mock_authz.NewMockAuthorizer(ctrl)
-			authorizer.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(authz.ErrForbidden)
 			userRepo := mock_user.NewMockRepository(ctrl)
 
-			uc := &usecase{tracer: lt, txm: txm, authorizer: authorizer, userRepo: userRepo}
+			uc := &usecase{
+				tracer: lt, txm: txm, authorizer: newDenyAuthorizer(ctrl, authn, authz.ActionUserDelete, &id), userRepo: userRepo,
+			}
 			err := uc.DeleteUser(ctx, authn, id)
-			require.ErrorIs(t, err, apperror.ErrPermissionDenied)
+			require.ErrorIs(t, err, errDenied)
 		})
 
 		t.Run("進行中の購入が残っている場合_ErrConflict", func(t *testing.T) {

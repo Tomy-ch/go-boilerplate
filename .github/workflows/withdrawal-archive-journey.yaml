@@ -8,6 +8,7 @@ on:
       - '.github/egress.toml'
       - '.makefiles/app/worker.mk'
       - '.makefiles/app/env.mk'
+      - '.makefiles/database/**.mk'
       - 'makefile'
       - 'scripts/app/withdrawal-archive-journey/**'
       - 'scripts/setup/remove-sample-api/manifest.go'
@@ -120,7 +121,6 @@ jobs:
             dl.google.com
             go.dev
             golang.org
-            downloads.sqlc.dev
             nodejs.org
             registry.npmjs.org
             get.pnpm.io
@@ -162,19 +162,19 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Apply PostgreSQL extensions
+      - name: Prepare the database roles and extensions
         env:
           POSTGRES_CONTAINER: ${{ job.services.database.id }}
         run: |
           docker exec -i "$POSTGRES_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d test \
-            < docker/database/sql/004-init-extensions-test-db.sql
+            < docker/database/sql/lib/prepare-database.sql
 
       - name: Build the application and initialize test data
         run: |
           make materialize-env
           go build -o ./bin/journey-app ./cmd/
-          ./bin/journey-app migrate-up --database test
-          ./bin/journey-app db-seed --database test
+          make db-migrate-ci-up DB=test
+          make db-seed-ci DB=test
           ./bin/journey-app realtime-init
 
       - name: Initialize Garage and verify the withdrawal archive journey

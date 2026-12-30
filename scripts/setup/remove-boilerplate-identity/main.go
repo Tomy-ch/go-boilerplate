@@ -4,7 +4,9 @@ package main
 import (
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -16,8 +18,11 @@ import (
 )
 
 const (
-	marker  = "boilerplate-only"
-	selfDir = "scripts/setup/remove-boilerplate-identity"
+	marker    = "boilerplate-only"
+	setupDir  = "scripts/setup"
+	toolName  = "remove-boilerplate-identity"
+	selfDir   = setupDir + "/" + toolName
+	sharedDir = "lib"
 )
 
 var (
@@ -54,7 +59,7 @@ func main() {
 }
 
 func run(root string, args []string, stdout, stderr io.Writer) error {
-	flags, dryRun := cliargs.New("remove-boilerplate-identity", stderr)
+	flags, dryRun := cliargs.New(toolName, stderr)
 	if _, err := cliargs.Parse(flags, args, 0); err != nil {
 		return err
 	}
@@ -80,6 +85,13 @@ func remove(root string, dryRun bool) (string, error) {
 		return "除去対象は見つかりませんでした。\n", nil
 	}
 
+	shared, err := unusedSharedPaths(root)
+	if err != nil {
+		return "", err
+	}
+
+	planned.deleted = append(planned.deleted, shared...)
+
 	if dryRun {
 		return describe(planned, true), nil
 	}
@@ -89,11 +101,29 @@ func remove(root string, dryRun bool) (string, error) {
 		return "", err
 	}
 
-	if _, err := files.Remove(root, []string{selfDir}, false); err != nil {
+	if _, err := files.Remove(root, append([]string{selfDir}, shared...), false); err != nil {
 		return "", err
 	}
 
+	done.deleted = append(done.deleted, shared...)
+
 	return describe(done, false), nil
+}
+
+func unusedSharedPaths(root string) ([]string, error) {
+	entries, err := os.ReadDir(filepath.Join(root, filepath.FromSlash(setupDir)))
+	if err != nil {
+		return nil, xerrors.Wrap(err, setupDir+" を読めません")
+	}
+
+	survives := slices.ContainsFunc(entries, func(entry fs.DirEntry) bool {
+		return entry.IsDir() && entry.Name() != sharedDir && entry.Name() != toolName
+	})
+	if survives {
+		return nil, nil
+	}
+
+	return files.Remove(root, []string{setupDir + "/" + sharedDir}, true)
 }
 
 func apply(root string, dryRun bool) (removal, error) {

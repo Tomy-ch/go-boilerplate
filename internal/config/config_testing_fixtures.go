@@ -75,8 +75,8 @@ var (
 	expectedDBHost = "localhost"
 	// worktree の分離はポートではなくデータベース名（DB_NAME_TEST）で行うため、接続ポートは固定。
 	expectedDBPort     = testDBHostPort
-	expectedDBUser     = "postgres"
-	expectedDBPassword = "postgres-password"
+	expectedDBUser     = "app_test"
+	expectedDBPassword = "app-test-password"
 	// DB 名は worktree 毎に変わるため testDBName() で解決する（詳細はその doc）。
 	expectedDBName    = testDBName()
 	expectedDBSSLMode = "disable"

@@ -3,12 +3,13 @@ package product
 
 import (
 	"context"
+	"slices"
 
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/pgerror"
-	"go-boilerplate/internal/infrastructure/rdb/sqlc/gen"
 	"go-boilerplate/internal/observability"
-	"go-boilerplate/internal/usecase/product/query"
+	productquery "go-boilerplate/internal/usecase/product/query"
 )
 
 type service struct {
@@ -20,7 +21,7 @@ type service struct {
 func New(
 	db driver.DatabaseDriver,
 	tf observability.TracerFactory,
-) query.ProductImageQueryService {
+) productquery.ProductImageQueryService {
 	return &service{
 		db:     db,
 		tracer: tf.Infra(),
@@ -35,12 +36,23 @@ func (s *service) FilterExistingImagePaths(ctx context.Context, paths []string) 
 		return nil, nil
 	}
 
-	db := gen.New(driver.New(ctx, s.db))
-
-	existing, err := db.ListExistingProductImagePaths(ctx, paths)
+	q := query.Use(driver.Gorm(ctx, s.db))
+	rows, err := q.ProductImage.WithContext(driver.WithQueryName(ctx, "product_image.filter_existing_paths")).
+		Select(q.ProductImage.ImagePath).
+		Where(q.ProductImage.ImagePath.In(paths...), q.ProductImage.DeletedAt.IsNull()).
+		Find()
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
+	if len(rows) == 0 {
+		return nil, nil
+	}
 
-	return existing, nil
+	existing := make([]string, len(rows))
+	for i, row := range rows {
+		existing[i] = row.ImagePath
+	}
+	slices.Sort(existing)
+
+	return slices.Compact(existing), nil
 }

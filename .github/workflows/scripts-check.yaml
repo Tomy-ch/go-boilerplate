@@ -40,7 +40,8 @@ on:
       - 'scripts/**/*.sh'
       - '.makefiles/node/**'
       - '.makefiles/**.mk'
-      - '.makefiles/README*.md'
+      - '.claude/skills/**'
+      - '.codex/skills/**'
       - '.codex/scripts/gh-pr-merge.sh'
       - '.codex/scripts/make-ai.sh'
       - '.agents/closed-loop/marks.sh'
@@ -49,6 +50,22 @@ on:
       - '.codex/hooks.json'
       - '.agents/doc-router/**'
       - 'docs/**'
+      - 'openapi/**'
+      - 'database/**'
+      - 'storage/seed/**'
+      - '**.md'
+      - '.gitignore'
+      - '.gitleaksignore'
+      - '.graphifyignore'
+      - '.agents/closed-loop/skill-meta.yaml'
+      - 'sonar-project.properties'
+      - '.github/egress.toml'
+      - '.github/actions-pin.toml'
+      - 'docker-compose.yaml'
+      - 'commitlint.config.js'
+      - '.agents/ddd-audit/pattern-ledger.yaml'
+      - '.agents/glossary-drift/exclusions.yaml'
+      - '.codex/agents/drift-detector-glossary.toml'
   workflow_dispatch:
 
 permissions:
@@ -96,7 +113,6 @@ jobs:
             dl.google.com
             go.dev
             golang.org
-            downloads.sqlc.dev
             nodejs.org
             registry.npmjs.org
             get.pnpm.io

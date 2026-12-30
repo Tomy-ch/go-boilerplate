@@ -10,7 +10,7 @@ which decides what the loop counts as one of. It is not a second source of rules
 flowchart TB
     A["Window opens · SessionStart"] --> B["Work · marks and transcript accumulate locally"]
     B --> C["Window closes · /clear · manual compact · SessionEnd"]
-    C --> D["Send to the window's feedback issue"]
+    C --> D["Send a finding with evidence and a concrete improvement"]
     D --> E["Weekly · deterministic tally of observations and labels"]
     E --> F["Retro · a human decides what to absorb"]
     F --> G["Improvement lands, with an evaluation date"]
@@ -19,9 +19,16 @@ flowchart TB
     I --> A
 ```
 
-A window with no mark other than its opening and closing, and no observed activity, is not sent. An
-empty window sent to the issue tracker stays as noise that only a person can remove, while a window
-wrongly held back keeps its marks locally and still appears in the window report.
+A closed window becomes a Feedback Issue when its published sections contain evidence and a
+concrete suggested improvement. Counts and timings stay available in the local window report.
+They do not create an Issue on their own.
+
+Codex records a finding while its context is available through `marks.sh --feedback-note`. The
+note records a classification, the friction, checkable evidence and a suggested improvement.
+It belongs to the open window of that Codex session. It is stored outside the transcript and passes
+the publication filter before issue creation. A later checkpoint replaces the previous one. The
+sender neither reads Codex history into the automatic summary model nor contacts GitHub for a
+new Codex window without a note. An explicit preview remains available.
 
 ## Where each thing lives
 
@@ -124,8 +131,8 @@ publish its prose and classification labels beside the deterministic observation
 excerpts go to the configured external model. A section that quotes one is dropped before
 publication, within the limits stated in [security.md](security.md#secrets), and
 `dropped_sections` counts every section withheld, whether for a quotation, a credential shape or having
-nothing left to publish. When there is no reading, the
-issue carries the observations alone, and `summary_state` says why:
+nothing left to publish. The sender skips Issue creation when the evidence or improvement is missing.
+Older observations may carry `summary_state`:
 
 | `summary_state` | Meaning |
 | --- | --- |

@@ -80,6 +80,8 @@ flowchart TB
   the Realtime module answers to a stream ticket.
 - Every failure, delegated or not, is recorded with `ctxhelper.SetAuthnFailure` and carries an HTTP
   status, exactly like the Bearer flow.
+  The one exception to the recording is `ErrAuthnSlotNotFound`, which has no slot to be recorded in;
+  `oapi.Middleware` guarantees that the slot is seeded.
 
 The spec also declares `BasicAuth` for `/metrics`; that operation never reaches this function because the ops skipper keeps it out of the validation pipeline (ADR-0020 (metrics-endpoint-auth-exception)). A non-ops operation declaring `BasicAuth` would be refused here until a `SchemeAuthenticator` for it exists.
 

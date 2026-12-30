@@ -40,8 +40,6 @@ jobs:
     env:
       ENV: ci
       DB: test
-      DB_USER: postgres
-      DB_PASSWORD: postgres-password
     services:
       database:
         image: postgres:18.4-trixie@sha256:a02db8cac496f15b094798a38254f14d6e00741f709360e5e00bb6668ea31636
@@ -114,7 +112,6 @@ jobs:
             dl.google.com
             go.dev
             golang.org
-            downloads.sqlc.dev
             nodejs.org
             registry.npmjs.org
             get.pnpm.io
@@ -128,20 +125,6 @@ jobs:
             api.osv.dev
             npm.jsr.io
             endevco.github.io
-            docker.io
-            index.docker.io
-            registry-1.docker.io
-            auth.docker.io
-            *.docker.io
-            production.cloudflare.docker.com
-            production.cloudfront.docker.com
-            docker-images-prod.s3.dualstack.us-east-1.amazonaws.com
-            mirror.gcr.io
-            ghcr.io
-            pkg-containers.githubusercontent.com
-            dl-cdn.alpinelinux.org
-            deb.debian.org
-            security.debian.org
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -182,18 +165,18 @@ jobs:
         with:
           container_id: ${{ job.services.database.id }}
           db: ${{ env.DB }}
-          user: ${{ env.DB_USER }}
-          password: ${{ env.DB_PASSWORD }}
-          init_sql: docker/database/sql/004-init-extensions-test-db.sql
+          user: postgres
+          password: postgres-password
+          init_sql: docker/database/sql/lib/prepare-database.sql
 
       - name: Materialize ci env for embedding
         run: make materialize-env
 
       - name: Initialize Database Table
-        run: go run ./cmd/ migrate-up --database "$DB"
+        run: make db-migrate-ci-up DB="$DB"
 
       - name: Seed Database
-        run: go run ./cmd/ db-seed --database "$DB"
+        run: make db-seed-ci DB="$DB"
 
       # The console gets the filtered stream, not the raw one. Why, and why folding is no substitute:
       # .makefiles/README.md, `make go-test-fails`.
@@ -234,6 +217,14 @@ jobs:
           make cover-gate 2>&1 | tee /tmp/go-test-gate.log
           echo "exit_code=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
           exit 0
+
+      - name: Test the packages left out of coverage
+        if: always()
+        run: make go-test-apperror-ci
+
+      - name: Coverage gate of the DAO check
+        if: always()
+        run: make go-dao-typecheck-cover-ci
 
       # always() rather than the implicit `success() &&`: the DB setup steps run before the tests, so
       # an earlier step failing outright is an ordinary path here, not only a cut-off. Skipping would

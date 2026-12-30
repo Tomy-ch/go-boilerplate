@@ -167,7 +167,6 @@ questions of the issue, with who decides each.
 | Resource | Why |
 | --- | --- |
 | Adding a migration | Two branches can take the same number in files with different names, and git merges both. Take the base in, then choose the number |
-| DML under `database/dml/` | `database/gen/*.gen.sql` is a concatenation and goes stale on a clean merge |
 | `openapi/` | One edited line regenerates the bundle, the embedded spec and the HTML |
 | Append-only tables: the ADR index, the glossary, the pattern ledger | Both sides can claim the same number or term |
 | `mise.toml` and the pin lockfiles | Versions propagate to many files |
@@ -223,7 +222,7 @@ Run the rows that match what the queue contains.
 | The queue contains | Run |
 | --- | --- |
 | Migrations | `make ai-check-migration-up-version ai-check-migration-down-version ai-check-migration-up-gap ai-check-migration-down-gap` |
-| DML, `openapi/`, interfaces with mocks, `mise.toml` | The regeneration in `/resolve-merge` Step 4 |
+| Migrations, `openapi/`, interfaces with mocks, `mise.toml` | The regeneration in `/resolve-merge` Step 4 |
 | Workflow or image pins | `make ai-pin-actions-check ai-pin-images-check`, and `make ai-egress-check` for workflows |
 | Markdown, skills, ADRs | `make ai-md-doc-ref-lint ai-md-skill-lint` |
 | Go in the same packages | `go build` and `go vet` on those packages |
@@ -321,7 +320,7 @@ The lead does the read-only checks first. It then hands over one line that works
 
 ## Files to regenerate
 
-- The table in `/resolve-merge` Step 2 is the source: `make gen-api`, `make gen-query`, `make merge-dml` with `make gen-sqlc`,
+- The table in `/resolve-merge` Step 2 is the source: `make gen-api`, `make gen-query`,
   `make sync-versions`, and `make pin-actions-resolve` or `make pin-images-resolve` followed by the matching `-apply`. Never merge a
   generated file or a pin lockfile by hand.
 - Regenerate after a clean merge too (`/resolve-merge` Step 4).

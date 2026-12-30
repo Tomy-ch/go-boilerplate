@@ -14,7 +14,7 @@
 - 既存 usecase spec の編集 — エディタで直接
 - spec から Go コード生成 — `scaffold-usecase`
 - spec 整合性検証 — `verify-spec`
-- 2 層 (domain + usecase) を一括作成 — 統合 `new-spec`（lean A: controller / infra は OpenAPI gen + sqlc gen から導出されるため spec 不要）
+- 2 層 (domain + usecase) を一括作成 — 統合 `new-spec`（lean A: controller / infra は OpenAPI gen + 生成した DAO から導出されるため spec 不要）
 
 ## 読み書き範囲
 
@@ -81,7 +81,7 @@ H1 `<Package Display> — Usecase Spec`（パッケージパスを Title Case �
 ```text
 docs/spec/usecase/<pkgpath>.md を作成しました。次は editor で TODO を埋めてください。
 domain spec も必要なら new-spec-domain または統合 new-spec を使ってください
-（lean A 構成: controller / infra spec は不要、OpenAPI gen + sqlc gen から導出されます）。
+（lean A 構成: controller / infra spec は不要、OpenAPI gen + 生成した DAO から導出されます）。
 ```
 
 ## AI 修正スコープ

@@ -1,6 +1,8 @@
 package realtime
 
 import (
+	"context"
+
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/pkg/xerrors"
 )
@@ -16,3 +18,11 @@ var (
 	// 稼働中の縮退を表すもので、既存の接続は周期の catch-up で配信を続けます。
 	ErrFanoutUnreachable = xerrors.Wrap(apperror.ErrUnavailable, "realtime: fan-out unreachable")
 )
+
+func interrupted(ctxErr error) error {
+	if xerrors.Is(ctxErr, context.Canceled) {
+		return xerrors.Join(apperror.ErrCanceled, ctxErr)
+	}
+
+	return xerrors.Join(apperror.ErrUnavailable, ctxErr)
+}

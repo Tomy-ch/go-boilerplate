@@ -124,7 +124,7 @@ linters:
 
   settings:
     # ここに書いた規則は、既定では動かない物のうち有効にした物です。
-    # 「保留」は GORM への移行が終わった後に有効にする物、「追加しない」は件数と中身を見て採らなかった物です。
+    # 「追加しない」は、件数と中身を見て採らなかった物です。
     govet:
       enable:
         # - atomicalign # 追加しない: 32 bit の環境だけの検査で、ここでは働きません
@@ -152,7 +152,7 @@ linters:
         - returnAfterHttpError # http.Error の後に処理が続く誤りを検出します
         - sortSlice # sort.Slice の比較関数の誤りを検出します
         # - sprintfQuotedString # 追加しない: Markdown の「`」を %#q に替えると出力が変わり得ます
-        # - sqlQuery # 保留: Query の結果を捨てる誤りを検出します
+        - sqlQuery # Query の結果を捨てる誤りを検出します
         - syncMapLoadAndDelete # sync.Map の Load と Delete の間の競合を検出します
         - truncateCmp # 桁を落としてから比べる誤りを検出します
         - uncheckedInlineErr # if の中で受けて見ていないエラーを検出します
@@ -166,11 +166,11 @@ linters:
         - ".*"
     ineffassign:
       check-escaping-errors: true # 外へ逃げる err への無駄な代入も検出します
-    # paralleltest:
-    #   check-cleanup: true # 保留: 並列の試験で、子より先に片付ける defer を検出します
+    paralleltest:
+      check-cleanup: true # t.Parallel を呼ぶ試験の直下の defer を検出します。並列の子より先に片付けるためです
     usetesting:
       context-todo: true # 試験の中の context.TODO を検出します
-      # context-background: true # 保留: t.Cleanup の中では従えないため、逃がし方を決めてから有効にします
+      # context-background: true # 追加しない: t.Cleanup の中でも t.Context() を勧め、取り消し済みの context で片付けさせます
       # os-temp-dir: true # 追加しない: os.TempDir を期待値に使う試験を誤検知します
     embeddedstructfieldcheck:
       forbid-mutex: true # 埋め込みで外から呼べるロックを検出します
@@ -281,6 +281,18 @@ linters:
             - pkg: go.uber.org/fx
               desc: "DIコンテナライブラリの使用は制限されています。
                 可能な限り、DIコンテナを追加で使用しない実装を心がけてください。"
+        restrict_the_use_of_gorm: # GORM と、GORM Gen が生成した DAO の使用を、DB へのアクセスを実装する場所に限定します
+          files:
+            - "**/*.go"
+            - "!**/internal/infrastructure/rdb/**.go" # DAO を使う Repository の実装と、DAO の生成器では使用を許可します
+          list-mode: lax
+          deny:
+            - pkg: gorm.io/
+              desc: "GORM は internal/infrastructure/rdb の外で使用しないでください。
+                DB へのアクセスは、domain 層か usecase 層のインターフェースを通してください。"
+            - pkg: go-boilerplate/internal/infrastructure/rdb/dao/gen/
+              desc: "生成された DAO は internal/infrastructure/rdb の外で使用しないでください。
+                DB へのアクセスは、domain 層か usecase 層のインターフェースを通してください。"
         restrict_the_use_of_zap_logger: # zapロガーの使用を制限します
           files:
             - "**/*.go"
@@ -617,7 +629,7 @@ linters:
       default-signifies-exhaustive: true
       check:
         - switch
-        # - typeswitch # 保留: 型の分岐の抜けを検出します
+        - typeswitch # 型の分岐の抜けを検出します
         # - mapliteral # 追加しない: 空の集計用の map に当たります
     forbidigo:
       forbid:
@@ -673,11 +685,7 @@ linters:
         - name: exported # exported な宣言にはドキュメントコメントを必須とする
           arguments:
             - "disableStutteringCheck" # 命名の stutter 検査は行わない
-        - name: var-naming
-          arguments:
-            - []
-            - []
-            - [{ skipPackageNameChecks: true }] # 変数名の命名規則をチェックしますが、パッケージ名のチェックはスキップします。これにより、パッケージ名が変数名と同じ場合でもエラーにならなくなります。
+        - name: var-naming # 変数名などの命名規則をチェックします
         - name: datarace # goroutine が名前付きの返り値などを掴む競合を検出します
         - name: deep-exit # main と init の外でのプログラムの終了を検出します
         - name: defer # defer の落とし穴を検出します。書き方だけの call-chain は外します
@@ -691,7 +699,7 @@ linters:
         - name: identical-switch-branches # 中身が同じ case を検出します
         - name: marshal-receiver # 値では呼ばれない Marshal などのレシーバーを検出します
         - name: modifies-value-receiver # 呼び出し元に残らないレシーバーへの代入を検出します
-        # - name: time-date # 保留: 正しくない日時を検出します
+        - name: time-date # 数で書いた正しくない日時を検出します
         - name: time-equal # time.Time の == での比較を検出します
         - name: unsecure-url-scheme # 暗号化しない URL を検出します
     usestdlibvars:
@@ -721,10 +729,6 @@ linters:
           - bodyclose
           # 標準の変数を差し替えて戻すのは試験の正しい使い方なので除外する。
           - reassign
-      # modernize の new(expr) 置換提案は ptr_test.go では不適のため除外する。
-      - path: pkg/ptr/ptr_test\.go
-        linters:
-          - modernize
       # time.Now の禁止（forbidigo）は domain / usecase 層でのみ適用する。
       # infrastructure は clock の具体実装を提供し、controller / di は計測・ロギング用途で time.Now() を許容する。
       - path-except: internal/(domain|usecase)/
@@ -786,6 +790,5 @@ formatters:
   exclusions:
     paths:
       - ".*\\.gen\\.go$"
-      - ".*\\.sql\\.go$"
       - ".*mock_.*\\.go$"
       - "node_modules/.*"

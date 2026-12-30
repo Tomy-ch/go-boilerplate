@@ -9,7 +9,7 @@ system_cqrs is a **DB access category**, distinct from Repository and QueryServi
 ```mermaid
 flowchart TB
     subgraph "Usecase Layer"
-        SQIF["DBSystemQuery interface"]
+        SQIF["DBSystemCqrs interface"]
     end
     subgraph "Infrastructure Layer"
         SQImpl["system_cqrs impl"]
@@ -33,12 +33,12 @@ SystemQuery handles **queries for operational and monitoring purposes that do no
 Verifies DB connectivity and measures response time.
 
 ```go
-func New(provider driver.DatabaseDriver, tf observability.TracerFactory) query.DBSystemQuery
+func New(provider driver.DatabaseDriver, tf observability.TracerFactory) query.DBSystemCqrs
 ```
 
 |Method|Description|
 |---|---|
-|`CheckDBHealth(ctx)`|Execute `SELECT 1` against DB, return `DBHealth` (Ready / RespondedAt / Latency)|
+|`CheckDBHealth(ctx)`|Ping the DB on a connection of the pool, return `DBHealth` (Ready / RespondedAt / Latency)|
 
 Return type:
 
@@ -98,9 +98,12 @@ func NewSequenceAllocator(provider driver.DatabaseDriver, tf observability.Trace
 |`Allocate(ctx, streamID)`|Take the stream's next position within the business tx; the row stays locked to commit, so a stream's numbering is serialized|
 |`Current(ctx, streamID)`|Read the stream's current position (`ok=false` when nothing has been allocated yet)|
 
+`Allocate` cannot tell that no row was returned, and would report position 1. The statement always returns a row today. Before
+adding a trigger that skips writes, or row-level security, to `realtime_stream_sequences`, revisit how it handles no rows.
+
 ## Structure
 
-One directory per operational concern, named after the same concern in `database/dml/system_cqrs/`.
+One directory per operational concern, named after the concern.
 
 ## Design Policy
 

@@ -1,4 +1,4 @@
-// closed-loop は、打刻された開発の窓とセッションの記録を Feedback Issue として起票し、窓と Issue を報告し、Issue を統合します。
+// closed-loop は、改善案と根拠がある開発窓を Feedback Issue として起票し、窓と Issue の報告や統合を行います。
 //
 //	closed-loop report [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--transcripts <dir>] [--codex <dir>] [--json]
 //	    打刻されたすべての窓のフェーズ区間と異常を、セッションの集計と併せて標準出力に出す。セッションの記録は、
@@ -6,8 +6,8 @@
 //	    窓は絞らない。期間は JST の日で両端を含み、--to の既定は今日、--from の既定は --to の 7 日前。
 //
 //	closed-loop send [--transcripts <dir>] [--no-summary] [--dry-run]
-//	    閉じていてまだ送っていない窓を、Feedback Issue として起票する。--transcripts（Claude）で置き場を渡せば活動も数え、
-//	    claude に要約させる。--no-summary は計測値だけを送る。--dry-run は送る内容を出し、GitHub にも状態にも書かない。
+//	    閉じた窓に根拠と改善案が揃えば Feedback Issue として起票する。--transcripts（Claude）で置き場を渡せば活動も数え、
+//	    claude に要約させる。--no-summary は保存済みの所見を使う。--dry-run は起票候補を表示し、GitHub にも状態にも書かない。
 //	    別の送出が動いていれば、何もせずに 0 で終える。送れなかった窓は保留にし、理由を標準エラーに出して 0 で終える。
 //	closed-loop send --retry-unconfirmed <window> [--transcripts <dir>] [--no-summary]
 //	    作成の結果が分からない窓だけを、既存の Issue と照合し、無ければ送り直す。

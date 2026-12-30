@@ -11,6 +11,7 @@ on:
       - '.github/egress.toml'
       - 'scripts/workflow/egress/**'
       - 'scripts/toolchain/pin-actions/**'
+      - 'scripts/lib/command/**'
       - 'scripts/lib/ghfiles/**'
       - 'scripts/lib/pinlock/**'
       - 'scripts/lib/pinselection/**'
@@ -69,7 +70,6 @@ jobs:
             dl.google.com
             go.dev
             golang.org
-            downloads.sqlc.dev
             nodejs.org
             registry.npmjs.org
             get.pnpm.io

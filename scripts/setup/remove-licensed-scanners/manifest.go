@@ -121,7 +121,7 @@ func scanners() []scanner {
 			},
 			toolPaths: []string{
 				".github/workflows/licensed-scanners-removal-check.yaml",
-				"scripts/setup/remove-licensed-scanners",
+				toolDir,
 			},
 			pinKeys: []string{"github/codeql-action@v4.39.7"},
 			workflowEdits: []edits{

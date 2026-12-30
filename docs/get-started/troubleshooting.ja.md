@@ -67,10 +67,11 @@ root です。復旧コマンドは `repo-ops` スキルにあり、機構の説
 マイグレーション**とシード**を行います。マイグレーションだけのターゲットはスキーマを上げてもシードを
 入れないため、失敗はもっと後の、DB と無関係に見えるテストで表面化します。
 
-### `make gen-query` が `connection refused` で落ちる
+### データベースコンテナが起動していないと `make gen-query` が落ちる
 
-`gen-query` は生成前に `pg_dump` で**実データベース**のスキーマをダンプするため、データベースコンテナが
-起動している必要があります（`make infra-start`）。
+`gen-query` は `local` のデータベースも `test` のデータベースも読みません。起動中の `database` コンテナの中に、
+マイグレーションから使い捨てデータベースを作るため、コンテナが起動している必要があります。起動して
+（`make infra-start`）から、もう一度実行してください。
 
 ### `CREATE DATABASE` が collation version mismatch で落ちる
 
@@ -88,7 +89,7 @@ ERROR: template database "template1" has a collation version mismatch (SQLSTATE 
 
 ### ローカルではビルドが通るのに CI が生成物で落ちる
 
-生成物はコミットされており、CI は再生成して差分があれば落とします。したがって OpenAPI 定義や SQL を
+生成物はコミットされており、CI は再生成して差分があれば落とします。したがって OpenAPI 定義や SQL マイグレーションを
 変更したあとに `make gen`（または個別の `make gen-api` / `make gen-query`）を回していないと、ビルド時
 ではなくそこで捕まります。再生成して結果をコミットしてください。生成ファイルの手編集は行いません。
 

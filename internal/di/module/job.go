@@ -2,6 +2,7 @@ package module
 
 import (
 	"go-boilerplate/internal/controller/job"
+	"go-boilerplate/internal/controller/job/cartgc" // sample-api:line
 	"go-boilerplate/internal/controller/job/idempotencygc"
 	"go-boilerplate/internal/controller/job/outboxgc"
 	"go-boilerplate/internal/controller/job/productimagegc" // sample-api:line
@@ -19,6 +20,7 @@ func JobModule(grace hook.StopGrace) fx.Option {
 	return fx.Module("job",
 		fx.Supply(fx.Annotate(grace, fx.As(new(hook.StopGrace)))),
 		provideJobs(
+			cartgc.New, // sample-api:line
 			idempotencygc.New,
 			outboxgc.New,
 			productimagegc.New, // sample-api:line
@@ -35,14 +37,5 @@ func JobModule(grace hook.StopGrace) fx.Option {
 
 // provideJobs は、ジョブのコンストラクタをfxのオプションとして提供します。
 func provideJobs(constructors ...any) fx.Option {
-	opts := make([]fx.Option, len(constructors))
-	for i, c := range constructors {
-		opts[i] = fx.Provide(
-			fx.Annotate(
-				c,
-				fx.ResultTags(`group:"jobs"`),
-			),
-		)
-	}
-	return fx.Options(opts...)
+	return provideGroup("jobs", constructors...)
 }

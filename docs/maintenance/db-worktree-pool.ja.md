@@ -102,8 +102,9 @@ o11y は共有が利点になる（全 checkout のトレース / メトリク�
   export する）。素の `go test` は `DB_NAME_TEST` も スロットの issuer も受け取らないため、DB を使うテストは
   これらのターゲットから実行すること。
 - **拡張のブートストラップ**: acquire は `wt<N>_local` / `wt<N>_test` を CREATE DATABASE
-  （存在ガード）した後、各 DB に `pg_trgm` 拡張を設定する（init スクリプトが `local` / `test` に施すのと
-  同じもの。動的に作る worktree DB には明示設定が必要）。timezone は DB 単位では設定しない。`database`
+  （存在ガード）した後、各 DB に `pg_trgm` 拡張を設定する（動的に作る worktree DB には
+  明示設定が必要）。役割と持ち主は、続く作り直しの中で、init スクリプトが `local` / `test` に流すのと同じ SQL
+  （`docker/database/sql/lib/prepare-database.sql`）で準備する。timezone は DB 単位では設定しない。`database`
   サービスの `TZ` が `initdb` 時に `postgresql.conf` へ書き込まれてクラスタ既定になり、後から作った DB も
   それを継承するため。結果として、`TZ` を設定する前に初期化された共有 volume は旧クラスタ既定を保持し、
   そこでリースしたスロットは `psql` でその timezone を表示する（アプリは接続ごとに DSN で timezone を
@@ -112,7 +113,7 @@ o11y は共有が利点になる（全 checkout のトレース / メトリク�
   注意。詳細は `env/README.md` の Changing the Timezone を参照。
 - **スキーマ安全性**: acquire は取得後に `wt<N>_local` / `wt<N>_test` を drop→migrate→seed で
   自ブランチのスキーマへ作り直す。別ブランチが使ったスロットを引き継いでも安全。
-- **スキーマ生成の隔離**: `make gen-query` の `dump-schema` と `gen-db-schema` は共有 `local` も自分の作業用
+- **スキーマ生成の隔離**: `make gen-query` の `dump-schema`・`gen-db-schema`・`gen-dao` は共有 `local` も自分の作業用
   データベースも読まず、使い捨てデータベース（`SCHEMA_GEN_DB` — スロット保持時は `gen_schema_wt<N>`、主 checkout は
   `gen_schema`）を drop し、当該ブランチの migration から作り直して読む。決定的な出力には
   その直前の無条件な drop → migrate が要るが、それは作業用データベースへは打てない（`gen-query` の
@@ -122,7 +123,7 @@ o11y は共有が利点になる（全 checkout のトレース / メトリク�
   1 つ目がファイルを書き終えるまで待ち、データベースの名前は全工程を通して 1 度だけ解決する。ロックは、
   利用者ごとのファイルへの flock で、置き場所は `GOBP_DB_POOL_DIR` に左右されず、保持するプロセスより長くは残らない。
   生成が動いている間は、そのスロットを解放できず、別の worktree が取ることもできない。ローカル専用のガードで、CI は fresh な postgres service を migrate 済みに
-  して `dump-schema-ci` と `gen-db-schema-pages-ci` を直接呼ぶため本経路は通らない。
+  して `dump-schema-ci`・`gen-dao-ci`・`gen-db-schema-pages-ci` を直接呼ぶため本経路は通らない。
 - **使用中のロック**: レシピの中でデータベースの所有を確かめるターゲットのすべてと `make realtime-reset` は、
   その確認から作業の終わりまで、スロットの共有ロックを持つ。`db-init` と `db-reinit` は全工程を通して持ち、
   `slot-acquire` はリースより後の全工程を通して持つ。持っている間は、この checkout の

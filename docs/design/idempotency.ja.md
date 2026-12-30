@@ -17,7 +17,7 @@ DB トランザクションは **1 リクエスト内**の原子性を保証す�
 | **middleware**（`httpstack/idempotency`） | controller | `Idempotency-Key` の抽出・検証、認証必須化、**fingerprint** 計算、`Request` を ctx へ載せる | tx・永続化・replay 判定 |
 | **Run[T]** オーケストレータ | usecase（`usecase/idempotency`） | `claim → businessFn → complete` を**単一 tx**で / replay・409・422 振り分け / TTL 付与 / metrics | HTTP 解釈・SQL・業務ルール |
 | **Store**（seam） | usecase/boundary | 永続化契約：`Claim` / `Get` / `Complete` / `DeleteExpired` ＋ `Status` / `Record` / `ErrLockTimeout` | 実装・業務方針 |
-| **store** 実装 | infrastructure（`rdb/system_cqrs`） | sqlc ラップ / `SET LOCAL lock_timeout` / `ON CONFLICT DO NOTHING` / `pgerror.NormalizeError` | replay 判定・HTTP |
+| **store** 実装 | infrastructure（`rdb/system_cqrs`） | 生成した DAO / `driver` 経由のロック待ちの上限 / `ON CONFLICT DO NOTHING` / `pgerror.NormalizeError` | replay 判定・HTTP |
 | **GCUsecase ＋ `idempotencygc` job** | usecase ＋ controller/job | 失効キーの一括削除（TTL 後始末） | リクエスト経路 |
 | **`idempotency_keys` テーブル** | database | 保存状態（scope / key / fingerprint / status / response / `expires_at`） | — |
 
@@ -142,12 +142,12 @@ flowchart TD
         MOCK["idempotency/mock/: 生成モック"]
     end
     subgraph infraL["internal/infrastructure/rdb"]
-        IMPL["system_cqrs/idempotency: store 実装<br/>SET LOCAL lock_timeout='3s' ＋ ON CONFLICT ＋ pgerror"]
-        SQLC["sqlc/gen: ClaimIdempotencyKey/Get/Complete/DeleteExpired"]
+        IMPL["system_cqrs/idempotency: store 実装<br/>ロック待ちの上限 3s ＋ ON CONFLICT ＋ pgerror"]
+        DAO["dao/gen/system: IdempotencyKey の model と DAO"]
+        DRV["driver: SetLocalLockTimeout / ResetLocalLockTimeout"]
     end
     subgraph dbL["database"]
-        DML["dml/system_cqrs/idempotency/*.sql"]
-        MIG["migrations: idempotency_keys (UNIQUE(scope,key), expires_at idx)"]
+        MIG["migrations: idempotency_keys (UNIQUE(scope,idempotency_key), expires_at idx)"]
     end
     subgraph crossL["横断"]
         APPERR["apperror: ErrConflict / ErrValidation / ErrInvalidArgument / ErrInternal"]
@@ -167,15 +167,15 @@ flowchart TD
     GC --> CLK
     JOB --> GC
     IMPL -- implements --> PORT
-    IMPL --> SQLC
-    SQLC --> DML
-    DML --> MIG
+    IMPL --> DAO
+    IMPL --> DRV
+    DAO --> MIG
 
     classDef done fill:#e6ffed,stroke:#2da44e;
-    class MW,JOB,RUN,CTX,DEPS,GC,PORT,TXP,CLK,MOCK,IMPL,SQLC,DML,MIG,APPERR,AUTHN done;
+    class MW,JOB,RUN,CTX,DEPS,GC,PORT,TXP,CLK,MOCK,IMPL,DAO,DRV,MIG,APPERR,AUTHN done;
 ```
 
-> 依存方向は内向き（`controller→usecase`、`infrastructure→usecase/boundary`）。オーケストレータ（`Run`）は SQL を知らず、`Store` seam と `tx.Manager` のみに依存する。RDB `store` が `Store` を実装し、sqlc と `pgerror` に触れる唯一の場所。
+> 依存方向は内向き（`controller→usecase`、`infrastructure→usecase/boundary`）。オーケストレータ（`Run`）は SQL を知らず、`Store` seam・`tx.Manager`・`clock.Clock` と、任意の `Metrics` のみに依存する。RDB `store` が `Store` を実装し、生成した DAO と `pgerror` に触れる唯一の場所。
 
 ### 3.2 リクエスト 1 件の作用シーケンス（冪等性を採用した `POST`）
 
@@ -243,7 +243,7 @@ flowchart LR
 | 用語 | 意味 |
 | --- | --- |
 | **Idempotency-Key** | クライアント供給のリクエストヘッダ（≤255 印字可能 ASCII）。scope 内で 1 つの論理操作を識別。 |
-| **scope** | キー一意性の名前空間 ＝ 認証プリンシパル（`authn.Subject()`）。`UNIQUE(scope, key)` で越境（IDOR）を防ぐ。`Store` の全呼び出しで必須。 |
+| **scope** | キー一意性の名前空間 ＝ 認証プリンシパル（`authn.Subject()`）。`UNIQUE(scope, idempotency_key)` で利用者間のキー衝突と越境（IDOR）を防ぐ。`Store` の全呼び出しで必須。 |
 | **fingerprint** | `SHA-256(method + "\n" + path + "\n" + json(request))`。同一キーを別の要求で再利用したことを検出（→ 422）。middleware が fail-closed で計算。 |
 | **Claim** | `SET LOCAL lock_timeout='3s'` 下の `INSERT ... ON CONFLICT DO NOTHING`。`claimed=true`（新規）/ `false`（既存）/ `ErrLockTimeout` を返す。業務 tx 内で実行。 |
 | **claimed / completed** | 2 つの `status` 値。`claimed` ＝ 予約済み・結果未保存、`completed` ＝ `businessFn` 成功・応答保存済み。 |

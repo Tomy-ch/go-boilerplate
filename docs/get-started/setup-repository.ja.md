@@ -161,7 +161,6 @@ make setup-replace-app-metadata APP_NAME=$APP_NAME OPENAPI_TITLE="$OPENAPI_TITLE
 make setup-replace-license-copyright COPYRIGHT_HOLDER="$COPYRIGHT_HOLDER" COPYRIGHT_YEAR=$COPYRIGHT_YEAR
 make setup-replace-codeowners OWNERS="$CODE_OWNERS"
 make gen-api
-make gen-sqlc
 make tidy-lib
 
 # 置換が当たったことを検証し、通ったら初期化ツールを撤去する。
@@ -170,7 +169,7 @@ make setup-verify
 ```
 
 `setup-verify` は、`replace-module` が対象と宣言した全ファイルにボイラープレート名が残っていないこと、
-および LICENSE・CODEOWNERS・README・OpenAPI が指定した値になっていることを確認する。通った場合にだけ
+および LICENSE・CODEOWNERS・README・OpenAPI・env・Copilot の指示書が指定した値になっていることを確認する。通った場合にだけ
 `scripts/setup/replace-*` と自身を削除する。初期化済みのリポジトリへ当て直すのは誤りで、
 `replace-codeowners` は**全ルール**の所有者を単一の値へ書き換えてしまうため。`scripts/setup/lib` は、
 それを使う最後の初期設定のツールと一緒に消える。
@@ -244,15 +243,17 @@ context を GitHub が待ち続けるとマージが止まります。
 
 [`auto-generate-docs.yaml`](../../.github/workflows/auto-generate-docs.yaml) は自分で pull request を開く。
 [`pinned-dependency-updates.yaml`](../../.github/workflows/pinned-dependency-updates.yaml) も開くが、
-使うのは別の App で、この手順の対象ではない。workflow が自分の
-`GITHUB_TOKEN` で起こしたイベントに対して GitHub は run を作らない。workflow が自分自身を呼び続ける
-のを止めるための仕組みで、無効化できない。そのトークンで開いた pull request は check を 1 件も報告
-せず、報告されない required context は上の警告そのものになる。待つ対象が無いままマージが止まり、
-実行し直しても解消しない。App のトークンは別の identity なので、それが起こすイベントはただの
-イベントとして扱われる。
+使うのは別の App で、この手順の対象ではない。workflow が自分の `GITHUB_TOKEN` で pull request を開くか
+更新すると、GitHub は run を作るが、
+[書き込み権限のある人が承認するまで止めておく](https://docs.github.com/en/actions/concepts/security/github_token)。
+それまで required の check は報告されず、マージは待つ。App のトークンは別の identity なので、run は
+自動で始まる。
 
-status check を required にしないなら、この手順ごと省略できる。入れるなら `make setup-repo` が
-ruleset を適用する**前**に済ませる。そうしないと最初の auto-PR がそのまま最初の詰まりになる。
+GitHub Enterprise Server では、そのページを自分の版で確かめる。`pull_request` が例外に載っていない版では
+run が作られず、こうした pull request に check を付けるには App を使う。
+
+status check を required にしないか、更新のたびに手で承認してよければ、この手順ごと省略できる。
+そうでなければ `make setup-repo` が ruleset を適用する**前**に済ませる。最初の auto-PR から承認が要らない。
 
 #### App を作る（人手）
 
@@ -296,10 +297,11 @@ gh secret set AUTO_PR_APP_PRIVATE_KEY < ~/Downloads/<ダウンロードした>.p
 gh secret list   # AUTO_PR_APP_ID / AUTO_PR_APP_PRIVATE_KEY が並ぶ
 ```
 
-App が無い間も壊れない。workflow は警告を出して `GITHUB_TOKEN` へフォールバックするので pull
-request は開く。ただし check が付かないため、required がある限りマージできない。その状態で開いて
-しまった pull request は、後から App を登録しても救済できない。イベントは head コミットに対して
-起こるもので、それが起きなかったという事実は変わらないからである。close して workflow に開き直させる。
+App が無い間も壊れない。workflow は警告を出して `GITHUB_TOKEN` へフォールバックする。このフォールバックには
+**Settings → Actions → General → Allow GitHub Actions to create and approve pull requests** が要り、個人の
+新しいリポジトリでは既定で無効になっている。有効なら pull request は開き、check は承認を待つ。動かすには、変更を確認してから、pull request のマージ欄で
+**Approve workflows to run** を選ぶ。その後も、workflow が更新するたびに承認が要る。App を登録しても、
+すでに待っている run は始まらないので、それは 1 回承認する。
 
 ### 文書をモデルの提供元へ送ってよいかを決める
 
@@ -473,7 +475,7 @@ AI駆動開発を活用する場合は、サンプルAPIを残しておくと、
 
 ### 削除手順
 
-自動コマンドを使用します。`scripts/setup/remove-sample-api/manifest.go`（削除がこのファイル自身を持って行くため、手順が成功した瞬間にリンクが切れる。だからリンクにせず名前だけ挙げる）に宣言されたサンプルAPI（`user` / `product` / `order`）を削除し、共有ファイル（DI 4 モジュール＋ `openapi.yaml`）の `sample-api` マーカーブロックを除去したうえで、再生成・整形・Lint まで実行します。
+自動コマンドを使用します。`scripts/setup/remove-sample-api/manifest.go`（削除がこのファイル自身を持って行くため、手順が成功した瞬間にリンクが切れる。だからリンクにせず名前だけ挙げる）に登録されたサンプルを削除し、共有ファイル（DI 4 モジュール＋ `openapi.yaml`）の `sample-api` マーカーブロックを除去したうえで、再生成・整形・Lint まで実行します。
 
 > 実行前に **DB コンテナが起動している必要があります** — コマンドは DB を作り直し、`pg_dump` でスキーマをダンプするため、DB が止まっていると失敗します。
 >
@@ -494,7 +496,7 @@ make setup-remove-sample-api
 補足:
 
 - core の表 `idempotency_keys`・`outbox`・`realtime_stream_sequences` のマイグレーションは**残します**。それ以外のマイグレーションは、`prefecture` を含めて所属するサンプルと一緒に消えます。`migration-check` は番号の抜けを通さないので、残したものは `000001` から抜けの無い番号に付け直します。古い番号を適用済みのデータベースは作り直しが必要で、local と test はこのコマンドが作り直します。
-- `gen-query` は、残ったマイグレーションから生成専用の DB を作って読みます。削除したテーブルは `models.gen.go` にも、スキーマのページ（`docs/db-schema/index.html`）にも戻りません。
+- `gen-query` は、残ったマイグレーションから生成専用の DB を作って読みます。削除したテーブルは model と DAO（`internal/infrastructure/rdb/dao/gen/`）にも、スキーマのページ（`docs/db-schema/index.html`）にも戻りません。
 - 共有生成物（`*.gen.go` / `openapi.gen.yaml` など）は再生成で更新されます。Pages は公開対象のチェックアウトから、公開用の DB レポートとポータルを生成します。コードグラフ（`graphify-out/**`）はサンプル撤去では更新されません。
 - サンプルは複数のフルスタックドメインからなり、それぞれが `manifest.go` の 1 ブロックとして宣言されています。拡張したら該当ブロックへ新しいパスを追記し、共有ファイル内に混在するサンプル行を `// sample-api:begin` … `// sample-api:end`（行末なら `// sample-api:line`、mermaid フェンス内は `%%`、Markdown 散文は `<!-- -->`）で囲んでください。同じコマンドで自動的に削除対象に含まれます。
 

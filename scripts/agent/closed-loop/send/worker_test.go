@@ -13,6 +13,20 @@ import (
 const workerCheckpoint = "kind: ci\n## Friction\n手動の再実行が必要でした\n" +
 	"## Evidence\n初回のチェックが失敗しました\n## Suggested Improvement\nチェックの再試行条件を記録する"
 
+func TestSender_plansWorkerWindowsWithoutSessionFindings(t *testing.T) {
+	t.Parallel()
+
+	s, _ := newSender(t)
+	mark(t, s, "ordinary", map[string]string{"codexSessionId": "s1", "implStartedAt": ""})
+	mark(t, s, "worker-metrics", map[string]string{"codexSessionId": "s2", "worker": "true", "implStartedAt": ""})
+	mark(t, s, "worker-finding", map[string]string{"codexSessionId": "s3", "worker": "true", "workerNote": workerCheckpoint, "implStartedAt": ""})
+
+	plan, err := s.plan("")
+
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"w1", "worker-metrics", "worker-finding"}, jobIDs(plan))
+}
+
 func Test_workerFinding(t *testing.T) {
 	t.Parallel()
 

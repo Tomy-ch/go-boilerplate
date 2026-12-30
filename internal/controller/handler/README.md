@@ -465,7 +465,7 @@ See [Dependency Rules](#dependency-rules) above.
 
 - Pass HTTP elements into Usecase
 - Pass raw paging values
-- Use sqlc types directly
+- Use GORM Gen models or DAO types directly
 - Return 404 for empty list
 - Override status manually
 - Logging handled by Zap middleware
@@ -699,7 +699,7 @@ func (s *server) ListItems(ctx context.Context, request gen.ListItemsRequestObje
       items[i] = gen.ItemResponse{
         Name:  dto.Name,
         Email: types.Email(dto.Email),
-        Phone: ptr.To(dto.Phone),
+        Phone: new(dto.Phone),
       }
     }
 

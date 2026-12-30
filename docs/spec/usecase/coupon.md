@@ -122,6 +122,8 @@ input:
       type: string            # 適用範囲の決まり方の名前
     - name: ScopeTargetID
       type: "*uuid.UUID"      # 全体では nil
+    - name: MaxAmount
+      type: "*int64"          # 定率の値引きが 1 回に引ける額の上限（USD セント）。上限が無ければ nil
     - name: ExpiresAt
       type: time.Time         # 絶対時刻。販促の終了日を名指しする
 
@@ -184,12 +186,14 @@ output:
     - ロックを取らないため、返した値は返した瞬間から古くなる
   errors:
     - 未認証: 401
+    - 最低購入金額のあるクーポンでの購入の小計か、値引き額が、決済スケールに収まらない: 422
 
 - name: IssueCoupon
   tx_required: true
   calls:
     - authz.Authorizer.Authorize          # ActionCouponIssue（admin のみ）
     - coupon.NewDiscountKindByName / coupon.NewDiscount
+    - coupon.Discount.WithMaxAmount       # 上限を指定したときだけ
     - coupon.NewScopeKindByName / coupon.NewScope
     - clock.Clock.Now
     - category.Repository.FindByID        # 適用範囲がカテゴリのときだけ（トランザクション内）
@@ -234,8 +238,9 @@ output:
   tx_required: true
   calls:
     - authz.Authorizer.Authorize          # ActionCouponBulkIssue（admin のみ）
-    - coupon.NewFlatDiscount / NewRateDiscount
-    - coupon.NewAllScope / NewCategoryScope / NewProductScope
+    - coupon.NewDiscountKindByName / coupon.NewDiscount
+    - coupon.Discount.WithMaxAmount       # 上限を指定したときだけ
+    - coupon.NewScopeKindByName / coupon.NewScope
     - clock.Clock.Now
     - category.Repository.FindByID        # 適用範囲がカテゴリのときだけ（トランザクション内）
     - product.Repository.FindByID         # 適用範囲が商品のときだけ（トランザクション内）
@@ -252,7 +257,7 @@ output:
     カテゴリ・商品を指す場合はその存在を確認する。存在しない対象を範囲にしたクーポンは誰にも使えず、
     発行してから気づくことになるため。
 
-    受給者は述語（退会の除外）でしか決まらず件数に上限も無いため、usecase が集約を組み立てて
+    受給者は述語（退会の除外）でしか決まらないため、usecase が集約を組み立てて
     Repository へ渡す形に分解できない。判定は [ADR-0114](../../adr/0114-predicate-defined-set-writes-on-commandservice.md)
     の branch 3b で、原子性ではなく「行を名指しできない」ことが理由。書くのは coupons だけで、
     集約境界は広がらない。
@@ -273,7 +278,7 @@ output:
   errors:
     - 未認証: 401
     - admin 以外: 403
-    - 値引き・適用範囲がドメインの検証に落ちる: 422
+    - 値引き（上限を含む）・適用範囲がドメインの検証に落ちる: 422
     - 定額の値引きが上限を超える: 422
     - 適用範囲が指すカテゴリ・商品が存在しない: 404
     - 受給者数が上限を超える: 409

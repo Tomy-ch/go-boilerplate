@@ -213,6 +213,8 @@ type MethodNotAllowed405JSONResponse ErrorResponse
 
 type NotFound404JSONResponse ErrorResponse
 
+type PayloadTooLarge413JSONResponse ErrorResponse
+
 type ServiceUnavailable503JSONResponse ErrorResponse
 
 type Unauthorized401JSONResponse ErrorResponse
@@ -455,6 +457,20 @@ func (response PatchProductsDetail409JSONResponse) VisitPatchProductsDetailRespo
 	return err
 }
 
+type PatchProductsDetail413JSONResponse struct{ PayloadTooLarge413JSONResponse }
+
+func (response PatchProductsDetail413JSONResponse) VisitPatchProductsDetailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PayloadTooLarge413JSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type PatchProductsDetail422JSONResponse struct {
 	UnprocessableEntity422JSONResponse
 }
@@ -609,6 +625,20 @@ func (response PostProductsDiscontinue409JSONResponse) VisitPostProductsDisconti
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PostProductsDiscontinue413JSONResponse struct{ PayloadTooLarge413JSONResponse }
+
+func (response PostProductsDiscontinue413JSONResponse) VisitPostProductsDiscontinueResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PayloadTooLarge413JSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -892,6 +922,20 @@ func (response PatchProductsStock409JSONResponse) VisitPatchProductsStockRespons
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PatchProductsStock413JSONResponse struct{ PayloadTooLarge413JSONResponse }
+
+func (response PatchProductsStock413JSONResponse) VisitPatchProductsStockResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PayloadTooLarge413JSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
 	_, err := buf.WriteTo(w)
 	return err
 }

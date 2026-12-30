@@ -17,7 +17,6 @@ import (
 	rt "go-boilerplate/internal/usecase/boundary/realtime"
 	mock_tx "go-boilerplate/internal/usecase/boundary/tx/mock"
 	"go-boilerplate/internal/usecase/tools/paging"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 	"go-boilerplate/pkg/xerrors"
@@ -27,7 +26,7 @@ import (
 func newTestCursor(t *testing.T, updatedAt time.Time, id uuid.UUID, first int) *paging.Cursor {
 	t.Helper()
 	encoded := paging.EncodeCursor(updatedAt.Format(time.RFC3339Nano), id.String())
-	cursor, err := paging.NewCursor(&encoded, ptr.To(first))
+	cursor, err := paging.NewCursor(&encoded, new(first))
 	require.NoError(t, err)
 	return cursor
 }
@@ -35,7 +34,7 @@ func newTestCursor(t *testing.T, updatedAt time.Time, id uuid.UUID, first int) *
 // newFirstPageCursor は、先頭ページを指すカーソルを組み立てます。
 func newFirstPageCursor(t *testing.T, first int) *paging.Cursor {
 	t.Helper()
-	cursor, err := paging.NewCursor(nil, ptr.To(first))
+	cursor, err := paging.NewCursor(nil, new(first))
 	require.NoError(t, err)
 	return cursor
 }
@@ -43,7 +42,7 @@ func newFirstPageCursor(t *testing.T, first int) *paging.Cursor {
 func newBrokenCursor(t *testing.T) *paging.Cursor {
 	t.Helper()
 	encoded := paging.EncodeCursor("not-a-time", "not-a-uuid")
-	cursor, err := paging.NewCursor(&encoded, ptr.To(10))
+	cursor, err := paging.NewCursor(&encoded, new(10))
 	require.NoError(t, err)
 	return cursor
 }
@@ -214,18 +213,23 @@ func Test_usecase_ListInquiries(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("管理者でなければ読まない", func(t *testing.T) {
+		t.Run("認可が拒否された場合は読まない", func(t *testing.T) {
 			t.Parallel()
+
+			authn := newResolvedAuthn(t, uuidtestkit.NewTestFromSalt(t, "caller"))
+			denied := xerrors.Wrap(authz.ErrForbidden, "denied")
 			u, d := newTestUsecase(t)
 
-			d.authz.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
-				Return(apperror.ErrPermissionDenied)
+			d.authz.EXPECT().
+				Authorize(gomock.Any(), authn, authz.ActionInquiryList, authz.NewResource("inquiry", nil)).
+				Return(denied)
 
-			_, err := u.ListInquiries(context.Background(), newTestAuthn(t), ListInquiriesParams{
+			actual, err := u.ListInquiries(context.Background(), authn, ListInquiriesParams{
 				Cursor: newFirstPageCursor(t, 10),
 			})
 
-			require.ErrorIs(t, err, apperror.ErrPermissionDenied)
+			require.ErrorIs(t, err, denied)
+			assert.Nil(t, actual)
 		})
 
 		t.Run("カーソルがnilなら、位置も一覧も読まずErrInvalidArgumentを返す", func(t *testing.T) {
@@ -239,7 +243,7 @@ func Test_usecase_ListInquiries(t *testing.T) {
 			require.ErrorIs(t, err, apperror.ErrInvalidArgument)
 		})
 
-		t.Run("管理者でなければ、カーソルがnilでも認可の拒否を返す", func(t *testing.T) {
+		t.Run("認可が拒否された場合、カーソルがnilでも認可のエラーを返す", func(t *testing.T) {
 			t.Parallel()
 			u, d := newTestUsecase(t)
 
@@ -251,7 +255,7 @@ func Test_usecase_ListInquiries(t *testing.T) {
 			require.ErrorIs(t, err, apperror.ErrPermissionDenied)
 		})
 
-		t.Run("管理者でなければ、カーソルが壊れていても認可の拒否を返す", func(t *testing.T) {
+		t.Run("認可が拒否された場合、カーソルが壊れていても認可のエラーを返す", func(t *testing.T) {
 			t.Parallel()
 			u, d := newTestUsecase(t)
 
@@ -355,16 +359,21 @@ func Test_usecase_GetInquiryHistory(t *testing.T) {
 			require.ErrorIs(t, err, apperror.ErrNotFound)
 		})
 
-		t.Run("管理者でなければ読まない", func(t *testing.T) {
+		t.Run("認可が拒否された場合は読まない", func(t *testing.T) {
 			t.Parallel()
+
+			authn := newResolvedAuthn(t, uuidtestkit.NewTestFromSalt(t, "caller"))
+			denied := xerrors.Wrap(authz.ErrForbidden, "denied")
 			u, d := newTestUsecase(t)
 
-			d.authz.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
-				Return(apperror.ErrPermissionDenied)
+			d.authz.EXPECT().
+				Authorize(gomock.Any(), authn, authz.ActionInquiryReadAll, authz.NewResource("inquiry", nil)).
+				Return(denied)
 
-			_, err := u.GetInquiryHistory(context.Background(), newTestAuthn(t), OperatorHistoryParams{})
+			actual, err := u.GetInquiryHistory(context.Background(), authn, OperatorHistoryParams{})
 
-			require.ErrorIs(t, err, apperror.ErrPermissionDenied)
+			require.ErrorIs(t, err, denied)
+			assert.Nil(t, actual)
 		})
 	})
 }
@@ -429,16 +438,21 @@ func Test_usecase_Reply(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("管理者でなければ、内部IDが未解決でも認可のエラーを返して追加しない", func(t *testing.T) {
+		t.Run("認可が拒否された場合、内部IDが未解決でも認可のエラーを返して追加しない", func(t *testing.T) {
 			t.Parallel()
+
+			authn := newTestAuthn(t)
+			denied := xerrors.Wrap(authz.ErrForbidden, "denied")
 			u, d := newTestUsecase(t)
 
-			d.authz.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
-				Return(apperror.ErrPermissionDenied)
+			d.authz.EXPECT().
+				Authorize(gomock.Any(), authn, authz.ActionInquiryReply, authz.NewResource("inquiry", nil)).
+				Return(denied)
 
-			_, err := u.Reply(context.Background(), newTestAuthn(t), ReplyParams{Body: "確認します"})
+			actual, err := u.Reply(context.Background(), authn, ReplyParams{Body: "確認します"})
 
-			require.ErrorIs(t, err, apperror.ErrPermissionDenied)
+			require.ErrorIs(t, err, denied)
+			assert.Empty(t, actual)
 		})
 
 		t.Run("問い合わせが無ければ採番せずNotFoundを返す", func(t *testing.T) {
@@ -544,7 +558,7 @@ func Test_decodeInquiryCursor(t *testing.T) {
 		t.Run("キーの個数が合わなければ不正引数を返す", func(t *testing.T) {
 			t.Parallel()
 			encoded := paging.EncodeCursor("only-one-key")
-			cursor, err := paging.NewCursor(&encoded, ptr.To(10))
+			cursor, err := paging.NewCursor(&encoded, new(10))
 			require.NoError(t, err)
 
 			_, err = decodeInquiryCursor(cursor)
@@ -555,7 +569,7 @@ func Test_decodeInquiryCursor(t *testing.T) {
 		t.Run("更新日時が解釈できなければ不正引数を返す", func(t *testing.T) {
 			t.Parallel()
 			encoded := paging.EncodeCursor("not-a-time", uuidtestkit.NewTestFromSalt(t, "boundary").String())
-			cursor, err := paging.NewCursor(&encoded, ptr.To(10))
+			cursor, err := paging.NewCursor(&encoded, new(10))
 			require.NoError(t, err)
 
 			_, err = decodeInquiryCursor(cursor)
@@ -566,7 +580,7 @@ func Test_decodeInquiryCursor(t *testing.T) {
 		t.Run("IDが解釈できなければ不正引数を返す", func(t *testing.T) {
 			t.Parallel()
 			encoded := paging.EncodeCursor(baseTime.Format(time.RFC3339Nano), "not-a-uuid")
-			cursor, err := paging.NewCursor(&encoded, ptr.To(10))
+			cursor, err := paging.NewCursor(&encoded, new(10))
 			require.NoError(t, err)
 
 			_, err = decodeInquiryCursor(cursor)
@@ -588,7 +602,7 @@ func Test_encodeInquiryCursor(t *testing.T) {
 
 			encoded := encodeInquiryCursor(i)
 
-			cursor, err := paging.NewCursor(&encoded, ptr.To(10))
+			cursor, err := paging.NewCursor(&encoded, new(10))
 			require.NoError(t, err)
 			decoded, err := decodeInquiryCursor(cursor)
 			require.NoError(t, err)

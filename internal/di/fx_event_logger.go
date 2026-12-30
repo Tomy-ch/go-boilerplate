@@ -85,6 +85,8 @@ func (f *fxEventLogger) LogEvent(event fxevent.Event) {
 		f.record(e.Err,
 			"Rollback failed", nil,
 			f.logger.Debug, "Application rolled back")
+	case *fxevent.OnStartExecuting, *fxevent.OnStopExecuting, *fxevent.BeforeRun,
+		*fxevent.Run, *fxevent.Invoking, *fxevent.Stopping:
 	}
 }
 

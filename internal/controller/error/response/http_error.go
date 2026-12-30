@@ -61,7 +61,7 @@ const (
 	// errorMessageUnsupportedMediaType は、サポートされていないファイル形式・Content-Type の場合のエラーメッセージです。
 	errorMessageUnsupportedMediaType = "サポートされていないファイル形式です。形式をご確認のうえ再度お試しください。"
 	// errorMessagePayloadTooLarge は、リクエストペイロードが許容サイズを超える場合のエラーメッセージです。
-	errorMessagePayloadTooLarge = "ファイルサイズが大きすぎます。上限を超えないファイルで再度お試しください。"
+	errorMessagePayloadTooLarge = "送信する内容が大きすぎます。サイズを小さくして再度お試しください。"
 	// errorMessageTooManyRequests は、リクエストが多すぎる場合に使用されるエラーメッセージです。
 	errorMessageTooManyRequests = "リクエストが多すぎます。しばらくしてから再度お試しください。"
 	// errorMessageGone は、対象が既に失われ取り直しが必要な場合のエラーメッセージです。

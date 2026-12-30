@@ -36,7 +36,7 @@ a decision (an ADR); the *list* of them is a living reference.
 - **Template**: copy [`template.md`](template.md).
 - **Meta**: [`0000-record-architecture-decisions.md`](0000-record-architecture-decisions.md) records the decision to use ADRs and this classification.
 - **Translation**: each ADR has a `<name>.ja.md` beside it (via the `canonicalize-doc` flow).
-- **Upstream deviations**: while this repository is distributed as a boilerplate it operates under exceptions to the above, recorded in [`docs/get-started/boilerplate-only-conventions.md`](../get-started/boilerplate-only-conventions.md). They do not apply to a project built from it. <!-- boilerplate-only:line -->
+- **Upstream deviations**: while this repository is distributed as a boilerplate, a revision of the same decision rewrites its accepted ADR in place. When the conclusion changes, the previous position and the reason it was dropped go in *Alternatives Considered*. This and the other exceptions to the above are recorded in [`docs/get-started/boilerplate-only-conventions.md`](../get-started/boilerplate-only-conventions.md). They do not apply to a project built from it. <!-- boilerplate-only:line -->
 
 ## Log
 
@@ -81,22 +81,22 @@ can enumerate them. The tag has no reader once setup is done.
 | [0023](0023-priority-ordered-middleware-chain.md) | Build the middleware chain as a priority-ordered, data-driven list | accepted |
 | [0024](0024-outbound-http-resilience.md) | Provide an outbound-HTTP resilience foundation (retry / circuit breaker / retry budget / dual timeout) | accepted |
 | [0025](0025-egress-ssrf-guard.md) | Adopt an egress SSRF / dial-guard security posture for outbound HTTP | accepted |
-| [0026](0026-sql-first-data-access.md) | SQL-first data access | accepted |
-| [0027](0027-sqlc-type-safe-sql.md) | Generate type-safe SQL access with sqlc | accepted |
-| [0028](0028-merged-dml-schema-as-sqlc-input.md) | Use merged DML and a dumped schema as sqlc's single input | accepted |
+| [0026](0026-sql-schema-generated-queries.md) | Define the schema in SQL, and build queries from code generated from it | accepted |
+| [0027](0027-gorm-gen-dao.md) | Use GORM Gen for typed queries, limited to forms a checker accepts | accepted |
+| [0028](0028-dao-from-migrated-database.md) | Generate the DAO from a database built by the migrations | accepted |
 | [0029](0029-append-only-immutable-migrations.md) | Treat migrations as append-only and immutable | accepted |
 | [0030](0030-sequential-migration-ids.md) | Use sequential 6-digit migration IDs with CI-enforced gap and pair checks | accepted |
 | [0031](0031-master-data-via-migration.md) | Ship master data via migration; keep transactional seed out of production | accepted |
 | [0032](0032-lightweight-cqrs.md) | Adopt lightweight CQRS — Repository for writes, QueryService for reads | accepted |
-| [0033](0033-system-cqrs-dml-category.md) | Introduce system_cqrs as a fourth DML category outside the CQRS split | accepted |
+| [0033](0033-system-cqrs-category.md) | Introduce system_cqrs as a fourth data-access category outside the CQRS split | accepted |
 | [0034](0034-commandservice-atomicity-criterion.md) | Cross-aggregate operations: usecase + outbox by default, a synchronous lock when a guard must not go stale, CommandService only for single-tx atomicity | accepted |
-| [0035](0035-transaction-retry-idempotent-callers.md) | Retry transactions on serialization conflict; require callers to be idempotent | accepted |
+| [0035](0035-transaction-retry-idempotent-callers.md) | Retry transactions on conflict; never retry an unknown outcome | accepted |
 | [0036](0036-ordered-pessimistic-row-locks.md) | Serialize contended writes with ordered pessimistic row locks taken before the guarded condition | accepted |
 | [0037](0037-uuidv7-identifiers.md) | Use UUIDv7 (time-ordered) identifiers for all entity primary keys | accepted |
 | [0038](0038-two-scale-quantity-model.md) | Hold a quantity in two scales — exact decimal for precision, integer minor unit for settlement | accepted |
 | [0039](0039-domain-lexicon.md) | Cross-aggregate value objects live in a curated domain lexicon (`internal/domain/lexicon`) | accepted |
 | [0040](0040-uber-fx-di.md) | Adopt Uber Fx for dependency injection and lifecycle | accepted |
-| [0041](0041-fx-neutral-di-abstraction.md) | Contain fx behind a neutral DI abstraction (Registrar / Shutdowner) | accepted |
+| [0041](0041-fx-neutral-di-abstraction.md) | Contain fx behind a neutral DI abstraction (Registrar) | accepted |
 | [0042](0042-env-gated-wiring.md) | Swap implementations per environment via DI (env-gated wiring) | accepted |
 | [0043](0043-subsystem-typed-config-loaders.md) | Subsystem-scoped envPrefix typed config loaders | accepted |
 | [0044](0044-config-default-vs-required-governance.md) | Governance: default-in-code (immutable) vs required-in-file (variable) | accepted |
@@ -104,10 +104,10 @@ can enumerate them. The tag has no reader once setup is done.
 | [0046](0046-embedded-self-contained-binary.md) | go:embed bundles config (.env) and migrations for a self-contained binary | accepted |
 | [0047](0047-apperror-protocol-agnostic-errors.md) | Protocol-agnostic aggregated error classification (apperror) | accepted |
 | [0048](0048-error-metadata-code-message-details.md) | Protocol-neutral error metadata (code / message / details) on top of apperror | accepted |
-| [0049](0049-error-details-opt-in-gate.md) | Opt-in gate for error-response details via schema split (refines 0043) | accepted |
+| [0049](0049-error-details-opt-in-gate.md) | Opt-in gate for error-response details via schema split (refines 0048) | accepted |
 | [0050](0050-broker-agnostic-worker-scaffold.md) | Broker-agnostic pull-ack worker scaffold | accepted |
 | [0051](0051-out-of-scope-push-streaming-brokers.md) | Push-type brokers and streaming-log platforms are out of scope for the worker port | accepted (exclusion) |
-| [0052](0052-sqs-adapter-opt-in.md) | SQS adapter is opt-in and not linked into the default binary | superseded by [0052](0053-broker-sdk-isolation-measured-as-coupling.md) |
+| [0052](0052-sqs-adapter-opt-in.md) | SQS adapter is opt-in and not linked into the default binary | superseded by [0053](0053-broker-sdk-isolation-measured-as-coupling.md) |
 | [0053](0053-broker-sdk-isolation-measured-as-coupling.md) | Measure broker-SDK isolation as coupling, not as linkage | accepted |
 | [0054](0054-transactional-outbox.md) | Transactional outbox: emit events within the business transaction | accepted |
 | [0055](0055-at-least-once-outbox-poll.md) | At-least-once delivery via polling (transport-level retry disabled) | accepted |
@@ -172,6 +172,7 @@ can enumerate them. The tag has no reader once setup is done.
 | [0114](0114-predicate-defined-set-writes-on-commandservice.md) | Admit a write whose target rows are named only by a predicate to CommandService | accepted |
 | [0115](0115-isolate-release-image-signing.md) | Isolate release-image signing from the privileged build | accepted |
 | [0116](0116-declared-ci-gate.md) | Decide the required pull request checks from a declaration | accepted |
+| [0117](0117-separate-database-roles.md) | Separate the database roles for migration and application | accepted |
 
 Frontmatter fields: `status`, `date`, `deciders`, `supersedes` / `superseded-by`, `tags`.
 Consequences follow the MADR standard (`Positive` / `Negative`; optional `Neutral`).

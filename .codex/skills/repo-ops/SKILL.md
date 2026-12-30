@@ -39,7 +39,7 @@ Three facts explain almost everything below:
 | Symptom | Where the fix lives |
 | --- | --- |
 | `docker compose ps` empty / "port 5432 already allocated" / service not found | §1 |
-| `schema.gen.sql` or sqlc output drifts, `gen-db-artifacts-check` fails | §2 |
+| `schema.gen.sql` or the DAO drifts, `gen-db-artifacts-check` fails | §2 |
 | `make gen-query` fails to reach the DB, or two checkouts clobber each other | §3 |
 | `git add` / `restore` → permission denied on a generated dir | §4 |
 | Tests / migrations hit the wrong database after `make slot-acquire` | §5 |
@@ -159,34 +159,32 @@ COMPOSE_PROJECT_NAME=gobp-shared docker compose exec -T database psql -U postgre
 
 ## 2. Generated DB artifacts drift → `gen-db-artifacts-check` fails
 
-`database/gen/schema.gen.sql` and the sqlc output (`internal/infrastructure/rdb/sqlc/gen/*.gen.sql.go`,
-`database/gen/*.gen.sql`) are produced by `make gen-query`. Any change under `database/migrations/**`,
-`database/dml/**`, or `docker/database/**` changes them, so committing the source without the
+`database/gen/schema.gen.sql` and the DAO (`internal/infrastructure/rdb/dao/gen/**`) are produced by
+`make gen-query`. A change under `database/migrations/**` or `docker/database/**` can change them, so committing the source without the
 regenerated output fails the CI check (regenerate → `git diff`).
 
 ```bash
 make infra-start
-make gen-query                     # dump-schema → merge-dml → sqlc generate → fmt
-git add database/gen internal/infrastructure/rdb/sqlc/gen
+make gen-query                     # dump-schema → gen-db-schema → gen-dao → fmt
+git add database/gen docs/db-schema internal/infrastructure/rdb/dao/gen
 ```
 
-Rule of thumb: **a schema- or DML-affecting change and its regenerated artifacts belong in the same
-change.** If CI reports drift while the PR touches no SQL source, it is generator-side drift (sqlc
+Rule of thumb: **a schema-affecting change and its regenerated artifacts belong in the same
+change.** If CI reports drift while the PR touches no SQL source, it is generator-side drift (GORM Gen
 version, stale artifacts on the base) — regenerate locally, or refresh the base and merge.
 
-## 3. `make gen-query` — needs infra up, and `gen_schema` is shared
+## 3. `make gen-query` — needs infra up, and a database this checkout owns
 
-`dump-schema` no longer dumps your `local` database. It bootstraps a dedicated **`gen_schema`**
-database (`SCHEMA_GEN_DB` in `.makefiles/database/gen.mk`), drops its tables, migrates it up from
+`dump-schema` no longer dumps your `local` database. It drops a dedicated throwaway
+database (`gen_schema`, or `gen_schema_wt<N>` while a slot is held), creates it again from
 *this branch's* migrations, and dumps that. So stale tables in your working database can no longer
 leak into generated code — but two consequences remain:
 
 - It still talks to the shared Postgres via `docker compose exec database`, so the infra must be up
   (§1); otherwise it dies with a connection error.
-- **`gen_schema` is a single database name inside the one shared instance.** Two checkouts running
-  `make gen-query` at the same time rebuild the same database and corrupt each other's output. Run
-  schema generation in one checkout at a time. (This constraint currently lives only in the
-  `gen.mk` comment — it is not in `docs/`.)
+- **A worktree holding no slot owns no database, so the target fails there.** Run
+  `make slot-acquire` first. Each owner has its own throwaway database, so two checkouts
+  never rebuild each other's database (`docs/maintenance/db-worktree-pool.md`).
 
 ## 4. `git` refuses a generated directory — it became root-owned
 
@@ -208,18 +206,11 @@ Trap: `git restore docs/portal` to clean up root-owned files also **reverts hand
 ## 5. Wrong database after acquiring a slot, or after switching branches
 
 `make slot-acquire` writes `.gobp-db-slot` and make propagates `DB_NAME_LOCAL` / `DB_NAME_TEST`
-(`wt<N>_local` / `wt<N>_test`) from it. Two traps follow:
+(`wt<N>_local` / `wt<N>_test`) from it. Two points follow:
 
-- **`db-init` / `db-local-reinit` / `db-test-reinit` hardcode `DB=local` / `DB=test`.** After
-  acquiring a slot they rebuild the *shared* databases, not yours — destructive to whoever is using
-  them. Target your own explicitly:
-
-  ```bash
-  set -a; . ./.gobp-db-slot; set +a
-  make db-reinit DB="$DB_NAME_LOCAL"      # drop tables → migrate-up → seed
-  make db-reinit DB="$DB_NAME_TEST"
-  ```
-
+- **`db-init` / `db-local-reinit` / `db-test-reinit` rebuild the databases this checkout owns** —
+  the slot's while one is held, `local` / `test` in the main checkout — and the data they held is
+  lost. In a worktree without a slot they fail; run `make slot-acquire` first.
 - **A bare `go test ./...` does not see `DB_NAME_TEST`** — make exports it, your shell does not — so
   it silently connects to the shared `test` database, which another branch's migrations may own.
   Run `make go-test` (or export the variable yourself).
@@ -227,8 +218,8 @@ Trap: `git restore docs/portal` to clean up root-owned files also **reverts hand
 Integration tests (`internal/integration`, `internal/infrastructure/rdb/**`) do not migrate anything;
 they expect a migrated + seeded database. After switching to a branch with different migrations,
 rebuild first — `make slot-acquire` does it for slot databases, `make db-test-reinit` for the shared
-`test`. Prefer `db-reinit` over `db-init`: `db-init` runs `migrate-down` first and cannot recover a
-dirty schema whose `.down.sql` no longer exists.
+`test`. Prefer `db-local-reinit` / `db-test-reinit` over `db-init`: `db-init` runs `migrate-down`
+first and cannot recover a dirty schema whose `.down.sql` no longer exists.
 
 ## 6. pre-push `secret-scan` flags a secret you did not add
 
@@ -563,15 +554,15 @@ change.
 Two facts make an apparently clean merge incomplete, and `resolve-merge` owns the corrective
 procedure.
 
-**Most conflict markers land in files that must not be edited.** `*.gen.go`, `*.sql.go`,
-`*_mock.go`, `openapi.gen.yaml`, `database/gen/*.gen.sql`, generated `docs/` trees, and pin lockfiles
+**Most conflict markers land in files that must not be edited.** `*.gen.go`,
+`*_mock.go`, `openapi.gen.yaml`, `database/gen/schema.gen.sql`, generated `docs/` trees, and pin lockfiles
 all have a generator or resolver. Choosing either side can remove the markers and pass review while
 leaving an artifact that cannot be reproduced from its source; a later `gen-*-artifacts-check` then
 fails in someone else's pull request.
 
-**A merge with no markers is not necessarily finished.** `database/gen/*.gen.sql` concatenates DML
-files, so two branches can add separate inputs without a textual conflict and still leave the
-derived output stale. Hand the operation to `resolve-merge`: use the pull request's `baseRefName`,
+**A merge with no markers is not necessarily finished.** The schema dump and the DAO are generated
+from the whole migration set, so two branches can each add a migration without a textual conflict and
+still leave both stale. Hand the operation to `resolve-merge`: use the pull request's `baseRefName`,
 merge rather than rebase, and pass the base explicitly during a hotfix.
 
 <!-- sample-api:begin -->
@@ -583,7 +574,7 @@ domain (user / product / purchase / …) without registering them leaves danglin
 removal, which the CI job catches by actually performing the removal and then building, linting, and
 testing. Nothing local fails — this is CI-only unless you run it yourself.
 
-When you add sample-domain files (handler, usecase, domain, repository, DML, migration, seed, spec,
+When you add sample-domain files (handler, usecase, domain, repository, migration, seed, spec,
 integration test, sample-only generated output), add their paths to the matching domain entry. Lines
 mixed into shared files are handled with `sample-api` marker comments instead of paths. Preview the
 effect without deleting anything:
@@ -602,7 +593,7 @@ DRY_RUN=1 make setup-remove-sample-api
 - ✅ Prefer `make` over raw `docker compose`; when raw compose is unavoidable, set
   `COMPOSE_PROJECT_NAME=gobp-shared` / `-p gobp-shared` explicitly (§1).
 - ✅ Prefer the dockerized `--user root … chown` recovery over host `sudo`.
-- ❌ Do not hand-edit generated artifacts (`*.gen.go`, `*.sql.go`, `*_mock.go`, `openapi.gen.yaml`,
+- ❌ Do not hand-edit generated artifacts (`*.gen.go`, `*_mock.go`, `openapi.gen.yaml`,
   `schema.gen.sql`, `docs/portal/guides/**`, pinned digests/SHAs) — regenerate or use the owning skill.
-- ❌ Do not commit a schema- or DML-affecting change without its regenerated artifacts (§2), and do
+- ❌ Do not commit a schema-affecting change without its regenerated artifacts (§2), and do
   not commit a materialized `env/.env` (§7).

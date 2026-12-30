@@ -69,7 +69,8 @@ flowchart TB
   同じ形の scheme が 2 つあっても区別できる
 - 認証器が無く Bearer でもない scheme は拒否する。誰も検証できない資格情報は受け入れない
   （ADR-0021 (optional-authentication-fail-closed)）。Realtime module を持たない `serve` graph が stream ticket に返すのがこれ
-- 委譲の有無にかかわらず、失敗は `ctxhelper.SetAuthnFailure` で記録され HTTP ステータスを持つ（Bearer フローと同じ）
+- 委譲の有無にかかわらず、失敗は `ctxhelper.SetAuthnFailure` で記録され HTTP ステータスを持つ（Bearer フローと同じ）。
+  記録の例外は `ErrAuthnSlotNotFound` だけで、記録先のスロットが無いため記録できない。スロットの仕込みは `oapi.Middleware` が保証する
 
 spec は `/metrics` に `BasicAuth` も宣言しているが、その operation は ops skipper が検証パイプラインの外に置くためここへ到達しない（ADR-0020 (metrics-endpoint-auth-exception)）。ops でない operation が `BasicAuth` を宣言すると、その `SchemeAuthenticator` が現れるまでここで拒否される。
 

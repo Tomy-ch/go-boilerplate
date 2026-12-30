@@ -115,6 +115,12 @@ func Test_CodeOwners(t *testing.T) {
 			require.NoError(t, CodeOwners([]string{"@octocat", "@example-org/security", "owner@example.com"}))
 		})
 
+		t.Run("途中に # を含むメールアドレスを通す", func(t *testing.T) {
+			t.Parallel()
+
+			require.NoError(t, CodeOwners([]string{"foo#bar@example.com"}))
+		})
+
 		t.Run("1 文字の利用者名を通す", func(t *testing.T) {
 			t.Parallel()
 
@@ -148,6 +154,12 @@ func Test_CodeOwners(t *testing.T) {
 			t.Parallel()
 
 			require.ErrorIs(t, CodeOwners([]string{"owner@localhost"}), ErrOwner)
+		})
+
+		t.Run("コメントの始まりと読まれる、# で始まるメールアドレスを拒む", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, CodeOwners([]string{"#foo@example.com"}), ErrOwner)
 		})
 
 		t.Run("末尾がハイフンの名前を拒む", func(t *testing.T) {

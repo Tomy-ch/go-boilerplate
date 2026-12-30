@@ -182,13 +182,15 @@ Python のツールは、`mise.toml` が全ツールのバージョンを持つ�
 
 **すべての境界で既定は拒否。** 外向きの dial ガード（`internal/observability/httpclient/egress_guard.go`、[ADR-0025](../adr/0025-egress-ssrf-guard.ja.md)）は link-local（unicast と multicast）/ unspecified / bogon を無条件に拒否し、loopback / private / CGNAT は呼び出し側が context で明示 opt-in しない限り拒否します。未設定は安全側の `false` に解決されます。エラー詳細の露出（`internal/controller/httpstack/errorhandler/detail_exposure.go`）も同じ形で、route 不一致・operation 未解決・`operationId` 空・未 opt-in がすべて**拒否**に評価されます。どちらの制御にも「書き忘れると開く」状態がありません。
 
+**アプリは自分のスキーマを変えられない。** アプリは、migration が作った表の定義の変更も、削除も、`TRUNCATE` もできないデータベースの役割で接続します。migration は、表を所有する別の役割で動かします（[ADR-0117 (separate-database-roles)](../adr/0117-separate-database-roles.ja.md)）。
+
 **リクエスト境界の権威は spec。** リクエスト検証と認証は、ハンドラに手書きしたチェックではなく OpenAPI ドキュメントから実行時に強制されます（[ADR-0016](../adr/0016-spec-driven-request-validation.ja.md)）。直接の帰結として、**spec の差分をレビューすることがセキュリティ姿勢をレビューすること**になります。`security` 要求を書き忘れた operation はハンドラをどう書こうと無防備で、Go のレビューをいくら重ねても表に出ません。業務妥当性のルールは意図的にここに置きません。判定権限は domain 層が単独で持ちます（[ADR-0017](../adr/0017-validation-value-authority.ja.md)）ので、両者が互いへ滲み出しません。
 
 **URL 内のクレデンシャルは transport だけでなくログの問題でもある。** Realtime Delivery は SSE ストリームを**クエリパラメータ**で運ぶ ticket で認証します。`EventSource` が `Authorization` ヘッダを送れないためです（[ADR-0074](../adr/0074-query-ticket-stream-authentication.ja.md)）。この選択は、クレデンシャルを、インフラが既定でコピーするリクエストの部分——URL——へ移します。プロセス内での答えはログと span 属性からそれを削ることですが、それが届くのは自分のプロセスが書くものだけです。load balancer・proxy・CDN はそれぞれ独自にクエリ文字列をログするため、stream の経路ではデプロイ側がそれを除外またはマスクしなければなりません（[realtime-delivery.ja.md §4.2](realtime-delivery.ja.md#42-deployment-側)）。これが許容できる理由となる緩和策は、ticket が短命で単一の宛先に紐づき単一目的である——ストリームを認証するだけで何も認可しない——こと、そして明示的に失効可能なことです。なお stream の security scheme は OpenAPI ドキュメント上の第二の authenticator でもあるため、上の規則はそれにも当てはまります——`security` 要求を書き忘れた operation は無防備で、それを捕まえるのは spec の差分レビューです。
 
 **逃げ道は名前付きで狭く、grep できる。** `ContextWithAllowPrivateNetwork`、エラースキーマを詳細露出へ opt-in させる `details` プロパティ、宣言された認証例外としての `/metrics`（[ADR-0020](../adr/0020-metrics-endpoint-auth-exception.ja.md)）は、いずれも検索して列挙できる具体的な seam です。汎用フラグは 1 つもありません。汎用フラグは「全員が立てるもの」になるからです。
 
-2 つの不在は保留ではなく意図です。アプリ内 rate limiter は持たず（[ADR-0108](../adr/0108-no-in-app-rate-limiter.ja.md)）、レスポンスは spec に対して検証しません（[ADR-0016](../adr/0016-spec-driven-request-validation.ja.md)）。SQL インジェクションはレビューではなく構造で扱い、クエリは sqlc 生成のためパラメータ化されます（[ADR-0027](../adr/0027-sqlc-type-safe-sql.ja.md)）。`gosec` は権威ある golangci gate で動きます（[ADR-0088](../adr/0088-layered-golangci-config.ja.md)）。
+2 つの不在は保留ではなく意図です。アプリ内 rate limiter は持たず（[ADR-0108](../adr/0108-no-in-app-rate-limiter.ja.md)）、レスポンスは spec に対して検証しません（[ADR-0016](../adr/0016-spec-driven-request-validation.ja.md)）。SQL インジェクションはレビューではなく構造で扱い、アプリケーションのクエリは、実行時にしか決まらない値を、生成した DAO か固定の SQL の定数を通して、バインドパラメータとして送ります。部分インデックスに合わせる必要がある条件は SQL に値を持つことがありますが、定数に限ります。固定の SQL の定数か `daoexpr` の関数の SQL に書いたものか、`daoexpr.EqConst` か `daoexpr.NotEqConst` に渡すものです。この 2 つの関数が受け取るのは英小文字と `_` だけの値で、列は検査の一覧に載ったものに限ります。DAO を使う場所では、ほかの書き方を `make go-dao-typecheck-ci` が拒否し、`depguard` が GORM を `internal/infrastructure/rdb/` の中に留めます（[ADR-0027](../adr/0027-gorm-gen-dao.ja.md)）。`gosec` は権威ある golangci gate で動きます（[ADR-0088](../adr/0088-layered-golangci-config.ja.md)）。
 
 再発見ではなくコピーする価値のある具体を 1 つ。Go の `netip.Addr.IsPrivate` は RFC1918 と ULA を覆いますが **CGNAT（`100.64.0.0/10`）を含みません**。そのためガードは自前の prefix チェックを持っています。標準ライブラリだけで dial ガードを再実装すると、この穴をそのまま引き継ぎます。
 

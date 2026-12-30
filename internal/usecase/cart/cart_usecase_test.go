@@ -16,7 +16,6 @@ import (
 	mock_token "go-boilerplate/internal/usecase/boundary/token/mock"
 	mock_tx "go-boilerplate/internal/usecase/boundary/tx/mock"
 	"go-boilerplate/pkg/decimal"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 	"go-boilerplate/pkg/xerrors"
@@ -56,7 +55,7 @@ func newTestProduct(t *testing.T, id uuid.UUID, amount string, quantity int, ima
 		Quantity:    quantity,
 		Status:      status,
 		Category:    category,
-		PublishedAt: ptr.To(time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)),
+		PublishedAt: new(time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)),
 		Images:      images,
 	}, testCreatedAt)
 	require.NoError(t, err)
@@ -404,7 +403,7 @@ func Test_usecase_findCart(t *testing.T) {
 			cartRepo.EXPECT().FindBySessionToken(gomock.Any(), token).Return(expected, nil)
 
 			actual, found, err := newTestUsecase(t, cartRepo, nil).
-				findCart(t.Context(), Subject{SessionToken: ptr.To(testSessionToken)})
+				findCart(t.Context(), Subject{SessionToken: new(testSessionToken)})
 			require.NoError(t, err)
 
 			assert.True(t, found)
@@ -423,7 +422,7 @@ func Test_usecase_findCart(t *testing.T) {
 
 			actual, found, err := newTestUsecase(t, cartRepo, nil).findCart(t.Context(), Subject{
 				UserID:       &userID,
-				SessionToken: ptr.To(testSessionToken),
+				SessionToken: new(testSessionToken),
 			})
 			require.NoError(t, err)
 
@@ -458,7 +457,7 @@ func Test_usecase_findCart(t *testing.T) {
 			cartRepo.EXPECT().FindBySessionToken(gomock.Any(), gomock.Any()).Times(0)
 
 			_, _, err := newTestUsecase(t, cartRepo, nil).
-				findCart(t.Context(), Subject{SessionToken: ptr.To(strings.Repeat("a", 10))})
+				findCart(t.Context(), Subject{SessionToken: new(strings.Repeat("a", 10))})
 
 			require.ErrorIs(t, err, cart.ErrInvalidSessionToken)
 		})
@@ -812,7 +811,7 @@ func Test_usecase_buildView(t *testing.T) {
 			assert.Equal(t, []ItemIssue{ItemIssuePriceDecreased}, actual.Items[1].Issues)
 			assert.Equal(t, []ItemIssue{ItemIssueNotFound}, actual.Items[2].Issues)
 			assert.Equal(t, int64(3900), actual.SubtotalAmount)
-			assert.Equal(t, ptr.To(newPrice(t, "9.00")), c.Items()[1].LastSeenPrice())
+			assert.Equal(t, new(newPrice(t, "9.00")), c.Items()[1].LastSeenPrice())
 			assert.Equal(t, &seen, c.Items()[2].LastSeenPrice())
 		})
 	})

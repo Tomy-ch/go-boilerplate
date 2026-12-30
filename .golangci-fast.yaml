@@ -77,6 +77,18 @@ linters:
               desc: "reflect は原則使用しないでください（型安全性・可読性を損なうため）。
                 必要な場合は設計を見直し、個別に相談してください。"
         # アプリケーションの健全性を保つためのルール
+        restrict_the_use_of_gorm: # GORM と、GORM Gen が生成した DAO の使用を、DB へのアクセスを実装する場所に限定します
+          files:
+            - "**/*.go"
+            - "!**/internal/infrastructure/rdb/**.go" # DAO を使う Repository の実装と、DAO の生成器では使用を許可します
+          list-mode: lax
+          deny:
+            - pkg: gorm.io/
+              desc: "GORM は internal/infrastructure/rdb の外で使用しないでください。
+                DB へのアクセスは、domain 層か usecase 層のインターフェースを通してください。"
+            - pkg: go-boilerplate/internal/infrastructure/rdb/dao/gen/
+              desc: "生成された DAO は internal/infrastructure/rdb の外で使用しないでください。
+                DB へのアクセスは、domain 層か usecase 層のインターフェースを通してください。"
         independent_apperror: # apperrorパッケージが責務の実装層にも依存しないことを保証します
           files:
             - "**/internal/apperror/**.go"
@@ -281,11 +293,7 @@ linters:
         - name: exported # exported な宣言にはドキュメントコメントを必須とする
           arguments:
             - "disableStutteringCheck" # 命名の stutter 検査は行わない
-        - name: var-naming
-          arguments:
-            - []
-            - []
-            - [{ skipPackageNameChecks: true }] # 変数名の命名規則をチェックしますが、パッケージ名のチェックはスキップします。これにより、パッケージ名が変数名と同じ場合でもエラーにならなくなります。
+        - name: var-naming # 変数名などの命名規則をチェックします
 
   exclusions:
     paths:
@@ -344,7 +352,6 @@ formatters:
   exclusions:
     paths:
       - ".*\\.gen\\.go$"
-      - ".*\\.sql\\.go$"
       - ".*mock_.*\\.go$"
       - "vendor/.*"
       - "node_modules/.*"

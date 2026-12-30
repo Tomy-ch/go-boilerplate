@@ -49,6 +49,8 @@ Also available via CLI:
 ./server migrate-down
 ```
 
+The command connects with `DB_USER` and `DB_PASSWORD`. Set them to the role that owns the tables (`app_owner` locally); the values in `env/.env` are for the application.
+
 ## Rules
 
 - **Keep existing migrations' executable SQL and version identifiers immutable.** For
@@ -56,7 +58,7 @@ Also available via CLI:
   [Database Migration](../../docs/rules.md#database-migration).
 - **Always create new files** — schema changes must be done via new migrations
 - **Create up and down as pairs** — rollback is impossible without down
-- **down must be the exact inverse of up** — table creation → DROP, column addition → DROP COLUMN
+- **down must be the exact inverse of up** — table creation → DROP, column addition → DROP COLUMN. A role is the exception: it belongs to the whole cluster, so down revokes its privileges and leaves the role in place.
 - **Be idempotent where possible** — use `IF NOT EXISTS` / `IF EXISTS`, except for a concurrent index build (below)
 - **No gaps in sequence numbers** — CI detects gaps (`migration-check.yaml`)
 
@@ -104,7 +106,7 @@ inferred. They answer different questions and move for different reasons:
 
 Both are `UNIQUE`. The consequence worth stating: **never order by `code`**. Ordering by `code` fuses the two
 roles, so the only way to change the display order becomes renumbering `code` — which silently breaks every
-client holding it as a constant and every `WHERE ... code = ...` in `database/dml/`.
+client holding it as a constant and every query under `internal/infrastructure/rdb/` that matches on `code`.
 
 A column that is not a reference master's ordering, but an order the *user* chooses and the API returns,
 is neither of these — it is named `display_sort` to keep it out of the pair
@@ -120,7 +122,8 @@ The `migration-check.yaml` workflow automatically verifies:
 
 ## Notes
 
-- Only place DDL (table definitions, schema changes) in this directory
-- DML (data manipulation) belongs in `database/dml/`
+- Place only DDL (table definitions, schema changes), the grants on those tables and the rows of reference masters in this directory
+  ([ADR-0031](../../docs/adr/0031-master-data-via-migration.md))
+- Queries (data manipulation) belong in `internal/infrastructure/rdb/`, written in Go with the generated DAO, or as fixed SQL where neither the DAO nor `daoexpr` can express them, or where they would change them in a way that matters
 - Seed data belongs in `database/seed/`
 - Initialization SQL (DB creation, extension setup) belongs in `docker/database/sql/`

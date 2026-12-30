@@ -116,9 +116,10 @@ That is the point — before this guard it quietly ran against the shared `test`
   `go test` only through `make` (`make go-test` / `go-test-cached` export it) — run DB-backed tests through
   those targets, since a bare `go test` gets neither `DB_NAME_TEST` nor the slot's issuer.
 - **extension bootstrap**: after `CREATE DATABASE` (guarded by an existence check) for
-  `wt<N>_local` / `wt<N>_test`, acquire sets the `pg_trgm` extension on each database (the same thing
-  the init script applies to `local` / `test`; a dynamically created worktree database needs it set
-  explicitly). Timezone is *not* set per database: the `database` service's `TZ` is written into
+  `wt<N>_local` / `wt<N>_test`, acquire sets the `pg_trgm` extension on each database (a
+  dynamically created worktree database needs it set explicitly). The rebuild that follows prepares the
+  roles and the ownership with the same SQL that the init script runs on `local` / `test`
+  (`docker/database/sql/lib/prepare-database.sql`). Timezone is *not* set per database: the `database` service's `TZ` is written into
   `postgresql.conf` at `initdb` time, so it is the cluster default and a database created later
   inherits it. The consequence is that a shared volume initialised before `TZ` was set keeps its old
   cluster default, and a slot leased in it shows that timezone in `psql` — the application is
@@ -127,7 +128,7 @@ That is the point — before this guard it quietly ran against the shared `test`
   been freed; the volume is shared by every worktree. See `env/README.md` (Changing the Timezone).
 - **schema safety**: after acquiring, acquire rebuilds `wt<N>_local` / `wt<N>_test` to the current
   branch's schema via drop → migrate → seed. Inheriting a slot another branch used is therefore safe.
-- **schema-generation isolation**: `dump-schema` and `gen-db-schema` (behind `make gen-query`) read
+- **schema-generation isolation**: `dump-schema`, `gen-db-schema` and `gen-dao` (behind `make gen-query`) read
   neither the shared `local` nor your own working database. They drop a throwaway database (`SCHEMA_GEN_DB` —
   `gen_schema_wt<N>` when a slot is held, `gen_schema` for the main checkout), create it again from
   *this* branch's migrations, and read that. Deterministic output needs an unconditional
@@ -140,8 +141,8 @@ That is the point — before this guard it quietly ran against the shared `test`
   its files, and resolves the database name only once for all of its steps. The lock is an flock on a
   per-user file whose location does not depend on `GOBP_DB_POOL_DIR`, so it does not outlive the
   processes that hold it. While a generation runs, its slot cannot be released, and no other worktree
-  can lease it. This is a local-only guard: CI migrates a fresh postgres service and calls `dump-schema-ci` and
-  `gen-db-schema-pages-ci` directly, so it never takes this path.
+  can lease it. This is a local-only guard: CI migrates a fresh postgres service and calls `dump-schema-ci`,
+  `gen-dao-ci` and `gen-db-schema-pages-ci` directly, so it never takes this path.
 - **in-use lock**: every target that checks the ownership of a database inside its recipe, and
   `make realtime-reset`, holds a shared lock on the slot from that check until the work ends. `db-init`
   and `db-reinit` hold it across all of their steps, and `slot-acquire` holds it across every step after

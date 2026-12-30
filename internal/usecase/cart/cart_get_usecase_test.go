@@ -16,7 +16,6 @@ import (
 	"go-boilerplate/internal/usecase/boundary/tx"
 	mock_tx "go-boilerplate/internal/usecase/boundary/tx/mock"
 	"go-boilerplate/pkg/decimal"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 	"go-boilerplate/pkg/xerrors"
@@ -309,7 +308,7 @@ func Test_usecase_GetCart(t *testing.T) {
 			uc := newGetUsecase(t, newPassthroughTx(t), cartRepo,
 				mock_product.NewMockRepository(ctrl), clocktestkit.NewMockClock(t, now))
 
-			actual, err := uc.GetCart(t.Context(), Subject{SessionToken: ptr.To(testSessionToken)})
+			actual, err := uc.GetCart(t.Context(), Subject{SessionToken: new(testSessionToken)})
 			require.NoError(t, err)
 
 			assert.NotNil(t, actual.ExpiresAt)
@@ -459,7 +458,7 @@ func Test_usecase_GetCart(t *testing.T) {
 			uc := newGetUsecase(t, newPassthroughTx(t), cartRepo,
 				mock_product.NewMockRepository(ctrl), clocktestkit.NewMockClock(t, now))
 
-			_, err := uc.GetCart(t.Context(), Subject{SessionToken: ptr.To("too-short")})
+			_, err := uc.GetCart(t.Context(), Subject{SessionToken: new("too-short")})
 
 			require.ErrorIs(t, err, cart.ErrInvalidSessionToken)
 		})

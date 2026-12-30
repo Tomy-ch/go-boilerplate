@@ -2,12 +2,14 @@ package driver
 
 import (
 	"context"
+	"database/sql"
 	"time"
 
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/infrastructure/rdb/pgerror"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
+	"go-boilerplate/pkg/xerrors"
 
 	"github.com/exaring/otelpgx"
 	"github.com/jackc/pgx/v5"
@@ -69,7 +71,7 @@ func (t *queryTracer) TraceQueryStart(
 	ctx = t.Tracer.TraceQueryStart(ctx, conn, data)
 	return context.WithValue(ctx, queryLogKey{}, queryLogData{
 		sql:          data.SQL,
-		args:         data.Args,
+		args:         withoutResultFormats(data.Args),
 		start:        time.Now(),
 		parentSpanID: parentSpanID,
 	})
@@ -79,7 +81,7 @@ func (t *queryTracer) TraceQueryStart(
 func (t *queryTracer) TraceQueryEnd(
 	ctx context.Context, conn *pgx.Conn, data pgx.TraceQueryEndData,
 ) {
-	err := data.Err
+	err := timeoutCause(ctx, data.Err)
 	data.Err = pgerror.SafeError(err)
 	t.Tracer.TraceQueryEnd(ctx, conn, data)
 
@@ -99,6 +101,27 @@ func (t *queryTracer) TraceQueryEnd(
 	default:
 		t.logger.Info(ctx, "DB query completed", t.endFields(ld, duration, nil)...)
 	}
+}
+
+// withoutResultFormats は、database/sql を通る問い合わせで stdlib が引数の先頭に付ける、結果の形式の指定を除きます。
+func withoutResultFormats(args []any) []any {
+	if len(args) == 0 {
+		return args
+	}
+	if _, ok := args[0].(pgx.QueryResultFormatsByOID); ok {
+		return args[1:]
+	}
+	return args
+}
+
+// timeoutCause は、errTxTimeout を理由に取り消された ctx での取り消しのエラーを、期限切れのエラーに直します。
+// database/sql が先に tx を終えたときの sql.ErrTxDone も、同じ取り消しの結果です。
+func timeoutCause(ctx context.Context, err error) error {
+	canceled := xerrors.Is(err, context.Canceled) || xerrors.Is(err, sql.ErrTxDone)
+	if canceled && xerrors.Is(context.Cause(ctx), errTxTimeout) {
+		return xerrors.Wrap(context.DeadlineExceeded, "timeout")
+	}
+	return err
 }
 
 // TracePrepareEnd は、Prepare のエラーの文を替えて、span に記録します。

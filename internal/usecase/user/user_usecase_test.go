@@ -553,16 +553,17 @@ func Test_usecase_ListUsersWithTotal(t *testing.T) {
 			p, err := paging.NewPageFrom1Based(&page, &perPage)
 			require.NoError(t, err)
 
+			authn := newTestAuthn(t)
 			uc := &usecase{
 				tracer:     lt,
-				authorizer: newDenyAuthorizer(ctrl),
+				authorizer: newDenyAuthorizer(ctrl, authn, authz.ActionUserList, nil),
 				userRepo:   mock_user.NewMockRepository(ctrl),
 				pftRepo:    mock_prefecture.NewMockRepository(ctrl),
 			}
 
-			actual, err := uc.ListUsersWithTotal(ctx, newTestAuthn(t), nil, p)
-			require.Nil(t, actual)
-			require.ErrorIs(t, err, authz.ErrForbidden)
+			actual, err := uc.ListUsersWithTotal(ctx, authn, nil, p)
+			require.ErrorIs(t, err, errDenied)
+			assert.Nil(t, actual)
 		})
 	})
 }
@@ -852,16 +853,17 @@ func Test_usecase_ListUsersFeed(t *testing.T) {
 			require.NoError(t, err)
 
 			// userRepo は EXPECT を持たないため、認可より先にリポジトリを呼ぶ実装に戻ると失敗する。
+			authn := newTestAuthn(t)
 			uc := &usecase{
 				tracer:     lt,
-				authorizer: newDenyAuthorizer(ctrl),
+				authorizer: newDenyAuthorizer(ctrl, authn, authz.ActionUserList, nil),
 				userRepo:   mock_user.NewMockRepository(ctrl),
 				pftRepo:    mock_prefecture.NewMockRepository(ctrl),
 			}
 
-			actual, err := uc.ListUsersFeed(ctx, newTestAuthn(t), cursor)
-			require.Nil(t, actual)
-			require.ErrorIs(t, err, authz.ErrForbidden)
+			actual, err := uc.ListUsersFeed(ctx, authn, cursor)
+			require.ErrorIs(t, err, errDenied)
+			assert.Nil(t, actual)
 		})
 	})
 }

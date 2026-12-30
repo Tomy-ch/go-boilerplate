@@ -14,7 +14,7 @@
 Delegate "business logic", "DB access", and "domain model operations" to Usecase / Domain / Infra, and keep the Controller thin.
 
 <!-- sample-api:begin -->
-The `usercount/`, `userpurge/` and `productimagegc/` directories are sample implementations. When building an actual service, use them as a reference and remove them if unnecessary.
+The `usercount/`, `userpurge/`, `productimagegc/` and `cartgc/` directories are sample implementations. When building an actual service, use them as a reference and remove them if unnecessary.
 
 <!-- sample-api:end -->
 
@@ -233,7 +233,7 @@ The following naming policy is stable.
 
 ### Don’t
 
-- Directly touch DB drivers or sqlc Querier in the Controller (Infra's responsibility)
+- Directly touch DB drivers or the generated DAO in the Controller (Infra's responsibility)
 - Call Repository directly in the Controller (do not skip Usecase)
 - Write logic for creating/persisting domain entities in the Controller
 - Directly touch OTel SDK (do not write sdktrace.NewTracerProvider() etc. in the Controller)
@@ -395,6 +395,7 @@ func JobModule(grace hook.StopGrace) fx.Option {
             usercount.New,      // sample-api:line
             userpurge.New,      // sample-api:line
             productimagegc.New, // sample-api:line
+            cartgc.New,         // sample-api:line
         ),
         fx.Provide(
             dijob.ProvideRunner,

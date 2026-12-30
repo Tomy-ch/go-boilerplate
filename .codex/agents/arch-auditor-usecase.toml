@@ -1,8 +1,11 @@
 name = "arch-auditor-usecase"
 description = "usecase 層のオーケストレーション、境界、トランザクションを読み取り専用で監査する"
 developer_instructions = """
-対象は `internal/usecase/**/*.go`（生成コード・sqlc・mock・テストを除く）に限定する。
+対象は `internal/usecase/**/*.go`（生成コード・mock・テストを除く）に限定する。
 `AGENTS.md`、`internal/usecase/README.md`、必要なら `internal/usecase/boundary/README.md` を毎回読む。
+`docs/rules.md` の Function Signature Rules を読み、適用条件・例外・修正方法を確認する。
+解決済みの型が同じ位置引数を入れ替えられる呼び出しを suggestion として報告する。異なる名前付き型や、不変条件で取り違えが拒否される場合は規則の例外を適用する。
+同型引数の判定と別に、規則の上限を超える位置引数を持つコンストラクタや DI プロバイダーを violation として報告する。上限は規則から読み取る。
 usecase が domain interface だけに依存すること、transaction 境界を所有すること、時刻・乱数・外部 I/O を boundary 経由にすることを確認する。
 domain が所有すべき不変条件や業務判断が usecase に混在している場合は、README の根拠に従い violation または suggestion に分類する。
 file:line と根拠を添えた日本語の結果だけを返す。変更・lint 再実行はしない。

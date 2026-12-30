@@ -90,7 +90,7 @@ post:
     '500':
       $ref: '../../../components/schemas/errors/InternalServerError500.yaml'
     '503':
-      description: SERVICE_UNAVAILABLE は未構成、AUTH_PROVIDER_UNAVAILABLE は上流の障害、AUTH_CHALLENGE_UNSUPPORTED は対応外の追加入力です。
+      description: SERVICE_UNAVAILABLE は未構成か、サーバーの期限切れなどの一時的な失敗、AUTH_PROVIDER_UNAVAILABLE は上流の障害、AUTH_CHALLENGE_UNSUPPORTED は対応外の追加入力です。
       content:
         application/json:
           schema:

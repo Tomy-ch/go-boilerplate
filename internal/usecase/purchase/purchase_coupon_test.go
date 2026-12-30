@@ -9,7 +9,6 @@ import (
 	domaincoupon "go-boilerplate/internal/domain/coupon"
 	mock_coupon "go-boilerplate/internal/domain/coupon/mock"
 	"go-boilerplate/internal/observability"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 
@@ -184,7 +183,7 @@ func Test_usecase_redeemRequestedCoupon(t *testing.T) {
 
 			u := newCouponUsecase(t, repo)
 			got, err := u.redeemRequestedCoupon(
-				context.Background(), CreatePurchaseParams{UserID: userID, CouponID: ptr.To(c.ID())}, now,
+				context.Background(), CreatePurchaseParams{UserID: userID, CouponID: new(c.ID())}, now,
 			)
 
 			require.NoError(t, err)
@@ -209,7 +208,7 @@ func Test_usecase_redeemRequestedCoupon(t *testing.T) {
 				context.Background(),
 				CreatePurchaseParams{
 					UserID:   uuidtestkit.NewTestFromSalt(t, "req_missing_user"),
-					CouponID: ptr.To(couponID),
+					CouponID: new(couponID),
 				},
 				now,
 			)

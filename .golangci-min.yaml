@@ -192,11 +192,7 @@ linters:
         - name: exported # exported な宣言にはドキュメントコメントを必須とする
           arguments:
             - "disableStutteringCheck" # 命名の stutter 検査は行わない
-        - name: var-naming
-          arguments:
-            - []
-            - []
-            - [{ skipPackageNameChecks: true }] # 変数名の命名規則をチェックしますが、パッケージ名のチェックはスキップします。これにより、パッケージ名が変数名と同じ場合でもエラーにならなくなります。
+        - name: var-naming # 変数名などの命名規則をチェックします
 
   exclusions:
     paths:
@@ -254,7 +250,6 @@ formatters:
   exclusions:
     paths:
       - ".*\\.gen\\.go$"
-      - ".*\\.sql\\.go$"
       - ".*mock_.*\\.go$"
       - "vendor/.*"
       - "node_modules/.*"

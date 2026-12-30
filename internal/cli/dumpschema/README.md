@@ -1,6 +1,6 @@
 # dump-schema
 
-Dumps the database schema using `pg_dump` and sanitizes the output for sqlc consumption by removing tool-specific meta-commands.
+Dumps the database schema using `pg_dump` and removes psql meta-commands, version comments and blank lines from the output. `make go-dao-typecheck-ci` reads the result.
 
 ## Command
 

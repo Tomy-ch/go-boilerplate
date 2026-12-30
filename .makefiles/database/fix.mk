@@ -13,4 +13,4 @@ sql-fix-collation: require-db-owner
 
 # ----CI用ターゲット-----
 sql-fix-collation-ci:
-	go run ./cmd/ fix-collation --database $(call sh_quote,$(DB))
+	$(as_db_admin) go run ./cmd/ fix-collation --database $(call sh_quote,$(DB))

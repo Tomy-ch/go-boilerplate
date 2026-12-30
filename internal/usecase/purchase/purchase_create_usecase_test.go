@@ -23,7 +23,6 @@ import (
 	"go-boilerplate/internal/usecase/outbox"
 	mock_outbox "go-boilerplate/internal/usecase/outbox/mock"
 	"go-boilerplate/internal/usecase/testkit"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 	"go-boilerplate/pkg/xerrors"
@@ -167,7 +166,7 @@ func Test_usecase_CreatePurchase(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			userID := uuidtestkit.NewTestFromSalt(t, "cp_deadline_user")
-			c := newRedemptionCoupon(t, "cp_deadline_coupon", userID, domaincoupon.NewAllScope())
+			c := newCappedRedemptionCoupon(t, "cp_deadline_coupon", userID, 1_000_000)
 			requestedAt := c.ExpiresAt().Add(-time.Microsecond)
 
 			// やり直しの対象になる失敗（直列化の失敗やデッドロック）の代わり。
@@ -203,22 +202,28 @@ func Test_usecase_CreatePurchase(t *testing.T) {
 
 					return nil
 				})
-			repo.EXPECT().FindByID(gomock.Any(), gomock.Any()).Return(rereadPurchase(t), nil)
+			reread := rereadPurchase(t)
+			require.NoError(t, reread.ApplyCoupon(c.ID(), 1000))
+			repo.EXPECT().FindByID(gomock.Any(), gomock.Any()).Return(reread, nil)
 			emit := mock_outbox.NewMockEmitUsecase(ctrl)
 			emit.EXPECT().Emit(gomock.Any(), gomock.Any()).Return(uuid.UUID{}, nil)
 
 			u := newUsecase(t, userLock, repo, productRepo, emit)
 			u.clock, u.txm, u.couponRepo = clk, txm, couponRepo
 
-			_, err := u.CreatePurchase(context.Background(), CreatePurchaseParams{
+			view, err := u.CreatePurchase(context.Background(), CreatePurchaseParams{
 				UserID:   userID,
-				CouponID: ptr.To(c.ID()),
+				CouponID: new(c.ID()),
 				Details:  []DetailParam{{ProductID: productA, Quantity: 2}},
 			})
 
 			require.NoError(t, err)
 			require.NotNil(t, c.UsedAt())
 			assert.Equal(t, requestedAt, *c.UsedAt())
+			assert.Equal(t, 1000, view.DiscountAmount)
+			require.NotNil(t, view.AppliedCoupon)
+			assert.Equal(t, c.ID(), view.AppliedCoupon.ID)
+			assert.Equal(t, new(int64(1_000_000)), view.AppliedCoupon.DiscountMaxAmount)
 		})
 	})
 
@@ -297,7 +302,7 @@ func Test_usecase_CreatePurchase(t *testing.T) {
 
 			_, err := u.CreatePurchase(context.Background(), CreatePurchaseParams{
 				UserID:   validParams.UserID,
-				CouponID: ptr.To(c.ID()),
+				CouponID: new(c.ID()),
 				Details:  validParams.Details,
 			})
 			require.ErrorIs(t, err, domainpurchase.ErrProductDiscontinued)
@@ -599,7 +604,7 @@ func Test_toPurchaseView(t *testing.T) {
 			entity, err := newPurchaseForCoupon(t)
 			require.NoError(t, err)
 			userID := uuidtestkit.NewTestFromSalt(t, "view_coupon_user")
-			c := newRedemptionCoupon(t, "view_coupon", userID, domaincoupon.NewAllScope())
+			c := newCappedRedemptionCoupon(t, "view_coupon", userID, 2000)
 			require.NoError(t, entity.ApplyCoupon(c.ID(), 1000))
 
 			view := toPurchaseView(entity, c)
@@ -608,6 +613,7 @@ func Test_toPurchaseView(t *testing.T) {
 			require.NotNil(t, view.AppliedCoupon)
 			assert.Equal(t, c.ID(), view.AppliedCoupon.ID)
 			assert.Equal(t, c.Discount().Kind().Name(), view.AppliedCoupon.DiscountKind)
+			assert.Equal(t, new(int64(2000)), view.AppliedCoupon.DiscountMaxAmount)
 			assert.Equal(t, c.Scope().Kind().Name(), view.AppliedCoupon.ScopeKind)
 		})
 
@@ -669,6 +675,18 @@ func Test_toAppliedCouponView(t *testing.T) {
 			assert.Equal(t, "category", got.ScopeKind)
 			require.NotNil(t, got.ScopeTargetID)
 			assert.Equal(t, categoryID, *got.ScopeTargetID)
+			assert.Nil(t, got.DiscountMaxAmount)
+		})
+
+		t.Run("値引きに上限があれば上限も写す", func(t *testing.T) {
+			t.Parallel()
+
+			c := newCappedRedemptionCoupon(t, "view_capped_coupon", uuidtestkit.NewTestFromSalt(t, "view_capped_user"), 2000)
+
+			got := toAppliedCouponView(c)
+
+			require.NotNil(t, got)
+			assert.Equal(t, new(int64(2000)), got.DiscountMaxAmount)
 		})
 
 		t.Run("未適用の場合はnilを返す", func(t *testing.T) {
@@ -790,7 +808,7 @@ func Test_usecase_createPurchaseInTx(t *testing.T) {
 
 			entity, redeemed, cerr := u.createPurchaseInTx(
 				context.Background(),
-				CreatePurchaseParams{UserID: userID, CouponID: ptr.To(c.ID())},
+				CreatePurchaseParams{UserID: userID, CouponID: new(c.ID())},
 				draft,
 				now,
 			)

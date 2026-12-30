@@ -17,7 +17,6 @@ import (
 	mock_product "go-boilerplate/internal/usecase/product/mock"
 	"go-boilerplate/internal/usecase/tools/paging"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
-	"go-boilerplate/pkg/ptr"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 
 	"github.com/labstack/echo/v5"
@@ -73,12 +72,12 @@ func TestV1Products_Integration(t *testing.T) {
 		return productuc.ProductView{
 			ID:          uuidtestkit.NewTestFromSalt(t, "integration_product"),
 			Name:        "商品",
-			Description: ptr.To("説明"),
+			Description: new("説明"),
 			Price:       decimaltestkit.MustParse(t, "19.99"),
 			Quantity:    100,
 			StatusID:    uuidtestkit.NewTestFromSalt(t, "integration_status"),
 			CategoryID:  uuidtestkit.NewTestFromSalt(t, "integration_category"),
-			PublishedAt: ptr.To(time.Date(2026, time.January, 2, 0, 0, 0, 0, time.UTC)),
+			PublishedAt: new(time.Date(2026, time.January, 2, 0, 0, 0, 0, time.UTC)),
 			Images: []productuc.ProductImageItemView{
 				{Path: "products/integration_product.png", DisplaySort: 1},
 			},
@@ -89,12 +88,12 @@ func TestV1Products_Integration(t *testing.T) {
 		t.Helper()
 		return &gen.PostProductsJSONRequestBody{
 			Name:        "商品",
-			Description: ptr.To("<p>リッチテキスト説明</p>"),
+			Description: new("<p>リッチテキスト説明</p>"),
 			Price:       "19.99",
 			Quantity:    100,
 			CategoryId:  uuidtestkit.NewTestFromSalt(t, "integration_category").ToPrimitive(),
 			StatusId:    uuidtestkit.NewTestFromSalt(t, "integration_status").ToPrimitive(),
-			Images: ptr.To([]gen.ProductImageInput{
+			Images: new([]gen.ProductImageInput{
 				{ImagePath: "products/integration_product.png", DisplaySort: 1},
 			}),
 		}

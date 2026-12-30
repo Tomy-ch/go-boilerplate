@@ -164,9 +164,19 @@ func Test_fxEventLogger_LogEvent(t *testing.T) {
 			t.Parallel()
 
 			obs, logs := logging.NewObservedTestLogger(t)
-			NewFxEventLogger(obs).LogEvent(&fxevent.Invoking{FunctionName: "f"})
+			l := NewFxEventLogger(obs)
+			for _, event := range []fxevent.Event{
+				&fxevent.OnStartExecuting{FunctionName: "f"},
+				&fxevent.OnStopExecuting{FunctionName: "f"},
+				&fxevent.BeforeRun{Name: "f"},
+				&fxevent.Run{Name: "f"},
+				&fxevent.Invoking{FunctionName: "f"},
+				&fxevent.Stopping{},
+			} {
+				l.LogEvent(event)
 
-			assert.Equal(t, 0, logs.Len())
+				assert.Empty(t, logs.TakeAll(), "%T", event)
+			}
 		})
 	})
 }

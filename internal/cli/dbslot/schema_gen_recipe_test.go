@@ -52,17 +52,57 @@ func TestSchemaGenRecipes(t *testing.T) {
 
 			got := runRecipe(t, slotWorld(GitLinkedWorktree), "gen-db-schema")
 			require.NoError(t, got.err, got.output)
-			require.Len(t, got.writes(), 7)
+			require.Len(t, got.writes(), 6)
 			assert.Equal(t, recreateCalls("gen_schema_wt3"), got.writes()[:4])
-			assert.Contains(t, got.writes()[6], "docker DB=gen_schema_wt3[run]")
-			assert.Contains(t, got.writes()[6], "[--env][DB]")
-			assert.Contains(t, got.writes()[6], `--database="$DB"`)
+			assert.Contains(t, got.writes()[5], "docker DB=gen_schema_wt3[run]")
+			assert.Contains(t, got.writes()[5], "[--env][DB]")
+			assert.Contains(t, got.writes()[5], `--database="$DB"`)
+		})
+
+		t.Run("主 checkout の図は、その生成用データベースのタグで build した image で描く", func(t *testing.T) {
+			t.Parallel()
+
+			got := runRecipe(t, mainCheckoutWorld(), "gen-db-schema")
+			require.NoError(t, got.err, got.output)
+			require.Len(t, got.writes(), 6)
+			assert.Contains(t, got.writes()[4], "[build][--tag][gobp-schema-docs:gen_schema]")
+			assert.Contains(t, got.writes()[5], "[gobp-schema-docs:gen_schema][sh]")
+		})
+
+		t.Run("スロットの図は、その生成用データベースのタグで build した image で描く", func(t *testing.T) {
+			t.Parallel()
+
+			got := runRecipe(t, slotWorld(GitLinkedWorktree), "gen-db-schema")
+			require.NoError(t, got.err, got.output)
+			require.Len(t, got.writes(), 6)
+			assert.Contains(t, got.writes()[4], "[build][--tag][gobp-schema-docs:gen_schema_wt3]")
+			assert.Contains(t, got.writes()[5], "[gobp-schema-docs:gen_schema_wt3][sh]")
+		})
+
+		t.Run("所有する生成用データベースから、DAO を 1 度だけ作り直す", func(t *testing.T) {
+			t.Parallel()
+
+			got := runRecipe(t, slotWorld(GitLinkedWorktree), "gen-dao")
+			require.NoError(t, got.err, got.output)
+			require.Len(t, got.writes(), 5)
+			assert.Equal(t, recreateCalls("gen_schema_wt3"), got.writes()[:4])
+			assert.Contains(t, got.writes()[4], "[-e][DB_NAME=gen_schema_wt3][go_tool_runner][make][gen-dao-ci]")
+		})
+
+		t.Run("gen-query は、DAO を 1 度だけ、作り直したデータベースから作る", func(t *testing.T) {
+			t.Parallel()
+
+			got := runRecipe(t, slotWorld(GitLinkedWorktree), "-j2", "gen-query")
+			require.NoError(t, got.err, got.output)
+			all := strings.Join(got.calls, "\n")
+			assert.Equal(t, 1, strings.Count(all, "[gen-dao-ci]"))
+			assert.Contains(t, all, "[-e][DB_NAME=gen_schema_wt3][go_tool_runner][make][gen-dao-ci]")
 		})
 
 		t.Run("make -n では、ロックも取らず、何も実行しない", func(t *testing.T) {
 			t.Parallel()
 
-			got := runSchemaGenRecipe(t, "gen_schema", "-n", "schema-gen-db", "dump-schema", "gen-db-schema", "gen-query")
+			got := runSchemaGenRecipe(t, "gen_schema", "-n", "schema-gen-db", "dump-schema", "gen-db-schema", "gen-dao", "gen-query")
 			require.NoError(t, got.err, got.output)
 			assert.Empty(t, got.calls)
 		})
@@ -71,14 +111,14 @@ func TestSchemaGenRecipes(t *testing.T) {
 			t.Parallel()
 
 			requireOneGeneration(t, runRecipe(t, slotWorld(GitLinkedWorktree), "gen-query"),
-				"[dump-schema-ci]", "gobp-schema-docs", "[merge-dml-ci]", "[sqlc-generate-ci]")
+				"[dump-schema-ci]", "gobp-schema-docs", "[gen-dao-ci]")
 		})
 
 		t.Run("gen-query は、make -j でも、1 つのロックの中で終わる", func(t *testing.T) {
 			t.Parallel()
 
 			requireOneGeneration(t, runRecipe(t, slotWorld(GitLinkedWorktree), "-j2", "gen-query"),
-				"[dump-schema-ci]", "gobp-schema-docs", "[merge-dml-ci]", "[sqlc-generate-ci]")
+				"[dump-schema-ci]", "gobp-schema-docs", "[gen-dao-ci]")
 		})
 
 		t.Run("gen-query は、最後の書き出しまで、本物のロックを引き継ぐ", func(t *testing.T) {
@@ -90,28 +130,7 @@ func TestSchemaGenRecipes(t *testing.T) {
 			got := runRecipe(t, withEnviron(mainCheckoutWorld(), "LOCKER="+self), "-j2", "gen-query")
 
 			require.NoError(t, got.err, got.output)
-			assert.True(t, got.written("[sqlc-generate-ci]"))
-		})
-
-		t.Run("gen-query-repo は、1 つのロックの中で、生成物の書き出しまで進む", func(t *testing.T) {
-			t.Parallel()
-
-			requireOneGeneration(t, runRecipe(t, slotWorld(GitLinkedWorktree), "gen-query-repo"),
-				"[dump-schema-ci]", "[type=repository]", "[sqlc-generate-ci]")
-		})
-
-		t.Run("gen-query-qs は、1 つのロックの中で、生成物の書き出しまで進む", func(t *testing.T) {
-			t.Parallel()
-
-			requireOneGeneration(t, runRecipe(t, slotWorld(GitLinkedWorktree), "gen-query-qs"),
-				"[dump-schema-ci]", "[type=query_service]", "[sqlc-generate-ci]")
-		})
-
-		t.Run("gen-query-sysq は、1 つのロックの中で、生成物の書き出しまで進む", func(t *testing.T) {
-			t.Parallel()
-
-			requireOneGeneration(t, runRecipe(t, slotWorld(GitLinkedWorktree), "gen-query-sysq"),
-				"[dump-schema-ci]", "[type=system_cqrs]", "[sqlc-generate-ci]")
+			assert.True(t, got.written("[gen-dao-ci]"))
 		})
 	})
 
@@ -152,24 +171,6 @@ func TestSchemaGenRecipes(t *testing.T) {
 			assert.Empty(t, got.calls)
 		})
 
-		t.Run("ロックを持たずに gen-query-repo の本体を呼べば、書き出しへ進まない", func(t *testing.T) {
-			t.Parallel()
-
-			requireStopped(t, runSchemaGenRecipe(t, "gen_schema", "gen-query-repo-locked"), lockNotHeldMessage)
-		})
-
-		t.Run("ロックを持たずに gen-query-qs の本体を呼べば、書き出しへ進まない", func(t *testing.T) {
-			t.Parallel()
-
-			requireStopped(t, runSchemaGenRecipe(t, "gen_schema", "gen-query-qs-locked"), lockNotHeldMessage)
-		})
-
-		t.Run("ロックを持たずに gen-query-sysq の本体を呼べば、書き出しへ進まない", func(t *testing.T) {
-			t.Parallel()
-
-			requireStopped(t, runSchemaGenRecipe(t, "gen_schema", "gen-query-sysq-locked"), lockNotHeldMessage)
-		})
-
 		t.Run("ロックを持たずに作り直しの本体を呼べば止まる", func(t *testing.T) {
 			t.Parallel()
 
@@ -186,6 +187,13 @@ func TestSchemaGenRecipes(t *testing.T) {
 			t.Parallel()
 
 			requireStopped(t, runSchemaGenRecipe(t, "gen_schema", "-o", "schema-gen-db-locked", "gen-db-schema-locked"), lockNotHeldMessage)
+		})
+
+		t.Run("ロックを持たずに DAO の本体を呼べば止まる", func(t *testing.T) {
+			t.Parallel()
+
+			requireStopped(t, runSchemaGenRecipe(t, "gen_schema", "gen-dao-locked"), lockNotHeldMessage)
+			requireStopped(t, runSchemaGenRecipe(t, "gen_schema", "-o", "schema-gen-db-locked", "gen-dao-locked"), lockNotHeldMessage)
 		})
 
 		t.Run("作業用データベースは作り直さない", func(t *testing.T) {
@@ -247,7 +255,7 @@ func recreateCalls(name string) []string {
 		"docker DB=" + psql + "[-v][ON_ERROR_STOP=1][-c][DROP DATABASE IF EXISTS " + name + "]" +
 			"[-c][CREATE DATABASE " + name + " TEMPLATE template0]",
 		"docker DB=" + name + psql + "[-tAc][SELECT 1 FROM pg_database WHERE datname = '" + name + "']",
-		"docker DB=" + name + psql + "[-d][" + name + "][-c][CREATE EXTENSION IF NOT EXISTS pg_trgm;]",
+		"docker DB=" + name + psql + "[-d][" + name + "][-1][-v][ON_ERROR_STOP=1]",
 		"docker DB=" + name + "[compose][-f][docker-compose.yaml][-f][docker/tools/compose.yaml][run][--rm]" +
 			"[go_tool_runner][make][db-migrate-ci-up][DB=" + name + "]",
 	}

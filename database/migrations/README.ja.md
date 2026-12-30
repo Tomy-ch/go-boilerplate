@@ -49,12 +49,14 @@ CLI からも実行可能です。
 ./server migrate-down
 ```
 
+このコマンドは `DB_USER` と `DB_PASSWORD` でつなぎます。表を所有する役割（手元では `app_owner`）の値を渡してください。`env/.env` の値はアプリ用です。
+
 ## ルール
 
 - **既存のマイグレーションファイルを変更しない** — 適用済みのファイルを変更するとハッシュ不整合が発生する
 - **必ず新しいファイルを作成する** — スキーマ変更は常に新規マイグレーションで行う
 - **up と down はペアで作成する** — down がないとロールバックできない
-- **down は up の逆操作を正確に記述する** — テーブル作成なら DROP、カラム追加なら DROP COLUMN
+- **down は up の逆操作を正確に記述する** — テーブル作成なら DROP、カラム追加なら DROP COLUMN。役割は例外です。クラスタ全体の物なので、down では権限だけを外し、役割は残します
 - **冪等性を意識する** — `IF NOT EXISTS` / `IF EXISTS` を活用する。ただし、並行の索引作成（後述）は除く
 - **連番に欠番を作らない** — CI でギャップ検出される（`migration-check.yaml`）
 
@@ -102,7 +104,7 @@ id UUID, name VARCHAR(100), code SMALLINT, sort_key SMALLINT, created_at TIMESTA
 
 どちらも `UNIQUE`。ここから出る帰結は、**`code` で並べてはいけない**ということです。`code` で並べると
 2 つの役割が癒着し、表示順を変える唯一の手段が `code` の振り直しになります。それは `code` を定数として
-持つ全クライアントと、`database/dml/` の `WHERE ... code = ...` を同時に、しかも静かに壊します。
+持つ全クライアントと、`internal/infrastructure/rdb/` の下の `code` で絞るすべてのクエリを同時に、しかも静かに壊します。
 
 参照マスタの並び順ではなく、**利用者が決めて API が返す**順序は、このどちらでもありません。
 上の対から外すために `display_sort` と名付けます。
@@ -117,7 +119,8 @@ id UUID, name VARCHAR(100), code SMALLINT, sort_key SMALLINT, created_at TIMESTA
 
 ## 注意点
 
-- このディレクトリには DDL（テーブル定義・スキーマ変更）のみ配置する
-- DML（データ操作）は `database/dml/` に配置する
+- このディレクトリには、DDL（テーブル定義・スキーマ変更）と、そのテーブルの権限の付与と、参照用マスターの行だけを配置する
+  （[ADR-0031](../../docs/adr/0031-master-data-via-migration.ja.md)）
+- クエリ（データ操作）は `internal/infrastructure/rdb/` に置く。生成した DAO を使って Go で書き、DAO でも `daoexpr` でも書けないものと、それらで書くと大事な点が変わるものは固定の SQL で書く
 - シードデータは `database/seed/` に配置する
 - 初期化用 SQL（DB 作成・拡張有効化）は `docker/database/sql/` に配置する

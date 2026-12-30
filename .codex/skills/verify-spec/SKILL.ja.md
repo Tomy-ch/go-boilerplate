@@ -27,7 +27,7 @@ spec 検証の統合スキル。2 つの spec ツリー（`docs/spec/domain/**/*
 | `spec-validator-domain` | `docs/spec/domain/<pkgpath>.md` | format + パス ↔ `package:` + entity ↔ SQL soft + 内部整合性 |
 | `spec-validator-usecase` | `docs/spec/usecase/<pkgpath>.md` | format + パス ↔ `package:` + 依存先 domain spec への cross-spec + 命名規約 + Workflow 整合性 |
 
-lean A 構成では controller / infra の spec ツリーが存在しないため spec 検証は不要（controller / infra は実装時に OpenAPI + sqlc gen から導出され、verify は `arch-check`（controller / infra 監査）が implementation 側で実施）。
+lean A 構成では controller / infra の spec ツリーが存在しないため spec 検証は不要（controller / infra は実装時に OpenAPI + 生成した DAO から導出され、verify は `arch-check`（controller / infra 監査）が implementation 側で実施）。
 
 validator は per-spec 検証ワーカーで**厳密に read-only**（auto-fix なし・書込なし）。両 validator は独立に読む — `spec-validator-usecase` は自身の `## Dependencies` から解決した domain spec を自分で読む — ため**書込依存がなく並列実行可能**。
 
