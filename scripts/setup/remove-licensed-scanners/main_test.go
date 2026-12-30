@@ -26,6 +26,9 @@ const (
 	keptWorkflow  = ".github/workflows/kept.yaml"
 	guide         = "docs/guide.md"
 	toolFile      = "tools/remover.txt"
+	sharedFile    = "scripts/setup/lib/files/files.go"
+	setupToolFile = toolDir + "/main.go"
+	otherToolFile = "scripts/setup/other-tool/main.go"
 )
 
 func git(t *testing.T, dir string, args ...string) string {
@@ -110,12 +113,6 @@ func products() []scanner {
 		},
 	}
 }
-
-const (
-	sharedFile    = "scripts/setup/lib/files/files.go"
-	setupToolFile = toolDir + "/main.go"
-	otherToolFile = "scripts/setup/other-tool/main.go"
-)
 
 func newSetupRepository(t *testing.T, extra ...string) string {
 	t.Helper()
