@@ -41,7 +41,9 @@ const (
 	dockerScheme    = "docker://"
 	lsRemoteCols    = 2 // <sha>\t<refname>
 	lsRemoteTimeout = 30 * time.Second
-	hoursPerDay     = 24
+	// waitDelay は、コマンドが終わるか期限が切れた後、子が出力を持ったままでも待つのをやめるまでの時間。
+	waitDelay   = 5 * time.Second
+	hoursPerDay = 24
 	// githubAPIBase は経過日数の問い合わせ先となる GitHub API のルート URL。
 	githubAPIBase = "https://api.github.com"
 )
@@ -687,7 +689,10 @@ func resolveSHA(ctx context.Context, repo, tag string) (string, error) {
 	defer cancel()
 	url := "https://github.com/" + repo
 	// --end-of-options 以降を確実に ref 名として扱わせ、`-` 始まりの tag のオプション誤解釈を防ぐ。
-	out, err := exec.CommandContext(cctx, "git", "ls-remote", url, "--end-of-options", tag, tag+"^{}").Output() //nolint:gosec // 参照名は workflow 由来
+	cmd := exec.CommandContext(cctx, "git", "ls-remote", url, "--end-of-options", tag, tag+"^{}") //nolint:gosec // 参照名は workflow 由来
+	cmd.WaitDelay = waitDelay
+
+	out, err := cmd.Output()
 	if err != nil {
 		return "", xerrors.Wrap(err, "git ls-remote")
 	}

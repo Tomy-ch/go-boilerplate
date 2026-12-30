@@ -46,6 +46,8 @@ const (
 	releasePrefix = "release/"
 	// commandTimeout は、git 1 コマンドあたりの上限。ネットワーク越しのため余裕を持たせる。
 	commandTimeout = 60 * time.Second
+	// waitDelay は、コマンドが終わるか期限が切れた後、子が出力を持ったままでも待つのをやめるまでの時間。
+	waitDelay = 5 * time.Second
 )
 
 var (
@@ -113,7 +115,12 @@ func lsRemoteReleases() (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
 
+	return lsRemoteHeads(ctx)
+}
+
+func lsRemoteHeads(ctx context.Context) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", "ls-remote", "--heads", remoteName, refPrefix+releasePrefix+"*")
+	cmd.WaitDelay = waitDelay
 	// git の失敗理由（認証・名前解決）はそのまま利用者へ見せる。握り潰すと
 	// 「リリースラインが無い」との区別が付かなくなる。
 	cmd.Stderr = os.Stderr

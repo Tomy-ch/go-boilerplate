@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"go-boilerplate/pkg/xerrors"
 	"go-boilerplate/scripts/lib/ghtarget"
@@ -742,6 +743,23 @@ func Test_output(t *testing.T) {
 			require.Error(t, err)
 			assert.Empty(t, got)
 			assert.Contains(t, err.Error(), "failed: git no-such-subcommand")
+		})
+	})
+}
+
+func Test_command(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("終わった後に子の出力を待つ時間を 5 秒までにする", func(t *testing.T) {
+			t.Parallel()
+
+			cmd := command(t.Context(), "git", "status")
+
+			assert.Equal(t, []string{"git", "status"}, cmd.Args)
+			assert.Equal(t, 5*time.Second, cmd.WaitDelay)
 		})
 	})
 }

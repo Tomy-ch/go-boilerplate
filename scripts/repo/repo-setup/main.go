@@ -51,6 +51,8 @@ const (
 	stepsPerTag = 2
 	// commandTimeout は、git / gh 1 コマンドあたりの上限。
 	commandTimeout = 120 * time.Second
+	// waitDelay は、コマンドが終わるか期限が切れた後、子が出力を持ったままでも待つのをやめるまでの時間。
+	waitDelay = 5 * time.Second
 )
 
 var (
@@ -449,7 +451,7 @@ func tryCreateBranch(branch string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, "git", "-c", "core.hooksPath=/dev/null", "update-ref", "--stdin")
+	cmd := command(ctx, "git", "-c", "core.hooksPath=/dev/null", "update-ref", "--stdin")
 	cmd.Stdin = strings.NewReader("start\ncreate refs/heads/" + branch + " HEAD\nprepare\nabort\n")
 
 	var reason strings.Builder
@@ -916,10 +918,17 @@ func output(name string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
 
-	out, err := exec.CommandContext(ctx, name, args...).Output() //nolint:gosec // 引数は本ファイル内の固定値
+	out, err := command(ctx, name, args...).Output()
 	if err != nil {
 		return "", xerrors.Wrap(err, "failed: "+name+" "+strings.Join(args, " "))
 	}
 
 	return string(out), nil
+}
+
+func command(ctx context.Context, name string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // 引数は本ファイル内で組み立てた値
+	cmd.WaitDelay = waitDelay
+
+	return cmd
 }

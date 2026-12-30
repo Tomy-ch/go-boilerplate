@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"net/http"
@@ -8,8 +9,10 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -1448,6 +1451,23 @@ func Test_resolveSHA(t *testing.T) {
 			require.ErrorIs(t, err, context.Canceled)
 			assert.Empty(t, sha)
 		})
+
+		//nolint:paralleltest // t.Setenv を使うため並列化できない
+		t.Run("取り消すと、出力を持った子が残っていても戻る", func(t *testing.T) {
+			dir := t.TempDir()
+			pidFile := filepath.Join(dir, "pid")
+			script := "#!/bin/sh\nsleep 60 &\necho $! > \"${0%/*}/pid\"\nwait\n"
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "git"), []byte(script), 0o755)) //nolint:gosec // 実行可能スタブ
+			t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+			err := cancelWithLiveChild(t, pidFile, func(ctx context.Context) error {
+				_, err := resolveSHA(ctx, "actions/checkout", "v7.0.0")
+
+				return err
+			})
+
+			require.ErrorContains(t, err, "git ls-remote")
+		})
 	})
 }
 
@@ -2039,6 +2059,41 @@ func useGitStub(t *testing.T) {
 	script := "#!/bin/sh\ncat <<'GITSTUB'\n" + out + "GITSTUB\n"
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "git"), []byte(script), 0o755)) //nolint:gosec // 実行可能スタブ
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// cancelWithLiveChild は、run が起動した子が pidFile に番号を書くのを待ってから ctx を取り消し、run の結果を返す。
+// 子は 60 秒動く物とし、その間に run が戻ったことも確かめる。
+func cancelWithLiveChild(t *testing.T, pidFile string, run func(ctx context.Context) error) error {
+	t.Helper()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	done := make(chan error, 1)
+	go func() { done <- run(ctx) }()
+
+	var child int
+	require.Eventually(t, func() bool {
+		content, err := os.ReadFile(pidFile) //nolint:gosec // テストの一時フォルダの中
+		if err != nil || !bytes.HasSuffix(content, []byte("\n")) {
+			return false
+		}
+		child, err = strconv.Atoi(strings.TrimSpace(string(content)))
+
+		return err == nil
+	}, time.Minute, 10*time.Millisecond)
+	t.Cleanup(func() { _ = syscall.Kill(child, syscall.SIGKILL) })
+
+	cancel()
+
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(30 * time.Second):
+		require.FailNow(t, "子が動いている間に戻ること")
+
+		return nil
+	}
 }
 
 // githubAPIStub は GitHub API の代わりに要求を h に渡すテストサーバを立て、その base URL を返す。
