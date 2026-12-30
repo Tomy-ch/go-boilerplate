@@ -34,6 +34,14 @@ const heldCartDeadline = 30 * time.Second
 // errRollbackRaceTx は、ロックを取れた後続役の tx をロールバックさせるための番兵です。
 var errRollbackRaceTx = xerrors.New("rollback race tx")
 
+// deleteExpiredRace は、期限の延長と競合させた DeleteExpired の結果です。
+type deleteExpiredRace struct {
+	extended       *domaincart.Cart
+	deleted        int
+	remaining      domaincart.Carts
+	remainingItems int64
+}
+
 func newTxManager(t *testing.T, db driver.DatabaseDriver) tx.Manager {
 	t.Helper()
 	return driver.NewTransactionManager(
@@ -243,14 +251,6 @@ func requireExistingCartHeldUntilCommit(t *testing.T) {
 	assert.True(t, extended.Equal(stored.ExpiresAt()))
 }
 
-// deleteExpiredRace は、期限の延長と競合させた DeleteExpired の結果です。
-type deleteExpiredRace struct {
-	extended       *domaincart.Cart
-	deleted        int
-	remaining      domaincart.Carts
-	remainingItems int64
-}
-
 // raceDeleteExpiredWithExtension は、明細を 1 つ持つ会員のカートの期限を、DeleteExpired の基準の時刻
 // ちょうどまで延ばす tx が確定していない間に、DeleteExpired を始めます。延ばす tx は、DeleteExpired がその行を待ち始めてから、extendErr が nil なら
 // 確定し、nil でなければロールバックします。others は、競合させずに置くカートです。
@@ -320,8 +320,12 @@ func raceDeleteExpiredWithExtension(
 	require.NoError(t, waiterErr)
 
 	q := query.Use(driver.Gorm(ctx, db))
-	var ids []uuid.UUID
-	require.NoError(t, q.Cart.WithContext(driver.WithQueryName(ctx, "cart_test.list_cart_ids")).Pluck(q.Cart.ID, &ids))
+	rows, err := q.Cart.WithContext(driver.WithQueryName(ctx, "cart_test.list_carts")).Find()
+	require.NoError(t, err)
+	ids := make([]uuid.UUID, 0, len(rows))
+	for _, row := range rows {
+		ids = append(ids, row.ID)
+	}
 	remaining, err := repo.LockByIDs(ctx, ids)
 	require.NoError(t, err)
 	remainingItems, err := q.CartItem.WithContext(driver.WithQueryName(ctx, "cart_test.count_cart_items")).Count()
