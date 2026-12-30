@@ -40,10 +40,6 @@ Do NOT use for:
 - `internal/infrastructure/rdb/repository/<aggregate>/<aggregate>_repository_test.go`
 - `internal/di/module/persistence.go` (append `fx.Provide(<aggregate>.New)`)
 
-**Triggers (via `make`)**:
-
-- `make go-fix` + `make go-test` — final verification
-
 **Never touches**:
 
 - Migrations or the generated DAO (read-only references)
@@ -60,9 +56,9 @@ The skill verifies before any write:
 
 If any precondition fails, abort with corrective guidance (`/scaffold-domain`, `make gen-query`, manual cleanup).
 
-> **Environment note:** `make gen-query` reads neither the local nor the test database. It rebuilds a throwaway database from this branch's migrations, so it needs only the shared PostgreSQL running and, in a worktree, a held DB slot. Use the dedicated make targets — **not raw `docker compose`** — to prepare them: `make infra-start`, then in a worktree without a slot `make slot-acquire`. The integration-style tests this skill writes (`make go-test`) need a migrated and **seeded** test DB when they run. `make slot-acquire` leaves it so for the migrations that existed when it ran; after adding one later, or in the main checkout, run `make db-init`, not a bare `db-*-migrate-up`. It rebuilds both databases of this checkout, and the data they held is lost.
+> **Environment note:** `make gen-query` reads neither the local nor the test database. It rebuilds a throwaway database from this branch's migrations, so it needs only the shared PostgreSQL running and, in a worktree, a held DB slot. Use the dedicated make targets — **not raw `docker compose`** — to prepare them: `make infra-start`, then in a worktree without a slot `make slot-acquire`. The integration-style tests this skill writes need a migrated and **seeded** test DB when they run. `make slot-acquire` leaves it so for the migrations that existed when it ran; after adding one later, or in the main checkout, run `make db-init`, not a bare `db-*-migrate-up`. It rebuilds both databases of this checkout, and the data they held is lost.
 >
-> **Toolchain note:** if the final `make go-fix` / `make go-test` (or `make go-lint`) fails on a tool version mismatch (e.g. `golangci-lint` v1-vs-v2 config error), realign the local toolchain with `make install-tools` (`make sync-versions` first if `mise.toml` changed) rather than hand-editing `PATH` — then re-run.
+> **Toolchain note:** Follow the repository toolchain instructions in `AGENTS.md` if a local command fails on a version mismatch.
 
 ## First Step: Resolve Identity
 
@@ -167,12 +163,13 @@ Test file conventions:
 
 ## Step 6. Verify
 
-```sh
-make go-fix
-make go-test
+Build the packages you changed once. Leave formatting to /commit and CI, and leave lint, tests and coverage to CI. Fix a failed build within this skill's scope or report the failure and preserve the edits.
+
+```bash
+go build ./path/to/pkg/...
 ```
 
-Confirm Repository package coverage. Infra layer targets ≥85%. On failure: TODO + FB; no auto-rollback.
+Review the mapped repository methods against their tests and cover missing paths. The infrastructure coverage target is at least 85%.
 
 > **DI verification (runtime):** `go build` / `make go-test` do NOT construct the Fx graph — a missing provider, an unregistered `New`, or a mismatched constructor signature only fails at **app startup**, not at compile/test time. After the DI registration (`fx.Provide(<aggregate>.New)`), confirm the app actually boots: with `make dev-up` running, `air` rebuilds on save — verify the `api_server` logs reach `[Fx] RUNNING` ("http server started") with no Fx `provide` / `invoke` errors. Fresh-env caveat: the container builds in **vendor mode**, so run `make tidy-lib` (generates `vendor/`) first — otherwise it fails with `inconsistent vendoring` before Fx even runs.
 
@@ -182,7 +179,7 @@ Confirm Repository package coverage. Infra layer targets ≥85%. On failure: TOD
 <Aggregate> infra-db 層を生成しました。<N> ファイル作成 + DI 1 行追加。
   mapped: <X> methods (生成した DAO を使用)
   unmapped: <Y> methods (TODO stub、問い合わせと実 DB の試験を手で書く)
-make go-test OK、coverage <Z>%。
+コンパイルは確認しました。lint・テスト・カバレッジは CI で確認します。
 次は scaffold-usecase で application service、または scaffold-endpoint で残層を続行できます。
 ```
 
@@ -232,6 +229,6 @@ Remains protected:
 - [ ] Implementation file written; mapped methods use the generated DAO, unmapped methods have TODO stub
 - [ ] Test file written; tests only for mapped methods
 - [ ] `internal/di/module/persistence.go` updated with new `fx.Provide`
-- [ ] `make go-fix` + `make go-test` run; coverage reported (or failure surfaced)
+- [ ] Reported the build result and which checks are left to CI.
 - [ ] Final summary clearly lists mapped count + unmapped count + next-step guidance
 - [ ] No commits / pushes
