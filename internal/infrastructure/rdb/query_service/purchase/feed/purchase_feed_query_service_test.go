@@ -17,7 +17,6 @@ import (
 	"go-boilerplate/internal/usecase/purchase/query"
 	"go-boilerplate/internal/usecase/tools/timewindow"
 	"go-boilerplate/pkg/decimal"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 
 	"github.com/stretchr/testify/assert"
@@ -91,7 +90,7 @@ func insertFeedProduct(ctx context.Context, t *testing.T, db driver.DatabaseDriv
 		Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, DoNothing: true}).
 		Create(&model.Product{
 			ID: mustParseUUID(t, id), Name: name, Price: price, Quantity: 20,
-			StatusID: mustParseUUID(t, seedStatusInStock), CategoryID: mustParseUUID(t, seedCategory), PublishedAt: ptr.To(time.Now()),
+			StatusID: mustParseUUID(t, seedStatusInStock), CategoryID: mustParseUUID(t, seedCategory), PublishedAt: new(time.Now()),
 		}))
 }
 
@@ -1182,8 +1181,8 @@ func Test_service_find(t *testing.T) {
 				}
 
 				got, err := svc.find(ctx, &ownerID, query.ListFeedParams{
-					Limit: 1, StatusCodes: []int16{statusCompletedCode}, ProductID: ptr.To(mustParseUUID(t, wanted)),
-					AfterOrderedAt: &base, AfterID: ptr.To(mustParseUUID(t, cursor)),
+					Limit: 1, StatusCodes: []int16{statusCompletedCode}, ProductID: new(mustParseUUID(t, wanted)),
+					AfterOrderedAt: &base, AfterID: new(mustParseUUID(t, cursor)),
 				})
 				require.NoError(t, err)
 				require.Len(t, got, 1)
@@ -1201,7 +1200,7 @@ func Test_service_find(t *testing.T) {
 				detailSeq++
 				insertPurchaseDetail(ctx, t, testDB, newest, defaultProductID, detailSeq)
 
-				got, err := svc.find(ctx, &ownerID, query.ListFeedParams{Limit: 2, ProductID: ptr.To(mustParseUUID(t, defaultProductID))})
+				got, err := svc.find(ctx, &ownerID, query.ListFeedParams{Limit: 2, ProductID: new(mustParseUUID(t, defaultProductID))})
 				require.NoError(t, err)
 				require.Len(t, got, 2)
 				assert.Equal(t, mustParseUUID(t, oldest), got[1].ID)
@@ -1237,7 +1236,7 @@ func Test_service_find(t *testing.T) {
 				detailSeq++
 				insertPurchaseDetail(ctx, t, testDB, newest, wanted, detailSeq)
 
-				got, err := svc.find(ctx, &ownerID, query.ListFeedParams{Limit: 10, ProductID: ptr.To(mustParseUUID(t, wanted))})
+				got, err := svc.find(ctx, &ownerID, query.ListFeedParams{Limit: 10, ProductID: new(mustParseUUID(t, wanted))})
 				require.NoError(t, err)
 				require.Len(t, got, 1)
 				assert.Equal(t, defaultProductName, got[0].FirstItemName)
@@ -1320,7 +1319,7 @@ func Test_selected(t *testing.T) {
 		t.Run("所有者の購入だけを残す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, []string{conditionLow, conditionHigh}, matched(t, ptr.To(mustParseUUID(t, conditionOwner)), nil, nil))
+			assert.Equal(t, []string{conditionLow, conditionHigh}, matched(t, new(mustParseUUID(t, conditionOwner)), nil, nil))
 		})
 
 		t.Run("どれかのステータスに合う購入だけを残す", func(t *testing.T) {
@@ -1348,13 +1347,13 @@ func Test_selected(t *testing.T) {
 		t.Run("商品の明細を持つ購入だけを、1件ずつ残す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, []string{conditionOld}, matched(t, nil, nil, ptr.To(mustParseUUID(t, conditionExtra))))
+			assert.Equal(t, []string{conditionOld}, matched(t, nil, nil, new(mustParseUUID(t, conditionExtra))))
 		})
 
 		t.Run("複数を指定すると、すべてに合う購入だけを残す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Empty(t, matched(t, ptr.To(mustParseUUID(t, conditionOwner)), nil, ptr.To(mustParseUUID(t, conditionExtra))))
+			assert.Empty(t, matched(t, new(mustParseUUID(t, conditionOwner)), nil, new(mustParseUUID(t, conditionExtra))))
 		})
 	})
 }
@@ -1407,7 +1406,7 @@ func Test_orderedWithin(t *testing.T) {
 		t.Run("両方あれば、その間だけを残す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, []string{conditionOld}, matched(t, ptr.To(conditionBase.Add(-time.Hour)), &conditionBase))
+			assert.Equal(t, []string{conditionOld}, matched(t, new(conditionBase.Add(-time.Hour)), &conditionBase))
 		})
 	})
 }
@@ -1442,20 +1441,20 @@ func Test_after(t *testing.T) {
 		t.Run("同じ注文日時ではIDが小さい購入と、それより前の購入を残す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, []string{conditionLow, conditionOld}, matched(t, &conditionBase, ptr.To(mustParseUUID(t, conditionHigh))))
+			assert.Equal(t, []string{conditionLow, conditionOld}, matched(t, &conditionBase, new(mustParseUUID(t, conditionHigh))))
 		})
 
 		t.Run("いちばん後の購入を渡すと1件も残さない", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Empty(t, matched(t, ptr.To(conditionBase.Add(-time.Hour)), ptr.To(mustParseUUID(t, conditionOld))))
+			assert.Empty(t, matched(t, new(conditionBase.Add(-time.Hour)), new(mustParseUUID(t, conditionOld))))
 		})
 
 		t.Run("どちらかがnilなら絞り込まない", func(t *testing.T) {
 			t.Parallel()
 
 			assert.Equal(t, []string{conditionLow, conditionHigh, conditionOld}, matched(t, &conditionBase, nil))
-			assert.Equal(t, []string{conditionLow, conditionHigh, conditionOld}, matched(t, nil, ptr.To(mustParseUUID(t, conditionHigh))))
+			assert.Equal(t, []string{conditionLow, conditionHigh, conditionOld}, matched(t, nil, new(mustParseUUID(t, conditionHigh))))
 		})
 	})
 }

@@ -723,7 +723,7 @@ func (s *server) ListItems(ctx context.Context, request gen.ListItemsRequestObje
       items[i] = gen.ItemResponse{
         Name:  dto.Name,
         Email: types.Email(dto.Email),
-        Phone: ptr.To(dto.Phone),
+        Phone: new(dto.Phone),
       }
     }
 

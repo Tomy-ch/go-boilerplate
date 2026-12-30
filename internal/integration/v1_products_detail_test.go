@@ -19,7 +19,6 @@ import (
 	mock_product "go-boilerplate/internal/usecase/product/mock"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
 	"go-boilerplate/pkg/patch"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 
@@ -44,12 +43,12 @@ func TestV1ProductsDetail_Integration(t *testing.T) {
 		return productuc.ProductView{
 			ID:          uuidtestkit.NewTestFromSalt(t, "integration_product_detail"),
 			Name:        "商品",
-			Description: ptr.To("説明"),
+			Description: new("説明"),
 			Price:       decimaltestkit.MustParse(t, "19.99"),
 			Quantity:    100,
 			StatusID:    uuidtestkit.NewTestFromSalt(t, "integration_detail_status"),
 			CategoryID:  uuidtestkit.NewTestFromSalt(t, "integration_detail_category"),
-			PublishedAt: ptr.To(time.Date(2026, time.January, 2, 0, 0, 0, 0, time.UTC)),
+			PublishedAt: new(time.Date(2026, time.January, 2, 0, 0, 0, 0, time.UTC)),
 			Images: []productuc.ProductImageItemView{
 				{Path: "products/integration_detail.png", DisplaySort: 1},
 			},
@@ -112,9 +111,9 @@ func TestV1ProductsDetail_Integration(t *testing.T) {
 			headers := availableAdmin(t, e)
 			body := &productsdetailgen.PatchProductsDetailJSONRequestBody{
 				Version:  1,
-				Name:     ptr.To("更新後の商品"),
-				Price:    ptr.To("29.99"),
-				Quantity: ptr.To(int32(50)),
+				Name:     new("更新後の商品"),
+				Price:    new("29.99"),
+				Quantity: new(int32(50)),
 			}
 
 			actual := StartServer(t, e).DoJSON(http.MethodPatch, productDetailExistingPath, body, headers)
@@ -227,7 +226,7 @@ func TestV1ProductsDetail_Integration(t *testing.T) {
 
 			publishedAt := time.Date(2026, time.March, 1, 12, 0, 0, 0, time.UTC)
 			published := updatedView(t)
-			published.PublishedAt = ptr.To(publishedAt)
+			published.PublishedAt = new(publishedAt)
 
 			var captured productuc.UpdateProductParams
 			mockUC := mock_product.NewMockUsecase(ctrl)
@@ -324,7 +323,7 @@ func TestV1ProductsDetail_Integration(t *testing.T) {
 
 			productsdetail.BindHandler(e, tf, mockUC, idempotency.Deps{})
 
-			body := &productsdetailgen.PatchProductsDetailJSONRequestBody{Version: 1, Name: ptr.To("更新後の商品")}
+			body := &productsdetailgen.PatchProductsDetailJSONRequestBody{Version: 1, Name: new("更新後の商品")}
 			actual := StartServer(t, e).DoJSON(http.MethodPatch, productDetailExistingPath, body, nil)
 			AssertErrorResponse(t, actual, http.StatusUnauthorized)
 		})
@@ -381,7 +380,7 @@ func TestV1ProductsDetail_Integration(t *testing.T) {
 			productsdetail.BindHandler(e, tf, mockUC, idempotency.Deps{})
 
 			headers := MakeAvailableUserID(t, e, uuidtestkit.NewTestFromSalt(t, "integration_detail_member"))
-			body := &productsdetailgen.PatchProductsDetailJSONRequestBody{Version: 1, Name: ptr.To("更新後の商品")}
+			body := &productsdetailgen.PatchProductsDetailJSONRequestBody{Version: 1, Name: new("更新後の商品")}
 			actual := StartServer(t, e).DoJSON(http.MethodPatch, productDetailExistingPath, body, headers)
 			AssertErrorResponse(t, actual, http.StatusForbidden)
 		})
@@ -401,7 +400,7 @@ func TestV1ProductsDetail_Integration(t *testing.T) {
 			productsdetail.BindHandler(e, tf, mockUC, idempotency.Deps{})
 
 			headers := availableAdmin(t, e)
-			body := &productsdetailgen.PatchProductsDetailJSONRequestBody{Version: 1, Name: ptr.To("更新後の商品")}
+			body := &productsdetailgen.PatchProductsDetailJSONRequestBody{Version: 1, Name: new("更新後の商品")}
 			actual := StartServer(t, e).DoJSON(http.MethodPatch, productDetailMissingPath, body, headers)
 			AssertErrorResponse(t, actual, http.StatusNotFound)
 		})
@@ -423,8 +422,8 @@ func TestV1ProductsDetail_Integration(t *testing.T) {
 			headers := availableAdmin(t, e)
 			body := &productsdetailgen.PatchProductsDetailJSONRequestBody{
 				Version:  1,
-				Price:    ptr.To("-1.00"),
-				Quantity: ptr.To(int32(-1)),
+				Price:    new("-1.00"),
+				Quantity: new(int32(-1)),
 			}
 			actual := StartServer(t, e).DoJSON(http.MethodPatch, productDetailExistingPath, body, headers)
 			AssertErrorResponse(t, actual, http.StatusUnprocessableEntity)
@@ -450,7 +449,7 @@ func TestV1ProductsDetail_Integration(t *testing.T) {
 
 			headers := availableAdmin(t, e)
 			srv := StartServer(t, e)
-			staleBody := &productsdetailgen.PatchProductsDetailJSONRequestBody{Version: 1, Name: ptr.To("更新後の商品")}
+			staleBody := &productsdetailgen.PatchProductsDetailJSONRequestBody{Version: 1, Name: new("更新後の商品")}
 
 			first := srv.DoJSON(http.MethodPatch, productDetailExistingPath, staleBody, headers)
 			require.Equal(t, http.StatusOK, first.StatusCode)

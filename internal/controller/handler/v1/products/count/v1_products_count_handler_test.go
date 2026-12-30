@@ -13,7 +13,6 @@ import (
 	"go-boilerplate/internal/usecase/boundary/auth"
 	productuc "go-boilerplate/internal/usecase/product"
 	mock_product "go-boilerplate/internal/usecase/product/mock"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/safecast"
 	"go-boilerplate/pkg/uuid"
 
@@ -72,10 +71,10 @@ func Test_server_GetProductsCount(t *testing.T) {
 
 			resp, err := s.GetProductsCount(context.Background(), gen.GetProductsCountRequestObject{
 				Params: gen.GetProductsCountParams{
-					CategoryId: ptr.To(categoryID.ToPrimitive()), StatusId: ptr.To(statusID.ToPrimitive()),
-					Keyword:  ptr.To("phone"),
-					MinPrice: ptr.To("10.50"), MaxPrice: ptr.To("99.99"),
-					MinQuantity: ptr.To[int32](2), MaxQuantity: ptr.To[int32](20),
+					CategoryId: new(categoryID.ToPrimitive()), StatusId: new(statusID.ToPrimitive()),
+					Keyword:  new("phone"),
+					MinPrice: new("10.50"), MaxPrice: new("99.99"),
+					MinQuantity: new(int32(2)), MaxQuantity: new(int32(20)),
 				},
 			})
 

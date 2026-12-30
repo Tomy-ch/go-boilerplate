@@ -10,7 +10,6 @@ import (
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/domain/lexicon/money"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 
@@ -73,13 +72,13 @@ func validProductArgs(t *testing.T) (uuid.UUID, Attributes) {
 	publishedAt := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)
 	return uuidtestkit.NewTestFromSalt(t, "product_id"), Attributes{
 		Name:                  "ワイヤレスイヤホン",
-		Description:           ptr.To("ノイズキャンセリング対応"),
+		Description:           new("ノイズキャンセリング対応"),
 		Price:                 mustPrice(t, "19.99"),
 		Quantity:              100,
-		StockWarningThreshold: ptr.To(10),
+		StockWarningThreshold: new(10),
 		Status:                mustStatusRef(t, "product_status_id", "在庫あり"),
 		Category:              mustCategoryRef(t, "product_category_id", "電子機器"),
-		PublishedAt:           ptr.To(publishedAt),
+		PublishedAt:           new(publishedAt),
 		Images: []Image{
 			mustImage(t, "product_image_id_1", "products/earphone.png", 1),
 			mustImage(t, "product_image_id_2", "products/earphone-sub.png", 2),
@@ -93,13 +92,13 @@ func updatedProductAttributes(t *testing.T) Attributes {
 	publishedAt := time.Date(2026, time.February, 3, 4, 5, 6, 0, time.UTC)
 	return Attributes{
 		Name:                  "ワイヤレスイヤホン Pro",
-		Description:           ptr.To("外音取り込みに対応"),
+		Description:           new("外音取り込みに対応"),
 		Price:                 mustPrice(t, "29.95"),
 		Quantity:              50,
-		StockWarningThreshold: ptr.To(5),
+		StockWarningThreshold: new(5),
 		Status:                mustStatusRef(t, "updated_product_status_id", "在庫切れ"),
 		Category:              mustCategoryRef(t, "updated_product_category_id", "オーディオ"),
-		PublishedAt:           ptr.To(publishedAt),
+		PublishedAt:           new(publishedAt),
 		Images: []Image{
 			mustImage(t, "updated_product_image_id_1", "products/earphone-pro.png", 1),
 		},
@@ -210,7 +209,7 @@ func TestNew(t *testing.T) {
 			minimal := attrs
 			minimal.Price = mustPrice(t, "0")
 			minimal.Quantity = minQuantity
-			minimal.StockWarningThreshold = ptr.To(minThreshold)
+			minimal.StockWarningThreshold = new(minThreshold)
 
 			actual, err := New(id, minimal, testCreatedAt)
 			require.NoError(t, err)
@@ -245,7 +244,7 @@ func TestNew(t *testing.T) {
 			t.Parallel()
 
 			id, invalid := validProductArgs(t)
-			invalid.DiscontinuedAt = ptr.To(testCreatedAt)
+			invalid.DiscontinuedAt = new(testCreatedAt)
 
 			actual, err := New(id, invalid, testCreatedAt)
 
@@ -294,7 +293,7 @@ func TestNew(t *testing.T) {
 		t.Run("stockWarningThresholdが負数の場合、ErrInvalidStockWarningThresholdを返す", func(t *testing.T) {
 			t.Parallel()
 			invalid := attrs
-			invalid.StockWarningThreshold = ptr.To(minThreshold - 1)
+			invalid.StockWarningThreshold = new(minThreshold - 1)
 			actual, err := New(id, invalid, testCreatedAt)
 			assert.Nil(t, actual)
 			require.ErrorIs(t, err, ErrInvalidStockWarningThreshold)
@@ -303,7 +302,7 @@ func TestNew(t *testing.T) {
 		t.Run("stockWarningThresholdが上限超過の場合、ErrInvalidStockWarningThresholdを返す", func(t *testing.T) {
 			t.Parallel()
 			invalid := attrs
-			invalid.StockWarningThreshold = ptr.To(maxThreshold)
+			invalid.StockWarningThreshold = new(maxThreshold)
 			*invalid.StockWarningThreshold++
 			actual, err := New(id, invalid, testCreatedAt)
 			assert.Nil(t, actual)
@@ -494,8 +493,8 @@ func Test_validateQuantity(t *testing.T) {
 func Test_validateDiscontinuedAt(t *testing.T) {
 	t.Parallel()
 
-	discontinuedAt := ptr.To(time.Date(2026, time.July, 23, 0, 0, 0, 0, time.UTC))
-	publishedAt := ptr.To(time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC))
+	discontinuedAt := new(time.Date(2026, time.July, 23, 0, 0, 0, 0, time.UTC))
+	publishedAt := new(time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC))
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
@@ -544,12 +543,12 @@ func Test_validateStockWarningThreshold(t *testing.T) {
 
 		t.Run("最小値の場合、エラーを返さない", func(t *testing.T) {
 			t.Parallel()
-			require.NoError(t, validateStockWarningThreshold(ptr.To(minThreshold)))
+			require.NoError(t, validateStockWarningThreshold(new(minThreshold)))
 		})
 
 		t.Run("最大値の場合、エラーを返さない", func(t *testing.T) {
 			t.Parallel()
-			require.NoError(t, validateStockWarningThreshold(ptr.To(maxThreshold)))
+			require.NoError(t, validateStockWarningThreshold(new(maxThreshold)))
 		})
 	})
 
@@ -558,12 +557,12 @@ func Test_validateStockWarningThreshold(t *testing.T) {
 
 		t.Run("最小値未満の場合、ErrInvalidStockWarningThresholdを返す", func(t *testing.T) {
 			t.Parallel()
-			require.ErrorIs(t, validateStockWarningThreshold(ptr.To(minThreshold-1)), ErrInvalidStockWarningThreshold)
+			require.ErrorIs(t, validateStockWarningThreshold(new(minThreshold-1)), ErrInvalidStockWarningThreshold)
 		})
 
 		t.Run("最大値を超える場合、ErrInvalidStockWarningThresholdを返す", func(t *testing.T) {
 			t.Parallel()
-			require.ErrorIs(t, validateStockWarningThreshold(ptr.To(maxThreshold+1)), ErrInvalidStockWarningThreshold)
+			require.ErrorIs(t, validateStockWarningThreshold(new(maxThreshold+1)), ErrInvalidStockWarningThreshold)
 		})
 	})
 }
@@ -574,7 +573,7 @@ func Test_validateAttributes(t *testing.T) {
 	valid := Attributes{
 		Name:                  "ワイヤレスイヤホン",
 		Quantity:              1,
-		StockWarningThreshold: ptr.To(1),
+		StockWarningThreshold: new(1),
 		Status:                mustStatusRef(t, "validate_attributes_status_id", "在庫あり"),
 		Category:              mustCategoryRef(t, "validate_attributes_category_id", "電子機器"),
 	}
@@ -600,7 +599,7 @@ func Test_validateAttributes(t *testing.T) {
 			t.Parallel()
 			attrs := valid
 			attrs.Quantity = minQuantity
-			attrs.StockWarningThreshold = ptr.To(minThreshold)
+			attrs.StockWarningThreshold = new(minThreshold)
 			require.NoError(t, validateAttributes(attrs))
 		})
 
@@ -651,7 +650,7 @@ func Test_validateAttributes(t *testing.T) {
 			t.Parallel()
 			attrs := valid
 			attrs.Quantity = minQuantity
-			attrs.StockWarningThreshold = ptr.To(minThreshold - 1)
+			attrs.StockWarningThreshold = new(minThreshold - 1)
 
 			err := validateAttributes(attrs)
 			require.ErrorIs(t, err, ErrInvalidStockWarningThreshold)
@@ -663,7 +662,7 @@ func Test_validateAttributes(t *testing.T) {
 		t.Run("stockWarningThresholdが最大値を超える場合、ErrInvalidStockWarningThresholdを返す", func(t *testing.T) {
 			t.Parallel()
 			attrs := valid
-			attrs.StockWarningThreshold = ptr.To(maxThreshold + 1)
+			attrs.StockWarningThreshold = new(maxThreshold + 1)
 			require.ErrorIs(t, validateAttributes(attrs), ErrInvalidStockWarningThreshold)
 		})
 
@@ -719,8 +718,8 @@ func Test_validateAttributes(t *testing.T) {
 			at := time.Date(2026, time.July, 23, 0, 0, 0, 0, time.UTC)
 			attrs := valid
 			attrs.Name = ""
-			attrs.DiscontinuedAt = ptr.To(at)
-			attrs.PublishedAt = ptr.To(at)
+			attrs.DiscontinuedAt = new(at)
+			attrs.PublishedAt = new(at)
 			attrs.Images = []Image{mustImage(t, "combined_image", "products/a.png", maxImageDisplaySort+1)}
 
 			err := validateAttributes(attrs)
@@ -766,7 +765,7 @@ func TestProduct_Update(t *testing.T) {
 			p := newTestProduct(t)
 			attrs := updatedProductAttributes(t)
 			attrs.PublishedAt = nil
-			attrs.DiscontinuedAt = ptr.To(testCreatedAt)
+			attrs.DiscontinuedAt = new(testCreatedAt)
 
 			require.NoError(t, p.Update(attrs))
 
@@ -839,12 +838,12 @@ func TestProduct_Update(t *testing.T) {
 			p := newTestProduct(t)
 			discontinued := updatedProductAttributes(t)
 			discontinued.PublishedAt = nil
-			discontinued.DiscontinuedAt = ptr.To(testCreatedAt)
+			discontinued.DiscontinuedAt = new(testCreatedAt)
 			require.NoError(t, p.Update(discontinued))
 
 			snapshot := *p
 			republish := discontinued
-			republish.PublishedAt = ptr.To(testCreatedAt)
+			republish.PublishedAt = new(testCreatedAt)
 
 			err := p.Update(republish)
 
@@ -1522,7 +1521,7 @@ func TestProduct_IsDiscontinued(t *testing.T) {
 
 			id, attrs := validProductArgs(t)
 			attrs.PublishedAt = nil
-			attrs.DiscontinuedAt = ptr.To(testCreatedAt)
+			attrs.DiscontinuedAt = new(testCreatedAt)
 			p, err := New(id, attrs, testCreatedAt)
 			require.NoError(t, err)
 
@@ -1550,7 +1549,7 @@ func TestIsDiscontinued(t *testing.T) {
 		t.Run("廃番日時が設定されている場合、trueを返す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.True(t, IsDiscontinued(ptr.To(time.Date(2026, time.July, 23, 0, 0, 0, 0, time.UTC))))
+			assert.True(t, IsDiscontinued(new(time.Date(2026, time.July, 23, 0, 0, 0, 0, time.UTC))))
 		})
 
 		t.Run("廃番日時が未設定の場合、falseを返す", func(t *testing.T) {
@@ -1572,7 +1571,7 @@ func TestProduct_DiscontinuedAt(t *testing.T) {
 
 			id, attrs := validProductArgs(t)
 			attrs.PublishedAt = nil
-			attrs.DiscontinuedAt = ptr.To(testCreatedAt)
+			attrs.DiscontinuedAt = new(testCreatedAt)
 			p, err := New(id, attrs, testCreatedAt)
 			require.NoError(t, err)
 
@@ -1595,7 +1594,7 @@ func TestProduct_DiscontinuedAt(t *testing.T) {
 
 			id, attrs := validProductArgs(t)
 			attrs.PublishedAt = nil
-			attrs.DiscontinuedAt = ptr.To(testCreatedAt)
+			attrs.DiscontinuedAt = new(testCreatedAt)
 			p, err := New(id, attrs, testCreatedAt)
 			require.NoError(t, err)
 
@@ -1618,7 +1617,7 @@ func TestIsPublished(t *testing.T) {
 		t.Run("公開日時が設定されている場合、trueを返す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.True(t, IsPublished(ptr.To(time.Date(2026, time.July, 23, 0, 0, 0, 0, time.UTC))))
+			assert.True(t, IsPublished(new(time.Date(2026, time.July, 23, 0, 0, 0, 0, time.UTC))))
 		})
 
 		t.Run("公開日時が未設定の場合、falseを返す", func(t *testing.T) {
@@ -1678,7 +1677,7 @@ func TestProduct_IsLowStock(t *testing.T) {
 			t.Parallel()
 
 			id, attrs := validProductArgs(t)
-			attrs.StockWarningThreshold = ptr.To(10)
+			attrs.StockWarningThreshold = new(10)
 			attrs.Quantity = 9
 			p, err := New(id, attrs, testCreatedAt)
 			require.NoError(t, err)
@@ -1690,7 +1689,7 @@ func TestProduct_IsLowStock(t *testing.T) {
 			t.Parallel()
 
 			id, attrs := validProductArgs(t)
-			attrs.StockWarningThreshold = ptr.To(10)
+			attrs.StockWarningThreshold = new(10)
 			attrs.Quantity = 10
 			p, err := New(id, attrs, testCreatedAt)
 			require.NoError(t, err)
@@ -1702,7 +1701,7 @@ func TestProduct_IsLowStock(t *testing.T) {
 			t.Parallel()
 
 			id, attrs := validProductArgs(t)
-			attrs.StockWarningThreshold = ptr.To(10)
+			attrs.StockWarningThreshold = new(10)
 			attrs.Quantity = 11
 			p, err := New(id, attrs, testCreatedAt)
 			require.NoError(t, err)
@@ -1743,7 +1742,7 @@ func TestProduct_ensureDiscontinuationKept(t *testing.T) {
 
 			p := newTestProduct(t)
 
-			require.NoError(t, p.ensureDiscontinuationKept(ptr.To(testCreatedAt)))
+			require.NoError(t, p.ensureDiscontinuationKept(new(testCreatedAt)))
 		})
 
 		t.Run("廃番済みの商品が廃番日時を保ったままなら通る", func(t *testing.T) {

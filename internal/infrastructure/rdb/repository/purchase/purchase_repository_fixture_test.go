@@ -19,7 +19,6 @@ import (
 	"go-boilerplate/internal/usecase/boundary/tx"
 	"go-boilerplate/pkg/decimal"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/safecast"
 	"go-boilerplate/pkg/uuid"
 	"go-boilerplate/pkg/xerrors"
@@ -91,7 +90,7 @@ func utcPtr(at *time.Time) *time.Time {
 	if at == nil {
 		return nil
 	}
-	return ptr.To(at.UTC())
+	return new(at.UTC())
 }
 
 // newStoredPurchase は、取り違えを見分けられるよう、列ごとに違う値を持つ支払い済みの購入を返します。
@@ -107,7 +106,7 @@ func newStoredPurchase(t *testing.T, code string) storedPurchase {
 		ShippingFee:    503,
 		TotalAmount:    11504,
 		OrderedAt:      at,
-		PaidAt:         ptr.To(at.Add(time.Hour)),
+		PaidAt:         new(at.Add(time.Hour)),
 		CreatedAt:      at.Add(5 * time.Hour),
 		UpdatedAt:      at.Add(6 * time.Hour),
 	}
@@ -289,15 +288,15 @@ func newTransitioned(
 			UnitPrice: "1",
 		})},
 		OrderedAt: at,
-		PaidAt:    ptr.To(at.Add(time.Hour)),
+		PaidAt:    new(at.Add(time.Hour)),
 	}
 	switch status {
 	case domainpurchase.StatusCanceled:
-		attrs.CanceledAt = ptr.To(at.Add(2 * time.Hour))
+		attrs.CanceledAt = new(at.Add(2 * time.Hour))
 	case domainpurchase.StatusShipped:
-		attrs.ShippedAt = ptr.To(at.Add(3 * time.Hour))
+		attrs.ShippedAt = new(at.Add(3 * time.Hour))
 	case domainpurchase.StatusDelivered:
-		attrs.ShippedAt, attrs.DeliveredAt = ptr.To(at.Add(3*time.Hour)), ptr.To(at.Add(4*time.Hour))
+		attrs.ShippedAt, attrs.DeliveredAt = new(at.Add(3*time.Hour)), new(at.Add(4*time.Hour))
 	}
 	p, err := domainpurchase.Reconstruct(id, attrs)
 	require.NoError(t, err)
@@ -311,8 +310,8 @@ func newFullStoredPurchase(ctx context.Context, t *testing.T, db driver.Database
 	couponfixture.InsertCoupon(ctx, t, db, couponfixture.Coupon{ID: couponID})
 	p := newStoredPurchase(t, "full-"+id.String()[:8])
 	p.StatusID = mustParse(t, seedUnprocessedSID)
-	p.CanceledAt, p.ShippedAt = ptr.To(p.OrderedAt.Add(2*time.Hour)), ptr.To(p.OrderedAt.Add(3*time.Hour))
-	p.DeliveredAt = ptr.To(p.OrderedAt.Add(4 * time.Hour))
+	p.CanceledAt, p.ShippedAt = new(p.OrderedAt.Add(2*time.Hour)), new(p.OrderedAt.Add(3*time.Hour))
+	p.DeliveredAt = new(p.OrderedAt.Add(4 * time.Hour))
 	p.CouponID, p.DiscountAmount = &couponID, 77
 	insertStoredPurchase(ctx, t, db, id, p)
 	return p

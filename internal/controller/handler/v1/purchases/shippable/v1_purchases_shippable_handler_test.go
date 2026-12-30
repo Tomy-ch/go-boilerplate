@@ -15,7 +15,6 @@ import (
 	"go-boilerplate/internal/usecase/boundary/auth"
 	purchaseuc "go-boilerplate/internal/usecase/purchase"
 	mock_purchase "go-boilerplate/internal/usecase/purchase/mock"
-	"go-boilerplate/pkg/ptr"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 
 	"github.com/labstack/echo/v5"
@@ -87,7 +86,7 @@ func Test_limitParam(t *testing.T) {
 		t.Run("指定された件数をそのまま返す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, 7, limitParam(ptr.To(7)))
+			assert.Equal(t, 7, limitParam(new(7)))
 		})
 
 		t.Run("未指定の場合、既定件数を意味する0を返す", func(t *testing.T) {
@@ -142,7 +141,7 @@ func Test_server_GetPurchasesShippable(t *testing.T) {
 			resp, err := s.GetPurchasesShippable(
 				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "h_admin")),
 				gen.GetPurchasesShippableRequestObject{
-					Params: gen.GetPurchasesShippableParams{Limit: ptr.To(20)},
+					Params: gen.GetPurchasesShippableParams{Limit: new(20)},
 				},
 			)
 			require.NoError(t, err)
@@ -179,7 +178,7 @@ func Test_server_GetPurchasesShippable(t *testing.T) {
 			_, err := s.GetPurchasesShippable(
 				testauth.MakeResolvedAuthn(context.Background(), t, "subject", userID),
 				gen.GetPurchasesShippableRequestObject{
-					Params: gen.GetPurchasesShippableParams{Limit: ptr.To(7)},
+					Params: gen.GetPurchasesShippableParams{Limit: new(7)},
 				},
 			)
 			require.NoError(t, err)

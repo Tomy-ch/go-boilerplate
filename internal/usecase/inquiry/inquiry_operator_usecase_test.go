@@ -17,7 +17,6 @@ import (
 	rt "go-boilerplate/internal/usecase/boundary/realtime"
 	mock_tx "go-boilerplate/internal/usecase/boundary/tx/mock"
 	"go-boilerplate/internal/usecase/tools/paging"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 	"go-boilerplate/pkg/xerrors"
@@ -27,7 +26,7 @@ import (
 func newTestCursor(t *testing.T, updatedAt time.Time, id uuid.UUID, first int) *paging.Cursor {
 	t.Helper()
 	encoded := paging.EncodeCursor(updatedAt.Format(time.RFC3339Nano), id.String())
-	cursor, err := paging.NewCursor(&encoded, ptr.To(first))
+	cursor, err := paging.NewCursor(&encoded, new(first))
 	require.NoError(t, err)
 	return cursor
 }
@@ -35,7 +34,7 @@ func newTestCursor(t *testing.T, updatedAt time.Time, id uuid.UUID, first int) *
 // newFirstPageCursor は、先頭ページを指すカーソルを組み立てます。
 func newFirstPageCursor(t *testing.T, first int) *paging.Cursor {
 	t.Helper()
-	cursor, err := paging.NewCursor(nil, ptr.To(first))
+	cursor, err := paging.NewCursor(nil, new(first))
 	require.NoError(t, err)
 	return cursor
 }
@@ -43,7 +42,7 @@ func newFirstPageCursor(t *testing.T, first int) *paging.Cursor {
 func newBrokenCursor(t *testing.T) *paging.Cursor {
 	t.Helper()
 	encoded := paging.EncodeCursor("not-a-time", "not-a-uuid")
-	cursor, err := paging.NewCursor(&encoded, ptr.To(10))
+	cursor, err := paging.NewCursor(&encoded, new(10))
 	require.NoError(t, err)
 	return cursor
 }
@@ -559,7 +558,7 @@ func Test_decodeInquiryCursor(t *testing.T) {
 		t.Run("キーの個数が合わなければ不正引数を返す", func(t *testing.T) {
 			t.Parallel()
 			encoded := paging.EncodeCursor("only-one-key")
-			cursor, err := paging.NewCursor(&encoded, ptr.To(10))
+			cursor, err := paging.NewCursor(&encoded, new(10))
 			require.NoError(t, err)
 
 			_, err = decodeInquiryCursor(cursor)
@@ -570,7 +569,7 @@ func Test_decodeInquiryCursor(t *testing.T) {
 		t.Run("更新日時が解釈できなければ不正引数を返す", func(t *testing.T) {
 			t.Parallel()
 			encoded := paging.EncodeCursor("not-a-time", uuidtestkit.NewTestFromSalt(t, "boundary").String())
-			cursor, err := paging.NewCursor(&encoded, ptr.To(10))
+			cursor, err := paging.NewCursor(&encoded, new(10))
 			require.NoError(t, err)
 
 			_, err = decodeInquiryCursor(cursor)
@@ -581,7 +580,7 @@ func Test_decodeInquiryCursor(t *testing.T) {
 		t.Run("IDが解釈できなければ不正引数を返す", func(t *testing.T) {
 			t.Parallel()
 			encoded := paging.EncodeCursor(baseTime.Format(time.RFC3339Nano), "not-a-uuid")
-			cursor, err := paging.NewCursor(&encoded, ptr.To(10))
+			cursor, err := paging.NewCursor(&encoded, new(10))
 			require.NoError(t, err)
 
 			_, err = decodeInquiryCursor(cursor)
@@ -603,7 +602,7 @@ func Test_encodeInquiryCursor(t *testing.T) {
 
 			encoded := encodeInquiryCursor(i)
 
-			cursor, err := paging.NewCursor(&encoded, ptr.To(10))
+			cursor, err := paging.NewCursor(&encoded, new(10))
 			require.NoError(t, err)
 			decoded, err := decodeInquiryCursor(cursor)
 			require.NoError(t, err)

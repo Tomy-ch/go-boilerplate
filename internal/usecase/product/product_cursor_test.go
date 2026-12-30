@@ -7,7 +7,6 @@ import (
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/domain/product"
 	"go-boilerplate/internal/usecase/tools/paging"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 
@@ -103,13 +102,13 @@ func Test_encodeProductCursor(t *testing.T) {
 			require.NoError(t, err)
 			last, err := product.New(id, product.Attributes{
 				Name:                  "商品名",
-				Description:           ptr.To("説明"),
+				Description:           new("説明"),
 				Price:                 mustPrice(t, "5.00"),
 				Quantity:              3,
-				StockWarningThreshold: ptr.To(1),
+				StockWarningThreshold: new(1),
 				Status:                status,
 				Category:              category,
-				PublishedAt:           ptr.To(publishedAt),
+				PublishedAt:           new(publishedAt),
 			}, testCreatedAt)
 			require.NoError(t, err)
 
@@ -139,10 +138,10 @@ func validCursorProductArgs(t *testing.T) (uuid.UUID, product.Attributes) {
 
 	return uuidtestkit.NewTestFromSalt(t, "all_cursor_product_id"), product.Attributes{
 		Name:                  "未公開の商品",
-		Description:           ptr.To("説明"),
+		Description:           new("説明"),
 		Price:                 mustPrice(t, "5.00"),
 		Quantity:              3,
-		StockWarningThreshold: ptr.To(1),
+		StockWarningThreshold: new(1),
 		Status:                status,
 		Category:              category,
 		PublishedAt:           nil,

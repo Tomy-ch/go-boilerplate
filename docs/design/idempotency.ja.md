@@ -147,7 +147,7 @@ flowchart TD
         DRV["driver: SetLocalLockTimeout / ResetLocalLockTimeout"]
     end
     subgraph dbL["database"]
-        MIG["migrations: idempotency_keys (UNIQUE(scope,key), expires_at idx)"]
+        MIG["migrations: idempotency_keys (UNIQUE(scope,idempotency_key), expires_at idx)"]
     end
     subgraph crossL["横断"]
         APPERR["apperror: ErrConflict / ErrValidation / ErrInvalidArgument / ErrInternal"]
@@ -175,7 +175,7 @@ flowchart TD
     class MW,JOB,RUN,CTX,DEPS,GC,PORT,TXP,CLK,MOCK,IMPL,DAO,DRV,MIG,APPERR,AUTHN done;
 ```
 
-> 依存方向は内向き（`controller→usecase`、`infrastructure→usecase/boundary`）。オーケストレータ（`Run`）は SQL を知らず、`Store` seam と `tx.Manager` のみに依存する。RDB `store` が `Store` を実装し、生成した DAO と `pgerror` に触れる唯一の場所。
+> 依存方向は内向き（`controller→usecase`、`infrastructure→usecase/boundary`）。オーケストレータ（`Run`）は SQL を知らず、`Store` seam・`tx.Manager`・`clock.Clock` と、任意の `Metrics` のみに依存する。RDB `store` が `Store` を実装し、生成した DAO と `pgerror` に触れる唯一の場所。
 
 ### 3.2 リクエスト 1 件の作用シーケンス（冪等性を採用した `POST`）
 
@@ -243,7 +243,7 @@ flowchart LR
 | 用語 | 意味 |
 | --- | --- |
 | **Idempotency-Key** | クライアント供給のリクエストヘッダ（≤255 印字可能 ASCII）。scope 内で 1 つの論理操作を識別。 |
-| **scope** | キー一意性の名前空間 ＝ 認証プリンシパル（`authn.Subject()`）。`UNIQUE(scope, key)` で越境（IDOR）を防ぐ。`Store` の全呼び出しで必須。 |
+| **scope** | キー一意性の名前空間 ＝ 認証プリンシパル（`authn.Subject()`）。`UNIQUE(scope, idempotency_key)` で利用者間のキー衝突と越境（IDOR）を防ぐ。`Store` の全呼び出しで必須。 |
 | **fingerprint** | `SHA-256(method + "\n" + path + "\n" + json(request))`。同一キーを別の要求で再利用したことを検出（→ 422）。middleware が fail-closed で計算。 |
 | **Claim** | `SET LOCAL lock_timeout='3s'` 下の `INSERT ... ON CONFLICT DO NOTHING`。`claimed=true`（新規）/ `false`（既存）/ `ErrLockTimeout` を返す。業務 tx 内で実行。 |
 | **claimed / completed** | 2 つの `status` 値。`claimed` ＝ 予約済み・結果未保存、`completed` ＝ `businessFn` 成功・応答保存済み。 |

@@ -11,7 +11,6 @@ import (
 	"go-boilerplate/internal/observability"
 	cartuc "go-boilerplate/internal/usecase/cart"
 	mock_cartuc "go-boilerplate/internal/usecase/cart/mock"
-	"go-boilerplate/pkg/ptr"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 
 	"github.com/labstack/echo/v5"
@@ -146,7 +145,7 @@ func TestV1CartsMeItems_Integration(t *testing.T) {
 
 			e := echoWithItemsHandler(t, func(uc *mock_cartuc.MockUsecase) {
 				uc.EXPECT().SetItem(gomock.Any(), gomock.Any()).Return(cartuc.CartView{
-					SessionToken: ptr.To(guestSessionToken),
+					SessionToken: new(guestSessionToken),
 					Items:        []cartuc.CartItemView{},
 				}, nil)
 			})

@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	outboxcli "go-boilerplate/internal/cli/outbox"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 	"go-boilerplate/pkg/xerrors"
@@ -47,7 +46,7 @@ func TestRunReplayWith(t *testing.T) {
 				return 1, nil
 			}
 
-			count, err := outboxcli.RunReplayWith(context.Background(), ptr.To(want.String()), replay)
+			count, err := outboxcli.RunReplayWith(context.Background(), new(want.String()), replay)
 			require.NoError(t, err)
 			assert.Equal(t, int64(1), count)
 			require.NotNil(t, got)
@@ -67,7 +66,7 @@ func TestRunReplayWith(t *testing.T) {
 				return 0, nil
 			}
 
-			_, err := outboxcli.RunReplayWith(context.Background(), ptr.To(""), replay)
+			_, err := outboxcli.RunReplayWith(context.Background(), new(""), replay)
 			require.ErrorIs(t, err, outboxcli.ErrEmptyMessageID)
 			assert.False(t, called)
 		})
@@ -81,7 +80,7 @@ func TestRunReplayWith(t *testing.T) {
 				return 0, nil
 			}
 
-			_, err := outboxcli.RunReplayWith(context.Background(), ptr.To("not-a-uuid"), replay)
+			_, err := outboxcli.RunReplayWith(context.Background(), new("not-a-uuid"), replay)
 			require.ErrorContains(t, err, "invalid UUID")
 			assert.False(t, called)
 		})
@@ -95,7 +94,7 @@ func TestRunReplayWith(t *testing.T) {
 			}
 
 			id := uuidtestkit.NewTestFromSalt(t, "dead")
-			_, err := outboxcli.RunReplayWith(context.Background(), ptr.To(id.String()), replay)
+			_, err := outboxcli.RunReplayWith(context.Background(), new(id.String()), replay)
 			require.ErrorIs(t, err, wantErr)
 		})
 

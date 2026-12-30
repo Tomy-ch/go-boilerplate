@@ -16,7 +16,6 @@ import (
 	"go-boilerplate/internal/usecase/product/ranking/query"
 	"go-boilerplate/internal/usecase/tools/timewindow"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/safecast"
 	"go-boilerplate/pkg/uuid"
 
@@ -50,7 +49,7 @@ func mustParse(t *testing.T, s string) uuid.UUID {
 // insertProduct は、FK を満たす公開商品を price（十進文字列）と name 指定で挿入します。
 func insertProduct(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id uuid.UUID, price, name string) {
 	t.Helper()
-	createProduct(ctx, t, db, id, price, name, ptr.To(time.Now()))
+	createProduct(ctx, t, db, id, price, name, new(time.Now()))
 }
 
 // insertUnpublishedProduct は、published_at が NULL（非公開）の商品を挿入します。
@@ -234,7 +233,7 @@ func Test_service_ListQuantityRanking(t *testing.T) {
 				assert.Equal(t, int64(57), gotAll[0].SoldQuantity)
 
 				got30d, err := svc.ListQuantityRanking(ctx, query.RankingQueryParams{
-					Window: mustWindow(t, timewindow.Bounds{After: ptr.To(now.Add(-30 * 24 * time.Hour))}),
+					Window: mustWindow(t, timewindow.Bounds{After: new(now.Add(-30 * 24 * time.Hour))}),
 					Limit:  10,
 				})
 				require.NoError(t, err)
