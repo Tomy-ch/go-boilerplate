@@ -2,12 +2,17 @@ package main
 
 import (
 	"bytes"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -88,6 +93,20 @@ func scanned(t *testing.T, root string) []string {
 	require.NoError(t, err)
 
 	return found
+}
+
+func importsShared(t *testing.T, root, rel string) bool {
+	t.Helper()
+
+	file, err := parser.ParseFile(token.NewFileSet(), rel, read(t, root, rel), parser.ImportsOnly)
+	require.NoError(t, err)
+
+	return slices.ContainsFunc(file.Imports, func(spec *ast.ImportSpec) bool {
+		imported, err := strconv.Unquote(spec.Path.Value)
+		require.NoError(t, err)
+
+		return strings.Contains(imported, "/scripts/setup/lib/")
+	})
 }
 
 func Test_run(t *testing.T) {
@@ -357,13 +376,13 @@ func Test_unusedSharedPaths(t *testing.T) {
 			t.Parallel()
 
 			root := repository(t)
-			imported := regexp.MustCompile(`(?m)^\s*(?:import\s+)?(?:[\w.]+\s+)?"[^"\s]+/scripts/setup/lib/[^"\s]+"`)
 
-			require.Regexp(t, imported, read(t, root, selfDir+"/main.go"))
+			require.True(t, importsShared(t, root, selfDir+"/main.go"))
 
 			for _, rel := range scanned(t, root) {
-				if strings.HasSuffix(rel, ".go") && !strings.HasPrefix(rel, setupDir+"/") {
-					assert.NotRegexp(t, imported, read(t, root, rel), rel)
+				inTool := strings.HasPrefix(path.Dir(rel), setupDir+"/")
+				if strings.HasSuffix(rel, ".go") && !inTool {
+					assert.False(t, importsShared(t, root, rel), rel)
 				}
 			}
 		})

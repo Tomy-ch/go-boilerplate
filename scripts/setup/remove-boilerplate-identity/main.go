@@ -110,7 +110,6 @@ func remove(root string, dryRun bool) (string, error) {
 	return describe(done, false), nil
 }
 
-// unusedSharedPaths は、使う道具がほかに残らないときだけ、共有の部品のパスを返す。
 func unusedSharedPaths(root string) ([]string, error) {
 	entries, err := os.ReadDir(filepath.Join(root, filepath.FromSlash(setupDir)))
 	if err != nil {
