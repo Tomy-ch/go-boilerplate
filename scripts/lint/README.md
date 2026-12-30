@@ -6,7 +6,7 @@ Gates over documents, conventions, migrations, and coverage.
 |---|---|---|
 |`mermaid-lint/`|Extract every ` ```mermaid ` fence from the repo's Markdown (same exclusions as `markdownlint-cli2`) and validate each with the real `mermaid.parse` (DOM provided by `linkedom`). Reports every broken diagram, then exits non-zero if there was any. Fills the gap that `markdownlint` only checks Markdown shape, never the diagram grammar.|`make md-lint` / `make md-mermaid-lint`|
 |`markdown-format-needed/`|Decide whether a pull request's merge commit changes anything the Markdown format check reads, and print `skip` when it does not|`md-lint.yaml`|
-|`skill-lint/`|Check frontmatter, translation pairs (`SKILL.ja.md` exists, carries no frontmatter, opens with a sync note, and its heading-level sequence matches `SKILL.md`), and parity between Claude and Codex. Resolve inline Make targets, paths, and cross-skill section references against the repository. See [Skill Lint](#skill-lint) for scope and the ignore directive.|`make md-lint` / `make md-skill-lint`|
+|`skill-lint/`|Check frontmatter, translation pairs (`SKILL.ja.md` exists, carries no frontmatter, opens with a sync note, and its heading-level sequence matches `SKILL.md`), and parity between Claude and Codex, including the Make targets each one forbids. Resolve inline Make targets, paths, and cross-skill section references against the repository. See [Skill Lint](#skill-lint) for scope and the ignore directive.|`make md-lint` / `make md-skill-lint`|
 |`doc-ref-lint/`|Check ADR filename/H1/reference consistency and the existence of English/Japanese documentation pairs. Every ADR reference carries its filename slug with the number, so a renumbering cannot silently retarget it. `docs/spec/**` is intentionally excluded from translation existence checks until its Japanese specification set is introduced.|`make md-lint` / `make md-doc-ref-lint`|
 |`premise-lint/`|Mechanises the *No premise the document will outlive* rule from [docs/rules.md](../../docs/rules.md). Reads every Markdown file that survives template instantiation — `docs/adr/**`, `docs/design/**`, `docs/rules.md`, the layer READMEs, … — with the marked regions removed, and fails on a self-reference that stops being true once a repository is created from the template. A premise belongs in `README*` / `docs/get-started/**`, which the setup rewrites or deletes, or inside a `boilerplate-only` / `sample-api` marker. Other senses of the same words are declared with a reason in `allowances.go`.|`make md-premise-lint` <!-- boilerplate-only:line -->|
 |`marker-baseline/`|Pin the number of removal-marker (`boilerplate-only` / `sample-api` / `doc-pair` / `lang-choice`) lines per file in `baseline.json`, and fail when the count moves. A marker that fires and a marker shown as an example look identical, so the removers carry a `markerLiteralFiles` declaration for the latter; forgetting it either aborts the removal (loud) or silently deletes the illustrated passage (not loud — an emptied code fence is valid Markdown). An added marker line is the only signal either way, so it is made a decision: update the baseline, or declare the file. Regenerate with `go run ./scripts/lint/marker-baseline --write`.|`md-lint.yaml`, `make go-test-scripts` <!-- boilerplate-only:line -->|
@@ -51,7 +51,7 @@ deliberately **not** judged: a name that is not an installed skill (it may be an
 code span), and a skill that declares no numbered sections at all (it may use a different heading
 convention). Requiring the skill name to sit in a code span is what keeps `RFC 7235 section 3` out.
 
-Across the two AI environments the script checks **existence only**: every `.claude/skills/<name>/`
+For definitions across the two AI environments the script checks **existence only**: every `.claude/skills/<name>/`
 has a `.codex/skills/<name>/` and vice versa, every `.claude/agents/<name>.md` has a
 `.codex/agents/<name>.toml` and vice versa, and every Codex skill carries the `SKILL.md` +
 `agents/openai.yaml` pair its README documents. A Codex skill also needs a
@@ -73,6 +73,19 @@ than restating it.**
 Agent roles have no such escape hatch: their parity is unconditional. No agent has ever been
 deliberately one-sided, so an exception map for them would carry no entries — add the mechanism
 when a real case appears, not before.
+
+The Make targets that `.claude/settings.json` denies and those that `.codex/rules/*.rules` forbids must
+be the same, so **change both files together**. Every target the Makefiles declare is compared under its
+own name and its `ai-` name. A `-%` target counts as forbidden only when a rule covers every value of
+`%`. A deliberate difference goes in the `oneSidedDenies` list in `skill-lint/allowlist.go`, with the side
+that forbids it and a reason. An entry fails when its reason is empty, when the difference is gone, or
+when the target does not exist. A `setup-` target may be absent, because `make setup-verify` removes the
+setup targets.
+
+The comparison covers `make <target>` alone. It does not see a target that neither side forbids, a Codex
+rule that asks for confirmation, or a word placed before the target, as in `make -s <target>`: a Codex rule
+matches words from the start and cannot express that form. A Codex rule file that uses anything other than
+`prefix_rule` with literal strings and lists fails instead of being skipped.
 
 A skill this repository does not write is excluded from every check above through the
 `externalSkills` list in `skill-lint/allowlist.go`, also with a reason. Those skills are installed from

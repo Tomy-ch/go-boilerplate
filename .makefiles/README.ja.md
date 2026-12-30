@@ -254,7 +254,7 @@ Markdown ファイルに対する Lint と自動修正を扱うターゲット�
 | `make md-lint` | Markdown の Lint を実行します（markdownlint + mermaid 構文 + スキル定義の意味検査 + 文書の参照の検査）。 | Node の検査は `node_tool_runner` コンテナ内で、Go の検査はホストで走らせます。 |
 | `make md-fix` | Markdown ファイルの Lint 自動修正を実行します。 | `node_tool_runner` コンテナ内で `make md-fix-ci` を呼び出します。 |
 | `make md-mermaid-lint` | ` ```mermaid ` フェンスのみを構文検証します。 | `node_tool_runner` コンテナ内で `make md-mermaid-lint-ci` を呼び出します。 |
-| `make md-skill-lint` | `scripts/lint/skill-lint` で `.claude/**` の定義（frontmatter / 対訳ペアの構造 / 参照の実在性）と、`.codex/**` との対応（skill / agent の存在対応、Codex skill の構造）を検証します。範囲: [Skill Lint](../scripts/lint/README.ja.md#skill-lint)。 | ホストで `go run` により実行します。markdownlint は記述と実態の一致を見ず、片側の環境にだけ入った skill も他の誰も気づきません。 |
+| `make md-skill-lint` | `scripts/lint/skill-lint` で `.claude/**` の定義（frontmatter / 対訳ペアの構造 / 参照の実在性）と、`.codex/**` との対応（skill / agent の存在対応、Codex skill の構造、双方が禁止する make ターゲット）を検証します。範囲: [Skill Lint](../scripts/lint/README.ja.md#skill-lint)。 | ホストで `go run` により実行します。markdownlint は記述と実態の一致を見ず、片側の環境にだけ入った skill も他の誰も気づきません。 |
 | `make md-premise-lint` | [docs/rules.md](../docs/rules.md) の *No premise the document will outlive* を `scripts/lint/premise-lint` で機械化したものです。テンプレート作成後も残る文書に、そこでは真でなくなる自己参照があると落ちます。探す言い回しは `scripts/lint/premise-lint/rules.go` が宣言します。 | ホストで `go run` により実行します。前提を書いてよいのは、セットアップが書き換え・削除する `README*` / `docs/get-started/**` と、`boilerplate-only` / `sample-api` マーカーで囲った領域だけです。同じ語の別語義は `scripts/lint/premise-lint/allowances.go` へ理由付きで宣言します。  <!-- boilerplate-only:line --> |
 | `make md-doc-ref-lint` | ADR 参照と対訳ペアが実在するかを検査します。 | ホストで `go run` により `scripts/lint/doc-ref-lint` を実行します。 |
 | `make md-doc-ref-fix` | ADR 参照に canonical slug を補います。 | ホストで `go run` により `scripts/lint/doc-ref-lint -write` を実行します。 |
