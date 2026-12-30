@@ -56,7 +56,7 @@ Also available via CLI:
   [Database Migration](../../docs/rules.md#database-migration).
 - **Always create new files** — schema changes must be done via new migrations
 - **Create up and down as pairs** — rollback is impossible without down
-- **down must be the exact inverse of up** — table creation → DROP, column addition → DROP COLUMN
+- **down must be the exact inverse of up** — table creation → DROP, column addition → DROP COLUMN. A role is the exception: it belongs to the whole cluster, so down revokes its privileges and leaves the role in place.
 - **Be idempotent where possible** — use `IF NOT EXISTS` / `IF EXISTS`, except for a concurrent index build (below)
 - **No gaps in sequence numbers** — CI detects gaps (`migration-check.yaml`)
 
