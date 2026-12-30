@@ -324,6 +324,18 @@ func TestMiddleware(t *testing.T) {
 			assert.False(t, reached)
 		})
 
+		t.Run("ハンドラが返した413は、検証の失敗として扱わずそのまま返す", func(t *testing.T) {
+			t.Parallel()
+
+			spec, err := openapi3.NewLoader().LoadFromData([]byte(testSpec))
+			require.NoError(t, err)
+			want := echo.NewHTTPError(http.StatusBadGateway, "upstream").Wrap(echo.ErrStatusRequestEntityTooLarge)
+			handler := Middleware(spec, nil, nil)(func(_ *echo.Context) error { return want })
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/public", nil)
+
+			assert.Same(t, want, handler(echo.New().NewContext(req, httptest.NewRecorder())))
+		})
+
 		t.Run("上限内でも、スキーマに合わない本文は400で拒否する", func(t *testing.T) {
 			t.Parallel()
 
@@ -375,6 +387,38 @@ func TestMiddleware(t *testing.T) {
 			status, reached := serveTestSpec(t, stub, "/optional", "Bearer valid")
 			assert.Equal(t, http.StatusUnauthorized, status)
 			assert.False(t, reached)
+		})
+	})
+}
+
+func Test_restoreBodyLimitStatus(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("本文の上限による失敗は、原因を保った413にする", func(t *testing.T) {
+			t.Parallel()
+
+			cause := &openapi3filter.RequestError{Reason: "reading failed", Err: echo.ErrStatusRequestEntityTooLarge}
+			original := &echo.HTTPError{Code: http.StatusBadRequest, Message: "reading failed"}
+			var wrapped *echo.HTTPError
+			require.ErrorAs(t, original.Wrap(cause), &wrapped)
+
+			err := restoreBodyLimitStatus(nil, wrapped)
+
+			assert.Equal(t, http.StatusRequestEntityTooLarge, echo.StatusCode(err))
+			var got *openapi3filter.RequestError
+			require.ErrorAs(t, err, &got)
+			assert.Same(t, cause, got)
+		})
+
+		t.Run("ほかの失敗は、そのまま返す", func(t *testing.T) {
+			t.Parallel()
+
+			original := echo.NewHTTPError(http.StatusBadRequest, "schema violation")
+
+			assert.Same(t, original, restoreBodyLimitStatus(nil, original))
 		})
 	})
 }

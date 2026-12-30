@@ -2,6 +2,7 @@
 package oapi
 
 import (
+	"net/http"
 	"strconv"
 	"time"
 
@@ -21,7 +22,7 @@ import (
 // Middleware は、OpenAPI スキーマでリクエストを検証し、authFunc で認証します。
 // authFunc は、サインインの BFF 認証結果を含め、リクエストコンテキストに認証結果を書き込めます。
 // 認証が失敗したリクエストは、spec がそれを任意と宣言していてもハンドラへ到達しません。
-// 検証の途中で本文が上限を超えたと分かったリクエストは、400 ではなく 413 で拒否します。
+// 検証の途中で本文が上限を超えたと分かったリクエストは、413 で拒否します。
 // サインインと追加認証の Echo HTTP エラーは、ステータスを保ち、メッセージを空にして返します。
 func Middleware(
 	spec *openapi3.T,
@@ -31,6 +32,7 @@ func Middleware(
 	oapiValidator := oapimw.OapiRequestValidatorWithOptions(spec, &oapimw.Options{
 		SilenceServersWarning: true,
 		Skipper:               skipper,
+		ErrorHandler:          restoreBodyLimitStatus,
 		Options: openapi3filter.Options{
 			AuthenticationFunc: authFunc,
 		},
@@ -48,9 +50,6 @@ func Middleware(
 			c.SetRequest(req)
 
 			err := oapiValidator(failClosed(next))(c)
-			if xerrors.Is(err, echo.ErrStatusRequestEntityTooLarge) {
-				return echo.ErrStatusRequestEntityTooLarge
-			}
 			if isSignIn {
 				setSignInRetryAfter(c, err)
 			}
@@ -61,6 +60,15 @@ func Middleware(
 			return err
 		}
 	}
+}
+
+// restoreBodyLimitStatus は、本文が上限を超えたために検証が失敗したとき、原因を保ったまま 413 にして返します。
+// それ以外の失敗は、そのまま返します。
+func restoreBodyLimitStatus(_ *echo.Context, err *echo.HTTPError) error {
+	if xerrors.Is(err, echo.ErrStatusRequestEntityTooLarge) {
+		return echo.NewHTTPError(http.StatusRequestEntityTooLarge, "").Wrap(err)
+	}
+	return err
 }
 
 func setSignInRetryAfter(c *echo.Context, err error) {
