@@ -34,6 +34,14 @@ const heldCartDeadline = 30 * time.Second
 // errRollbackRaceTx は、ロックを取れた後続役の tx をロールバックさせるための番兵です。
 var errRollbackRaceTx = xerrors.New("rollback race tx")
 
+// deleteExpiredRace は、期限の延長と競合させた DeleteExpired の結果です。
+type deleteExpiredRace struct {
+	extended       *domaincart.Cart
+	deleted        int
+	remaining      domaincart.Carts
+	remainingItems int64
+}
+
 func newTxManager(t *testing.T, db driver.DatabaseDriver) tx.Manager {
 	t.Helper()
 	return driver.NewTransactionManager(
@@ -241,4 +249,87 @@ func requireExistingCartHeldUntilCommit(t *testing.T) {
 	stored, err := repo.FindByOwnerID(ctx, ownerID)
 	require.NoError(t, err)
 	assert.True(t, extended.Equal(stored.ExpiresAt()))
+}
+
+// raceDeleteExpiredWithExtension は、明細を 1 つ持つ会員のカートの期限を、DeleteExpired の基準の時刻
+// ちょうどまで延ばす tx が確定していない間に、DeleteExpired を始めます。延ばす tx は、DeleteExpired がその行を待ち始めてから、extendErr が nil なら
+// 確定し、nil でなければロールバックします。others は、競合させずに置くカートです。
+func raceDeleteExpiredWithExtension(
+	t *testing.T, extendErr error, limit int32, others ...*domaincart.Cart,
+) deleteExpiredRace {
+	t.Helper()
+
+	db := testkit.NewIsolatedSchema(t, "carts", "cart_items").
+		Open(t, logging.NewTestLogger(t), func(testkit.StatementRecord) {})
+	repo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: db}
+	txm := newSingleAttemptTxManager(t, db)
+	ctx, cancel := context.WithTimeout(t.Context(), heldCartDeadline)
+
+	target := newOwnerCart(t, mustNewUUID(t))
+	require.NoError(t, target.SetItem(
+		domaincart.SetItemAttributes{ItemID: mustNewUUID(t), ProductID: mustNewUUID(t), Quantity: 1}, baseTime,
+	))
+	require.NoError(t, repo.Create(ctx, target))
+	for _, c := range others {
+		require.NoError(t, repo.Create(ctx, c))
+	}
+
+	now := baseTime.Add(48 * time.Hour)
+	held, waiterPID, waiterEnd := make(chan struct{}), make(chan int, 1), make(chan struct{})
+	var deleted int
+	var waiterErr error
+	go func() {
+		defer close(waiterEnd)
+		select {
+		case <-held:
+		case <-ctx.Done():
+			waiterErr = ctx.Err()
+			return
+		}
+		waiterErr = txm.Do(ctx, func(txCtx context.Context) error {
+			if err := testkit.SendBackendPID(txCtx, db, waiterPID); err != nil {
+				return err
+			}
+			var err error
+			deleted, err = repo.DeleteExpired(txCtx, now, limit)
+			return err
+		})
+	}()
+	defer func() {
+		cancel()
+		<-waiterEnd
+	}()
+
+	holderErr := txm.Do(ctx, func(txCtx context.Context) error {
+		locked, err := repo.LockByID(txCtx, target.ID())
+		if err != nil {
+			return err
+		}
+		locked.Touch(now, 0)
+		if err = repo.Update(txCtx, locked); err != nil {
+			return err
+		}
+		close(held)
+		if err = testkit.WaitUntilBlocked(txCtx, db, waiterPID, waiterEnd); err != nil {
+			return err
+		}
+		return extendErr
+	})
+	require.ErrorIs(t, holderErr, extendErr)
+	<-waiterEnd
+	require.NoError(t, waiterErr)
+
+	q := query.Use(driver.Gorm(ctx, db))
+	rows, err := q.Cart.WithContext(driver.WithQueryName(ctx, "cart_test.list_carts")).Find()
+	require.NoError(t, err)
+	ids := make([]uuid.UUID, 0, len(rows))
+	for _, row := range rows {
+		ids = append(ids, row.ID)
+	}
+	remaining, err := repo.LockByIDs(ctx, ids)
+	require.NoError(t, err)
+	remainingItems, err := q.CartItem.WithContext(driver.WithQueryName(ctx, "cart_test.count_cart_items")).Count()
+	require.NoError(t, err)
+
+	return deleteExpiredRace{extended: target, deleted: deleted, remaining: remaining, remainingItems: remainingItems}
 }

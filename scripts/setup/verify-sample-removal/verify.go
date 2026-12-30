@@ -16,7 +16,7 @@ const (
 	sampleMakeTarget = "setup-remove-sample-api"
 
 	// 生成物とテストは除く。CI は、撤去した後にすべてを作り直すわけではない。
-	danglingPattern = "usercount|userpurge|productimagegc|withdrawalarchive|user_roles|prefecture|inquiry"
+	danglingPattern = "usercount|userpurge|productimagegc|cartgc|withdrawalarchive|user_roles|prefecture|inquiry"
 	danglingExclude = `_test\.go|\.gen\.go`
 
 	ownDeletionNote = "（登録外の削除には、撤去の後に自分で消したファイルも含まれ得ます）"

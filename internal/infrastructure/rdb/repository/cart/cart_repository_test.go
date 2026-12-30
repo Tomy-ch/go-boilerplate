@@ -1667,6 +1667,44 @@ func Test_repository_DeleteExpired(t *testing.T) {
 			})
 		})
 
+		t.Run("待っている間に期限の延長が確定したカートは、明細ごと残し、件数に入れない", func(t *testing.T) {
+			t.Parallel()
+
+			race := raceDeleteExpiredWithExtension(t, nil, 10)
+
+			assert.Equal(t, 0, race.deleted)
+			require.Len(t, race.remaining, 1)
+			assert.Equal(t, race.extended.ID(), race.remaining[0].ID())
+			assert.Len(t, race.remaining[0].Items(), 1)
+		})
+
+		t.Run("待っている間に期限の延長がロールバックされたカートは、明細ごと削除する", func(t *testing.T) {
+			t.Parallel()
+
+			race := raceDeleteExpiredWithExtension(t, errRollbackRaceTx, 10)
+
+			assert.Equal(t, 1, race.deleted)
+			assert.Empty(t, race.remaining)
+			assert.Zero(t, race.remainingItems)
+		})
+
+		t.Run("待った末に残したカートの分を、上限の外のカートで埋めない", func(t *testing.T) {
+			t.Parallel()
+
+			next, beyond := newGuestCart(t, "rdn"), newGuestCart(t, "rdb")
+			next.Touch(baseTime.Add(25*time.Hour), 0)
+			beyond.Touch(baseTime.Add(26*time.Hour), 0)
+
+			race := raceDeleteExpiredWithExtension(t, nil, 2, next, beyond)
+
+			assert.Equal(t, 1, race.deleted)
+			ids := make([]uuid.UUID, 0, len(race.remaining))
+			for _, c := range race.remaining {
+				ids = append(ids, c.ID())
+			}
+			assert.ElementsMatch(t, []uuid.UUID{race.extended.ID(), beyond.ID()}, ids)
+		})
+
 		t.Run("期限が同じカートはIDの小さい順に削除する", func(t *testing.T) {
 			t.Parallel()
 
@@ -1701,6 +1739,18 @@ func Test_repository_DeleteExpired(t *testing.T) {
 				assert.Equal(t, 0, deleted)
 				assert.True(t, exists(ctx, t, id))
 			})
+		})
+
+		t.Run("キャンセル済みのコンテキストではErrCanceledを返す", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+
+			deleted, err := repo.DeleteExpired(ctx, baseTime, 10)
+
+			require.ErrorIs(t, err, apperror.ErrCanceled)
+			assert.Equal(t, 0, deleted)
 		})
 	})
 }

@@ -37,7 +37,7 @@ methods:
   - name: MergeOnLogin     # ログイン直後。ゲストカートをユーザーへ引き継ぐ
     signature: MergeOnLogin(ctx context.Context, params MergeOnLoginParams) (MergeCartResult, error)
   - name: PurgeExpired     # 期限切れ掃除ジョブの実行本体
-    signature: PurgeExpired(ctx context.Context, limit int32) (int, error)
+    signature: PurgeExpired(ctx context.Context, batchSize int32) (int, error)
 ```
 
 ## DTOs
@@ -344,13 +344,15 @@ errors:
 ```yaml
 tx_required: false           # DeleteExpired が単一文で完結する
 steps:
-  - clock.Now を基準に cart_repository.DeleteExpired(now, limit) を呼び、削除件数を返す
-  - 消し切ることを意図せず、ジョブ側が件数上限で区切って繰り返し呼ぶ
+  - batchSize が 0 以下なら既定値を使う
+  - clock.Now を 1 回だけ取り、すべてのバッチで同じ時刻を基準にする
+  - cart_repository.DeleteExpired(now, batchSize) を、削除件数が batchSize を下回るまで繰り返し、合計を返す
+  - 途中で失敗したら再試行せず、それまでに確定した合計とエラーを返す
 calls:
   - cart_repository.DeleteExpired
   - clock.Now
 errors:
-  - なし（削除 0 件は正常）
+  - 業務エラーは無い（削除 0 件は正常）。Repository の失敗と取り消しは、確定した合計とともにそのまま返す
 ```
 
 ## Notes
