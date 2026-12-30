@@ -413,7 +413,7 @@ func Test_restoreBodyLimitStatus(t *testing.T) {
 			assert.Same(t, cause, got)
 		})
 
-		t.Run("認証が選んだステータスは、原因に413を含んでいても変えない", func(t *testing.T) {
+		t.Run("原因に413を含む503は、そのまま返す", func(t *testing.T) {
 			t.Parallel()
 
 			var original *echo.HTTPError

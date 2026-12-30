@@ -62,8 +62,8 @@ func Middleware(
 	}
 }
 
-// restoreBodyLimitStatus は、本文が上限を超えたために検証が 400 で失敗したとき、原因を保ったまま 413 にして返します。
-// 認証の失敗を含むそれ以外の失敗は、そのまま返します。
+// restoreBodyLimitStatus は、本文の上限超過を原因に持つ 400 を、原因を保ったまま 413 にして返します。
+// それ以外の失敗は、そのまま返します。
 func restoreBodyLimitStatus(_ *echo.Context, err *echo.HTTPError) error {
 	if err.Code == http.StatusBadRequest && xerrors.Is(err, echo.ErrStatusRequestEntityTooLarge) {
 		return echo.NewHTTPError(http.StatusRequestEntityTooLarge, "").Wrap(err)
