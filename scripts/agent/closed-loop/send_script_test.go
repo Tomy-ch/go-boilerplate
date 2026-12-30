@@ -271,6 +271,16 @@ func Test_sendScript(t *testing.T) {
 			from := base + rollout + "\n" + c.dir + "\n"
 			put(t, c.dir, staged+"/100.openedAt.1", from)
 			put(t, c.dir, staged+"/120.implStartedAt.1", from)
+
+			collect := external(t.Context(), "sh", filepath.Join(c.dir, marksScript), "--collect")
+			collect.Env = c.command().Env
+			require.NoError(t, collect.Run())
+
+			record := external(t.Context(), "sh", filepath.Join(c.dir, marksScript), "--feedback-note")
+			record.Env = append(c.command().Env, "CODEX_SESSION_ID="+sessionID)
+			record.Stdin = strings.NewReader("kind: tooling\n## Evidence\n復元チェックが失敗しました\n## Suggested Improvement\n復元手順を追加する")
+			require.NoError(t, record.Run())
+
 			put(t, c.dir, staged+"/200.closedAt.1", from)
 
 			_, code := c.send("--hook")

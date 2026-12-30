@@ -376,7 +376,10 @@ record_feedback_note() {
     return 1
   }
   note_id=$(current_window_unsafe) || note_id=""
-  case "${note_id}" in ''|*[!a-zA-Z0-9_-]*) return 1 ;; esac
+  case "${note_id}" in
+    ''|*[!a-zA-Z0-9_-]*) return 1 ;;
+    *) ;;
+  esac
   if is_window_closed "${note_id}"; then
     echo "窓が閉じているため、所見を記録できません。" >&2
     return 1
@@ -399,13 +402,17 @@ record_feedback_note() {
 }
 
 collect_feedback_note() {
-  note_id=${1##*.}
-  case "${note_id}" in ''|*[!a-zA-Z0-9_-]*) return 0 ;; esac
+  note_source=$1
+  note_id=${note_source##*.}
+  case "${note_id}" in
+    ''|*[!a-zA-Z0-9_-]*) return 0 ;;
+    *) ;;
+  esac
   note_dir="${LOOP_DIR}/marks/${note_id}"
   [ -n "${session_id}" ] && [ -d "${note_dir}" ] && [ ! -L "${note_dir}" ] || return 0
   [ "$(cat "${note_dir}/${client}SessionId" 2>/dev/null || :)" = "${session_id}" ] || return 0
   [ ! -d "${note_dir}/feedbackNote" ] || return 0
-  mv -f "$1" "${note_dir}/feedbackNote" &&
+  mv -f "${note_source}" "${note_dir}/feedbackNote" &&
     rm -f "${note_dir}/feedbackFiltered"
 }
 
@@ -418,6 +425,7 @@ collect_staged() {
     staged=${entry##*/}
     case "${staged}" in
       feedbackNote.*) collect_feedback_note "${entry}"; continue ;;
+      *) ;;
     esac
     staged_at=${staged%%.*}
     staged=${staged#*.}

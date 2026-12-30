@@ -19,6 +19,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+const testFinding = "kind: skill\n## Friction\n設定が失われます\n## Suggested Improvement\n保存手順を追加する\n## Evidence\n設定を復元するチェックが失敗しました"
+
 // outside は、送出が触れる外側の代わりです。
 type outside struct {
 	out, errOut bytes.Buffer
@@ -37,8 +39,6 @@ type outside struct {
 
 // broken は、書き込めない出力先です。
 type broken struct{}
-
-const testFinding = "kind: skill\n## Friction\n設定が失われます\n## Suggested Improvement\n保存手順を追加する\n## Evidence\n設定を復元するチェックが失敗しました"
 
 func TestSender_Send(t *testing.T) {
 	t.Parallel()
