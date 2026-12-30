@@ -94,6 +94,15 @@ func (g GitHub) Integrations(ctx context.Context) ([]Issue, error) {
 	return g.issues(ctx, "labels="+url.QueryEscape(integrationLabel))
 }
 
+// WorkerObservations は、専用 Issue の観測を窓 ID ごとに返します。専用 Issue が無ければ nil を返します。
+func (g GitHub) WorkerObservations(ctx context.Context) (map[string]issue.Observation, error) {
+	_, observations, err := issue.WorkerSink(func(args ...string) (string, error) {
+		return g.api(ctx, args...)
+	}, g.slug)
+
+	return observations, err
+}
+
 // PullRequests は、PR の番号から時刻への対応を返します。
 func (g GitHub) PullRequests(ctx context.Context) (map[int]PullRequest, error) {
 	out, err := g.api(ctx, "--jq", ".[] | {number, created_at, merged_at}", "repos/"+g.slug+"/pulls?state=all&per_page=100")

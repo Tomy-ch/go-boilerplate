@@ -27,6 +27,10 @@ func weeklyText(r weekly.Report) string {
 	}
 
 	b.WriteString("\n")
+	if w := r.Workers; w != nil {
+		fmt.Fprintf(&b, "worker の観測 %d 件（ツール計測あり %d 件） ツール呼び出し %d 件 失敗 %d 件 中断 %d 件\n",
+			w.Windows, w.Measured, w.ToolCalls, w.Failures, w.Interrupts)
+	}
 	b.WriteString(clustersText(r.Clusters, r.Windows))
 	b.WriteString(closuresText(r.Closures))
 	b.WriteString(reevaluationsText(r.Reevaluations))
