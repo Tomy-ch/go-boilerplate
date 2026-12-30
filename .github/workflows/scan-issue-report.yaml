@@ -66,13 +66,16 @@ jobs:
             *.blob.core.windows.net
 
       - name: 報告処理を既定ブランチの固定 SHA から取得
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        shell: bash
         env:
-          GIT_COMMITTER_EMAIL: ci@example.invalid
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-          sparse-checkout: scripts/workflow/scan-report/filter
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          filter=scripts/workflow/scan-report/filter
+          mkdir -p "$filter"
+          for file in go.mod "$filter/main.go" "$filter/accepted.json"; do
+            gh api -H 'Accept: application/vnd.github.raw+json' \
+              "repos/$GITHUB_REPOSITORY/contents/$file?ref=$GITHUB_SHA" > "$file"
+          done
 
       - name: Go の準備
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7

@@ -1,9 +1,12 @@
 package main
 
 import (
+	"bytes"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func Test_rule_matches(t *testing.T) {
@@ -43,4 +46,28 @@ func Test_rule_matches(t *testing.T) {
 			assert.Equal(t, tc.want, tc.rule.matches(f, suffix))
 		})
 	}
+}
+
+func Test_run(t *testing.T) {
+	t.Parallel()
+
+	t.Run("入力順に一致と不一致を返す", func(t *testing.T) {
+		t.Parallel()
+		const input = `{"rules":{"known":{"uri":"a","message":"text"}},"findings":[
+			{"ruleId":"unknown","uri":"a","message":"text"},
+			{"ruleId":"known","uri":"a","message":"text"},
+			{"ruleId":"known","uri":"b","message":"text"}
+		]}`
+		var out bytes.Buffer
+		require.NoError(t, run(strings.NewReader(input), &out))
+		assert.JSONEq(t, "[false,true,false]", out.String())
+	})
+
+	t.Run("定義に未知の項目があれば判定結果を出さない", func(t *testing.T) {
+		t.Parallel()
+		var out bytes.Buffer
+		err := run(strings.NewReader(`{"rules":{"known":{"typo":"value"}}}`), &out)
+		require.Error(t, err)
+		assert.Empty(t, out.String())
+	})
 }

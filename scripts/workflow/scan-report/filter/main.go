@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"regexp"
 	"strings"
@@ -71,19 +72,22 @@ func (r rule) acceptsWarnings(warnings string) bool {
 }
 
 func main() {
-	var input request
-	decoder := json.NewDecoder(os.Stdin)
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&input); err != nil {
+	if err := run(os.Stdin, os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
+	}
+}
+
+func run(in io.Reader, out io.Writer) error {
+	var input request
+	decoder := json.NewDecoder(in)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&input); err != nil {
+		return err
 	}
 	accepted := make([]bool, len(input.Findings))
 	for i, f := range input.Findings {
 		accepted[i] = input.Rules[f.RuleID].matches(f, input.Suffix)
 	}
-	if err := json.NewEncoder(os.Stdout).Encode(accepted); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
+	return json.NewEncoder(out).Encode(accepted)
 }
