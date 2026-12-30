@@ -28,6 +28,8 @@ Or via CLI:
 ./server db-seed
 ```
 
+The command connects with `DB_USER` and `DB_PASSWORD`. Set them to the role that owns the tables (`app_owner` locally); the values in `env/.env` are for the application.
+
 ## Naming Convention
 
 ```text

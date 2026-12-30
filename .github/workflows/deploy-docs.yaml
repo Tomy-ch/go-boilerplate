@@ -18,6 +18,7 @@ on:
       - ".github/egress.toml"
       - ".makefiles/database/gen.mk"
       - ".makefiles/database/migrate.mk"
+      - ".makefiles/database/pool.mk"
       - ".makefiles/database/vars.mk"
       - "scripts/docs/portal/**"
       - "pkg/exec/**"
@@ -44,6 +45,7 @@ on:
       - '.github/workflows/deploy-docs.yaml'
       - '.makefiles/database/gen.mk'
       - '.makefiles/database/migrate.mk'
+      - '.makefiles/database/pool.mk'
       - '.makefiles/database/vars.mk'
       - '.makefiles/docs/gen.mk'
       - 'scripts/docs/portal/**'

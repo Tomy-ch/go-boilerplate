@@ -49,6 +49,8 @@ Also available via CLI:
 ./server migrate-down
 ```
 
+The command connects with `DB_USER` and `DB_PASSWORD`. Set them to the role that owns the tables (`app_owner` locally); the values in `env/.env` are for the application.
+
 ## Rules
 
 - **Keep existing migrations' executable SQL and version identifiers immutable.** For

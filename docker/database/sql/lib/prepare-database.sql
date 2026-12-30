@@ -37,12 +37,26 @@ BEGIN
     WHERE (r.rolcanlogin, r.rolcreatedb) <> (expected.can_login, expected.can_create_db)
         OR r.rolsuper OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls OR NOT r.rolinherit
         OR expected.member_of <> (
-            SELECT coalesce(string_agg(g.rolname, ',' ORDER BY g.rolname), '')
+            SELECT coalesce(string_agg(
+                concat(g.rolname, CASE WHEN m.admin_option THEN ' ADMIN' END, CASE WHEN NOT m.inherit_option THEN ' NOINHERIT' END),
+                ',' ORDER BY g.rolname
+            ), '')
             FROM pg_auth_members AS m INNER JOIN pg_roles AS g ON m.roleid = g.oid
             WHERE m.member = r.oid
         );
     IF mismatched IS NOT NULL THEN
         RAISE EXCEPTION '既に在る役割の属性か所属が、手元と CI の物と違います: %', mismatched;
+    END IF;
+
+    IF
+        has_schema_privilege('app', 'public', 'CREATE')
+        OR EXISTS (
+            SELECT FROM pg_shdepend AS d
+            WHERE d.refclassid = 'pg_authid'::regclass AND d.refobjid = 'app'::regrole
+                AND d.dbid IN (0, (SELECT oid FROM pg_database WHERE datname = current_database()))
+        )
+    THEN
+        RAISE EXCEPTION '役割 app が、app_readwrite の外で権限か所有する物を持っています';
     END IF;
 
     EXECUTE format('ALTER DATABASE %I OWNER TO app_owner', current_database());
