@@ -265,6 +265,8 @@
         "internal/infrastructure/rdb/driver/**",
         "scripts/app/dao-gen/**",
         "scripts/workflow/gen-diff-report/**",
+        "pkg/exec/**",
+        "pkg/xerrors/**",
         "env/.env",
         "env/.env.ci"
       ]
@@ -303,7 +305,10 @@
         "mise.toml",
         "mise.tool.toml",
         "docs/openapi/index.html",
-        "scripts/workflow/gen-diff-report/**"
+        "scripts/workflow/gen-diff-report/**",
+        "pkg/exec/**",
+        "pkg/xerrors/**",
+        "go.mod"
       ]
     },
     {
@@ -604,7 +609,9 @@
     {
       "name": "scripts-check",
       "workflow": "scripts-check.yaml",
-      "pathsReason": "道具のテストが読むのは、主に道具のコード、docs、workflow、make の定義と、対訳の撤去の宣言が照らすスキルの文書。SQL、OpenAPI や README だけの変更で結果が変わり得るのは、主に、初期化が終わると消える道具の試験",
+      "absentPaths": {
+        "sonar-project.properties": "SonarQube を外すと、設定も一緒に消える"
+      },
       "paths": [
         ".github/actions/setup-mise/**",
         "mise.toml",
@@ -631,7 +638,6 @@
         "scripts/**/*.sh",
         ".makefiles/node/**",
         ".makefiles/**.mk",
-        ".makefiles/README*.md",
         ".claude/skills/**",
         ".codex/skills/**",
         ".codex/scripts/gh-pr-merge.sh",
@@ -641,7 +647,23 @@
         ".claude/scripts/graph-affected.ts",
         ".codex/hooks.json",
         ".agents/doc-router/**",
-        "docs/**"
+        "docs/**",
+        "openapi/**",
+        "database/**",
+        "storage/seed/**",
+        "**.md",
+        ".gitignore",
+        ".gitleaksignore",
+        ".graphifyignore",
+        ".agents/closed-loop/skill-meta.yaml",
+        "sonar-project.properties",
+        ".github/egress.toml",
+        ".github/actions-pin.toml",
+        "docker-compose.yaml",
+        "commitlint.config.js",
+        ".agents/ddd-audit/pattern-ledger.yaml",
+        ".agents/glossary-drift/exclusions.yaml",
+        ".codex/agents/drift-detector-glossary.toml"
       ]
     },
     {
@@ -842,6 +864,7 @@
         ".github/egress.toml",
         "scripts/workflow/egress/**",
         "scripts/toolchain/pin-actions/**",
+        "scripts/lib/command/**",
         "scripts/lib/ghfiles/**",
         "scripts/lib/pinlock/**",
         "scripts/lib/pinselection/**",

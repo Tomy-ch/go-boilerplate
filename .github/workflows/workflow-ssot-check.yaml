@@ -11,6 +11,7 @@ on:
       - '.github/egress.toml'
       - 'scripts/workflow/egress/**'
       - 'scripts/toolchain/pin-actions/**'
+      - 'scripts/lib/command/**'
       - 'scripts/lib/ghfiles/**'
       - 'scripts/lib/pinlock/**'
       - 'scripts/lib/pinselection/**'

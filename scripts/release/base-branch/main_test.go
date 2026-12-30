@@ -2,10 +2,15 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -85,6 +90,41 @@ func checkoutOf(t *testing.T, remote, staleHead string) string {
 	}
 
 	return dir
+}
+
+// cancelWithLiveChild は、run の下で動く子の番号が pidFile に書かれるのを待ってから ctx を取り消し、run の結果を返します。
+// 子は 60 秒動く物とし、その間に run が戻ったことも確かめます。
+func cancelWithLiveChild(t *testing.T, pidFile string, run func(ctx context.Context) error) error {
+	t.Helper()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	done := make(chan error, 1)
+	go func() { done <- run(ctx) }()
+
+	var child int
+	require.Eventually(t, func() bool {
+		content, err := os.ReadFile(pidFile) //nolint:gosec // テストの一時フォルダの中
+		if err != nil || !bytes.HasSuffix(content, []byte("\n")) {
+			return false
+		}
+		child, err = strconv.Atoi(strings.TrimSpace(string(content)))
+
+		return err == nil
+	}, time.Minute, 10*time.Millisecond)
+	t.Cleanup(func() { _ = syscall.Kill(child, syscall.SIGKILL) })
+
+	cancel()
+
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(30 * time.Second):
+		require.FailNow(t, "子が動いている間に戻ること")
+
+		return nil
+	}
 }
 
 func Test_run(t *testing.T) {
@@ -187,6 +227,26 @@ func Test_lsRemoteReleases(t *testing.T) {
 			t.Chdir(t.TempDir())
 
 			_, err := lsRemoteReleases()
+
+			require.ErrorContains(t, err, "git ls-remote")
+		})
+	})
+}
+
+func Test_lsRemoteHeads(t *testing.T) {
+	t.Run("異常系", func(t *testing.T) {
+		t.Run("取り消すと、出力を持った子が残っていても戻る", func(t *testing.T) {
+			dir := t.TempDir()
+			pidFile := filepath.Join(dir, "pid")
+			script := "#!/bin/sh\nsleep 60 &\necho $! > \"${0%/*}/pid\"\nwait\n"
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "git"), []byte(script), 0o755)) //nolint:gosec // 実行可能スタブ
+			t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+			err := cancelWithLiveChild(t, pidFile, func(ctx context.Context) error {
+				_, err := lsRemoteHeads(ctx)
+
+				return err
+			})
 
 			require.ErrorContains(t, err, "git ls-remote")
 		})
