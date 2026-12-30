@@ -19,18 +19,21 @@ var (
 	errShared   = xerrors.New("❌ 同じ CI Gate がほかの pull request の分も兼ねているので、操作しません")
 	errLeft     = xerrors.New("❌ 取り消された検査が残っているので、CI Gate を起こしていません。もう一度実行してください")
 	errTimedOut = xerrors.New("❌ 時間内に状態が変わりませんでした")
+	errStopping = xerrors.New("❌ 取り消しの途中の実行が在るので、何も起こしていません。終わってから、もう一度実行してください")
 )
 
 type controller struct {
 	github github
 }
 
-// stopped は、最後の一覧と、途中で動いていた実行、取り消しを送った実行、そのうち断られた実行。
+// stopped は、最後の一覧と、途中で動いていた実行、取り消しを送った実行、そのうち断られた実行、
+// 取り消しは効いたが終わりきっていない実行。
 type stopped struct {
-	runs    []workflowRun
-	running []workflowRun
-	asked   []workflowRun
-	refused []workflowRun
+	runs      []workflowRun
+	running   []workflowRun
+	asked     []workflowRun
+	refused   []workflowRun
+	lingering []workflowRun
 }
 
 // restart は、起こす検査と CI Gate。
@@ -74,11 +77,14 @@ func (c controller) hold(ctx context.Context, number int, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	ended := done.ended()
+	ended := without(done.ended(), done.lingering)
 	canceled := slices.DeleteFunc(slices.Clone(ended), func(run workflowRun) bool { return run.Conclusion != conclusionCancelled })
 
 	text := fmt.Sprintf("#%d の動いていた実行 %d 本のうち、%d 本が取り消しで止まり、%d 本は先に終わりました（先頭 %s）\n",
-		pr.Number, len(ended), len(canceled), len(ended)-len(canceled), pr.Head)
+		pr.Number, len(ended)+len(done.lingering), len(canceled), len(ended)-len(canceled), pr.Head)
+	if len(done.lingering) > 0 {
+		text += "取り消しは効いたが、後片付けが残る実行（起こすのは終わってから）: " + names(done.lingering) + "\n"
+	}
 	if len(done.refused) > 0 {
 		text += "取り消しを断られたが、もう動いていない実行: " + names(done.refused) + "\n"
 	}
@@ -95,6 +101,13 @@ func (c controller) resume(ctx context.Context, number int, out io.Writer) error
 	runs, err := c.runs(ctx, pr, nil)
 	if err != nil {
 		return err
+	}
+	stopping, err := c.github.interrupted(ctx, unfinished(runs))
+	if err != nil {
+		return err
+	}
+	if len(stopping) > 0 {
+		return xerrors.Wrap(errStopping, names(stopping))
 	}
 	targets := resumable(latestRuns(runs), false)
 	if len(targets.checks) > 0 {
@@ -129,7 +142,7 @@ func (c controller) resume(ctx context.Context, number int, out io.Writer) error
 	return err
 }
 
-// stop は、終わっていない実行が無くなるまで取り消す。
+// stop は、終わっていない実行が無くなるまで取り消す。時間が尽きても、残りのすべてに取り消しが効いていれば成功とする。
 func (c controller) stop(ctx context.Context, pr pullRequest, runs []workflowRun) (stopped, error) {
 	done := stopped{runs: runs}
 	for poll := 1; ; poll++ {
@@ -142,7 +155,12 @@ func (c controller) stop(ctx context.Context, pr pullRequest, runs []workflowRun
 			return done, nil
 		}
 		if poll == pollLimit {
-			return stopped{}, xerrors.Wrap(errTimedOut, names(left))
+			if err := c.linger(ctx, left, done); err != nil {
+				return stopped{}, err
+			}
+			done.lingering = left
+
+			return done, nil
 		}
 		fresh := without(left, done.asked)
 		failed := c.github.post(ctx, fresh, "cancel")
@@ -160,6 +178,23 @@ func (c controller) stop(ctx context.Context, pr pullRequest, runs []workflowRun
 			return stopped{}, xerrors.Wrap(errRefused, names(still))
 		}
 	}
+}
+
+// linger は、left のどれかに取り消しが効いていなければ失敗する。CI Gate が残れば、検査をまだ止めていないので失敗する。
+func (c controller) linger(ctx context.Context, left []workflowRun, done stopped) error {
+	timedOut := xerrors.Wrap(errTimedOut, names(left))
+	if slices.ContainsFunc(left, workflowRun.isGate) || len(without(left, done.asked)) > 0 || len(without(left, done.refused)) < len(left) {
+		return timedOut
+	}
+	canceled, err := c.github.interrupted(ctx, left)
+	if err != nil {
+		return xerrors.Join(timedOut, err)
+	}
+	if rest := without(left, canceled); len(rest) > 0 {
+		return xerrors.Wrap(errTimedOut, names(rest))
+	}
+
+	return nil
 }
 
 // start は、targets を再実行し、新しい回が一覧に見えるまで待つ。

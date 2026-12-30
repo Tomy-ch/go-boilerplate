@@ -146,7 +146,7 @@ func (j *journey) until(ctx context.Context, stage string, probe func(context.Co
 func query(ctx context.Context, sql string) (string, error) {
 	cmd := exec.CommandContext( //nolint:gosec // コンテナ ID は CI の service ID、SQL はコード内で固定。
 		ctx, "docker", "exec", os.Getenv("POSTGRES_CONTAINER"), "psql", "-XAt", "-v", "ON_ERROR_STOP=1",
-		"-U", "postgres", "-d", "test", "-c", sql,
+		"-U", "app", "-d", "test", "-c", sql,
 	)
 	out, err := cmd.Output()
 	return strings.TrimSuffix(string(out), "\n"), err

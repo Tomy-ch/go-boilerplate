@@ -363,6 +363,8 @@ resolving to the safe `false`. Error-detail exposure
 mismatch, unresolved operation, empty `operationId`, and not-opted-in all evaluate to *deny*.
 Neither control has a state where forgetting something opens it.
 
+**The application cannot change its own schema.** It connects as a database role that cannot alter, drop or truncate the tables that the migrations created. Migrations run as a different role, which owns the tables ([ADR-0117 (separate-database-roles)](../adr/0117-separate-database-roles.md)).
+
 **The spec is the authority for the request boundary.** Request validation and authentication are
 enforced at runtime from the OpenAPI document ([ADR-0016 (spec-driven-request-validation)](../adr/0016-spec-driven-request-validation.md)),
 not from hand-written checks in handlers. The direct consequence is that **reviewing the spec

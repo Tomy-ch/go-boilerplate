@@ -141,9 +141,9 @@ DB 操作全般を扱うターゲット群です。
 | コマンド | 説明 | 補足 |
 | --- | --- | --- |
 | `make db-init` | 所有している local / test データベースの初期化をまとめて実行します。 | `db-init-local` と `db-init-test` を順に呼び出します。 |
-| `make db-init-local` | 所有している local データベースを初期化します。 | `db-local-migrate-down` → `db-local-migrate-up` → `db-local-seed` を実行します。 |
-| `make db-init-test` | 所有している test データベースを初期化します。 | `db-test-migrate-down` → `db-test-migrate-up` → `db-test-seed` を実行します。 |
-| `make db-reinit` | `DB` が指すデータベースを `db-drop-tables` → `db-migrate-up` → `db-seed` で再構築します。 | `migrate-down` を経由しないため、マイグレーション履歴がこのブランチと食い違ったデータベースでも復旧できます。 |
+| `make db-init-local` | 所有している local データベースを初期化します。 | `db-local-ensure` → `db-local-migrate-down` → `db-local-migrate-up` → `db-local-seed` → `realtime-reset` を実行します。 |
+| `make db-init-test` | 所有している test データベースを初期化します。 | `db-test-ensure` → `db-test-migrate-down` → `db-test-migrate-up` → `db-test-seed` を実行します。 |
+| `make db-reinit` | `DB` が指すデータベースを `db-ensure` → `db-drop-tables` → `db-migrate-up` → `db-seed` で再構築します。 | `migrate-down` を経由しないため、マイグレーション履歴がこのブランチと食い違ったデータベースでも復旧できます。 |
 | `make db-local-reinit` | この checkout が所有する `local` データベースを同じ手順で再構築し、続けて `realtime-reset` を実行します。 | `$(DB_LOCAL)` を使います。別のデータベースを指す `DB` は、無視せず断ります。`db-local-*` / `db-test-*` のすべてで同じです。 |
 | `make db-test-reinit` | この checkout が所有する `test` データベースを同じ手順で再構築します。 | `$(DB_TEST)` を使います。 |
 | `make db-drop-tables` | `public` の全テーブルを削除します（拡張は残します）。 | `database/maintenance/drop-all-tables.sql` を `ON_ERROR_STOP=1` 付きの `psql` へ流します。`migrate-down` が使えない状況の保守用です。データベースの所有を必要とします。 |
@@ -205,7 +205,8 @@ make db-migrate-up-10 DB=local
 | `make gen-dao-ci` | Docker を介さず、`DB_NAME` が指すデータベースから作り直します。 | CI 用ターゲットです。 |
 | `make sql-fix-collation` | この checkout が所有するデータベース 1 つの索引を作り直し、コラテーションのバージョンを更新します。 | この checkout が所有する別のデータベースを `DB=<name>` で指定しなければ、local のデータベースを使います。スロットの無い worktree では断ります。`template1` には `fix-collation --database template1` を直接実行します。 |
 | `make sql-fix-collation-ci` | Docker を介さず、直接コラテーション修正処理を実行します。 | CI 用ターゲットです。`DB=<name>` を、所有者を確かめずに使います。 |
-| `make db-ensure` | `DB` が指すデータベースを、無ければ作成し、`pg_trgm` 拡張を初期化します。 | 冪等です。データベースの所有を必要とします。 |
+| `make db-ensure` | `DB` が指すデータベースを、無ければ作成し、役割・持ち主・`pg_trgm` 拡張を準備します。 | `docker/database/sql/lib/prepare-database.sql` を `psql` に流します。冪等です。データベースの所有を必要とします。 |
+| `make db-local-ensure` / `make db-test-ensure` | この checkout が所有する `local` / `test` データベースに `db-ensure` を実行します。 | `$(DB_LOCAL)` / `$(DB_TEST)` を使います。 |
 
 ### DB スロットプール（worktree）関連
 
@@ -254,7 +255,7 @@ Markdown ファイルに対する Lint と自動修正を扱うターゲット�
 | `make md-lint` | Markdown の Lint を実行します（markdownlint + mermaid 構文 + スキル定義の意味検査 + 文書の参照の検査）。 | Node の検査は `node_tool_runner` コンテナ内で、Go の検査はホストで走らせます。 |
 | `make md-fix` | Markdown ファイルの Lint 自動修正を実行します。 | `node_tool_runner` コンテナ内で `make md-fix-ci` を呼び出します。 |
 | `make md-mermaid-lint` | ` ```mermaid ` フェンスのみを構文検証します。 | `node_tool_runner` コンテナ内で `make md-mermaid-lint-ci` を呼び出します。 |
-| `make md-skill-lint` | `scripts/lint/skill-lint` で `.claude/**` の定義（frontmatter / 対訳ペアの構造 / 参照の実在性）と、`.codex/**` との対応（skill / agent の存在対応、Codex skill の構造）を検証します。範囲: [Skill Lint](../scripts/lint/README.ja.md#skill-lint)。 | ホストで `go run` により実行します。markdownlint は記述と実態の一致を見ず、片側の環境にだけ入った skill も他の誰も気づきません。 |
+| `make md-skill-lint` | `scripts/lint/skill-lint` で `.claude/**` の定義（frontmatter / 対訳ペアの構造 / 参照の実在性）と、`.codex/**` との対応（skill / agent の存在対応、Codex skill の構造、双方が禁止する make ターゲット）を検証します。範囲: [Skill Lint](../scripts/lint/README.ja.md#skill-lint)。 | ホストで `go run` により実行します。markdownlint は記述と実態の一致を見ず、片側の環境にだけ入った skill も他の誰も気づきません。 |
 | `make md-premise-lint` | [docs/rules.md](../docs/rules.md) の *No premise the document will outlive* を `scripts/lint/premise-lint` で機械化したものです。テンプレート作成後も残る文書に、そこでは真でなくなる自己参照があると落ちます。探す言い回しは `scripts/lint/premise-lint/rules.go` が宣言します。 | ホストで `go run` により実行します。前提を書いてよいのは、セットアップが書き換え・削除する `README*` / `docs/get-started/**` と、`boilerplate-only` / `sample-api` マーカーで囲った領域だけです。同じ語の別語義は `scripts/lint/premise-lint/allowances.go` へ理由付きで宣言します。  <!-- boilerplate-only:line --> |
 | `make md-doc-ref-lint` | ADR 参照と対訳ペアが実在するかを検査します。 | ホストで `go run` により `scripts/lint/doc-ref-lint` を実行します。 |
 | `make md-doc-ref-fix` | ADR 参照に canonical slug を補います。 | ホストで `go run` により `scripts/lint/doc-ref-lint -write` を実行します。 |
@@ -581,8 +582,8 @@ make graphify-query Q="transaction boundary" GRAPH=graphify-out/shared/graph.jso
 | `make line-checks` | 同じコミットでのそれらの検査の結果を並べ、すべてが成功していなければ失敗します。 | 読み取りだけです。 |
 | `make ci-verdict PR=<n>` | その pull request に必要な検査がすべて成功しているかを、待たずに 1 回だけ判定し、成功していれば head の SHA を出します。 | GitHub にも作業ツリーにも書き込みません。手元の `gh` のログインを使います。失敗・取り消し・未完了の検査、起動しなかった検査、競合、読む間に動いた head や base があれば失敗します。CI Gate の成功は数えません。未解決の会話、レビュー、GitHub Actions 以外の検査、静的解析の新しい指摘は見ません。 |
 | `make ci-queue [WORKERS=<n>]` | 開いている pull request を CI が始まった順に並べ、今の先頭での状態と実行の本数、最後にリポジトリ全体の順番待ちの件数を出します。`WORKERS` を渡すと、同時に CI を走らせてよい pull request の数（`WORKERS` を 3〜5 に収めた数）と空きも出します。空きが負の数なら、その分だけ超えています。 | 読むだけです。手元の `gh` のログインを使います。状態の意味: `scripts/workflow/README.md`。 |
-| `make ci-hold PR=<n>` | その pull request の今の先頭の、終わっていない実行を取り消し、止まりきるまで待ちます。CI Gate を最初に止めます。 | 手元の `gh` のログインを使います。数える検査が取り消されている間、`make ci-verdict` は通りません。 |
-| `make ci-resume PR=<n>` | その pull request の今の先頭の、取り消された実行を再実行します。CI Gate は最後です。成功した実行は残します。 | 手元の `gh` のログインを使います。再実行は元の実行の merge commit を検査するので、その間に base が進んだ分は検査しません。 |
+| `make ci-hold PR=<n>` | その pull request の今の先頭の、終わっていない実行を取り消し、止まりきるまで待ちます。CI Gate を最初に止めます。約 3 分たって、取り消した実行の後片付けだけが残っていれば、その名前を出して成功します。 | 手元の `gh` のログインを使います。数える検査が取り消されている間、`make ci-verdict` は通りません。 |
+| `make ci-resume PR=<n>` | その pull request の今の先頭の、取り消された実行を再実行します。CI Gate は最後です。成功した実行は残します。取り消しの途中の実行が在る間は、何も再実行せずに失敗します。 | 手元の `gh` のログインを使います。再実行は元の実行の merge commit を検査するので、その間に base が進んだ分は検査しません。 |
 
 ### コミットメッセージ Lint 関連
 
@@ -633,7 +634,7 @@ make graphify-query Q="transaction boundary" GRAPH=graphify-out/shared/graph.jso
 | `make setup-replace-codeowners OWNERS='<owners>'` | `.github/CODEOWNERS` の全ルールの所有者を一括置換します。 | `@user` / `@org/team` / メールアドレスを指定でき、空白区切りで複数指定できます。コメント行は対象外なので、ヘッダーの記載例は書き換わりません。  <!-- setup-localize:line --> |
 | `make setup-verify` | 初期化が当たったことを検証し、通れば初期化ツールを撤去します。 | `scripts/setup/verify-setup` を実行します。Phase 5 の値を環境変数で渡します。  <!-- setup-localize:line --> |
 | `make setup-remove-boilerplate-identity` | ボイラープレートである間だけ成り立つ記述を削除します。 | リポジトリを走査して `boilerplate-only` マーカーをすべて解決し、ボイラープレート限定の規約ドキュメントを削除したうえで、ツール自身も撤去します。`DRY_RUN=1` でプレビューできます。 <!-- boilerplate-only:line --> |
-| `make setup-remove-sample-api` | `scripts/setup/remove-sample-api/manifest.go` の台帳に登録したサンプルを一括削除します。 | 削除後、`db-local-reinit` / `db-test-reinit` → `gen-api` → `gen-query` → `tidy-lib` → `fix` → `lint` を実行し、撤去を検証します。DB 再構築はローカルとテストの DB の `public` スキーマのテーブルをすべて削除し、`tidy-lib` によりサンプルAPIだけが使っていた直接依存が go.mod から落ちます。**DB コンテナ(`database`)の起動が必要**です。`DRY_RUN=1` で変更せずプレビューできます（`0` を含む空でない値はすべてプレビュー扱いになるため、実行時は変数自体を付けません）。 <!-- sample-api:line --> |
+| `make setup-remove-sample-api` | `scripts/setup/remove-sample-api/manifest.go` の台帳に登録したサンプルを一括削除します。 | 削除後、`db-local-reinit` / `db-test-reinit` → `gen-api` → `gen-query` → `tidy-lib` → `fix` → `lint` を実行し、撤去を検証します。DB 再構築はローカルとテストの DB の `public` スキーマのテーブルをすべて削除し、`tidy-lib` によりサンプルAPIだけが使っていた直接依存が go.mod から落ちます。**DB コンテナ(`database`)の起動が必要**です。DB スロットの無い worktree での本実行は、何も削除する前に止まります。プレビューにスロットは要りません。`DRY_RUN=1` で変更せずプレビューできます（`0` を含む空でない値はすべてプレビュー扱いになるため、実行時は変数自体を付けません）。 <!-- sample-api:line --> |
 | `make setup-remove-doc-language` | ドキュメント / スキルの対訳ペアを `LANG_CHOICE` で解決します。`en` / `ja` はその 1 言語へ畳み、`both` は対訳を残してマーカーだけを解決します。 | ツールランナーを経由せずホストで実行します（撤去を 1 コミットに畳むためホストの git が要る）。他のすべての撤去より**先**に実行してください。各撤去ツールは正本と対訳の対で宣言を持ち、畳みが解決した時点で自分の対の宣言を刈ります。逆に `make setup-verify` はこのツールが文字列を宣言している workflow を削除するため、その後に 1 つの言語へ畳もうとすると中止します。`DRY_RUN=1` でプレビューできます（作業ツリーが汚れていても動作し、実行時はクリーンが必要）。 <!-- lang-choice:line --> |
 | `make setup-remove-licensed-scanners` | 資格情報または課金を要するスキャナ 2 件を撤去し、製品ごとにコミットします。 | `DRY_RUN=1` を付けると、書き込まずに撤去内容だけを報告します。 |
 

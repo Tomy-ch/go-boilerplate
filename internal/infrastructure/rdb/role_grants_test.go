@@ -10,20 +10,31 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"go-boilerplate/internal/config"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/system/model"
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/system/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
+	"go-boilerplate/internal/infrastructure/system"
+	"go-boilerplate/internal/logging"
 	pkgfs "go-boilerplate/pkg/fs"
+	"go-boilerplate/pkg/uuid"
 	"go-boilerplate/pkg/xerrors"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/joho/godotenv"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm/clause"
 )
 
 const (
-	appRole = "app_readwrite"
+	appRole          = "app_readwrite"
+	appLoginRole     = "app"
+	appLoginPassword = "app-password"
+	testLoginRole    = "app_test"
 
 	readInsertUpdate = "INSERT,SELECT,UPDATE"
 	readWrite        = "DELETE,INSERT,SELECT,UPDATE"
@@ -54,6 +65,25 @@ const (
 		EXISTS (SELECT FROM pg_auth_members m WHERE m.member = r.oid) AS inherits
 		FROM pg_roles r WHERE rolname = $1`
 
+	readLoginRoleSQL = `WITH RECURSIVE memberships AS (
+			SELECT m.roleid, m.admin_option, m.inherit_option FROM pg_auth_members m
+			WHERE m.member = (SELECT oid FROM pg_roles WHERE rolname = $1)
+			UNION
+			SELECT m.roleid, m.admin_option, m.inherit_option FROM pg_auth_members m JOIN memberships ON m.member = memberships.roleid
+		)
+		SELECT r.rolcanlogin AS can_login,
+			r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls AS privileged,
+			(SELECT COALESCE(string_agg(concat(g.rolname, CASE WHEN m.admin_option THEN ' ADMIN' END,
+				CASE WHEN NOT m.inherit_option THEN ' NOINHERIT' END), ',' ORDER BY g.rolname), '')
+				FROM memberships m JOIN pg_roles g ON g.oid = m.roleid) AS memberships,
+			EXISTS (SELECT FROM pg_shdepend d WHERE d.refclassid = 'pg_authid'::regclass AND d.refobjid = r.oid
+				AND d.dbid IN (0, (SELECT oid FROM pg_database WHERE datname = current_database()))) AS owns_or_granted,
+			has_schema_privilege(r.oid, 'public', 'CREATE') AS creates_in_schema,
+			has_database_privilege(r.oid, current_database(), 'CREATE') AS creates_in_database
+		FROM pg_roles r WHERE r.rolname = $1`
+
+	currentUserSQL = "SELECT current_user::text"
+
 	createProbeSQL          = "CREATE TABLE role_grants_probe (id INT)"
 	alterOutboxSQL          = "ALTER TABLE outbox ADD COLUMN role_grants_probe INT"
 	dropOutboxSQL           = "DROP TABLE outbox"
@@ -66,6 +96,7 @@ const (
 
 var (
 	errNotDenied = xerrors.New("拒否されるはずの操作が通りました")
+	errRollback  = xerrors.New("試験の書き込みを戻します")
 
 	privilegeStatement = regexp.MustCompile(`(GRANT|REVOKE) ([A-Z, ]+) ON ([a-z_, \n]+) (?:TO|FROM) ` + appRole + `;`)
 )
@@ -109,6 +140,15 @@ var sampleGrants = map[string]string{
 type appRoleRow struct {
 	Privileged bool
 	Inherits   bool
+}
+
+type loginRoleRow struct {
+	CanLogin          bool
+	Privileged        bool
+	Memberships       string
+	OwnsOrGranted     bool
+	CreatesInSchema   bool
+	CreatesInDatabase bool
 }
 
 type grantStatements struct {
@@ -182,22 +222,62 @@ func assertGrantMigration(t *testing.T, name string, want grantStatements) {
 	assert.Equal(t, want.rest, strings.Join(strings.Fields(rest), " "))
 }
 
-func requireDenied(t *testing.T, db driver.DatabaseDriver, run func(context.Context) error) {
+// withinAppTx は、アプリの役割でつないだ専用の接続のトランザクションの中で run を実行し、必ず巻き戻します。
+func withinAppTx(t *testing.T, run func(ctx context.Context, db driver.DatabaseDriver) error) error {
 	t.Helper()
 
-	testkit.NewTestTransactionRunner(t).WithinTxE(func(ctx context.Context) error {
-		if err := testkit.SetLocal(ctx, db, testkit.LocalSetting{Name: "role", Value: appRole}); err != nil {
-			return err
-		}
+	asApp := func(in *config.Loader) {
+		in.Database.User = appLoginRole
+		in.Database.Password = appLoginPassword
+	}
+	db := testkit.NewObservedTestDB(t, func(testkit.ObservedQuery) {}, asApp)
+	manager := driver.NewTransactionManager(
+		db, config.NewDatabaseConfig(config.MockConfigForTest(t, asApp)), logging.NewTestLogger(t), system.NewSleeper(),
+	)
 
-		err := run(ctx)
+	err := manager.Do(t.Context(), func(ctx context.Context) error {
+		return cmp.Or(run(ctx, db), errRollback)
+	})
+	if xerrors.Is(err, errRollback) {
+		return nil
+	}
+
+	return err
+}
+
+func requireDenied(t *testing.T, run func(ctx context.Context, db driver.DatabaseDriver) error) {
+	t.Helper()
+
+	require.NoError(t, withinAppTx(t, func(ctx context.Context, db driver.DatabaseDriver) error {
+		err := run(ctx, db)
 		var pgErr *pgconn.PgError
 		if xerrors.As(err, &pgErr) && pgErr.Code == "42501" {
 			return nil
 		}
 
 		return cmp.Or(err, errNotDenied)
-	})
+	}))
+}
+
+func readCurrentUser(ctx context.Context, db driver.DatabaseDriver) (string, error) {
+	var user string
+	err := driver.Gorm(driver.WithQueryName(ctx, "rdb.test_current_user"), db).Raw(currentUserSQL).Scan(&user).Error
+
+	return user, err
+}
+
+func assertConnectsAsApp(t *testing.T, envFile string) {
+	t.Helper()
+
+	_, file, _, ok := runtime.Caller(0)
+	require.True(t, ok)
+	body, err := pkgfs.OS{}.ReadFile(filepath.Join(filepath.Dir(file), "..", "..", "..", "env", envFile))
+	require.NoError(t, err)
+	values, err := godotenv.Unmarshal(string(body))
+	require.NoError(t, err)
+
+	assert.Equal(t, appLoginRole, values["DB_USER"])
+	assert.Equal(t, appLoginPassword, values["DB_PASSWORD"])
 }
 
 func TestAppRoleGrants(t *testing.T) {
@@ -274,56 +354,125 @@ func TestAppRole(t *testing.T) {
 			assert.False(t, role.Privileged)
 			assert.False(t, role.Inherits)
 		})
+	})
+}
 
-		t.Run("権限のある表を読める", func(t *testing.T) {
+func TestAppLoginRole(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("権限の束にだけ入り、自分の権限も所有する物も持たない", func(t *testing.T) {
 			t.Parallel()
 
-			testkit.NewTestTransactionRunner(t).WithinTx(func(ctx context.Context) {
-				require.NoError(t, testkit.SetLocal(ctx, db, testkit.LocalSetting{Name: "role", Value: appRole}))
+			var role loginRoleRow
+			require.NoError(t, driver.Gorm(driver.WithQueryName(t.Context(), "rdb.test_read_login_role"), testkit.NewTestDB(t)).
+				Raw(readLoginRoleSQL, appLoginRole).Take(&role).Error)
+
+			assert.Equal(t, loginRoleRow{CanLogin: true, Memberships: appRole}, role)
+		})
+
+		t.Run("アプリの役割でつなぎ、行を足して、ロックを取って読める", func(t *testing.T) {
+			t.Parallel()
+
+			testkit.HoldSuiteSerialization(t, testkit.NewTestDB(t))
+			id, err := uuid.New()
+			require.NoError(t, err)
+			now := time.Date(2026, time.May, 1, 0, 0, 0, 0, time.UTC)
+
+			require.NoError(t, withinAppTx(t, func(ctx context.Context, db driver.DatabaseDriver) error {
+				user, err := readCurrentUser(ctx, db)
+				if err != nil {
+					return err
+				}
+				assert.Equal(t, appLoginRole, user)
 
 				q := query.Use(driver.Gorm(ctx, db))
-				_, err := q.Outbox.WithContext(driver.WithQueryName(ctx, "rdb.test_count_outbox")).Count()
+				row := &model.Outbox{
+					MessageID: id, AggregateType: "role_grants", AggregateID: id.String(), EventType: "role_grants.v1",
+					Payload: "{}", Headers: "{}", Status: "pending", Attempts: 0, DeliveryChannel: "http", CreatedAt: now, NextAttemptAt: now,
+				}
+				if err := q.Outbox.WithContext(driver.WithQueryName(ctx, "rdb.test_insert_outbox")).Create(row); err != nil {
+					return err
+				}
+				stored, err := q.Outbox.WithContext(driver.WithQueryName(ctx, "rdb.test_lock_outbox")).
+					Clauses(clause.Locking{Strength: "UPDATE"}).Where(q.Outbox.ID.Eq(row.ID)).Take()
+				if err != nil {
+					return err
+				}
+				assert.Equal(t, row.MessageID, stored.MessageID)
 
-				require.NoError(t, err)
+				return nil
+			}))
+		})
+
+		t.Run("アプリに拒否する TRUNCATE が、試験の役割では通る", func(t *testing.T) {
+			t.Parallel()
+
+			requireDenied(t, func(ctx context.Context, db driver.DatabaseDriver) error {
+				return testkit.TruncateCascade(ctx, db, "outbox")
 			})
+
+			db := testkit.NewTestDB(t)
+			testkit.NewTestTransactionRunner(t).WithinTxE(func(ctx context.Context) error {
+				user, err := readCurrentUser(ctx, db)
+				if err != nil {
+					return err
+				}
+				assert.Equal(t, testLoginRole, user)
+
+				return testkit.TruncateCascade(ctx, db, "outbox")
+			})
+		})
+
+		t.Run("env/.env は、アプリの役割でつなぐ", func(t *testing.T) {
+			t.Parallel()
+
+			assertConnectsAsApp(t, ".env")
+		})
+
+		t.Run("env/.env.ci は、アプリの役割でつなぐ", func(t *testing.T) {
+			t.Parallel()
+
+			assertConnectsAsApp(t, ".env.ci")
+		})
+
+		t.Run("env/.env.dast は、アプリの役割でつなぐ", func(t *testing.T) {
+			t.Parallel()
+
+			assertConnectsAsApp(t, ".env.dast")
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("表を空にできない", func(t *testing.T) {
-			t.Parallel()
-
-			requireDenied(t, db, func(ctx context.Context) error {
-				return testkit.TruncateCascade(ctx, db, "outbox")
-			})
-		})
 		t.Run("表を作れない", func(t *testing.T) {
 			t.Parallel()
 
-			requireDenied(t, db, func(ctx context.Context) error {
+			requireDenied(t, func(ctx context.Context, db driver.DatabaseDriver) error {
 				return driver.Gorm(driver.WithQueryName(ctx, "rdb.test_create_probe"), db).Exec(createProbeSQL).Error
 			})
 		})
 		t.Run("表の定義を変えられない", func(t *testing.T) {
 			t.Parallel()
 
-			requireDenied(t, db, func(ctx context.Context) error {
+			requireDenied(t, func(ctx context.Context, db driver.DatabaseDriver) error {
 				return driver.Gorm(driver.WithQueryName(ctx, "rdb.test_alter_outbox"), db).Exec(alterOutboxSQL).Error
 			})
 		})
 		t.Run("表を消せない", func(t *testing.T) {
 			t.Parallel()
 
-			requireDenied(t, db, func(ctx context.Context) error {
+			requireDenied(t, func(ctx context.Context, db driver.DatabaseDriver) error {
 				return driver.Gorm(driver.WithQueryName(ctx, "rdb.test_drop_outbox"), db).Exec(dropOutboxSQL).Error
 			})
 		})
 		t.Run("Migration の履歴を読めない", func(t *testing.T) {
 			t.Parallel()
 
-			requireDenied(t, db, func(ctx context.Context) error {
+			requireDenied(t, func(ctx context.Context, db driver.DatabaseDriver) error {
 				var version int64
 
 				return driver.Gorm(driver.WithQueryName(ctx, "rdb.test_read_migration_history"), db).Raw(readMigrationHistorySQL).Scan(&version).Error

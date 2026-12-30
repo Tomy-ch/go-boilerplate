@@ -172,6 +172,7 @@ can enumerate them. The tag has no reader once setup is done.
 | [0114](0114-predicate-defined-set-writes-on-commandservice.md) | Admit a write whose target rows are named only by a predicate to CommandService | accepted |
 | [0115](0115-isolate-release-image-signing.md) | Isolate release-image signing from the privileged build | accepted |
 | [0116](0116-declared-ci-gate.md) | Decide the required pull request checks from a declaration | accepted |
+| [0117](0117-separate-database-roles.md) | Separate the database roles for migration and application | accepted |
 
 Frontmatter fields: `status`, `date`, `deciders`, `supersedes` / `superseded-by`, `tags`.
 Consequences follow the MADR standard (`Positive` / `Negative`; optional `Neutral`).

@@ -8,7 +8,9 @@
 .PHONY: dump-schema-locked ## dump-schema の本体（ロックを持つ make から呼ぶ）
 .PHONY: gen-db-schema-locked ## gen-db-schema の本体（ロックを持つ make から呼ぶ）
 .PHONY: gen-dao-locked ## gen-dao の本体（ロックを持つ make から呼ぶ）
-.PHONY: db-ensure ## 指定DBを無ければ作成し、拡張(pg_trgm)を初期化する
+.PHONY: db-ensure ## 指定DBを無ければ作成し、役割・持ち主・拡張(pg_trgm)を準備する
+.PHONY: db-local-ensure ## LocalDBを無ければ作成し、役割・持ち主・拡張を準備する
+.PHONY: db-test-ensure ## TestDBを無ければ作成し、役割・持ち主・拡張を準備する
 # ----CI用ターゲット-----
 .PHONY: gen-db-schema-pages-ci ## 指定した出力先にDBスキーマHTMLを生成する（CI用）
 .PHONY: dump-schema-ci ## スキーマのダンプを実行（CI用）
@@ -26,9 +28,8 @@ schema-gen-db dump-schema gen-db-schema gen-dao:
 gen-db-schema-locked: schema-gen-db-locked
 	@$(require_schema_gen); \
 		echo "🔄 スキーマHTMLを生成します (database=$$SCHEMA_GEN_DB)..."; \
-		password="$$(docker compose exec -T database printenv POSTGRES_PASSWORD)" || exit 1; \
 		SCHEMA_DOCS_DIR="$(CURDIR)/docs/db-schema" SCHEMA_DOCS_NETWORK="$(COMPOSE_PROJECT_NAME)_default" \
-		DB_USER=postgres DB_PASSWORD="$$password" $(MAKE) gen-db-schema-pages-ci DB="$$SCHEMA_GEN_DB"
+		$(MAKE) gen-db-schema-pages-ci DB="$$SCHEMA_GEN_DB"
 	@echo "✅ docs/db-schema/index.html に生成しました。"
 
 # --no-info: 生成日時を出力から外す。残すと、変更が無くてもズレの検査が落ちる。
@@ -38,11 +39,9 @@ gen-db-schema-pages-ci:
 	: "$${SCHEMA_DOCS_DIR:?出力先を指定してください}"; \
 	: "$${SCHEMA_DOCS_NETWORK:?データベースのネットワークを指定してください}"; \
 	: "$${DB:?データベース名を指定してください}"; \
-	: "$${DB_USER:?データベースのユーザーを指定してください}"; \
-	: "$${DB_PASSWORD:?データベースのパスワードを指定してください}"; \
 	mkdir -p "$$SCHEMA_DOCS_DIR"; \
 	docker build --tag "gobp-schema-docs:$$DB" docker/schemacrawler; \
-	docker run --rm --network "$$SCHEMA_DOCS_NETWORK" \
+	$(as_db_owner) docker run --rm --network "$$SCHEMA_DOCS_NETWORK" \
 		--env DB --env DB_USER --env DB_PASSWORD \
 		"gobp-schema-docs:$$DB" \
 		sh -ec 'schemacrawler --server=postgresql --host=database --port=5432 \
@@ -86,11 +85,17 @@ db-ensure: require-db-owner
 	@$(call require_owned_db,$(DB)); \
 		docker compose exec -T database psql -U postgres -tAc "SELECT 1 FROM pg_database WHERE datname = '$(DB)'" | grep -q 1 \
 		|| docker compose exec -T database psql -U postgres -c "CREATE DATABASE $(DB)" || exit 1; \
-		docker compose exec -T database psql -U postgres -d $(DB) -c "CREATE EXTENSION IF NOT EXISTS pg_trgm;"
+		docker compose exec -T database psql -U postgres -d $(DB) -1 -v ON_ERROR_STOP=1 < docker/database/sql/lib/prepare-database.sql
+
+db-local-ensure: require-db-owner
+	@$(call require_role_db,$(DB_LOCAL),local); $(MAKE) db-ensure DB=$(DB_LOCAL)
+
+db-test-ensure: require-db-owner
+	@$(call require_role_db,$(DB_TEST),test); $(MAKE) db-ensure DB=$(DB_TEST)
 
 # ----CI用ターゲット-----
 dump-schema-ci:
-	go run ./cmd/ dump-schema --work-dir=$(work-dir)
+	$(as_db_owner) go run ./cmd/ dump-schema --work-dir=$(work-dir)
 
 gen-dao-ci:
-	go run ./scripts/app/dao-gen
+	$(as_db_owner) go run ./scripts/app/dao-gen

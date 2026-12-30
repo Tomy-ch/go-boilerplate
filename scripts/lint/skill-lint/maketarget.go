@@ -1,6 +1,7 @@
 package main
 
 import (
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -21,6 +22,7 @@ var (
 )
 
 type makeTargetPattern struct {
+	name     string
 	pattern  *regexp.Regexp
 	declared string
 }
@@ -73,12 +75,32 @@ func (m *makeTargetIndex) add(name string) {
 		}
 
 		m.patterns = append(m.patterns, makeTargetPattern{
+			name:     name,
 			pattern:  regexp.MustCompile("^" + strings.Join(quoted, ".+") + "$"),
 			declared: declaredSymbols.Replace(strings.Join(parts, ".+")),
 		})
 	default:
 		m.exact[name] = true
 	}
+}
+
+func (m *makeTargetIndex) names() []string {
+	names := slices.Collect(maps.Keys(m.exact))
+	for _, pattern := range m.patterns {
+		names = append(names, pattern.name)
+	}
+
+	slices.Sort(names)
+
+	return slices.Compact(names)
+}
+
+func (m *makeTargetIndex) forms(name string) []string {
+	if !m.quietWrapper || strings.HasPrefix(name, quietPrefix) {
+		return []string{name}
+	}
+
+	return []string{name, quietPrefix + name}
 }
 
 func (m *makeTargetIndex) exists(target string) bool {

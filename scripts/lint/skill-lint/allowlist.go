@@ -1,6 +1,13 @@
 package main
 
-const allowlistFile = "scripts/lint/skill-lint/allowlist.go"
+const (
+	allowlistFile = "scripts/lint/skill-lint/allowlist.go"
+
+	dbArgumentDeny = "Codex は、`DB=` で相手を選ぶ汎用の DB 操作を止める（.codex/README.md）"
+	stepsDeny      = "Codex の規則は語の完全一致で、段数を付けた名前の全体を書けない"
+	setupDeny      = "未対応。Claude の deny に、初期化の撤去のターゲットがそろっていない"
+	renamedDeny    = "未対応。Claude の deny は、改名前の `fix-collation` を指している"
+)
 
 var (
 	platformOnlySkills = []declaredSkill{
@@ -12,6 +19,22 @@ var (
 
 	externalSkills = []declaredSkill{
 		{"graphify", "graphifyy が同梱（版は python/graphify.in、解決結果は python/graphify.txt）"},
+	}
+
+	oneSidedDenies = []oneSidedDeny{
+		{"db-drop-tables", codexSide, dbArgumentDeny},
+		{"db-local-migrate-down-%", claudeSide, stepsDeny},
+		{"db-migrate-ci-down-%", claudeSide, stepsDeny},
+		{"db-migrate-down-%", claudeSide, stepsDeny},
+		{"db-migrate-up", codexSide, dbArgumentDeny},
+		{"db-reinit", codexSide, dbArgumentDeny},
+		{"db-seed", codexSide, dbArgumentDeny},
+		{"db-test-migrate-down-%", claudeSide, stepsDeny},
+		{"setup-remove-boilerplate-identity", codexSide, setupDeny},
+		{"setup-remove-licensed-scanners", codexSide, setupDeny},
+		{"setup-verify", codexSide, setupDeny},
+		{"sql-fix-collation", codexSide, renamedDeny},
+		{"sql-fix-collation-ci", codexSide, renamedDeny},
 	}
 )
 

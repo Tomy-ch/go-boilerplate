@@ -117,6 +117,7 @@ func runRecipe(t *testing.T, world recipeWorld, args ...string) recipeResult {
 	require.NoError(t, os.Symlink(filepath.Join(root, "makefile"), filepath.Join(dir, "makefile")))
 	require.NoError(t, os.Symlink(filepath.Join(root, ".makefiles"), filepath.Join(dir, ".makefiles")))
 	writeRecipeFile(t, filepath.Join(dir, "database", "maintenance", "drop-all-tables.sql"), "")
+	writeRecipeFile(t, filepath.Join(dir, "docker", "database", "sql", "lib", "prepare-database.sql"), "")
 	writeRecipeFile(t, filepath.Join(state, "calls"), "")
 	writeRecipeFile(t, filepath.Join(state, "env"), RenderEnv(world.env))
 	writeRecipeFile(t, filepath.Join(state, "env.released"), RenderEnv(world.released))
@@ -219,10 +220,11 @@ func TestDatabaseRecipes_ownership(t *testing.T) {
 
 			got := runRecipe(t, slotWorld(GitLinkedWorktree), "db-reinit", "DB=wt3_test")
 			require.NoError(t, got.err, got.output)
-			require.Len(t, got.writes(), 3)
-			assert.Contains(t, got.writes()[0], "[-d][wt3_test]")
-			assert.Contains(t, got.writes()[1], "[db-migrate-ci-up][DB=wt3_test]")
-			assert.Contains(t, got.writes()[2], "[db-seed-ci][DB=wt3_test]")
+			require.Len(t, got.writes(), 5)
+			assert.Contains(t, got.writes()[1], "[-d][wt3_test][-1][-v][ON_ERROR_STOP=1]")
+			assert.Contains(t, got.writes()[2], "[-d][wt3_test][-v]")
+			assert.Contains(t, got.writes()[3], "[db-migrate-ci-up][DB=wt3_test]")
+			assert.Contains(t, got.writes()[4], "[db-seed-ci][DB=wt3_test]")
 		})
 
 		t.Run("DB を渡さなければ、自分の local を使う", func(t *testing.T) {
@@ -330,14 +332,14 @@ func TestDatabaseRecipes_ownership(t *testing.T) {
 			assert.Equal(t, []string{"go[run][./cmd/][fix-collation][--database][a b]"}, got.calls)
 		})
 
-		t.Run("無い DB は、渡した名前で作ってから拡張を入れる", func(t *testing.T) {
+		t.Run("無い DB は、渡した名前で作ってから、役割と持ち主と拡張を準備する", func(t *testing.T) {
 			t.Parallel()
 
 			got := runRecipe(t, withMarkers(slotWorld(GitLinkedWorktree), "db-missing"), "db-ensure", "DB=wt3_test")
 			require.NoError(t, got.err, got.output)
 			require.Len(t, got.writes(), 3)
 			assert.Contains(t, got.writes()[1], "[-c][CREATE DATABASE wt3_test]")
-			assert.Contains(t, got.writes()[2], "[-d][wt3_test][-c][CREATE EXTENSION")
+			assert.Contains(t, got.writes()[2], "[-d][wt3_test][-1][-v][ON_ERROR_STOP=1]")
 		})
 	})
 
@@ -386,12 +388,12 @@ func TestDatabaseRecipes_ownership(t *testing.T) {
 			requireStopped(t, runRecipe(t, denied(), "db-ensure"), "not owned: local")
 		})
 
-		t.Run("DB を作れなければ、拡張の作成へ進まない", func(t *testing.T) {
+		t.Run("DB を作れなければ、役割と持ち主の準備へ進まない", func(t *testing.T) {
 			t.Parallel()
 
 			got := runRecipe(t, withMarkers(mainCheckoutWorld(), "db-missing", "create-fails"), "db-ensure")
 			require.Error(t, got.err)
-			assert.False(t, got.written("CREATE EXTENSION"))
+			assert.False(t, got.written("[-1]"))
 		})
 
 		t.Run("確認の前の表示で、DB の名前をシェルの構文として実行しない", func(t *testing.T) {
@@ -500,12 +502,12 @@ func TestDatabaseRecipes_goalsInOneMake(t *testing.T) {
 
 			got := runRecipe(t, noSlotWorld(), "slot-acquire")
 			require.NoError(t, got.err, got.output)
-			require.Len(t, got.writes(), 10)
+			require.Len(t, got.writes(), 14)
 			assert.Contains(t, got.writes()[0], "[db-slot][acquire]")
-			assert.Contains(t, got.writes()[1], "[-d][wt5_local]")
-			assert.Contains(t, got.writes()[4], "[-d][wt5_test]")
-			assert.Contains(t, got.writes()[8], "go SUFFIX=local_wt5[run][./scripts/app/realtime-reset]")
-			assert.Equal(t, "go[run][./cmd/][db-slot][heartbeat]", got.writes()[9])
+			assert.Contains(t, got.writes()[3], "[-d][wt5_local][-v]")
+			assert.Contains(t, got.writes()[8], "[-d][wt5_test][-v]")
+			assert.Contains(t, got.writes()[12], "go SUFFIX=local_wt5[run][./scripts/app/realtime-reset]")
+			assert.Equal(t, "go[run][./cmd/][db-slot][heartbeat]", got.writes()[13])
 		})
 	})
 
@@ -567,14 +569,16 @@ func TestDatabaseRecipes_aliases(t *testing.T) {
 
 			got := runRecipe(t, mainCheckoutWorld(), "db-init")
 			require.NoError(t, got.err, got.output)
-			require.Len(t, got.writes(), 8)
-			assert.Contains(t, got.writes()[0], "[db-migrate-ci-down][DB=local]")
-			assert.Contains(t, got.writes()[1], "[db-migrate-ci-up][DB=local]")
-			assert.Contains(t, got.writes()[2], "[db-seed-ci][DB=local]")
-			assert.Contains(t, got.writes()[4], "go SUFFIX=local[run][./scripts/app/realtime-reset]")
-			assert.Contains(t, got.writes()[5], "[db-migrate-ci-down][DB=test]")
-			assert.Contains(t, got.writes()[6], "[db-migrate-ci-up][DB=test]")
-			assert.Contains(t, got.writes()[7], "[db-seed-ci][DB=test]")
+			require.Len(t, got.writes(), 12)
+			assert.Contains(t, got.writes()[1], "[-d][local][-1][-v][ON_ERROR_STOP=1]")
+			assert.Contains(t, got.writes()[2], "[db-migrate-ci-down][DB=local]")
+			assert.Contains(t, got.writes()[3], "[db-migrate-ci-up][DB=local]")
+			assert.Contains(t, got.writes()[4], "[db-seed-ci][DB=local]")
+			assert.Contains(t, got.writes()[6], "go SUFFIX=local[run][./scripts/app/realtime-reset]")
+			assert.Contains(t, got.writes()[8], "[-d][test][-1][-v][ON_ERROR_STOP=1]")
+			assert.Contains(t, got.writes()[9], "[db-migrate-ci-down][DB=test]")
+			assert.Contains(t, got.writes()[10], "[db-migrate-ci-up][DB=test]")
+			assert.Contains(t, got.writes()[11], "[db-seed-ci][DB=test]")
 		})
 
 		t.Run("local の作り直しは、table も消す", func(t *testing.T) {
@@ -678,6 +682,64 @@ func TestDatabaseRecipes_aliases(t *testing.T) {
 		})
 	})
 }
+
+// sample-api:begin
+func TestSetupRemoveSampleAPIRecipe(t *testing.T) {
+	t.Parallel()
+
+	const removal = "go[run][./scripts/setup/remove-sample-api]"
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("主 checkout の本実行は、local の所有を確かめてから撤去の道具を呼ぶ", func(t *testing.T) {
+			t.Parallel()
+
+			got := runRecipe(t, mainCheckoutWorld(), "setup-remove-sample-api")
+			require.Error(t, got.err)
+			assert.Equal(t, []string{"go[run][./cmd/][db-slot][hold-slot][--fd][9][--db][local][--role][local]", removal}, got.calls, got.output)
+		})
+
+		t.Run("スロットを持つ worktree の本実行は、自分の local の所有を確かめ、ロックを持ったまま撤去の道具を呼ぶ", func(t *testing.T) {
+			t.Parallel()
+
+			got := runRecipe(t, withSlotUse(t, slotWorld(GitLinkedWorktree), 3), "setup-remove-sample-api")
+			require.Error(t, got.err)
+			assert.Contains(t, got.uses, slotUseRecord{state: probeHeld, call: "go run ./scripts/setup/remove-sample-api"})
+			assert.Equal(t, []string{"go[run][./cmd/][db-slot][hold-slot][--fd][9][--db][wt3_local][--role][local]", removal}, got.calls, got.output)
+		})
+
+		t.Run("スロットの無い worktree のプレビューは、所有を確かめずに撤去の道具を呼ぶ", func(t *testing.T) {
+			t.Parallel()
+
+			got := runRecipe(t, noSlotWorld(), "setup-remove-sample-api", "DRY_RUN=1")
+			require.NoError(t, got.err, got.output)
+			assert.Equal(t, []string{removal + "[--dry-run]"}, got.calls, got.output)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("スロットの無い worktree の本実行は、撤去の道具を呼ぶ前に止まる", func(t *testing.T) {
+			t.Parallel()
+
+			got := runRecipe(t, noSlotWorld(), "setup-remove-sample-api")
+			requireStopped(t, got, "not owned: local")
+			assert.NotContains(t, got.calls, removal)
+		})
+
+		t.Run("先に並べたゴールがスロットを解放した本実行も、撤去の道具を呼ぶ前に止まる", func(t *testing.T) {
+			t.Parallel()
+
+			got := runRecipe(t, slotWorld(GitLinkedWorktree), "slot-free", "setup-remove-sample-api")
+			requireStoppedAfterRelease(t, got, foreignLocalMessage)
+			assert.NotContains(t, got.calls, removal)
+		})
+	})
+}
+
+// sample-api:end
 
 func TestSlotRecipes_ignoredErrors(t *testing.T) {
 	t.Parallel()
@@ -1162,11 +1224,11 @@ func TestDatabaseRecipes_declarations(t *testing.T) {
 			local, test := aliasTargets(t)
 			assert.ElementsMatch(t, []string{
 				"db-local-migrate-up", "db-local-migrate-up-%", "db-local-migrate-down", "db-local-migrate-down-%",
-				"db-local-seed", "db-local-reinit",
+				"db-local-seed", "db-local-reinit", "db-local-ensure",
 			}, local)
 			assert.ElementsMatch(t, []string{
 				"db-test-migrate-up", "db-test-migrate-up-%", "db-test-migrate-down", "db-test-migrate-down-%",
-				"db-test-seed", "db-test-reinit",
+				"db-test-seed", "db-test-reinit", "db-test-ensure",
 			}, test)
 		})
 

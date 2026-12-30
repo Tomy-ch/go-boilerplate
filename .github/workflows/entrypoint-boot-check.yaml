@@ -15,6 +15,7 @@ on:
       - '*.go'
       - 'env/.env.ci'
       - 'env/.env'
+      - 'docker/database/sql/lib/prepare-database.sql'
       - 'go.mod'
       - 'go.sum'
       - '.makefiles/**/*.mk'
@@ -138,6 +139,57 @@ jobs:
 
       - name: Materialize ci env for embedding
         run: make materialize-env
+
+      # The entrypoints connect with the application role of env/.env.ci, which the image does not create.
+      - name: Prepare the database roles
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.database.id }}
+        run: |
+          docker exec -i "${POSTGRES_CONTAINER}" psql -X -v ON_ERROR_STOP=1 -U postgres -d test \
+            < docker/database/sql/lib/prepare-database.sql
+
+      # Every other job prepares an empty database, where nothing is left to move or to reject. A rejected
+      # run is rolled back together with the statement that broke it.
+      - name: 'Check: the preparation moves old tables and rejects extra privileges'
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.database.id }}
+        run: |
+          set -euo pipefail
+          sql=docker/database/sql/lib/prepare-database.sql
+          admin() {
+            docker exec -i "${POSTGRES_CONTAINER}" psql -X -1 -v ON_ERROR_STOP=1 -U postgres -d test "$@"
+          }
+          rejects() {
+            local statement="$1" expected="$2" output
+            if output="$(admin -c "${statement}" -f - < "${sql}" 2>&1)"; then
+              echo "FAIL: the preparation accepted: ${statement}"
+              exit 1
+            fi
+            if ! grep -Fq "${expected}" <<< "${output}"; then
+              printf 'FAIL: unexpected error after: %s\n%s\n' "${statement}" "${output}"
+              exit 1
+            fi
+          }
+          rejects 'ALTER ROLE app CREATEDB' '属性か所属'
+          rejects 'GRANT app_owner TO app' '属性か所属'
+          rejects 'GRANT app_readwrite TO app WITH ADMIN TRUE' '属性か所属'
+          rejects 'GRANT USAGE ON SCHEMA public TO app' 'app_readwrite の外で'
+          rejects 'GRANT CREATE ON SCHEMA public TO PUBLIC' 'app_readwrite の外で'
+          rejects 'GRANT CREATE ON DATABASE test TO PUBLIC' 'app_readwrite の外で'
+          # ALTER TABLE needs the owner of the table. The owner of the schema can also drop it.
+          admin -c 'CREATE TABLE ownership_probe (id INT)' -f - \
+            -c 'SET ROLE app_owner' -c 'ALTER TABLE ownership_probe ADD COLUMN moved INT' \
+            -c 'RESET ROLE' -c 'DROP TABLE ownership_probe' < "${sql}"
+
+      # Variables of a job take precedence over env/.env.ci. With these logins closed, an entrypoint that
+      # does not connect as the application role fails to start. `docker exec` connects without a password.
+      - name: Close every login but the application role
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.database.id }}
+        run: |
+          docker exec "${POSTGRES_CONTAINER}" psql -X -v ON_ERROR_STOP=1 -U postgres -d test \
+            -c 'ALTER ROLE postgres PASSWORD NULL' \
+            -c 'ALTER ROLE app_owner NOLOGIN' -c 'ALTER ROLE app_test NOLOGIN'
 
       # Built before the first check, so that a compile error is not reported as that check's failure.
       - name: Build the application

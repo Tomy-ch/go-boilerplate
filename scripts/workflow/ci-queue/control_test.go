@@ -82,6 +82,20 @@ func Test_controller_hold(t *testing.T) {
 
 			assert.Equal(t, []string{"cancel 2", "cancel 3", "cancel 1"}, gh.posted)
 		})
+
+		t.Run("取り消しが効き、後片付けだけが残れば、名前を出して成功する", func(t *testing.T) {
+			t.Parallel()
+
+			gh := newFakeGh(checkRun(1, "a", "queued"), checkRun(2, "b", statusInProgress))
+			gh.ignore[2] = true
+			gh.jobs[2] = []workflowJob{{Conclusion: conclusionCancelled}, {}}
+			var out bytes.Buffer
+
+			require.NoError(t, controller{github: gh.github()}.hold(t.Context(), prNumber, &out))
+
+			assert.Contains(t, out.String(), "2 本のうち、1 本が取り消しで止まり、0 本は先に終わりました")
+			assert.Contains(t, out.String(), "後片付けが残る実行（起こすのは終わってから）: b\n")
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -252,6 +266,17 @@ func Test_controller_resume(t *testing.T) {
 			assert.Contains(t, out.String(), "2 本起こしました")
 		})
 
+		t.Run("ふつうに動いている実行が在っても、取り消された検査を起こす", func(t *testing.T) {
+			t.Parallel()
+
+			gh := newFakeGh(checkRun(1, "a", conclusionCancelled), checkRun(2, "b", statusInProgress))
+			gh.jobs[2] = []workflowJob{{Conclusion: conclusionSuccess}, {}}
+
+			require.NoError(t, controller{github: gh.github()}.resume(t.Context(), prNumber, io.Discard))
+
+			assert.Equal(t, []string{"rerun 1"}, gh.posted)
+		})
+
 		t.Run("CI Gate だけが残っていれば、それを起こす", func(t *testing.T) {
 			t.Parallel()
 
@@ -295,6 +320,43 @@ func Test_controller_resume(t *testing.T) {
 			gh.answer = answering("head_sha", "", errGh)
 
 			err := controller{github: gh.github()}.resume(t.Context(), prNumber, &bytes.Buffer{})
+
+			require.ErrorIs(t, err, errGh)
+			assert.Empty(t, gh.posted)
+		})
+
+		t.Run("取り消しの途中の実行が在れば、名前を出し、何も起こさない", func(t *testing.T) {
+			t.Parallel()
+
+			gh := newFakeGh(checkRun(1, "a", conclusionCancelled), checkRun(3, "b", statusInProgress), gateRun(2, conclusionCancelled))
+			gh.jobs[3] = []workflowJob{{Conclusion: conclusionCancelled}, {}}
+
+			err := controller{github: gh.github()}.resume(t.Context(), prNumber, io.Discard)
+
+			require.ErrorIs(t, err, errStopping)
+			require.ErrorContains(t, err, "b:")
+			assert.Empty(t, gh.posted)
+		})
+
+		t.Run("取り消しの途中なのが古い実行でも、何も起こさない", func(t *testing.T) {
+			t.Parallel()
+
+			gh := newFakeGh(checkRun(1, "a", statusInProgress), checkRun(2, "a", conclusionCancelled))
+			gh.jobs[1] = []workflowJob{{Conclusion: conclusionCancelled}, {}}
+
+			err := controller{github: gh.github()}.resume(t.Context(), prNumber, io.Discard)
+
+			require.ErrorIs(t, err, errStopping)
+			assert.Empty(t, gh.posted)
+		})
+
+		t.Run("終わっていない実行の job を読めなければ、何も起こさない", func(t *testing.T) {
+			t.Parallel()
+
+			gh := newFakeGh(checkRun(1, "a", conclusionCancelled), checkRun(3, "b", statusInProgress))
+			gh.answer = answering("/jobs?", "", errGh)
+
+			err := controller{github: gh.github()}.resume(t.Context(), prNumber, io.Discard)
 
 			require.ErrorIs(t, err, errGh)
 			assert.Empty(t, gh.posted)
@@ -512,6 +574,91 @@ func Test_controller_stop(t *testing.T) {
 
 			_, err := controller{github: gh.github()}.stop(t.Context(), gh.pr, slices.Clone(gh.runs))
 
+			require.ErrorIs(t, err, errGh)
+		})
+	})
+}
+
+func Test_controller_linger(t *testing.T) {
+	t.Parallel()
+
+	a, b := checkRun(1, "a", statusInProgress), checkRun(2, "b", statusInProgress)
+	canceled := []workflowJob{{Conclusion: conclusionCancelled}, {}}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("残りのすべてに取り消された job が在れば、成功する", func(t *testing.T) {
+			t.Parallel()
+
+			gh := newFakeGh(a, b)
+			gh.jobs[1], gh.jobs[2] = canceled, canceled
+
+			require.NoError(t, controller{github: gh.github()}.linger(t.Context(), []workflowRun{a, b}, stopped{asked: []workflowRun{a, b}}))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("取り消された job の無い実行が残れば、その名前だけを出して失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			gh := newFakeGh(a, b)
+			gh.jobs[1] = canceled
+
+			err := controller{github: gh.github()}.linger(t.Context(), []workflowRun{a, b}, stopped{asked: []workflowRun{a, b}})
+
+			require.ErrorIs(t, err, errTimedOut)
+			require.ErrorContains(t, err, "b:")
+			assert.NotContains(t, err.Error(), "a, b")
+		})
+
+		t.Run("CI Gate が残れば、取り消された job が在っても失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			gate := gateRun(3, statusInProgress)
+			gh := newFakeGh(gate)
+			gh.jobs[3] = canceled
+
+			err := controller{github: gh.github()}.linger(t.Context(), []workflowRun{gate}, stopped{asked: []workflowRun{gate}})
+
+			require.ErrorIs(t, err, errTimedOut)
+		})
+
+		t.Run("取り消しを送っていない実行が残れば失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			gh := newFakeGh(a, b)
+			gh.jobs[1], gh.jobs[2] = canceled, canceled
+
+			err := controller{github: gh.github()}.linger(t.Context(), []workflowRun{a, b}, stopped{asked: []workflowRun{a}})
+
+			require.ErrorIs(t, err, errTimedOut)
+		})
+
+		t.Run("取り消しを断られた実行が残れば失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			gh := newFakeGh(a, b)
+			gh.jobs[1], gh.jobs[2] = canceled, canceled
+
+			err := controller{github: gh.github()}.linger(
+				t.Context(), []workflowRun{a, b}, stopped{asked: []workflowRun{a, b}, refused: []workflowRun{b}},
+			)
+
+			require.ErrorIs(t, err, errTimedOut)
+		})
+
+		t.Run("job を読めなければ、時間切れと読めなかった理由を返す", func(t *testing.T) {
+			t.Parallel()
+
+			gh := newFakeGh(a)
+			gh.answer = answering("/jobs?", "", errGh)
+
+			err := controller{github: gh.github()}.linger(t.Context(), []workflowRun{a}, stopped{asked: []workflowRun{a}})
+
+			require.ErrorIs(t, err, errTimedOut)
 			require.ErrorIs(t, err, errGh)
 		})
 	})
