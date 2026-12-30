@@ -125,7 +125,7 @@ func (r *repository) codexMakeDeny() (makeDeny, []finding, error) {
 		if line > 0 {
 			unreadable = append(unreadable, finding{
 				file, line, crossEnvRule,
-				"規則を読み取れません（`" + codexRuleFunction + "` に、文字列と、1 段までの入れ子の並びだけを渡してください）",
+				"規則を読み取れません（`" + codexRuleFunction + "` に、文字列と、1 段までの入れ子の並びだけを渡し、`decision` を必ず書いてください）",
 			})
 		}
 

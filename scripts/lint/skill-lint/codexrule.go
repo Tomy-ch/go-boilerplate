@@ -142,12 +142,12 @@ func (p *codexRuleParser) value() (ruleValue, bool) {
 }
 
 func newCodexRule(values map[string]ruleValue) (codexRule, bool) {
-	decision, declared := values["decision"]
-	if declared && !slices.Contains(codexDecisions, decision.text) {
+	decision := values["decision"].text
+	if !slices.Contains(codexDecisions, decision) {
 		return codexRule{}, false
 	}
 
-	rule := codexRule{forbidden: decision.text == codexForbidden}
+	rule := codexRule{forbidden: decision == codexForbidden}
 
 	for _, item := range values["pattern"].list {
 		alternatives, ok := item.alternatives()
