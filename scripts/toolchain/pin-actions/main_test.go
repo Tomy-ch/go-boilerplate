@@ -2061,7 +2061,7 @@ func useGitStub(t *testing.T) {
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
-// cancelWithLiveChild は、run が起動した子が pidFile に番号を書くのを待ってから ctx を取り消し、run の結果を返す。
+// cancelWithLiveChild は、run の下で動く子の番号が pidFile に書かれるのを待ってから ctx を取り消し、run の結果を返す。
 // 子は 60 秒動く物とし、その間に run が戻ったことも確かめる。
 func cancelWithLiveChild(t *testing.T, pidFile string, run func(ctx context.Context) error) error {
 	t.Helper()

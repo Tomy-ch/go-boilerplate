@@ -92,7 +92,7 @@ func checkoutOf(t *testing.T, remote, staleHead string) string {
 	return dir
 }
 
-// cancelWithLiveChild は、run が起動した子が pidFile に番号を書くのを待ってから ctx を取り消し、run の結果を返します。
+// cancelWithLiveChild は、run の下で動く子の番号が pidFile に書かれるのを待ってから ctx を取り消し、run の結果を返します。
 // 子は 60 秒動く物とし、その間に run が戻ったことも確かめます。
 func cancelWithLiveChild(t *testing.T, pidFile string, run func(ctx context.Context) error) error {
 	t.Helper()
