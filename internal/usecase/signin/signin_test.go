@@ -256,10 +256,54 @@ func Test_Service_finishStep(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2030, time.February, 1, 0, 0, 0, 0, time.UTC)
 	service := New(nil, testkit.NewMockClock(t, now), nil, nil, rand.Text)
-	_, err := service.finishStep(t.Context(), boundary.Step{Ticket: &boundary.Ticket{Kind: "unsupported"}},
-		pendingChallenge{deadline: now.Add(time.Minute)})
-	require.ErrorIs(t, err, boundary.ErrUnsupported)
-	_, err = service.finishStep(t.Context(), boundary.Step{Token: &boundary.Token{Value: "signed"}},
-		pendingChallenge{deadline: now})
-	require.ErrorIs(t, err, boundary.ErrExpired)
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("対応していない種類の追加入力は ErrUnsupported を返す", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := service.finishStep(t.Context(), boundary.Step{Ticket: &boundary.Ticket{Kind: "unsupported"}},
+				pendingChallenge{deadline: now.Add(time.Minute)})
+
+			require.ErrorIs(t, err, boundary.ErrUnsupported)
+		})
+
+		t.Run("チャレンジの期限ちょうどならトークンを渡さず ErrExpired を返す", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := service.finishStep(t.Context(), boundary.Step{Token: &boundary.Token{Value: "signed"}},
+				pendingChallenge{deadline: now})
+
+			require.ErrorIs(t, err, boundary.ErrExpired)
+			assert.Equal(t, Result{}, got)
+		})
+
+		t.Run("プロバイダーが成功しても、取り消されていれば ErrCanceled を返す", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+
+			got, err := service.finishStep(ctx, boundary.Step{Token: &boundary.Token{Value: "signed"}},
+				pendingChallenge{deadline: now.Add(time.Minute)})
+
+			require.ErrorIs(t, err, apperror.ErrCanceled)
+			assert.Equal(t, Result{}, got)
+		})
+
+		t.Run("プロバイダーが成功しても、要求の期限が切れていれば ErrUnavailable を返す", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithTimeout(t.Context(), 0)
+			defer cancel()
+
+			got, err := service.finishStep(ctx, boundary.Step{Token: &boundary.Token{Value: "signed"}},
+				pendingChallenge{deadline: now.Add(time.Minute)})
+
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			require.NotErrorIs(t, err, apperror.ErrCanceled)
+			assert.Equal(t, Result{}, got)
+		})
+	})
 }

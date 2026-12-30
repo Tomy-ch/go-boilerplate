@@ -6,7 +6,6 @@ import (
 	"context"
 	"time"
 
-	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/boundary/clock"
 	rt "go-boilerplate/internal/usecase/boundary/realtime"
@@ -36,8 +35,8 @@ type SweepResult struct {
 // 取った主体だけが行い、同時に走った掃除役のうち 1 つだけが 1 つの instance を回収します（ADR-0073）。
 type OrphanSweeper interface {
 	// Sweep は、回収できる lease をすべて処理して内訳を返します。1 件の失敗では止まらず、
-	// 最後にまとめて返します。次の lease に進む前に ctx が中断されていれば、残りには手を付けずに
-	// apperror.ErrCanceled を加えて返し、その分は Detected にだけ数えます。
+	// 最後にまとめて返します。次の lease に進む前に ctx が終わっていれば、残りには手を付けずに、
+	// 取り消しなら apperror.ErrCanceled、期限切れなら apperror.ErrUnavailable を加えて返し、その分は Detected にだけ数えます。
 	Sweep(ctx context.Context) (SweepResult, error)
 }
 
@@ -81,7 +80,7 @@ func (s *orphanSweeper) Sweep(ctx context.Context) (SweepResult, error) {
 	var errs []error
 	for _, lease := range leases {
 		if err := ctx.Err(); err != nil {
-			errs = append(errs, xerrors.Join(apperror.ErrCanceled, err))
+			errs = append(errs, interrupted(err))
 
 			break
 		}
