@@ -23,7 +23,6 @@ import (
 	"go-boilerplate/internal/usecase/outbox"
 	mock_outbox "go-boilerplate/internal/usecase/outbox/mock"
 	"go-boilerplate/internal/usecase/testkit"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 	"go-boilerplate/pkg/xerrors"
@@ -214,7 +213,7 @@ func Test_usecase_CreatePurchase(t *testing.T) {
 
 			view, err := u.CreatePurchase(context.Background(), CreatePurchaseParams{
 				UserID:   userID,
-				CouponID: ptr.To(c.ID()),
+				CouponID: new(c.ID()),
 				Details:  []DetailParam{{ProductID: productA, Quantity: 2}},
 			})
 
@@ -224,7 +223,7 @@ func Test_usecase_CreatePurchase(t *testing.T) {
 			assert.Equal(t, 1000, view.DiscountAmount)
 			require.NotNil(t, view.AppliedCoupon)
 			assert.Equal(t, c.ID(), view.AppliedCoupon.ID)
-			assert.Equal(t, ptr.To(int64(1_000_000)), view.AppliedCoupon.DiscountMaxAmount)
+			assert.Equal(t, new(int64(1_000_000)), view.AppliedCoupon.DiscountMaxAmount)
 		})
 	})
 
@@ -303,7 +302,7 @@ func Test_usecase_CreatePurchase(t *testing.T) {
 
 			_, err := u.CreatePurchase(context.Background(), CreatePurchaseParams{
 				UserID:   validParams.UserID,
-				CouponID: ptr.To(c.ID()),
+				CouponID: new(c.ID()),
 				Details:  validParams.Details,
 			})
 			require.ErrorIs(t, err, domainpurchase.ErrProductDiscontinued)
@@ -614,7 +613,7 @@ func Test_toPurchaseView(t *testing.T) {
 			require.NotNil(t, view.AppliedCoupon)
 			assert.Equal(t, c.ID(), view.AppliedCoupon.ID)
 			assert.Equal(t, c.Discount().Kind().Name(), view.AppliedCoupon.DiscountKind)
-			assert.Equal(t, ptr.To(int64(2000)), view.AppliedCoupon.DiscountMaxAmount)
+			assert.Equal(t, new(int64(2000)), view.AppliedCoupon.DiscountMaxAmount)
 			assert.Equal(t, c.Scope().Kind().Name(), view.AppliedCoupon.ScopeKind)
 		})
 
@@ -687,7 +686,7 @@ func Test_toAppliedCouponView(t *testing.T) {
 			got := toAppliedCouponView(c)
 
 			require.NotNil(t, got)
-			assert.Equal(t, ptr.To(int64(2000)), got.DiscountMaxAmount)
+			assert.Equal(t, new(int64(2000)), got.DiscountMaxAmount)
 		})
 
 		t.Run("未適用の場合はnilを返す", func(t *testing.T) {
@@ -809,7 +808,7 @@ func Test_usecase_createPurchaseInTx(t *testing.T) {
 
 			entity, redeemed, cerr := u.createPurchaseInTx(
 				context.Background(),
-				CreatePurchaseParams{UserID: userID, CouponID: ptr.To(c.ID())},
+				CreatePurchaseParams{UserID: userID, CouponID: new(c.ID())},
 				draft,
 				now,
 			)

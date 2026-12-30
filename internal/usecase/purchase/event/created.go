@@ -10,7 +10,6 @@ import (
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/domain/purchase"
 	"go-boilerplate/internal/usecase/tools/datetime"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/xerrors"
 )
 
@@ -65,7 +64,7 @@ func BuildCreated(p *purchase.Purchase) ([]byte, error) {
 
 	var couponID *string
 	if id := p.CouponID(); id != nil {
-		couponID = ptr.To(id.String())
+		couponID = new(id.String())
 	}
 
 	payload, err := json.Marshal(created{

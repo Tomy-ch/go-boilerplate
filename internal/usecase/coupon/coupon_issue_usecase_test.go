@@ -10,7 +10,6 @@ import (
 	"go-boilerplate/internal/domain/user"
 	"go-boilerplate/internal/usecase/boundary/auth"
 	"go-boilerplate/internal/usecase/boundary/authz"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 	"go-boilerplate/pkg/xerrors"
@@ -113,7 +112,7 @@ func Test_usecase_IssueCoupon(t *testing.T) {
 			deps.couponRepo.EXPECT().
 				Create(gomock.Any(), gomock.Any()).
 				DoAndReturn(func(_ any, c *domaincoupon.Coupon) error {
-					assert.Equal(t, ptr.To(int64(2000)), c.Discount().MaxAmount())
+					assert.Equal(t, new(int64(2000)), c.Discount().MaxAmount())
 
 					return nil
 				})
@@ -121,12 +120,12 @@ func Test_usecase_IssueCoupon(t *testing.T) {
 			params := newIssueParams(t, recipientID)
 			params.DiscountKind = domaincoupon.DiscountKindRate.Name()
 			params.DiscountValue = newDecimal(t, "0.15")
-			params.MaxAmount = ptr.To(int64(2000))
+			params.MaxAmount = new(int64(2000))
 
 			view, err := u.IssueCoupon(t.Context(), &auth.Authn{}, params)
 
 			require.NoError(t, err)
-			assert.Equal(t, ptr.To(int64(2000)), view.MaxAmount)
+			assert.Equal(t, new(int64(2000)), view.MaxAmount)
 		})
 
 		t.Run("適用範囲が商品限定のときは対象の存在を確かめてから発行する", func(t *testing.T) {
@@ -240,7 +239,7 @@ func Test_usecase_IssueCoupon(t *testing.T) {
 			params := newIssueParams(t, recipientID)
 			params.DiscountKind = domaincoupon.DiscountKindRate.Name()
 			params.DiscountValue = newDecimal(t, "2")
-			params.MaxAmount = ptr.To(int64(0))
+			params.MaxAmount = new(int64(0))
 
 			_, err := u.IssueCoupon(t.Context(), &auth.Authn{}, params)
 
@@ -254,7 +253,7 @@ func Test_usecase_IssueCoupon(t *testing.T) {
 			deps.authorizer.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
 
 			params := newIssueParams(t, recipientID)
-			params.MaxAmount = ptr.To(int64(2000))
+			params.MaxAmount = new(int64(2000))
 			params.ScopeKind = "unknown"
 
 			_, err := u.IssueCoupon(t.Context(), &auth.Authn{}, params)

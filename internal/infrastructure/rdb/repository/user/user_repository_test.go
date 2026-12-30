@@ -13,7 +13,6 @@ import (
 	"go-boilerplate/internal/infrastructure/rdb/repository/user/userfixture"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 
@@ -715,11 +714,11 @@ func Test_rowToUser(t *testing.T) {
 				PrefectureID: prefectureID,
 				City:         "渋谷区",
 				Street:       "1-2-3",
-				Building:     ptr.To("サンプルビル 101"),
+				Building:     new("サンプルビル 101"),
 				PostalCode:   "150-0001",
 				CreatedAt:    createdAt,
 				UpdatedAt:    updatedAt,
-				DeletedAt:    ptr.To(deletedAt),
+				DeletedAt:    new(deletedAt),
 			})
 			require.NoError(t, err)
 			assert.Equal(t, id, got.ID())

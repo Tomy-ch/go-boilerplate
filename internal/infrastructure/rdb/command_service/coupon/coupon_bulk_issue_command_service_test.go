@@ -18,7 +18,6 @@ import (
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/coupon/command"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/safecast"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
@@ -247,7 +246,7 @@ func Test_commandService_IssuePromotionalCoupons(t *testing.T) {
 						UserID:            userID,
 						DiscountKind:      params.Discount.Kind().Code(),
 						DiscountValue:     params.Discount.Value(),
-						DiscountMaxAmount: ptr.To(int64(2000)),
+						DiscountMaxAmount: new(int64(2000)),
 						ScopeKind:         params.Scope.Kind().Code(),
 						ExpiresAt:         params.ExpiresAt.UTC(),
 						IssuedAt:          params.IssuedAt.UTC(),

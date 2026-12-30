@@ -25,9 +25,13 @@ deletes the entire User feature, so you can return to zero and rebuild it yourse
 
 ## What you will build
 
-The full-stack User sample: an aggregate with invariants, a repository that also serves the
-keyword search, an application service, four HTTP endpoints, a CLI job, and the HTTP-boundary
+The core of the User sample: an aggregate with invariants, a repository that also serves the
+keyword search, an application service, the HTTP endpoints of Step 2a, a CLI job, and the HTTP-boundary
 integration tests — plus the OpenAPI and migration **contracts** that code is generated from.
+
+The real User feature also works with other samples: it issues a welcome coupon, links an external identity, checks open
+purchases before a withdrawal, and has roles. The reset removes those samples too, so this tutorial leaves these parts out.
+Each step says where.
 
 ## The constitution: lean A
 
@@ -41,7 +45,7 @@ This repository follows a **lean A** spec policy. Only two layers are spec-drive
 |controller|**derived** from the OpenAPI-generated `ServerInterface` + usecase interface (no spec file)|
 
 So you write specs for the *inner* two layers and let the *outer* two layers follow from
-generated contracts. Keep this in mind — it explains why Step 1 only produces two spec files.
+generated contracts. Keep this in mind — it explains why Step 1 only produces specs for these two layers.
 
 ## Dependency order
 
@@ -69,11 +73,16 @@ it correct** (the "why"), and the **command that proves it**.
   this branch's migrations and dumps its schema, and the infra tests need a real database.
 - In a `git worktree`, a DB slot (`make slot-acquire`). Step 0 deletes the sample first and then
   rebuilds your dev and test databases, erasing what they hold, so it needs a slot of its own.
-- Do this on a **scratch branch** so the reference implementation is one `git restore` away:
+- Do this on a **scratch branch**, and keep the reference implementation open in a second worktree. The reset deletes the
+  User code, its specs and this tutorial from your checkout, so read them there from Step 0 on:
 
 ```bash
 git switch -c tutorial/build-user
+git worktree add --detach ../user-reference HEAD
 ```
+
+"The real file" below means the file in `../user-reference`. When you finish, remove it with
+`git worktree remove ../user-reference`.
 
 ---
 
@@ -92,16 +101,20 @@ DRY_RUN=1 make setup-remove-sample-api
 make setup-remove-sample-api
 ```
 
-**What it removes** (the manifest is your table of contents for the rest of this tutorial):
+**What it removes** (the manifest, in the reference worktree, is your table of contents for the rest of this tutorial):
 `internal/domain/user`, `internal/usecase/user`, the infra package under
 `repository/user`, `internal/controller/handler/v1/users`,
-`internal/controller/job/usercount`, the three `internal/integration/v1_users*_test.go`
+`internal/controller/job/usercount`, the `internal/integration/v1_users*_test.go`
 files, the User OpenAPI paths/components, the User migrations + seed, and
 `docs/spec/{domain,usecase}/user.md`.
 
-> **Caveat:** the script also removes the `product` / `order` DB stubs (they share the
-> "sample" manifest). That is fine for a User-only rebuild — they are unused migrations — but
-> be aware the reset is "all samples," not "user only."
+> **Caveat:** the reset is "all samples," not "user only." It also removes `prefecture`, which `users` references and
+> Steps 2b, 4 and 5 bring back, and every other sample, such as products and purchases. The command and its manifest
+> go too, so you can run it only once.
+
+The migrations that stay are renumbered from `000001` without gaps. The numbers in the reference worktree are therefore not
+the ones to use: a file that keeps its old number can clash with a renumbered one, and `migrate-up` then stops with
+`duplicate migration file`, or it leaves a gap, which CI rejects.
 
 The target also rebuilds your dev and test databases from this branch's migrations and regenerates the
 code, so the now-removed `users` table is left in neither.
@@ -113,7 +126,7 @@ state. Everything below rebuilds it.
 
 ## Step 1 — Specs (the inner contract)
 
-**Goal:** declare the domain aggregate and the application service in the two lean-A spec
+**Goal:** declare the domain aggregate and the application service in the lean-A spec
 files. These are the human-authored intent the inner layers will implement.
 
 **Files:**
@@ -123,6 +136,17 @@ files. These are the human-authored intent the inner layers will implement.
 - `docs/spec/usecase/user.md` — Overview / Interface / DTOs / Dependencies / Workflow.
 - `docs/spec/usecase/user/search.md` — the read-only keyword-search service (its own spec
   because it is a separate query-side use case).
+
+Leave out of the usecase spec what needs a removed sample: the welcome coupon, the identity link, the check of open
+purchases, and the physical deletion of withdrawn users.
+
+Leave the same parts out of the domain spec: the roles, and the repository methods that only the physical deletion uses
+(`FindDeletedBefore` and `PurgeByIDs`). In the later steps, a file in the reference worktree that exists only for these
+parts is not yours to write, and its tests are not either.
+
+A file you do keep can still refer to them. Remove those imports, fields, helpers and test cases, so that what is left
+compiles. The other way round, a test you keep can call a helper from a test file you do not copy, such as `insertPurgeUser`
+or `useOpenAPIValidation`. Copy that helper, with what it calls, into a test file of its own.
 
 **Why first:** in lean A the domain and usecase implementations are validated against these
 specs (`/verify-spec`), and the spec's Entity field table is the soft contract checked
@@ -154,6 +178,14 @@ cross-references.
 - `openapi/openapi.yaml` — the root document that `$ref`s the above. The sample entries here
   live inside `# sample-api:begin … # sample-api:end` marker blocks under `paths`,
   `components.parameters`, and `components.schemas`.
+- In the same file, the `BearerAuth` and `BearerAuthRegistration` entries under `components.securitySchemes`. The reset
+  removed the entries but kept the files they point to.
+- In the same file, the root `tags` of these endpoints.
+
+Skip the fragments of the endpoints you do not build, such as the roles and the registration status.
+Where the description of an operation promises a part you leave out, such as the check of open purchases, drop it.
+For `DELETE`, that also means the revocation of subscriptions and the `409` response; `POST` keeps its `409`, for a
+duplicate email.
 
 **Why:** **OpenAPI-first is non-negotiable** (`rules.md`). The handler interface, request,
 and response types are *generated* from this; you may not hand-write a handler for an
@@ -164,23 +196,39 @@ endpoint that has no contract. Each `operationId` (`GetUsers`, `PostUsers`, `Get
 
 **Files:**
 
-- `database/migrations/000004_create_users.up.sql` / `.down.sql` — the `users` table
+Number them after the last migration that stayed. With five left, that is:
+
+- `database/migrations/000006_create_prefectures.up.sql` / `.down.sql` — the `prefectures` table and its rows, which `users`
+  references. It is not part of this exercise, so copy the pair from the reference worktree under the new number,
+  and add the grant that its table needs.
+- `database/migrations/000007_create_users.up.sql` / `.down.sql` — the `users` table
   (`id` UUID PK, `email` UNIQUE, `prefecture_id` FK, address columns, `created_at` /
-  `updated_at` / `deleted_at` for soft delete).
-- `database/migrations/000017_add_users_table_search_text_column.up.sql` / `.down.sql` — a
+  `updated_at` / `deleted_at` for soft delete). It also grants the application's group role what it needs:
+  `GRANT SELECT, INSERT, UPDATE ON users TO app_readwrite;`
+- `database/migrations/000008_add_users_table_search_text_column.up.sql` / `.down.sql` — a
   `GENERATED ALWAYS` `search_text` column + a GIN trigram index for keyword search.
+- `internal/infrastructure/rdb/role_grants_test.go` — add both tables to `appGrants`, with the same operations.
 - `database/seed/000001_users.sql` — sample rows (including a soft-deleted one).
+
+```bash
+ref=../user-reference/database/migrations
+cp "$ref/000003_create_prefectures.up.sql" database/migrations/000006_create_prefectures.up.sql
+cp "$ref/000003_create_prefectures.down.sql" database/migrations/000006_create_prefectures.down.sql
+echo 'GRANT SELECT ON prefectures TO app_readwrite;' >> database/migrations/000006_create_prefectures.up.sql
+```
 
 **Why:** **migrations are append-only** — never edit an existing migration; add a new
 numbered `NNNNNN_name.up.sql` / `.down.sql` pair. The models and the DAO are generated from a
 database built by these migrations. You write no query here: queries are Go code in Step 5, and you
 change them there, without regenerating.
 
-**Verify:** apply the migrations to your dev/test DBs:
+**Verify:** apply the migrations and the seed to your dev/test DBs:
 
 ```bash
 make db-local-migrate-up
 make db-test-migrate-up
+make db-local-seed
+make db-test-seed
 ```
 
 ---
@@ -190,6 +238,11 @@ make db-test-migrate-up
 **Goal:** turn the contracts into Go. This is the boundary between "what you write" and
 "what you must never edit by hand."
 
+`make gen-api` generates the handler code from the `//go:generate` lines of the handler packages, which the reset removed.
+First create `v1_users_handler.go` in `users/`, and a handler file in each of `detail/`, `feed/` and `search/`, with only
+the two `//go:generate` lines of the real file and the `package` clause. `me.yaml` has no package of its own: its code
+goes to `detail/gen`.
+
 ```bash
 make gen-api     # bundles OpenAPI → openapi.gen.yaml, runs oapi-codegen + mockgen
 make gen-query   # migrations → schema dump, schema page, models + DAO → fmt
@@ -198,7 +251,7 @@ make gen-query   # migrations → schema dump, schema page, models + DAO → fmt
 **What appears (generated — do not edit):**
 
 - `internal/controller/handler/v1/users/gen/server.gen.go` + `type.gen.go` (and the same
-  under `detail/gen`, `search/gen`) — the `ServerInterface` and request/response types.
+  under `detail/gen`, `feed/gen`, `search/gen`) — the `ServerInterface` and request/response types.
 - `internal/infrastructure/rdb/dao/gen/app/model/users.gen.go` and `query/users.gen.go` — the model of
   a row and the typed DAO of the `users` table.
 - `*_mock.go` for any interface carrying a `//go:generate mockgen` directive (added in the
@@ -225,7 +278,15 @@ methods, value objects, sentinel errors, constants, and the Repository interface
   invalid form can never be constructed.
 - `user_repository.go` — the Repository interface, carrying a `//go:generate mockgen`
   directive (→ `mock/`).
+- `lock_repository.go` — the interface that reads a user under a row lock, for `DeleteUser`.
+- `user_feed.go` — the cursor of the feed.
 - `*_test.go` — invariants, behavior methods, VO boundaries.
+
+The user usecase also reads prefectures. Copy that package instead of writing it:
+
+```bash
+cp -R ../user-reference/internal/domain/prefecture internal/domain/
+```
 
 **The conventions that make it correct** (`internal/domain/README.md`):
 
@@ -276,15 +337,24 @@ go test ./internal/domain/user/...
   `user.Repository` (Create / FindByID / Update / active listing / keyword search / count). User keeps
   the keyword search on the Repository rather than splitting a QueryService — the read side returns
   entities, not a separate projection.
+- `internal/infrastructure/rdb/repository/user/user_lock_repository.go` — the implementation of `user.LockRepository`.
 - `*_test.go` — integration tests against a **real DB** with transaction rollback (via the
-  rdb `testkit`).
+  rdb `testkit`). Leave out `user_access_test.go` and `user_access_outbox_test.go`: they run on the roles and the coupons.
+- `userfixture/` — inserts users for the tests.
+
+Copy the prefecture repository too. It uses the DAO that Step 3 generated from the migration you copied:
+
+```bash
+cp -R ../user-reference/internal/infrastructure/rdb/repository/prefecture internal/infrastructure/rdb/repository/
+```
 
 **The conventions that make it correct** (`internal/infrastructure/rdb/README.md`,
 `pgerror/README.md`):
 
 - **Every error the DAO returns is normalized through `pgerror`** (`NormalizeError`, or `NormalizeExecResult` for an update) so PostgreSQL
   SQLSTATEs become `apperror` values (`gorm.ErrRecordNotFound → ErrNotFound`, unique violation →
-  `ErrConflict`). Outer layers never see driver-specific errors.
+  `ErrConflict`). Outer layers decide by the `apperror` value. The PostgreSQL error stays in the chain, where the
+  transaction manager reads its code to decide whether to retry.
 - **Each method opens a tracer span** (`r.tracer.Start(ctx)` / `defer endSpan()`).
 - **Generated models never leak.** Rows are converted to domain entities (repository) or DTOs
   (query service) before returning. The query service may skip the domain and project
@@ -316,6 +386,8 @@ Register the implementations with `fx.Provide` in
 go test ./internal/infrastructure/rdb/repository/user/...
 ```
 
+In a `git worktree`, leave this to `make go-test` in Step 11: a bare `go test` does not get the name of your slot's database.
+
 ---
 
 ## Step 6 — Usecase layer
@@ -325,12 +397,20 @@ boundaries, and return DTOs. No business *rules* are invented here — this laye
 
 **Files (in `internal/usecase/user/`):**
 
-- `user_usecase.go` — the `Usecase` interface + `usecase` struct + `New` constructor.
+- `user_usecase.go` — the `Usecase` interface + `usecase` struct + `New` constructor. The real file also takes purchase,
+  coupon and identity dependencies. Leave them out, with the lines of `CreateUser` and `DeleteUser` that use them.
+  The transaction callback of `CreateUser` then ends with `return nil` once the user is created.
+- `feed_cursor.go` — encodes and decodes the cursor of the feed.
+- `event/withdrawn.go` — the payload of the event that `DeleteUser` writes to the outbox.
+- `event/payload_parity.yaml` — declares how that payload corresponds to the aggregate. Copy it as it is.
+- `prefectures/prefectures.go` — resolves the prefecture names of a list of users.
 - `search/user_search_usecase.go` — the keyword-search service. It reads through the domain
   `user.Repository`.
 - `mock/…gen.go` — generated mocks for the usecase interfaces (for controller/integration
   tests).
 - `*_test.go` — table-driven, domain repositories mocked.
+- `internal/usecase/boundary/authz/action.go` — the four `ActionUser*` constants, which the reset removed, and their cases
+  in `action_test.go`.
 
 **The conventions that make it correct** (`internal/usecase/README.md`,
 `boundary/README.md`):
@@ -373,12 +453,17 @@ the usecase interface.
 
 **Files:**
 
-- `internal/controller/handler/v1/users/v1_users_handler.go` (+ `detail/`, `search/`
+- `internal/controller/handler/v1/users/v1_users_handler.go` (+ `detail/`, `feed/`, `search/`
   subpackages mirroring the URL structure) — the `server` struct, the `BindHandler`
-  constructor, the handler methods, and the presenter functions (`toUserResponse`, …).
+  constructor, the handler methods, and the presenter functions (`toUserResponse`, …). The real `detail` handler deletes
+  through `internal/usecase/withdrawal`, which the reset removed. Drop that dependency from `server` and
+  `BindHandler`, in the tests too, and call `DeleteUser` of the user usecase instead.
 - `internal/controller/job/usercount/user_count_job.go` — a CLI batch job (not HTTP): parses
   flags, calls the usecase, logs. No `os.Exit` (the runner owns process exit).
 - `*_test.go` — usecase mocked.
+
+`GET /v1/users/me` needs the internal user ID, which the identity link resolves. Without that link it returns an error for
+a real token. Its tests still pass, because they set the ID themselves.
 
 **The conventions that make it correct** (`internal/controller/handler/README.md`):
 
@@ -420,9 +505,11 @@ blocks keeps the feature self-contained and removable.
 **Files (each edit lives inside `// sample-api:begin … // sample-api:end`):**
 
 - `internal/di/module/controller.go` — `fx.Invoke(users.BindHandler, detail.BindHandler,
-  search.BindHandler)`.
-- `internal/di/module/usecase.go` — `fx.Provide` the usecase constructors.
-- `internal/di/module/persistence.go` — `fx.Provide` the repository.
+  feed.BindHandler, search.BindHandler)`.
+- `internal/di/module/usecase.go` — `fx.Provide` the usecase constructors. `user.New` takes a `Deps` struct, so
+  wrap it as `provideUserUsecase` does, without the dependencies you left out.
+- `internal/di/module/persistence.go` — `fx.Provide` `user.New`, `user.NewLockRepository` and
+  `prefecture.New`. Leave out `user.NewRoleRepository`.
 - `internal/di/module/job.go` — register the `usercount` job.
 
 ```go
@@ -433,13 +520,14 @@ fx.Invoke(
  // sample-api:begin
  users.BindHandler,
  detail.BindHandler,
+ feed.BindHandler,
  search.BindHandler,
  // sample-api:end
 ),
 ```
 
 **Why:** DI is the only place these layers meet; there is **no business logic here**. The
-marker comments are what let `make setup-remove-sample-api` cleanly excise the sample again.
+marker comments are what let `make setup-remove-sample-api` cleanly excise the sample in the original repository.
 
 ---
 
@@ -449,7 +537,12 @@ marker comments are what let `make setup-remove-sample-api` cleanly excise the s
 Handler → Presenter.
 
 **Files:** `internal/integration/v1_users_test.go`,
-`v1_users_detail_test.go`, `v1_users_search_test.go`.
+`v1_users_detail_test.go`, `v1_users_me_test.go`, `v1_users_search_test.go`, `v1_users_feed_test.go`.
+
+In `v1_users_detail_test.go`, leave out `TestV1UsersDetail_WithdrawalClosesStreams_Integration`: it tests the removed
+inquiry and worker samples.
+
+In this file and in `v1_users_me_test.go`, call `BindHandler` without the withdrawal usecase, as in Step 7.
 
 **Why these are different from Step 5's tests:** they boot a real Echo server via `httptest`
 but **mock the usecase** (`internal/integration/README.md`). They are not DB tests — they
@@ -469,7 +562,11 @@ go test ./internal/integration/...
 **Goal:** see the other entry point into the usecase layer. Everything so far was driven by an HTTP
 request; withdrawal additionally emits a domain event that a **worker** consumes.
 
-Nothing you built in Steps 1–9 changes for this. The withdrawal usecase already writes
+The reset removed this worker as well, so read this step in the reference worktree, and run it there if you want to see it
+work. To run it in the reference worktree, acquire a DB slot there first (`make slot-acquire`), and free it with
+`make slot-free` before you remove the worktree.
+
+The withdrawal usecase there writes
 `user.withdrawn.v1` to the outbox **inside the same transaction** as the deletion, so the event
 cannot be lost, nor emitted for a withdrawal that rolled back. From there:
 
@@ -516,8 +613,10 @@ make go-test   # all tests, no cache; needs the test DB migrated
 ```
 
 **Coverage:** `make go-test` must not drop coverage; new/modified packages must exceed **90%**
-(`make cover-gate` enforces the floor in CI). Generated packages (`gen`, `cmd`, `mock`,
+(`make cover-gate` enforces 90% of the total in CI). Generated packages (`gen`, `cmd`, `mock`,
 `apperror`, `scripts`) are excluded from the calculation.
+
+To check it locally, run `make go-test-cover-ci` first: it writes the profile that `make cover-gate` reads.
 
 If a package is short of 90%, add the missing branch tests before moving on — this is part of
 the Definition of Done, not an optional polish.
@@ -538,8 +637,8 @@ the Definition of Done, not an optional polish.
 |7|controller|`internal/controller/handler/v1/users/**`, `job/usercount/**`|One method per operationId; handler is a pure template|`go test ./…/users/...`|
 |8|DI|`internal/di/module/*.go`|The only place layers meet; marker blocks keep it removable|`make go-lint`|
 |9|integration|`internal/integration/v1_users*_test.go`|HTTP boundary with usecase mocked|`go test ./internal/integration/...`|
-|9.5|worker|`internal/controller/worker/withdrawalarchive/**`|A second entry point into the usecase layer; the operation itself is idempotent|`make worker NAME=withdrawal-archive`|
-|10|verify|`make go-fix` / `make go-lint` / `make go-test`|90% floor is part of Done|`make cover-gate`|
+|10|worker|`internal/controller/worker/withdrawalarchive/**`|A second entry point into the usecase layer; the operation itself is idempotent|`make worker NAME=withdrawal-archive`|
+|11|verify|`make go-fix` / `make go-lint` / `make go-test`|90% floor is part of Done|`make cover-gate`|
 
 ---
 
@@ -552,8 +651,8 @@ the Definition of Done, not an optional polish.
   read it once, then let the skills do the typing.
 - **Check for drift.** After any multi-layer change, `/back-prop` and `/arch-check` confirm
   the READMEs and code still agree.
-- **Add a second feature.** `product` and `order` already ship as DB-only stubs (see the
-  `manifest.go` manifest); promoting one to a full stack is the natural next exercise.
+- **Add a second feature.** You already copied the domain and the repository of `prefecture`; writing its usecase and its
+  list endpoint (`GET /v1/prefectures`) is the natural next exercise.
 
 ## Maintenance note
 

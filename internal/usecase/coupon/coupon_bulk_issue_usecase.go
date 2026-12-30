@@ -11,7 +11,6 @@ import (
 	"go-boilerplate/internal/usecase/coupon/command"
 	"go-boilerplate/internal/usecase/tools/datetime"
 	"go-boilerplate/pkg/decimal"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 	"go-boilerplate/pkg/xerrors"
 )
@@ -111,7 +110,7 @@ func (u *usecase) IssuePromotionalCoupons(
 
 		// 上限は書き込みの前に判定します（分類は docs/spec/usecase/coupon.md の
 		// Workflow — IssuePromotionalCoupons の invariants を参照）。
-		recipients, cerr := u.userRepo.CountByActive(ctx, ptr.To(true))
+		recipients, cerr := u.userRepo.CountByActive(ctx, new(true))
 		if cerr != nil {
 			return cerr
 		}
