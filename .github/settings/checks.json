@@ -262,6 +262,8 @@
         "internal/infrastructure/rdb/driver/**",
         "scripts/app/dao-gen/**",
         "scripts/workflow/gen-diff-report/**",
+        "pkg/exec/**",
+        "pkg/xerrors/**",
         "env/.env",
         "env/.env.ci"
       ]
@@ -300,7 +302,9 @@
         "mise.toml",
         "mise.tool.toml",
         "docs/openapi/index.html",
-        "scripts/workflow/gen-diff-report/**"
+        "scripts/workflow/gen-diff-report/**",
+        "pkg/exec/**",
+        "pkg/xerrors/**"
       ]
     },
     {
@@ -601,7 +605,9 @@
     {
       "name": "scripts-check",
       "workflow": "scripts-check.yaml",
-      "pathsReason": "道具のテストが読むのは、主に道具のコード、docs、workflow、make の定義と、初期化の道具の宣言が照らす文書（スキル、AGENTS、一部の README）と設定。SQL、OpenAPI や、宣言に無い README だけの変更で結果が変わり得るのは、主に、初期化が終わると消える道具の試験",
+      "absentPaths": {
+        "sonar-project.properties": "SonarQube を外すと、設定も一緒に消える"
+      },
       "paths": [
         ".github/actions/setup-mise/**",
         "mise.toml",
@@ -628,7 +634,6 @@
         "scripts/**/*.sh",
         ".makefiles/node/**",
         ".makefiles/**.mk",
-        ".makefiles/README*.md",
         ".claude/skills/**",
         ".codex/skills/**",
         ".codex/scripts/gh-pr-merge.sh",
@@ -639,17 +644,14 @@
         ".codex/hooks.json",
         ".agents/doc-router/**",
         "docs/**",
-        "AGENTS.md",
-        "AGENTS.ja.md",
-        ".claude/README.md",
-        ".claude/README.ja.md",
+        "openapi/**",
+        "database/**",
+        "storage/seed/**",
+        "**.md",
         ".gitignore",
         ".gitleaksignore",
         ".graphifyignore",
         ".agents/closed-loop/skill-meta.yaml",
-        "scripts/lint/README.md",
-        "scripts/setup/README.md",
-        "scripts/setup/README.ja.md",
         "sonar-project.properties"
       ]
     },
