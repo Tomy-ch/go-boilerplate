@@ -149,9 +149,11 @@ func checkMakeDenies(targets *makeTargetIndex, claude, codex makeDeny, declared 
 
 			switch {
 			case at >= 0 && deniedBy != declared[at].deniedBy:
-				findings = append(findings, staleOneSidedDeny(declared[at], fmt.Sprintf(
+				problem := fmt.Sprintf(
 					"は、`make %s` が %s だけの禁止ではないので、実態と合いません（登録を直すか、削除してください）",
-					form, declared[at].deniedBy)))
+					form, declared[at].deniedBy,
+				)
+				findings = append(findings, staleOneSidedDeny(declared[at], problem))
 			case at < 0 && deniedBy != "":
 				findings = append(findings, missingMakeDeny(form, deniedBy))
 			}

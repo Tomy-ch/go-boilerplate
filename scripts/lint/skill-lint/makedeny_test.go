@@ -125,7 +125,8 @@ func Test_repository_claudeMakeDeny(t *testing.T) {
 		t.Run("deny の Bash の規則だけを使う", func(t *testing.T) {
 			t.Parallel()
 
-			deny, err := openFiles(t, denyFiles("", `{"permissions":{"allow":["Bash(make lint)"],"deny":["Edit(make tools)","Bash(make serve)"]}}`, "")).claudeMakeDeny()
+			settings := `{"permissions":{"allow":["Bash(make lint)"],"deny":["Edit(make tools)","Bash(make serve)"]}}`
+			deny, err := openFiles(t, denyFiles("", settings, "")).claudeMakeDeny()
 			require.NoError(t, err)
 			assert.True(t, deny("serve"))
 			assert.False(t, deny("lint"))

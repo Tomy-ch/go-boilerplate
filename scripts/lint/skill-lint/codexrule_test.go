@@ -17,7 +17,7 @@ func Test_parseCodexRules(t *testing.T) {
 		t.Run("注釈を飛ばし、規則を並びのまま読む", func(t *testing.T) {
 			t.Parallel()
 
-			rules, line := parseCodexRules(`# prefix_rule(
+			rules, line := parseCodexRules(`# 注釈 (
 prefix_rule(
     pattern = ["make", ["serve", "tools"]], # "x"
     decision = "forbidden",
@@ -141,6 +141,13 @@ func Test_codexRuleParser_rule(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("文字として読めない内容が前に在れば読まない", func(t *testing.T) {
+			t.Parallel()
+
+			_, ok := newCodexRuleParser("# \xff\n" + `prefix_rule(pattern = ["make"], decision = "allow")`).rule()
+			assert.False(t, ok)
+		})
+
 		t.Run("規則の形でなければ読まない", func(t *testing.T) {
 			t.Parallel()
 
@@ -155,7 +162,7 @@ func Test_codexRuleParser_rule(t *testing.T) {
 				`prefix_rule(pattern = ["make"], decision = "allow"`,
 				`prefix_rule(pattern = ["make"], decision = "allow",`,
 				`prefix_rule(decision = "forbidden")`,
-				`prefix_rule(pattern = ["make"], decison = "forbidden")`,
+				`prefix_rule(pattern = ["make"], decide = "forbidden")`,
 			} {
 				_, ok := newCodexRuleParser(content).rule()
 				assert.False(t, ok, content)
@@ -220,7 +227,7 @@ func Test_newCodexRule(t *testing.T) {
 		t.Run("判定が無いか、値を読み違えた規則を、禁止でないものとして通さない", func(t *testing.T) {
 			t.Parallel()
 
-			for _, decision := range []ruleValue{{}, {text: "forbiden"}, {isList: true, list: []ruleValue{{text: "forbidden"}}}} {
+			for _, decision := range []ruleValue{{}, {text: "forbid"}, {isList: true, list: []ruleValue{{text: "forbidden"}}}} {
 				_, ok := newCodexRule(map[string]ruleValue{"pattern": pattern, "decision": decision})
 				assert.False(t, ok)
 			}

@@ -87,7 +87,9 @@ func soundFiles() fstest.MapFS {
 }
 
 func addOneSidedDenies(files fstest.MapFS) {
-	var targets, claude, codex []string
+	var claude, codex []string
+
+	targets := make([]string, 0, len(oneSidedDenies))
 
 	for _, deny := range oneSidedDenies {
 		targets = append(targets, deny.target)
