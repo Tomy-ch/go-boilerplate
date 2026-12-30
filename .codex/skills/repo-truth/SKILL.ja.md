@@ -145,35 +145,9 @@ Codex 側の `repo-ops` は、`Contract`、索引の所有スキル列、最新�
 
 ### 構造的な到達関係には Graphify を使う
 
-caller、影響範囲、「これをしているのは X だけ」のような scope 主張など、テキストより構造が
-答える問いにはリポジトリグラフを使います。リポジトリでの実測知見は Claude 環境の
-`.claude/README.md` にあります。その実測はリポジトリについてのもので、agent 環境に依存しません。
+呼び出し元、影響範囲、シンボルを使うコードを調べるときは、`.codex/skills/graphify-code/SKILL.md` に従います。グラフの選択、固定版の照合、鮮度の確認はそのスキルが担います。
 
-```bash
-# Resolve a symbol and reverse-traverse callers / affected nodes.
-node .claude/scripts/graph-affected.ts <symbol> --depth 2
-
-# Structural natural-language lookup; raise the budget to avoid default truncation.
-GRAPHIFY="${XDG_CACHE_HOME:-$HOME/.cache}/go-boilerplate/graphify/bin/graphify"
-"$GRAPHIFY" query "<question>" --budget 8000
-```
-
-網羅的な scope の根拠には `graph-affected.ts` を優先します。node 候補を解決し、関係と source location を
-報告します。重要性の代用に `god-nodes` を使いません。このリポジトリの test 1:1 対応により、edge の
-多い test scaffolding が順位を占めるためです。
-
-次の guardrail をすべて適用します。
-
-- graph node、edge、生成 summary は根拠への到達手段であり、根拠そのものではありません。特定された
-  source file を開いて引用します。
-- Graphify を使ったときは必ず `graphify-out/GRAPH_REPORT.md` の `Built from commit:` と
-  `git rev-parse HEAD` を比較し、双方の鮮度を報告します。
-- graph は未 commit の変更を認識しません。このスキルは read-only なので、その部分には網羅的な直接検索を
-  使い、graph が stale であると報告します。`make graphify-update` による再構築は次の action 候補として
-  示すだけにし、ここでは実行しません。
-- Graphify の出力は gitignore 対象かつ machine-local なので、存在しないことがあります。索引、source の
-  直接読解、検索、履歴へ fallback し、実行できなかった構造掃引を frontier に記録します。
-- 既定の query budget では関連結果が切れることがあります。増やすか、切り捨てを明示的に扱います。
+グラフが示すファイルを開いて引用し、使用したグラフの鮮度を報告します。グラフがない場合や変更をカバーしていない場合は、索引、検索、履歴、ソースを使います。構造で確認できなかった範囲も記録します。
 
 ## Step 3 — 一次資料を読み、境界を示す
 

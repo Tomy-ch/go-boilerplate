@@ -20,6 +20,14 @@
 | `hooks.json` | プロジェクトのフックです。doc-router フックは `apply_patch` の対象パスを共通ルータへ渡し、それを統べる文書を名指させます。 |
 | `scaffold-spec/` | `new-spec-*`、`verify-spec`、`scaffold-*` スキルが実行時に読む spec 形式定義です。ここを更新すると、形式をスキルに重複させず共有形式を変更できます。 |
 
+## Graphify
+
+[graphify-code](skills/graphify-code/SKILL.md) に従って、グラフの選択、鮮度の確認、呼び出し元や影響範囲の探索を行います。問い合わせ用ラッパーは結果を直接表示します。検索語と、ローカルまたは共有グラフのパスを指定します。
+
+```bash
+sh .codex/scripts/make-ai.sh graphify-query Q="transaction boundary" GRAPH=graphify-out/shared/graph.json
+```
+
 ## 初回セットアップ
 
 個人用ツールのインストールと認証は、このリポジトリ外で行います。認証情報、トークン、利用者固有の MCP 設定をここへ commit しません。
@@ -40,10 +48,10 @@ MCP サーバー、個人のモデル設定、アカウント固有の plugin �
 
 本リポジトリは `graphify`（`/graphify`）を公式に推奨します。何をするツールかは [`.claude/README.md`](../.claude/README.md) を参照してください。user スコープ（`~/.codex/skills/graphify/`）へ入るため、信頼した clone には含まれません。
 
-Codex と Claude Code の両方を 1 つの bootstrap で導入し、バージョンは `mise.toml` の pin を読みます:
+Codex と Claude Code の両方を 1 つの bootstrap で導入し、バージョンは `python/graphify.in` の pin を読みます。
 
 ```bash
-bash .claude/scripts/bootstrap-external-skills.sh
+make graphify-install
 ```
 
 スクリプトが `.claude/` にあるのは、本リポジトリがエージェント用スクリプトをそこへ置いているだけの理由で、対象は全アシスタントです。運用上の注意（グラフの除外対象、ローカル完結のコマンドと LLM API を呼ぶコマンドの区別、uninstall の消し残り）は [`.claude/README.md`](../.claude/README.md) に、バージョン昇格の手続きは [`docs/design/security.md`](../docs/design/security.md) にあります。

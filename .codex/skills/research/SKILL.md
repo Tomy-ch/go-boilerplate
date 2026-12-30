@@ -92,23 +92,9 @@ not vocabulary. Read `docs/architecture.md` and the nearest owning `README.md` a
 
 Keyword search is insufficient because an isomorphic precedent may use unrelated domain language.
 For example, a page cursor can establish the shape needed for a time window without sharing the word
-"window." Use the repository graph for structural discovery when it is available, then confirm each
-candidate in source:
-
-```bash
-# Reverse traversal: callers and load-bearing relationships.
-node .claude/scripts/graph-affected.ts <symbol> --depth 2
-
-# Structural query. The default budget is too small for this repository.
-GRAPHIFY="${XDG_CACHE_HOME:-$HOME/.cache}/go-boilerplate/graphify/bin/graphify"
-"$GRAPHIFY" query "<structural question>" --budget 8000
-```
-
-The recorded graph behavior is repository knowledge documented in the Claude-side
-`.claude/README.md`; read that file as an environment-independent repository reference. A graph edge
-is a lead, not proof of isomorphism. Check `Built from commit:` in
-`graphify-out/GRAPH_REPORT.md` against `git rev-parse HEAD`; disclose a missing or stale graph because
-it weakens an absence claim.
+"window." Follow `.codex/skills/graphify-code/SKILL.md` for structural discovery. Ask which code depends on
+a candidate and report the graph's freshness. Confirm each candidate in source. Disclose a missing
+or stale graph when it leaves part of the precedent search uncovered.
 
 A found precedent is independently inspectable. A claim that no precedent exists needs its search
 frontier: identify every layer and package family enumerated. When the structural sweep is partial,
