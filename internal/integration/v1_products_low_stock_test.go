@@ -13,7 +13,6 @@ import (
 	productuc "go-boilerplate/internal/usecase/product"
 	mock_product "go-boilerplate/internal/usecase/product/mock"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
-	"go-boilerplate/pkg/ptr"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 
 	"github.com/labstack/echo/v5"
@@ -35,10 +34,10 @@ func TestV1ProductsLowStock_Integration(t *testing.T) {
 			return productuc.ProductView{
 				ID:                    uuidtestkit.NewTestFromSalt(t, salt),
 				Name:                  "商品-" + salt,
-				Description:           ptr.To("説明-" + salt),
+				Description:           new("説明-" + salt),
 				Price:                 decimaltestkit.MustParse(t, "19.99"),
 				Quantity:              quantity,
-				StockWarningThreshold: ptr.To(threshold),
+				StockWarningThreshold: new(threshold),
 				StatusID:              uuidtestkit.NewTestFromSalt(t, salt+"_status"),
 				StatusName:            "在庫わずか",
 				CategoryID:            uuidtestkit.NewTestFromSalt(t, salt+"_category"),

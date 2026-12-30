@@ -18,7 +18,6 @@ import (
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/pkg/decimal"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -231,7 +230,7 @@ func Test_repository_FindDetailByID(t *testing.T) {
 				couponfixture.InsertCoupon(ctx, t, testDB, couponfixture.Coupon{ID: couponID})
 				row := newStoredPurchase(t, "detail-delivered")
 				row.StatusID = mustParse(t, seedDeliveredID)
-				row.ShippedAt, row.DeliveredAt = ptr.To(row.OrderedAt.Add(3*time.Hour)), ptr.To(row.OrderedAt.Add(4*time.Hour))
+				row.ShippedAt, row.DeliveredAt = new(row.OrderedAt.Add(3*time.Hour)), new(row.OrderedAt.Add(4*time.Hour))
 				row.CouponID, row.DiscountAmount = &couponID, 77
 				first, second := newStoredDetails(t, "1")
 				insertStoredPurchase(ctx, t, testDB, id, row, second, first)
@@ -271,7 +270,7 @@ func Test_repository_FindDetailByID(t *testing.T) {
 				id := mustParse(t, "ef000000-0000-4000-8000-000000000002")
 				row := newStoredPurchase(t, "detail-canceled")
 				row.StatusID = mustParse(t, seedCanceledID)
-				row.CanceledAt = ptr.To(row.OrderedAt.Add(2 * time.Hour))
+				row.CanceledAt = new(row.OrderedAt.Add(2 * time.Hour))
 				first, _ := newStoredDetails(t, "2")
 				insertStoredPurchase(ctx, t, testDB, id, row, first)
 
@@ -578,7 +577,7 @@ func Test_repository_UpdatePaid(t *testing.T) {
 				require.NoError(t, repo.UpdatePaid(ctx, newTransitioned(t, id, domainpurchase.StatusPaid, at, 1)))
 
 				want.StatusID = mustParse(t, seedPaidSID)
-				want.PaidAt = ptr.To(at.Add(1 * time.Hour))
+				want.PaidAt = new(at.Add(1 * time.Hour))
 				want.UpdatedAt = readDBNow(ctx, t, testDB)
 				assert.Equal(t, want, readStoredPurchase(ctx, t, testDB, id))
 				assert.Equal(t, bystander, readStoredPurchase(ctx, t, testDB, mustParse(t, bystanderID)))
@@ -701,7 +700,7 @@ func Test_repository_UpdateShipped(t *testing.T) {
 				require.NoError(t, repo.UpdateShipped(ctx, newTransitioned(t, id, domainpurchase.StatusShipped, at, 1)))
 
 				want.StatusID = mustParse(t, statusShippedID)
-				want.ShippedAt = ptr.To(at.Add(3 * time.Hour))
+				want.ShippedAt = new(at.Add(3 * time.Hour))
 				want.UpdatedAt = readDBNow(ctx, t, testDB)
 				assert.Equal(t, want, readStoredPurchase(ctx, t, testDB, id))
 				assert.Equal(t, bystander, readStoredPurchase(ctx, t, testDB, mustParse(t, bystanderID)))
@@ -888,7 +887,7 @@ func Test_repository_UpdateDelivered(t *testing.T) {
 				require.NoError(t, repo.UpdateDelivered(ctx, newTransitioned(t, id, domainpurchase.StatusDelivered, at, 1)))
 
 				want.StatusID = mustParse(t, seedDeliveredID)
-				want.DeliveredAt = ptr.To(at.Add(4 * time.Hour))
+				want.DeliveredAt = new(at.Add(4 * time.Hour))
 				want.UpdatedAt = readDBNow(ctx, t, testDB)
 				assert.Equal(t, want, readStoredPurchase(ctx, t, testDB, id))
 				assert.Equal(t, bystander, readStoredPurchase(ctx, t, testDB, mustParse(t, bystanderID)))
@@ -1045,7 +1044,7 @@ func Test_repository_UpdateCancelled(t *testing.T) {
 				require.NoError(t, repo.UpdateCancelled(ctx, newTransitioned(t, id, domainpurchase.StatusCanceled, at, 1)))
 
 				want.StatusID = mustParse(t, seedCanceledID)
-				want.CanceledAt = ptr.To(at.Add(2 * time.Hour))
+				want.CanceledAt = new(at.Add(2 * time.Hour))
 				want.UpdatedAt = readDBNow(ctx, t, testDB)
 				assert.Equal(t, want, readStoredPurchase(ctx, t, testDB, id))
 				assert.Equal(t, bystander, readStoredPurchase(ctx, t, testDB, mustParse(t, bystanderID)))

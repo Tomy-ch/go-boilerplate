@@ -10,7 +10,6 @@ import (
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
 	"go-boilerplate/pkg/decimal"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 
@@ -138,7 +137,7 @@ func Test_rowToPurchase(t *testing.T) {
 			ShippingFee:    53,
 			TotalAmount:    1156,
 			OrderedAt:      at,
-			PaidAt:         ptr.To(at.Add(time.Hour)),
+			PaidAt:         new(at.Add(time.Hour)),
 			CreatedAt:      at.Add(5 * time.Hour),
 			UpdatedAt:      at.Add(6 * time.Hour),
 			StatusCode:     7,
@@ -158,7 +157,7 @@ func Test_rowToPurchase(t *testing.T) {
 			TotalAmount:    1156,
 			Details:        []storedDetail{detail},
 			OrderedAt:      at,
-			PaidAt:         ptr.To(at.Add(time.Hour)),
+			PaidAt:         new(at.Add(time.Hour)),
 		}
 	}
 	newDetail := func(t *testing.T) storedDetail {
@@ -192,8 +191,8 @@ func Test_rowToPurchase(t *testing.T) {
 			couponID := uuidtestkit.NewTestFromSalt(t, "row_coupon")
 			row, want := newRow(t), newWant(t, detail)
 			row.StatusCode, want.StatusCode = 9, 9
-			row.ShippedAt, want.ShippedAt = ptr.To(at.Add(3*time.Hour)), ptr.To(at.Add(3*time.Hour))
-			row.DeliveredAt, want.DeliveredAt = ptr.To(at.Add(4*time.Hour)), ptr.To(at.Add(4*time.Hour))
+			row.ShippedAt, want.ShippedAt = new(at.Add(3*time.Hour)), new(at.Add(3*time.Hour))
+			row.DeliveredAt, want.DeliveredAt = new(at.Add(4*time.Hour)), new(at.Add(4*time.Hour))
 			row.CouponID, want.CouponID = &couponID, &couponID
 			row.DiscountAmount, want.DiscountAmount = 77, 77
 
@@ -209,7 +208,7 @@ func Test_rowToPurchase(t *testing.T) {
 			detail := newDetail(t)
 			row, want := newRow(t), newWant(t, detail)
 			row.StatusCode, want.StatusCode = 6, 6
-			row.CanceledAt, want.CanceledAt = ptr.To(at.Add(2*time.Hour)), ptr.To(at.Add(2*time.Hour))
+			row.CanceledAt, want.CanceledAt = new(at.Add(2*time.Hour)), new(at.Add(2*time.Hour))
 
 			got, err := rowToPurchase(row, []purchase.PurchaseDetail{newDomainDetail(t, detail)})
 

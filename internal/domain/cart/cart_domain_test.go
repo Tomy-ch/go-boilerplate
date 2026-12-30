@@ -7,7 +7,6 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/domain/lexicon/money"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 
@@ -29,7 +28,7 @@ func newTestOwnedCart(t *testing.T) *Cart {
 	t.Helper()
 	c, err := NewForOwner(
 		uuidtestkit.NewTestFromSalt(t, "cart"),
-		Attributes{OwnerID: ptr.To(uuidtestkit.NewTestFromSalt(t, "owner")), ExpiresAt: defaultExpiry},
+		Attributes{OwnerID: new(uuidtestkit.NewTestFromSalt(t, "owner")), ExpiresAt: defaultExpiry},
 	)
 	require.NoError(t, err)
 	return c
@@ -111,7 +110,7 @@ func TestNewForOwner(t *testing.T) {
 
 		t.Run("IDが未設定ならErrInvalidIDを返す", func(t *testing.T) {
 			t.Parallel()
-			_, err := NewForOwner(uuid.UUID{}, Attributes{OwnerID: ptr.To(uuidtestkit.NewTestFromSalt(t, "owner")), ExpiresAt: defaultExpiry})
+			_, err := NewForOwner(uuid.UUID{}, Attributes{OwnerID: new(uuidtestkit.NewTestFromSalt(t, "owner")), ExpiresAt: defaultExpiry})
 			require.ErrorIs(t, err, ErrInvalidID)
 		})
 
@@ -125,7 +124,7 @@ func TestNewForOwner(t *testing.T) {
 			t.Parallel()
 			_, err := NewForOwner(
 				uuidtestkit.NewTestFromSalt(t, "cart"),
-				Attributes{OwnerID: ptr.To(uuidtestkit.NewTestFromSalt(t, "owner")), ExpiresAt: time.Time{}},
+				Attributes{OwnerID: new(uuidtestkit.NewTestFromSalt(t, "owner")), ExpiresAt: time.Time{}},
 			)
 			require.ErrorIs(t, err, ErrInvalidExpiresAt)
 		})
@@ -352,7 +351,7 @@ func Test_newCart(t *testing.T) {
 		t.Run("3つの入口が同じ検証を通る", func(t *testing.T) {
 			t.Parallel()
 			_, guestErr := NewForGuest(uuid.UUID{}, newTestSessionToken(t), defaultExpiry)
-			_, ownerErr := NewForOwner(uuid.UUID{}, Attributes{OwnerID: ptr.To(uuidtestkit.NewTestFromSalt(t, "owner")), ExpiresAt: defaultExpiry})
+			_, ownerErr := NewForOwner(uuid.UUID{}, Attributes{OwnerID: new(uuidtestkit.NewTestFromSalt(t, "owner")), ExpiresAt: defaultExpiry})
 			_, reconstructErr := Reconstruct(uuid.UUID{}, Attributes{ExpiresAt: defaultExpiry})
 
 			require.ErrorIs(t, guestErr, ErrInvalidID)

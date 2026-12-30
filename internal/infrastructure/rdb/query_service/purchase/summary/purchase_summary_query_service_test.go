@@ -15,7 +15,6 @@ import (
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/tools/timewindow"
 	"go-boilerplate/pkg/decimal"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 
 	"github.com/stretchr/testify/assert"
@@ -192,7 +191,7 @@ func Test_service_SummarizeByUserID(t *testing.T) {
 				insertPurchaseAt(ctx, t, testDB, userA, statusID, "sm-after", 400, testBaseDay.AddDate(0, 0, 10), nil)
 
 				window := testWindow(t, timewindow.Bounds{
-					After: ptr.To(testBaseDay.AddDate(0, 0, -1)), Before: ptr.To(testBaseDay.AddDate(0, 0, 1)),
+					After: new(testBaseDay.AddDate(0, 0, -1)), Before: new(testBaseDay.AddDate(0, 0, 1)),
 				})
 				got, err := svc.SummarizeByUserID(ctx, userA, window)
 				require.NoError(t, err)
@@ -334,7 +333,7 @@ func Test_service_SumItemsByUserID(t *testing.T) {
 				insertPurchaseDetail(ctx, t, testDB, outside, mustParse(t, seedBookPID), 9, "10.00")
 
 				window := testWindow(t, timewindow.Bounds{
-					After: ptr.To(testBaseDay.AddDate(0, 0, -1)), Before: ptr.To(testBaseDay.AddDate(0, 0, 1)),
+					After: new(testBaseDay.AddDate(0, 0, -1)), Before: new(testBaseDay.AddDate(0, 0, 1)),
 				})
 				got, err := svc.SumItemsByUserID(ctx, userA, window)
 				require.NoError(t, err)
@@ -492,7 +491,7 @@ func Test_service_SummarizeItemsByProductByUserID(t *testing.T) {
 				insertPurchaseDetail(ctx, t, testDB, outside, mustParse(t, seedTabletPID), 1, "400.00")
 
 				window := testWindow(t, timewindow.Bounds{
-					After: ptr.To(testBaseDay.AddDate(0, 0, -1)), Before: ptr.To(testBaseDay.AddDate(0, 0, 1)),
+					After: new(testBaseDay.AddDate(0, 0, -1)), Before: new(testBaseDay.AddDate(0, 0, 1)),
 				})
 				got, err := svc.SummarizeItemsByProductByUserID(ctx, userA, window)
 				require.NoError(t, err)

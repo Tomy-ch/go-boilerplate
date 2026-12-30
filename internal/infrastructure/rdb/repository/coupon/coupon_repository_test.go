@@ -14,7 +14,6 @@ import (
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/pkg/decimal"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/safecast"
 	"go-boilerplate/pkg/uuid"
 	"go-boilerplate/pkg/xerrors"
@@ -193,7 +192,7 @@ func Test_repository_Create(t *testing.T) {
 					UserID:            mustParse(t, seedAliceUserID),
 					DiscountKind:      2,
 					DiscountValue:     value,
-					DiscountMaxAmount: ptr.To(int64(2000)),
+					DiscountMaxAmount: new(int64(2000)),
 					ScopeKind:         3,
 					ScopeTargetID:     &targetID,
 					MinPurchaseAmount: &minPurchase,

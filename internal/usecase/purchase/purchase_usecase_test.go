@@ -20,7 +20,6 @@ import (
 	"go-boilerplate/internal/usecase/testkit"
 	"go-boilerplate/pkg/decimal"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 
@@ -53,7 +52,7 @@ func lockedProducts(t *testing.T, id uuid.UUID, quantity int) domainproduct.Prod
 		Quantity:    quantity,
 		Status:      status,
 		Category:    category,
-		PublishedAt: ptr.To(testCreatedAt.Add(time.Minute)),
+		PublishedAt: new(testCreatedAt.Add(time.Minute)),
 	}, testCreatedAt)
 	require.NoError(t, err)
 	return domainproduct.Products{p}

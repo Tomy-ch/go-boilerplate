@@ -16,7 +16,6 @@ import (
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/pkg/decimal"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 
 	"github.com/stretchr/testify/assert"
@@ -55,10 +54,10 @@ func insertShippablePurchase(
 		ShippingFee:    50,
 		TotalAmount:    1150,
 		OrderedAt:      orderedAt,
-		PaidAt:         ptr.To(orderedAt.Add(time.Minute)),
+		PaidAt:         new(orderedAt.Add(time.Minute)),
 	}
 	if statusID == statusShippedID {
-		p.ShippedAt = ptr.To(orderedAt.Add(time.Hour))
+		p.ShippedAt = new(orderedAt.Add(time.Hour))
 	}
 	purchasefixture.InsertPurchase(ctx, t, db, p)
 

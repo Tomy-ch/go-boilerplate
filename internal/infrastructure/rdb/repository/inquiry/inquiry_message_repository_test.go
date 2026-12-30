@@ -16,7 +16,6 @@ import (
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/safecast"
 	"go-boilerplate/pkg/uuid"
 )
@@ -190,7 +189,7 @@ func Test_repository_ListMessages(t *testing.T) {
 				createUserMessages(ctx, t, repo, i, 3)
 
 				got, err := repo.ListMessages(ctx, i.ID(), domaininquiry.HistoryParams{
-					AfterSequence: ptr.To(int64(1)), UpToSequence: 3, Limit: 10,
+					AfterSequence: new(int64(1)), UpToSequence: 3, Limit: 10,
 				})
 				require.NoError(t, err)
 				require.Len(t, got, 2)
@@ -214,7 +213,7 @@ func Test_repository_ListMessages(t *testing.T) {
 				first, err := repo.ListMessages(ctx, target.ID(), domaininquiry.HistoryParams{UpToSequence: 3, Limit: 2})
 				require.NoError(t, err)
 				rest, err := repo.ListMessages(ctx, target.ID(), domaininquiry.HistoryParams{
-					AfterSequence: ptr.To(int64(2)), UpToSequence: 3, Limit: 2,
+					AfterSequence: new(int64(2)), UpToSequence: 3, Limit: 2,
 				})
 				require.NoError(t, err)
 
@@ -445,7 +444,7 @@ func Test_afterSequence(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				assert.ElementsMatch(t, []int64{3}, matched(ctx, t, ptr.To(int64(2))))
+				assert.ElementsMatch(t, []int64{3}, matched(ctx, t, new(int64(2))))
 			})
 		})
 	})

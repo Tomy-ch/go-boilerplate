@@ -12,7 +12,6 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	rt "go-boilerplate/internal/usecase/boundary/realtime"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 	"go-boilerplate/pkg/xerrors"
@@ -102,7 +101,7 @@ func Test_usecase_historyOf(t *testing.T) {
 				},
 			)
 
-			view, err := u.historyOf(context.Background(), i, nil, ptr.To(1))
+			view, err := u.historyOf(context.Background(), i, nil, new(1))
 
 			require.NoError(t, err)
 			assert.Equal(t, int64(9), captured.UpToSequence)

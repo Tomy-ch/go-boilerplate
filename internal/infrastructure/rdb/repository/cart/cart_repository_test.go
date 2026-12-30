@@ -19,7 +19,6 @@ import (
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/pkg/decimal"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -2019,7 +2018,7 @@ func Test_sessionTokenValue(t *testing.T) {
 			t.Parallel()
 			c, err := domaincart.NewForOwner(
 				mustNewUUID(t),
-				domaincart.Attributes{OwnerID: ptr.To(mustNewUUID(t)), ExpiresAt: baseTime.Add(time.Hour)},
+				domaincart.Attributes{OwnerID: new(mustNewUUID(t)), ExpiresAt: baseTime.Add(time.Hour)},
 			)
 			require.NoError(t, err)
 

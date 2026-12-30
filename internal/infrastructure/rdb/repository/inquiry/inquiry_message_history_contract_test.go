@@ -15,7 +15,6 @@ import (
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
 	rt "go-boilerplate/internal/usecase/boundary/realtime"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 )
 
@@ -76,7 +75,7 @@ func TestHistoryCursorContract(t *testing.T) {
 				assert.Greater(t, int64(raced), int64(cursor))
 
 				resumed, err := repo.ListMessages(ctx, i.ID(), domaininquiry.HistoryParams{
-					AfterSequence: ptr.To(int64(cursor)), UpToSequence: int64(raced), Limit: 100,
+					AfterSequence: new(int64(cursor)), UpToSequence: int64(raced), Limit: 100,
 				})
 				require.NoError(t, err)
 				require.Len(t, resumed, 1)
