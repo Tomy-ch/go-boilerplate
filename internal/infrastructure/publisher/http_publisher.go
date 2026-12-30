@@ -14,12 +14,12 @@ import (
 // downstream は、profile / breaker / metrics / budget の論理依存名です。
 const downstream httpclient.Downstream = "outbox"
 
-// Endpoint は、メッセージの送信先エンドポイント URL です。
-type Endpoint string
+// endpoint は、メッセージの送信先エンドポイント URL です。
+type endpoint string
 
 // httpPublisher は、boundary.Publisher の HTTP 実装です。
 type httpPublisher struct {
-	endpoint Endpoint
+	endpoint endpoint
 	client   httpclient.Client
 	tracer   observability.LayerTracer
 }
@@ -42,14 +42,14 @@ func RequiredDownstream() httpclient.Downstream {
 	return downstream
 }
 
-// NewHTTP は、publish 境界の HTTP 実装を生成します。
-func NewHTTP(
-	endpoint Endpoint,
+// newHTTP は、publish 境界の HTTP 実装を生成します。
+func newHTTP(
+	target endpoint,
 	client httpclient.Client,
 	tf observability.TracerFactory,
 ) boundary.Publisher {
 	return &httpPublisher{
-		endpoint: endpoint,
+		endpoint: target,
 		client:   client,
 		tracer:   tf.Infra(),
 	}

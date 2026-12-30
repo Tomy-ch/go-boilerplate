@@ -71,8 +71,8 @@ dependency graph.
 
 ## Notes
 
-- The Shutdowner (`fx.Shutdowner`) is used by the job hook goroutine to request `app.Stop`
-  after the job finishes, completing the one-shot lifecycle.
+- The CLI completes the one-shot lifecycle: once the app has started, it stops it with `app.Stop`
+  when it receives the job result, or when a timeout or a signal ends the wait.
 - Source: `docs/design/job.md` (§ 1 Role theory, design principle paragraph and
   responsibility table row "DI / cli / cmd").
 - Related: [ADR-0040](0040-uber-fx-di.md) (Uber Fx DI).

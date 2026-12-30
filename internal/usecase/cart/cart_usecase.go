@@ -158,6 +158,11 @@ type Usecase interface {
 	// 数量や明細数が上限を超える分は調整され、失われた分は戻り値で報告します
 	// （切り捨ての優先順位は docs/spec/domain/cart.md の Merge）。
 	MergeOnLogin(ctx context.Context, params MergeOnLoginParams) (MergeCartResult, error)
+
+	// PurgeExpired は、有効期限を過ぎたカートを batchSize 件ずつ明細ごと削除し、合計削除件数を返します。
+	// 選んだカートが削除を待つ間に延長・削除されると、期限切れのカートを残して終わることがあります。
+	// エラーを返す場合も、それまでに確定した件数を返します。batchSize が 0 以下なら DefaultPurgeBatchSize を使います。
+	PurgeExpired(ctx context.Context, batchSize int32) (int, error)
 }
 
 type usecase struct {

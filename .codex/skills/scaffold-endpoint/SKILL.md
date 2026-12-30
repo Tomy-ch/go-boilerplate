@@ -57,12 +57,12 @@ These must be true before the **core** runs. In Mode A they are the *output* of 
 | 2 | Spec format valid + cross-spec references consistent + naming convention satisfied | verify-spec |
 | 3 | OpenAPI YAML written and `make gen-api` produced `internal/controller/handler/<path>/gen/` | scaffold-controller precondition |
 | 4 | The migration written and `make gen-query` produced the DAO of its tables | scaffold-infra-db precondition |
-| 5 | DB running + migrated + seeded (DB schema matches the new SQL) | manual: `make infra-start`, then `make db-init` |
+| 5 | Shared infra running and, in a worktree, a DB slot held | manual: `make infra-start`, then in a worktree without a slot `make slot-acquire` |
 | 6 | Boundary interfaces the usecase spec depends on exist under `internal/usecase/boundary/` | scaffold-usecase precondition |
 
 If any precondition fails when the core starts, the relevant child skill will surface it and this skill aborts the chain.
 
-> **Environment note (preconditions 3–5):** `make gen-query` dumps the live DB schema via `pg_dump`, so the database **must be running** — `make gen-query` (and `make go-test`) fail with `could not translate host name "database"` when it is not. Bring the environment up with the **dedicated make targets, not raw `docker compose`**: `make infra-start` (starts the shared infra incl. the `database` service), then **`make db-init`** — which migrates **and seeds** both the local and test DBs (the test suite assumes seed data exists; piecemeal `db-*-migrate-up` alone is insufficient) — and only then `make gen-query` / `make gen-api`.
+> **Environment note (preconditions 4–5):** `make gen-query` reads neither the local nor the test database. It rebuilds a throwaway database from this branch's migrations and generates from that, so it needs only the shared PostgreSQL running and, in a worktree, a held DB slot. Prepare them with the **dedicated make targets, not raw `docker compose`**: `make infra-start`, then in a worktree without a slot `make slot-acquire`. `make db-init` is **not** a prerequisite of generation. The DB-backed tests and the runtime verification need migrated and seeded databases; Phase 7 says how to prepare them.
 >
 > **Toolchain note (final `make go-fix` / `make go-test`):** if `make go-fix` or `make go-lint` fails on a **tool version mismatch** (e.g. `golangci-lint` reporting "you are using a configuration file for golangci-lint v2 with golangci-lint v1"), do **not** work around it — align the local toolchain with `make install-tools` (installs the versions pinned in `mise.toml`; run `make sync-versions` first if `mise.toml` itself changed), then re-run. Do not hand-edit `PATH` or invoke version-specific binaries as a substitute.
 
@@ -200,7 +200,7 @@ Preconditions:
   a GET response together with its trace. Use `ps` and `logs` for app diagnostics
   and `stop` when finished. Use the endpoint-specific request for mutations.
 - `make dev-up` is running and the `api_server` log reached `[Fx] RUNNING` (the DI boot check from `scaffold-controller`).
-- `make db-init` has run (seeds local + test DB — the canonical setup).
+- Both databases of this checkout carry this change's migrations **and the seed**. `make slot-acquire` leaves them so for the migrations that existed when it ran. After adding a migration later, or in the main checkout, run `make db-init` before the app starts, the boot check in `scaffold-controller` included (a bare `db-*-migrate-up` leaves out the seed). It rebuilds both databases, and the data they held is lost.
 
 Steps:
 

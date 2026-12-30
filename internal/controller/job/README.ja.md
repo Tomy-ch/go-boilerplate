@@ -14,7 +14,7 @@ internal/controller/job は、CLI（Cobra）から起動される **バッチ/�
 「ビジネスロジック」「DBアクセス」「ドメインモデルの操作」は Usecase / Domain / Infra に寄せ、Controller は薄く保ちます。
 
 <!-- sample-api:begin -->
-配下の `usercount/` / `userpurge/` / `productimagegc/` はサンプル実装です。実際のサービス構築時には参考にした上で、不要であれば削除してください。
+配下の `usercount/` / `userpurge/` / `productimagegc/` / `cartgc/` はサンプル実装です。実際のサービス構築時には参考にした上で、不要であれば削除してください。
 
 <!-- sample-api:end -->
 
@@ -395,6 +395,7 @@ func JobModule(grace hook.StopGrace) fx.Option {
             usercount.New,      // sample-api:line
             userpurge.New,      // sample-api:line
             productimagegc.New, // sample-api:line
+            cartgc.New,         // sample-api:line
         ),
         fx.Provide(
             dijob.ProvideRunner,

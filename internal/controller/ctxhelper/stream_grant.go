@@ -38,8 +38,8 @@ func SetStreamGrant(ctx context.Context, grant rt.StreamGrant) bool {
 	return true
 }
 
-// GetStreamGrant は、ctx のスロットから検証済み ticket を読む。未設定なら ok=false。
-func GetStreamGrant(ctx context.Context) (rt.StreamGrant, bool) {
+// getStreamGrant は、ctx のスロットから検証済み ticket を読む。未設定なら ok=false。
+func getStreamGrant(ctx context.Context) (rt.StreamGrant, bool) {
 	slot, ok := ctx.Value(streamGrantSlotKey{}).(*streamGrantSlot)
 	if !ok || !slot.set {
 		return rt.StreamGrant{}, false
@@ -48,9 +48,8 @@ func GetStreamGrant(ctx context.Context) (rt.StreamGrant, bool) {
 }
 
 // RequireStreamGrant は、ctx のスロットから検証済み ticket を読みます。未設定の場合は ErrStreamGrantMissing を返します。
-// stream ticket による認証を前提とするハンドラは、GetStreamGrant を直接呼ばずこちらを使います。
 func RequireStreamGrant(ctx context.Context) (rt.StreamGrant, error) {
-	grant, ok := GetStreamGrant(ctx)
+	grant, ok := getStreamGrant(ctx)
 	if !ok {
 		return rt.StreamGrant{}, ErrStreamGrantMissing
 	}
