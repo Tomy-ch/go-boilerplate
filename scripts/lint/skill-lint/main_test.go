@@ -196,6 +196,17 @@ func Test_inspect(t *testing.T) {
 			assert.Equal(t, allowlistFile, result.findings[0].file)
 		})
 
+		t.Run("片側だけが禁止する make ターゲットを指摘する", func(t *testing.T) {
+			t.Parallel()
+
+			files := soundFiles()
+			files[".codex/rules/other.rules"] = &fstest.MapFile{Data: []byte(`prefix_rule(pattern = ["make", "lint"], decision = "forbidden")`)}
+			result, err := inspect(openFiles(t, files))
+			require.NoError(t, err)
+			require.Len(t, result.findings, 1)
+			assert.Equal(t, claudeSettings, result.findings[0].file)
+		})
+
 		t.Run("両方の環境で、静かに走らせる名前も実物の索引で解き、無いものだけを指摘する", func(t *testing.T) {
 			t.Parallel()
 

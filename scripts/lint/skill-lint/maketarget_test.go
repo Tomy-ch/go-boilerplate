@@ -245,3 +245,34 @@ func Test_makeTargetsIn(t *testing.T) {
 		})
 	})
 }
+
+func Test_makeTargetIndex_names(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("段数付きの規則も宣言の名前のまま、重ねずに名前の順に並べる", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, []string{"a", "b-%", "c"}, newMakeTargetIndex([]string{".PHONY: b-%\nc:\nb-%:\na:\nai-%:\n"}).names())
+		})
+	})
+}
+
+func Test_makeTargetIndex_forms(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("静かに走らせる規則が在る時だけ、その名前を添える", func(t *testing.T) {
+			t.Parallel()
+
+			index := newMakeTargetIndex([]string{"ai-%:\n"})
+			assert.Equal(t, []string{"a", "ai-a"}, index.forms("a"))
+			assert.Equal(t, []string{"ai-a"}, index.forms("ai-a"))
+			assert.Equal(t, []string{"a"}, newMakeTargetIndex(nil).forms("a"))
+		})
+	})
+}
