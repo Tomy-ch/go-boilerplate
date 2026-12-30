@@ -28,8 +28,8 @@ type ruleValue struct {
 type codexRuleParser struct {
 	scanner.Scanner
 
-	token   rune
-	invalid bool
+	token       rune
+	invalidLine int
 }
 
 func parseCodexRules(content string) ([]codexRule, int) {
@@ -46,6 +46,10 @@ func parseCodexRules(content string) ([]codexRule, int) {
 		rules = append(rules, rule)
 	}
 
+	if parser.invalidLine > 0 {
+		return nil, parser.invalidLine
+	}
+
 	return rules, 0
 }
 
@@ -53,7 +57,7 @@ func newCodexRuleParser(content string) *codexRuleParser {
 	parser := &codexRuleParser{}
 	parser.Init(strings.NewReader(content))
 	parser.Mode = scanner.ScanIdents | scanner.ScanStrings
-	parser.Error = func(*scanner.Scanner, string) { parser.invalid = true }
+	parser.Error = func(s *scanner.Scanner, _ string) { parser.invalidLine = s.Pos().Line }
 	parser.advance()
 
 	return parser
@@ -103,13 +107,11 @@ func (p *codexRuleParser) rule() (codexRule, bool) {
 	}
 
 	rule, ok := newCodexRule(values)
-	if !ok || p.invalid {
-		return codexRule{}, false
+	if ok {
+		p.advance()
 	}
 
-	p.advance()
-
-	return rule, true
+	return rule, ok
 }
 
 func (p *codexRuleParser) value() (ruleValue, bool) {

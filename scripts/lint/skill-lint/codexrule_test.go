@@ -51,6 +51,17 @@ prefix_rule(pattern = ["git"], decision = "allow")
 			assert.Equal(t, 3, line)
 			assert.Empty(t, rules)
 		})
+
+		t.Run("文字として読めない内容が注釈に在っても、その行を返す", func(t *testing.T) {
+			t.Parallel()
+
+			const rule = `prefix_rule(pattern = ["make"], decision = "allow")`
+			for content, want := range map[string]int{"# \xff": 1, "# \xff\n" + rule: 1, rule + "\n# \xff\n": 2} {
+				rules, line := parseCodexRules(content)
+				assert.Equal(t, want, line, "%q", content)
+				assert.Empty(t, rules)
+			}
+		})
 	})
 }
 
@@ -140,13 +151,6 @@ func Test_codexRuleParser_rule(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
-
-		t.Run("文字として読めない内容が前に在れば読まない", func(t *testing.T) {
-			t.Parallel()
-
-			_, ok := newCodexRuleParser("# \xff\n" + `prefix_rule(pattern = ["make"], decision = "allow")`).rule()
-			assert.False(t, ok)
-		})
 
 		t.Run("規則の形でなければ読まない", func(t *testing.T) {
 			t.Parallel()
