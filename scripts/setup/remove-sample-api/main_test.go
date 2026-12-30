@@ -188,7 +188,7 @@ func Test_remove(t *testing.T) {
 			assert.Contains(t, report.String(), "番号の詰め直し完了: 2 ファイル")
 		})
 
-		t.Run("撤去の前の commit と、その時点での違いを記録に載せる", func(t *testing.T) {
+		t.Run("撤去の前の commit と、その時点での違いと、残留を探す語を記録に載せる", func(t *testing.T) {
 			t.Parallel()
 
 			root := sampleTree(t)
@@ -204,6 +204,7 @@ func Test_remove(t *testing.T) {
 			assert.Equal(t, strings.TrimSpace(git(t, root, "rev-parse", "HEAD")), recorded.BaseCommit)
 			assert.Equal(t, []string{"docs/rules.md"}, recorded.MissingBefore)
 			assert.Equal(t, []string{"docs/new.md"}, recorded.AddedBefore)
+			assert.Equal(t, residueWords(), recorded.Residues)
 		})
 
 		t.Run("詰めるファイルが印を持っていたら、印を落とした後のハッシュを記録に載せる", func(t *testing.T) {

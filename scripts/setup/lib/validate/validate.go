@@ -24,7 +24,7 @@ var (
 	repository  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$`)
 	year        = regexp.MustCompile(`^[0-9]{4}$`)
 	ownerHandle = regexp.MustCompile(`^@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:/[A-Za-z0-9._-]+)?$`)
-	ownerEmail  = regexp.MustCompile(`^[^@` + space.Chars + `]+@[^@.` + space.Chars + `]+(?:\.[^@.` + space.Chars + `]+)+$`)
+	ownerEmail  = regexp.MustCompile(`^[^@#` + space.Chars + `][^@` + space.Chars + `]*@[^@.` + space.Chars + `]+(?:\.[^@.` + space.Chars + `]+)+$`)
 )
 
 // Repository は、value が `<owner>/<repo>` の形かを確かめる。

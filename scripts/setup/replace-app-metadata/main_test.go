@@ -3,16 +3,20 @@ package main
 import (
 	"bytes"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
 
-	"go-boilerplate/scripts/lib/reporoot"
+	"go-boilerplate/scripts/setup/lib/appmetadata"
 	"go-boilerplate/scripts/setup/lib/cliargs"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+)
+
+const (
+	openapiFile = "openapi/openapi.yaml"
+	copilotFile = ".github/copilot-instructions.md"
 )
 
 type brokenWriter struct{}
@@ -139,7 +143,7 @@ func Test_replace(t *testing.T) {
 			t.Parallel()
 
 			root := newTree(t)
-			given := metadata{appName: "a", openapiTitle: "b", copilotTitle: "c"}
+			given := appmetadata.Values{AppName: "a", OpenAPITitle: "b", CopilotTitle: "c"}
 
 			_, err := replace(root, given, false)
 			require.NoError(t, err)
@@ -157,7 +161,7 @@ func Test_replace(t *testing.T) {
 			write(t, root, openapiFile, "paths:\n    title: 一覧\n")
 			write(t, root, copilotFile, "本文\n## 下位\n")
 
-			report, err := replace(root, metadata{appName: "a", openapiTitle: "b", copilotTitle: "c"}, false)
+			report, err := replace(root, appmetadata.Values{AppName: "a", OpenAPITitle: "b", CopilotTitle: "c"}, false)
 			require.NoError(t, err)
 			assert.Equal(t, "変更対象は見つかりませんでした。\n", report)
 			assert.Equal(t, "DB_HOST=db\n", read(t, root, "env/.env"))
@@ -176,60 +180,8 @@ func Test_replace(t *testing.T) {
 			require.NoError(t, os.Remove(filepath.Join(root, copilotFile)))
 			require.NoError(t, os.Mkdir(filepath.Join(root, copilotFile), 0o750))
 
-			_, err := replace(root, metadata{appName: "a", openapiTitle: "b", copilotTitle: "c"}, false)
+			_, err := replace(root, appmetadata.Values{AppName: "a", OpenAPITitle: "b", CopilotTitle: "c"}, false)
 			require.Error(t, err)
-		})
-	})
-}
-
-func Test_plan(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("対象ごとに、探す行と書く行を決め、env のリンクは対象にしない", func(t *testing.T) {
-			t.Parallel()
-
-			root := t.TempDir()
-			write(t, root, "env/.env", "")
-			require.NoError(t, os.Symlink(".env", filepath.Join(root, "env/.env.link")))
-
-			edits, err := plan(root, metadata{appName: "a", openapiTitle: "b", copilotTitle: "c"})
-			require.NoError(t, err)
-			assert.Equal(t, []edit{
-				{file: "env/.env", prefix: "APP_NAME=", line: "APP_NAME=a"},
-				{file: openapiFile, prefix: "  title: ", line: "  title: b"},
-				{file: copilotFile, prefix: "# ", line: "# c"},
-			}, edits)
-		})
-
-		t.Run("このリポジトリに、対象が全部ある", func(t *testing.T) {
-			t.Parallel()
-
-			dir, err := os.Getwd()
-			require.NoError(t, err)
-			root, err := reporoot.From(dir)
-			require.NoError(t, err)
-
-			edits, err := plan(root, metadata{})
-			require.NoError(t, err)
-			assert.Greater(t, len(edits), 2)
-
-			for _, e := range edits {
-				assert.FileExists(t, filepath.Join(root, e.file))
-			}
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("env のディレクトリが無ければ失敗する", func(t *testing.T) {
-			t.Parallel()
-
-			_, err := plan(t.TempDir(), metadata{})
-			require.ErrorIs(t, err, fs.ErrNotExist)
 		})
 	})
 }

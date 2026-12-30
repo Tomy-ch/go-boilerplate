@@ -12,6 +12,22 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func isSourcePath(rel string) bool {
+	return strings.HasPrefix(rel, "internal/") || strings.HasPrefix(rel, "cmd/")
+}
+
+func domainNames(match func(sampleDomain) bool) []string {
+	names := make([]string, 0, len(sampleDomains))
+
+	for _, domain := range sampleDomains {
+		if match(domain) {
+			names = append(names, domain.name)
+		}
+	}
+
+	return names
+}
+
 func Test_sampleDomains(t *testing.T) {
 	t.Parallel()
 
@@ -26,6 +42,15 @@ func Test_sampleDomains(t *testing.T) {
 				assert.NotEmpty(t, domain.description, domain.name)
 				assert.NotEmpty(t, domain.paths, domain.name)
 			}
+		})
+
+		t.Run("Go のソースを消すドメインが、残留を探す語を持つ", func(t *testing.T) {
+			t.Parallel()
+
+			want := domainNames(func(domain sampleDomain) bool { return slices.ContainsFunc(domain.paths, isSourcePath) })
+			require.NotEmpty(t, want)
+
+			assert.Equal(t, want, domainNames(func(domain sampleDomain) bool { return len(domain.residues) > 0 }))
 		})
 
 		t.Run("登録したパスが、すべて実在する", func(t *testing.T) {

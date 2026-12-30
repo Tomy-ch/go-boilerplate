@@ -11,11 +11,21 @@ import (
 )
 
 const (
-	buildHint   = "make db-local-reinit db-test-reinit gen-api gen-query go-fix go-lint"
-	restoreHint = "撤去の途中で止まりました。Git で撤去の前へ戻してから、やり直してください。" +
+	removeCommand = "make " + removeTarget
+	removeTarget  = "setup-remove-sample-api"
+	restoreHint   = "撤去の途中で止まりました。Git で撤去の前へ戻してから、やり直してください。" +
 		"戻した後も、番号を詰めた名前のファイルが database/migrations に未追跡で残っていれば、上の一覧で元の名前を確かめてください。" +
 		"元のファイルが Git で戻っていれば残ったほうを消し、戻っていなければ、それが唯一の中身なので元の名前へ直してください"
 )
+
+var remainingSteps = []string{
+	"make db-local-reinit",
+	"make db-test-reinit",
+	"make gen-api gen-query",
+	"make tidy-lib",
+	"make go-fix go-lint",
+	"go run ./scripts/setup/verify-sample-removal",
+}
 
 type removal struct {
 	deleted    []string
@@ -26,7 +36,7 @@ type removal struct {
 }
 
 func describeStart(root string, dryRun bool) string {
-	text := "🧹 サンプルAPI（user / prefecture / product / order）の削除を開始します。\n   ルート: " + root + "\n"
+	text := "🧹 台帳に登録したサンプルの削除を開始します。\n   ルート: " + root + "\n"
 	if dryRun {
 		text += "   モード: dry-run（ファイルは変更しません）\n"
 	}
@@ -112,8 +122,7 @@ func describeRenumbered(label string, renumbered []renumbering) string {
 }
 
 func describeDryRunEnd() string {
-	return "\n次の手順:\n  実削除  : DRY_RUN を外して再実行\n  再生成等: 削除後に `" + buildHint +
-		"`（make setup-remove-sample-api 経由なら自動実行）\n"
+	return "\n次の手順:\n  実削除: `" + removeCommand + "`（再生成・整形・検証まで続けて実行します）\n"
 }
 
 func describeEmptied(emptied []string) string {
@@ -135,8 +144,8 @@ func describeShared(removed []string) string {
 }
 
 func describeEnd() string {
-	return "\n✅ 削除とマーカー除去が完了しました。\n   続けて再生成・整形・検証を行ってください: `" + buildHint +
-		"`\n   （make setup-remove-sample-api 経由で実行した場合は自動で続行されます）\n"
+	return "\n✅ 削除とマーカー除去が完了しました。\n   続けて、次を上から順に実行してください（" + removeCommand +
+		" 経由で実行した場合は自動で続行されます）:\n" + bullets(remainingSteps)
 }
 
 func bullets(items []string) string {
