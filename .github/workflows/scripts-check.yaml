@@ -59,6 +59,13 @@ on:
       - '.graphifyignore'
       - '.agents/closed-loop/skill-meta.yaml'
       - 'sonar-project.properties'
+      - '.github/egress.toml'
+      - '.github/actions-pin.toml'
+      - 'docker-compose.yaml'
+      - 'commitlint.config.js'
+      - '.agents/ddd-audit/pattern-ledger.yaml'
+      - '.agents/glossary-drift/exclusions.yaml'
+      - '.codex/agents/drift-detector-glossary.toml'
   workflow_dispatch:
 
 permissions:

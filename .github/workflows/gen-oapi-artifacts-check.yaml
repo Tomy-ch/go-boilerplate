@@ -19,6 +19,7 @@ on:
       - 'scripts/workflow/gen-diff-report/**'
       - 'pkg/exec/**'
       - 'pkg/xerrors/**'
+      - 'go.mod'
   workflow_dispatch:
 
 permissions:

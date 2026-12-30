@@ -304,7 +304,8 @@
         "docs/openapi/index.html",
         "scripts/workflow/gen-diff-report/**",
         "pkg/exec/**",
-        "pkg/xerrors/**"
+        "pkg/xerrors/**",
+        "go.mod"
       ]
     },
     {
@@ -652,7 +653,14 @@
         ".gitleaksignore",
         ".graphifyignore",
         ".agents/closed-loop/skill-meta.yaml",
-        "sonar-project.properties"
+        "sonar-project.properties",
+        ".github/egress.toml",
+        ".github/actions-pin.toml",
+        "docker-compose.yaml",
+        "commitlint.config.js",
+        ".agents/ddd-audit/pattern-ledger.yaml",
+        ".agents/glossary-drift/exclusions.yaml",
+        ".codex/agents/drift-detector-glossary.toml"
       ]
     },
     {
