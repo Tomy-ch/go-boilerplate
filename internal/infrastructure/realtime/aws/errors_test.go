@@ -20,8 +20,9 @@ func Test_normalize(t *testing.T) {
 		t.Run("context の取り消しは ErrCanceled", func(t *testing.T) {
 			t.Parallel()
 
-			err := normalize(context.Canceled, "op")
+			err := normalize(xerrors.Wrap(context.Canceled, "call"), "op")
 			require.ErrorIs(t, err, apperror.ErrCanceled)
+			require.ErrorIs(t, err, context.Canceled)
 			assert.Contains(t, err.Error(), "op: ")
 		})
 

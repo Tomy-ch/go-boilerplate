@@ -263,16 +263,34 @@ func Test_Service_finishStep(t *testing.T) {
 		pendingChallenge{deadline: now})
 	require.ErrorIs(t, err, boundary.ErrExpired)
 
-	canceled, cancel := context.WithCancel(t.Context())
-	cancel()
-	_, err = service.finishStep(canceled, boundary.Step{Token: &boundary.Token{Value: "signed"}},
-		pendingChallenge{deadline: now.Add(time.Minute)})
-	require.ErrorIs(t, err, apperror.ErrCanceled)
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
 
-	overdue, cancelOverdue := context.WithTimeout(t.Context(), 0)
-	defer cancelOverdue()
-	_, err = service.finishStep(overdue, boundary.Step{Token: &boundary.Token{Value: "signed"}},
-		pendingChallenge{deadline: now.Add(time.Minute)})
-	require.ErrorIs(t, err, apperror.ErrUnavailable)
-	require.NotErrorIs(t, err, apperror.ErrCanceled)
+		t.Run("プロバイダーが成功しても、取り消されていれば ErrCanceled を返す", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+
+			got, err := service.finishStep(ctx, boundary.Step{Token: &boundary.Token{Value: "signed"}},
+				pendingChallenge{deadline: now.Add(time.Minute)})
+
+			require.ErrorIs(t, err, apperror.ErrCanceled)
+			assert.Equal(t, Result{}, got)
+		})
+
+		t.Run("プロバイダーが成功しても、要求の期限が切れていれば ErrUnavailable を返す", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithTimeout(t.Context(), 0)
+			defer cancel()
+
+			got, err := service.finishStep(ctx, boundary.Step{Token: &boundary.Token{Value: "signed"}},
+				pendingChallenge{deadline: now.Add(time.Minute)})
+
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			require.NotErrorIs(t, err, apperror.ErrCanceled)
+			assert.Equal(t, Result{}, got)
+		})
+	})
 }

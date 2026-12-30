@@ -432,6 +432,8 @@ func Test_withCallTimeout(t *testing.T) {
 
 			_, _, err := stack.HandleMiddleware(ctx, nil, waitForDone)
 
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+			require.NotErrorIs(t, err, errCallTimedOut)
 			require.ErrorIs(t, Normalize(err, "find"), apperror.ErrUnavailable)
 		})
 

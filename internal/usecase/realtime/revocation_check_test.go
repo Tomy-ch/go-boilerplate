@@ -196,6 +196,21 @@ func Test_revocationChecker_Check(t *testing.T) {
 			assert.NotContains(t, got, RevocationTarget{Subject: "0", Destination: "stream-1"})
 		})
 
+		t.Run("期限が切れていれば、読み始めずに、取り消しとは分けて返す", func(t *testing.T) {
+			t.Parallel()
+
+			c, _ := newRevocationCheckerForTest(t)
+			ctx, cancel := context.WithTimeout(t.Context(), 0)
+			defer cancel()
+
+			got, err := checkAll(ctx, c, numberedTargets(1))
+
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+			require.NotErrorIs(t, err, apperror.ErrCanceled)
+			assert.Empty(t, got)
+		})
+
 		t.Run("読み取りの途中で期限が来たら、残りの組は読み始めず、読めた組の結果を残して返る", func(t *testing.T) {
 			t.Parallel()
 
