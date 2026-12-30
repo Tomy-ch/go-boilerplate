@@ -338,6 +338,18 @@ func Test_controller_resume(t *testing.T) {
 			assert.Empty(t, gh.posted)
 		})
 
+		t.Run("取り消しの途中なのが古い実行でも、何も起こさない", func(t *testing.T) {
+			t.Parallel()
+
+			gh := newFakeGh(checkRun(1, "a", statusInProgress), checkRun(2, "a", conclusionCancelled))
+			gh.jobs[1] = []workflowJob{{Conclusion: conclusionCancelled}, {}}
+
+			err := controller{github: gh.github()}.resume(t.Context(), prNumber, io.Discard)
+
+			require.ErrorIs(t, err, errStopping)
+			assert.Empty(t, gh.posted)
+		})
+
 		t.Run("終わっていない実行の job を読めなければ、何も起こさない", func(t *testing.T) {
 			t.Parallel()
 

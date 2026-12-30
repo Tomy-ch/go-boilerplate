@@ -102,15 +102,14 @@ func (c controller) resume(ctx context.Context, number int, out io.Writer) error
 	if err != nil {
 		return err
 	}
-	latest := latestRuns(runs)
-	stopping, err := c.github.interrupted(ctx, unfinished(latest))
+	stopping, err := c.github.interrupted(ctx, unfinished(runs))
 	if err != nil {
 		return err
 	}
 	if len(stopping) > 0 {
 		return xerrors.Wrap(errStopping, names(stopping))
 	}
-	targets := resumable(latest, false)
+	targets := resumable(latestRuns(runs), false)
 	if len(targets.checks) > 0 {
 		if err := c.start(ctx, pr, runs, targets.checks); err != nil {
 			return err

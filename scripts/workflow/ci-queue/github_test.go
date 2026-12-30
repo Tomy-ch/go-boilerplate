@@ -731,7 +731,7 @@ func Test_github_interrupted(t *testing.T) {
 			got, err := gh.github().interrupted(t.Context(), gh.runs)
 
 			require.NoError(t, err)
-			assert.Equal(t, []int64{2, 3}, ids(got))
+			assert.Equal(t, gh.runs[1:], got)
 		})
 
 		t.Run("実行が無ければ、何も読まない", func(t *testing.T) {
