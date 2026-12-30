@@ -33,9 +33,6 @@
 
 - `internal/integration/<feature>_test.go` — `Test<Feature>_Integration` 1 関数、operationId ごとに 1 subtest
 
-**トリガ（`make` 経由）**:
-
-
 **触らない**:
 
 - handler / usecase / domain / infra コード
