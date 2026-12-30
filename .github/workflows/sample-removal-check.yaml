@@ -25,7 +25,11 @@ concurrency:
 jobs:
   sample-removal-check:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        lang: [en, ja]
     permissions:
       contents: read
     env:
@@ -140,6 +144,7 @@ jobs:
           GIT_COMMITTER_EMAIL: ci@example.invalid
         with:
           persist-credentials: false
+          fetch-depth: 2
 
       - name: Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
@@ -151,13 +156,14 @@ jobs:
       - name: Setup mise and required tools
         uses: ./.github/actions/setup-mise
         with:
-          tools: node npm:pnpm golangci-lint npm:markdownlint-cli2
+          tools: node npm:pnpm golangci-lint npm:markdownlint-cli2 shellcheck
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Install script node deps
         run: pnpm install --dir scripts --frozen-lockfile
 
       - name: Setup DB
+        id: setup_db
         uses: ./.github/actions/setup-postgres
         with:
           container_id: ${{ job.services.database.id }}
@@ -166,8 +172,64 @@ jobs:
           password: ${{ env.DB_PASSWORD }}
           init_sql: docker/database/sql/004-init-extensions-test-db.sql
 
-      # setup-localize:begin
-      - name: Localize the repository
+      # The tools edit the workflow files too, so the tree has to be the released one.
+      - name: Put the released workflow back and set the committer
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git config core.hooksPath /dev/null
+          git restore --source=HEAD^ --staged --worktree -- .github/workflows/sample-removal-check.yaml
+          git commit --quiet -m 'walkthrough: start from the released tree'
+          test -z "$(git status --porcelain)"
+          cat > "$RUNNER_TEMP/lib.sh" <<'LIB'
+          RESULTS="$RUNNER_TEMP/results.txt"
+          touch "$RESULTS"
+          # check runs a command, records the result and always goes on.
+          check() {
+            local name=$1 code=0 start=$SECONDS
+            shift
+            echo "::group::$name"
+            (set -euo pipefail; "$@") 2>&1 || code=$?
+            echo "::endgroup::"
+            if [ "$code" -eq 0 ]; then
+              echo "PASS | $name | $((SECONDS - start))s" | tee -a "$RESULTS"
+            else
+              echo "FAIL | $name | exit $code, $((SECONDS - start))s" | tee -a "$RESULTS"
+              echo "::error::$name failed"
+            fi
+          }
+          commit_all() {
+            git add -A
+            git commit --quiet --allow-empty -m "walkthrough: $1"
+            test -z "$(git status --porcelain)"
+          }
+          no_missing_tool() {
+            local missing=0 tool
+            while read -r tool; do
+              [ -e "$tool" ] || { echo "missing: $tool"; missing=1; }
+            done < <(grep -rhoE '\./scripts/[A-Za-z0-9/_-]+' .makefiles makefile --include='*.mk' --include=makefile | sort -u)
+            return "$missing"
+          }
+          no_match() {
+            local code=0
+            git grep -nE "$@" || code=$?
+            [ "$code" -eq 1 ]
+          }
+          LIB
+
+      - name: Phase 5 - choose the documentation language
+        env:
+          LANG_CHOICE: ${{ matrix.lang }}
+        run: |
+          set -euo pipefail
+          . "$RUNNER_TEMP/lib.sh"
+          make setup-remove-doc-language LANG_CHOICE="$LANG_CHOICE"
+          test -z "$(git status --porcelain)"
+          test -z "$(git ls-files '*.ja.md')"
+          echo "PASS | phase 5: language" >> "$RESULTS"
+
+      - name: Phase 5 - replace the names and verify
         env:
           MODULE: example-api
           REPOSITORY: example-org/example-api
@@ -178,133 +240,132 @@ jobs:
           COPYRIGHT_YEAR: "2026"
           CODE_OWNERS: "@example-org/tech-leads"
         run: |
+          set -euo pipefail
+          . "$RUNNER_TEMP/lib.sh"
           bash scripts/setup/verify-setup/localize-ci.sh
+          make gen-api
+          make tidy-lib
           make setup-verify
-      # setup-localize:end
+          commit_all 'phase 5'
+          echo "PASS | phase 5: replacement and setup-verify" >> "$RESULTS"
 
-      - name: Materialize ci env for embedding
-        run: make materialize-env
+      - name: Phase 6 - check the localized tree
+        run: |
+          set -euo pipefail
+          . "$RUNNER_TEMP/lib.sh"
+          cp env/.env "$RUNNER_TEMP/env"
+          make materialize-env
+          check 'phase 6: build' go build ./...
+          check 'phase 6: vet (compiles the tests)' go vet ./...
+          check 'phase 6: setup and lint tool tests' go test ./scripts/setup/... ./scripts/lint/...
+          cp "$RUNNER_TEMP/env" env/.env
+          check 'phase 6: markdown' make md-markdownlint-ci md-reference-lint-ci
+          check 'phase 6: declarations' make pr-checks-check egress-check pin-actions-check
+          check 'phase 6: no make target points at a removed tool' no_missing_tool
+          check 'phase 6: no old module name in Go' no_match '"go-boilerplate/' -- '*.go'
+          git status --short
 
-      # A separate database: the migrations that build these tables are gone once the sample is removed.
-      - name: Verify the DAO regenerates after the localization
-        shell: bash
+      - name: Phase 12 - remove the boilerplate identity
+        run: |
+          set -euo pipefail
+          . "$RUNNER_TEMP/lib.sh"
+          commit_all 'phase 6'
+          make setup-remove-boilerplate-identity
+          commit_all 'phase 12'
+          echo "PASS | phase 12: identity removal" >> "$RESULTS"
+          check 'phase 12: setup tools compile' go vet ./scripts/...
+          check 'phase 12: markdown' make md-markdownlint-ci md-reference-lint-ci
+          check 'phase 12: declarations' make pr-checks-check egress-check pin-actions-check
+          check 'phase 12: no make target points at a removed tool' no_missing_tool
+          check 'phase 12: no marker is left' no_match '(//|#|%%|<!--) ?(boilerplate-only|doc-pair|lang-choice|setup-localize):(begin|end|line|replace)' -- . ':!scripts/setup' ':!scripts/lint'
+
+      # The same order as the recipe of the make target, with the CI form of each step.
+      - name: Phase 15 - remove the sample
         env:
-          CONTAINER_ID: ${{ job.services.database.id }}
+          PG_BIN_DIR: ${{ steps.setup_db.outputs.bin_dir }}
         run: |
           set -euo pipefail
-          docker exec "$CONTAINER_ID" createdb -U "$DB_USER" -T "$DB" localized
-          go run ./cmd/ migrate-up --database localized
-          dao=internal/infrastructure/rdb/dao/gen
-          cp -R "$dao" "$RUNNER_TEMP/dao-localized"
-          find "$dao" -name '*.gen.go' -delete
-          for _ in 1 2; do
-            DB_NAME=localized make gen-dao-ci
-            diff -r "$RUNNER_TEMP/dao-localized" "$dao"
+          . "$RUNNER_TEMP/lib.sh"
+          export PATH="${PG_BIN_DIR}:${PATH}"
+          go run ./scripts/setup/remove-sample-api
+          cp env/.env "$RUNNER_TEMP/env"
+          make materialize-env
+          go run ./cmd/ migrate-up --database "$DB"
+          go run ./cmd/ db-seed --database "$DB"
+          make gen-api
+          make dump-schema-ci work-dir="."
+          make gen-dao-ci
+          make tidy-lib
+          make go-fix
+          check 'phase 15: lint' make go-lint
+          go run ./scripts/setup/verify-sample-removal
+          cp "$RUNNER_TEMP/env" env/.env
+          commit_all 'phase 15'
+          for f in scripts/setup/verify-sample-removal scripts/setup/remove-sample-api \
+            .github/workflows/sample-removal-check.yaml scripts/setup/.sample-removal-snapshot.json; do
+            test ! -e "$f"
           done
+          echo "PASS | phase 15: sample removal, regeneration and verification" >> "$RESULTS"
 
-      - name: Record the pre-removal Git baseline
-        run: |
-          git add -A
-          git -c user.name='Sample Removal Check' -c user.email='sample-removal@users.noreply.github.com' \
-            -c core.hooksPath=/dev/null commit --allow-empty --no-gpg-sign -m 'CI: Record the pre-removal tree'
-          test "$(git log -1 --format=%ce)" = 'sample-removal@users.noreply.github.com'
-          status=$(git status --porcelain)
-          test -z "$status"
-
-      - name: Remove sample files (delete + strip markers + self-destruct)
-        run: go run ./scripts/setup/remove-sample-api
-
-      # 撤去の直後に再生成し、残ったサンプル API を古い埋め込み仕様が隠すのを防ぐ。
-
-      # `gen-query` is deliberately not included: it dumps the schema of a live DB, which this
-      # job only builds further down. The DAO is regenerated and compared there.
-      - name: Regenerate from the shrunken spec
-        run: make gen-bundle-oapi gen-go-code
-
-      - name: Format after removal (make go-fix)
-        run: make go-fix
-
-      # Stripping marker blocks edits Markdown structurally (READMEs, docs, the target
-      # registry), and a block that swallows one line too many leaves a broken table, an
-      # orphaned heading or an unclosed fence. `make go-fix` only formats Go, and the repo-wide
-      # md-lint job only ever sees the state with the sample still in it.
-      - name: Verify the stripped Markdown is still valid
-        run: make md-markdownlint-ci
-
-      # The skills point at where things go, so a sample-shaped path left in one dangles the
-      # moment the sample is gone. markdownlint cannot see that: the link is well-formed, it
-      # just leads nowhere. Nothing else runs this against the post-removal tree.
-      - name: Verify the skills still resolve their references
-        run: make md-skill-lint
-
-      - name: Verify the remaining checks still match their declaration
-        run: make pr-checks-check
-
-      # `migration-check` rejects a gap or a duplicate in a project that starts from this tree.
-      - name: Verify the kept migrations are numbered without gaps
-        run: make check-migration-up-version check-migration-down-version check-migration-up-gap check-migration-down-gap
-
-      - name: Migrate & seed core-only schema
-        run: |
-          go run ./cmd/ migrate-up --database "${DB}"
-          go run ./cmd/ db-seed --database "${DB}"
-
-      - name: Verify the DAO regenerates without the sample
-        shell: bash
+      - name: Phase 18 - remove the licensed scanners
         run: |
           set -euo pipefail
-          test ! -e internal/infrastructure/rdb/dao/gen/app
-          dao=internal/infrastructure/rdb/dao/gen
-          cp -R "$dao" "$RUNNER_TEMP/dao-removed"
-          find "$dao" -name '*.gen.go' -delete
-          for _ in 1 2; do
-            make gen-dao-ci
-            diff -r "$RUNNER_TEMP/dao-removed" "$dao"
-          done
+          . "$RUNNER_TEMP/lib.sh"
+          before=$(git rev-parse HEAD)
+          make setup-remove-licensed-scanners
+          test -z "$(git status --porcelain)"
+          git log --oneline "$before..HEAD"
+          test "$(git rev-list --count "$before..HEAD")" -eq 3
+          echo "PASS | phase 18: scanner removal" >> "$RESULTS"
 
-      - name: Verify build
-        run: go build ./...
-
-      # The mocks have been regenerated by now, so the tests this step loads compile.
-      - name: Verify how the DAO is used without the sample
-        run: make go-dao-typecheck-ci
-
-      - name: Boot the sample-free server
-        run: go run ./scripts/app/app-boot-check
-
-      - name: Verify lint
-        run: make go-lint
-
-      - name: Verify tests
-        run: make go-test
-
-      # `make go-test` leaves `scripts/` out, so the setup tools and the DAO check are tested here. The DAO check has its own samples,
-      # which show that it still finds violations when no product code uses the DAO.
-      - name: Verify the remaining setup tools and the DAO check
-        run: go test ./scripts/setup/... ./scripts/lint/dao-typecheck/...
-
-      - name: Verify sample removal (exact deletion + no dangling refs)
-        run: go run ./scripts/setup/verify-sample-removal
-
-      # Checking directories rather than files is what
-      # keeps this honest: a module added later is covered without editing this list, and a path
-      # left out here would pass silently forever. This file is named explicitly because it is
-      # the one piece of the tooling that lives outside `scripts/setup/` — left behind, it would
-      # keep invoking entrypoints that deleted themselves.
-      - name: Verify verification tool self-destructed
+      - name: Final tree - build, boot, lint and test
+        if: ${{ !cancelled() }}
+        env:
+          REQUIRE_SHELLCHECK: '1'
         run: |
           set -euo pipefail
-          for f in \
-            scripts/setup/verify-sample-removal \
-            scripts/setup/remove-sample-api \
-            .github/workflows/sample-removal-check.yaml \
-            scripts/setup/.sample-removal-snapshot.json; do
-            if [ -e "$f" ]; then
-              echo "FAIL: $f was not self-deleted"
-              exit 1
-            fi
-          done
-          echo "verification tool self-destruct: OK"
+          . "$RUNNER_TEMP/lib.sh"
+          if ! grep -q '^PASS | phase 18' "$RESULTS"; then
+            echo "a removal failed, so there is no final tree"
+            exit 0
+          fi
+          cp env/.env "$RUNNER_TEMP/env"
+          make materialize-env
+          check 'final: build' go build ./...
+          check 'final: how the DAO is used' make go-dao-typecheck-ci
+          check 'final: boot' go run ./scripts/app/app-boot-check
+          check 'final: lint' make go-lint
+          check 'final: tests' make go-test
+          check 'final: script tests' make go-test-scripts
+          check 'final: script types' pnpm --dir scripts run typecheck
+          check 'final: node script tests' pnpm --dir scripts test
+          cp "$RUNNER_TEMP/env" env/.env
+          check 'final: markdown' make md-markdownlint-ci md-reference-lint-ci
+          check 'final: declarations' make pr-checks-check egress-check pin-actions-check
+          check 'final: migrations' make check-migration-up-version check-migration-down-version check-migration-up-gap check-migration-down-gap
+          check 'final: OpenAPI lint' make oapi-lint
+          check 'final: no make target points at a removed tool' no_missing_tool
+          check 'final: no marker is left' no_match '(//|#|%%|<!--) ?(boilerplate-only|doc-pair|lang-choice|setup-localize|sample-api):(begin|end|line|replace)' -- . ':!scripts/setup' ':!scripts/lint'
+          check 'final: no old module name in Go' no_match '"go-boilerplate/' -- '*.go'
+          check 'final: go mod tidy changes nothing' go mod tidy -diff
+          portal() {
+            cp -R docs "$RUNNER_TEMP/portal"
+            PORTAL_DOCS_DIR="$RUNNER_TEMP/portal" make gen-portal-docs-ci gen-portal-build-ci
+          }
+          check 'final: portal builds' portal
+          clean() { git status --short; git diff --stat; test -z "$(git status --porcelain)"; }
+          check 'final: the checks leave the tree clean' clean
+          echo '--- left under scripts/setup'
+          ls -R scripts/setup || true
+          echo '--- make targets for the setup'
+          make help | grep setup- || true
+
+      - name: Results
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          cat "$RUNNER_TEMP/results.txt" | tee -a "$GITHUB_STEP_SUMMARY"
+          if grep -q '^FAIL' "$RUNNER_TEMP/results.txt"; then exit 1; fi
 
       - name: Check whether goaws crashed
         if: failure()
