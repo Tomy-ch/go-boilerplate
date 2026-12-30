@@ -38,7 +38,6 @@
 **`make` トリガ**:
 
 - `make gen-api` — `internal/domain/<aggregate>/mock/` 配下に Repository mock 再生成
-- `make go-fix` + `make go-test` — 最終検証
 
 **触らない**:
 
@@ -131,14 +130,15 @@ make gen-api
 
 ## Step 7. 検証
 
-```sh
-make go-fix    # フォーマット
-make go-test   # コンパイル + テスト + カバレッジ
+変更したパッケージを一度ビルドする。整形は /commit、lint・テスト・カバレッジは CI に委ねる。ビルドに失敗したら範囲内で直し、直せなければ編集を保って失敗を報告する。
+
+```bash
+go build ./path/to/pkg/...
 ```
 
-`internal/domain/<aggregate>` のカバレッジ行を確認。domain テストはプロジェクト規約で 100% 必須。低下時は未テストブランチ（多くは invariant or VO factory パス）を特定し、テスト追記。
+生成コードとテストを照合し、不変条件や値オブジェクトの生成など未検証の分岐を補う。domain のカバレッジ目標は100%。
 
-`make go-test` 失敗時:
+許可された範囲で行ったテストが失敗した場合
 
 - 失敗を surface
 - 該当ファイルに TODO コメント書き込み
@@ -149,7 +149,8 @@ make go-test   # コンパイル + テスト + カバレッジ
 1 行サマリ:
 
 ```text
-<Aggregate> domain 層を生成しました。<N> ファイル作成、make go-test OK、coverage 100%。
+<Aggregate> domain 層を生成しました。<N> ファイル作成。
+コンパイルは確認しました。lint・テスト・カバレッジは CI で確認します。
 次は scaffold-infra-db で repository 実装、または scaffold-endpoint で残層を続行できます。
 ```
 
@@ -194,6 +195,6 @@ commit しない。次の scaffold skill を起動しない。
 - [ ] プラン表示 + `ask the user explicitly` 確認
 - [ ] 依存順序（constant → error → entity → repository → VO → tests）で書き込み
 - [ ] `make gen-api` 実行、mock ファイル存在確認
-- [ ] `make go-fix` + `make go-test` 実行、カバレッジ 100% 確認（または失敗時 TODO + FB）
+- [ ] 変更パッケージのビルド結果と、CI に委ねた項目を報告した。
 - [ ] commit / push なし
 - [ ] 最終サマリは日本語

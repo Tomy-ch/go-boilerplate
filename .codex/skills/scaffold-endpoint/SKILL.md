@@ -6,7 +6,7 @@ description: >-
 
 # Scaffold Endpoint
 
-Top-level orchestrator that takes a feature from wherever you are — a rough idea or a finished spec set — to a reviewed, running onion-architecture endpoint. It grafts a **feature-dev-style set of upstream design phases** (clarify → explore → design → draft the inputs) onto an unchanged **deterministic spec-driven core** (verify → scaffold each layer → test → curl), and closes with a **quality review built from this repo's own review skills**.
+Top-level orchestrator that takes a feature from wherever you are — a rough idea or a finished spec set — to a reviewed, running onion-architecture endpoint. It grafts a **feature-dev-style set of upstream design phases** (clarify → explore → design → draft the inputs) onto an unchanged **deterministic spec-driven core** (verify → scaffold each layer → curl), and closes with a **quality review built from this repo's own review skills**.
 
 The core's strength is that it is deterministic: specs + OpenAPI + SQL fully determine the generated code. These upstream phases exist only to *produce* those inputs when you don't have them yet — it never bypasses or weakens the core.
 
@@ -64,7 +64,7 @@ If any precondition fails when the core starts, the relevant child skill will su
 
 > **Environment note (preconditions 4–5):** `make gen-query` reads neither the local nor the test database. It rebuilds a throwaway database from this branch's migrations and generates from that, so it needs only the shared PostgreSQL running and, in a worktree, a held DB slot. Prepare them with the **dedicated make targets, not raw `docker compose`**: `make infra-start`, then in a worktree without a slot `make slot-acquire`. `make db-init` is **not** a prerequisite of generation. The DB-backed tests and the runtime verification need migrated and seeded databases; Phase 7 says how to prepare them.
 >
-> **Toolchain note (final `make go-fix` / `make go-test`):** if `make go-fix` or `make go-lint` fails on a **tool version mismatch** (e.g. `golangci-lint` reporting "you are using a configuration file for golangci-lint v2 with golangci-lint v1"), do **not** work around it — align the local toolchain with `make install-tools` (installs the versions pinned in `mise.toml`; run `make sync-versions` first if `mise.toml` itself changed), then re-run. Do not hand-edit `PATH` or invoke version-specific binaries as a substitute.
+> **Toolchain note:** Follow the repository toolchain instructions in `AGENTS.md` if a local command fails on a version mismatch.
 
 ---
 
@@ -175,23 +175,16 @@ Each child skill independently:
 - Invokes its own test-perspective subagent
 - Runs `make gen-api` if needed
 - Writes its own files
-- Runs `make go-fix` + `make go-test` after its writes
+- Builds the touched packages and leaves tests and lint to CI
 - Surfaces TODO + FB on failure
 
 If you want a "fully unattended" mode, the user can add `--auto-approve` (future flag) — but the default is to confirm each layer to keep human-in-the-loop on judgment-heavy steps.
 
-### Phase 7. Integration Verification (make go-test + runtime curl + o11y)
+### Phase 7. Integration Verification (runtime curl + o11y)
 
-After all 4 child skills succeed, run a final consolidated check:
+After all four child skills succeed, verify integration at runtime. Leave tests, lint and coverage to CI. If the user explicitly requests local checks, run the smallest affected scope once here.
 
-```sh
-make go-fix
-make go-test
-```
-
-This confirms the cross-layer integration (handler → usecase → domain → infra) compiles and tests pass as a whole. Surface the per-package coverage line for the 4 packages this scaffold touched. If `make go-test` fails here (rare — child skills already ran their own), surface the failure with TODO + FB and stop.
-
-Then run the **runtime verification (curl + o11y)**. `make go-test` uses **mocked usecases/repositories**, so it does NOT construct the real Fx graph, run the HTTP middleware (auth / OpenAPI validation), or touch the DB. A whole class of bugs only surfaces at runtime: a missing `security:` declaration (endpoint reachable without auth), an unregistered/mis-wired `BindHandler`, a DI provider mismatch, or a SQL filter that behaves differently against a real DB. **This is the correct place to curl** — all layers + DI now exist. Per-layer skills cannot do this (their lower layers / DI may be absent, so the app would not even boot).
+Use curl and the trace to verify actual Fx wiring, middleware and database behavior. Handler tests using mocked usecases cover the HTTP boundary in isolation.
 
 Preconditions:
 
@@ -241,11 +234,12 @@ scaffold-endpoint 完了（feature: <feature>, mode: <A/B>）。
 
   [Mode A のみ] ✓ 要件整理 / 探索 / 設計案選択 / 入力ドラフト作成 + gen
   ✓ verify-spec: violations 0
-  ✓ scaffold-domain: <N> ファイル作成、coverage 100%
-  ✓ scaffold-infra-db: <N> ファイル作成、coverage <X>%
-  ✓ scaffold-usecase: <N> ファイル作成、coverage 100%
-  ✓ scaffold-controller: <N> ファイル作成、coverage 100%
-  ✓ make go-test: 全体 OK
+  ✓ scaffold-domain: <N> ファイル作成
+  ✓ scaffold-infra-db: <N> ファイル作成
+  ✓ scaffold-usecase: <N> ファイル作成
+  ✓ scaffold-controller: <N> ファイル作成
+  - コンパイル: 各スキルで変更パッケージを確認
+  - テスト・lint・カバレッジ: CI で確認
   ✓ ランタイム動作確認: curl 到達 / 認証 / 主要異常系 / o11y トレース OK
   ✓ 品質レビュー: impl-review / arch-check / test-review 実施（指摘 <n> 件、対応方針: <...>）
 
@@ -278,7 +272,7 @@ Do NOT commit. Do NOT push.
 - ✅ Japanese user-facing output.
 - ✅ Reuse the existing `Explore` / `Plan` agents for the upstream phases (no new agent types).
 - ✅ Run child skills in the documented dependency order (domain → infra-db → usecase → controller).
-- ✅ Surface a consolidated final report covering every phase that ran + the final `make go-test`.
+- ✅ Report completed phases and local verification scope.
 - ✅ Let each child skill ask its own confirmation per layer (human-in-the-loop on judgment-heavy steps).
 - ✅ Run the runtime curl + o11y verification (Phase 7) — `make go-test` alone does not exercise DI / middleware / DB.
 - ✅ Reuse `impl-review` / `arch-check` / `test-review` for the Quality Review (Phase 8), not a generic reviewer.
@@ -292,8 +286,8 @@ Before reporting completion, confirm:
 - [ ] **Mode A**: requirements clarified (Phase 1) → codebase explored via `Explore` (Phase 2) → approach chosen via `Plan` within the rails (Phase 3) → input artifacts drafted, user-approved, and `make gen-api`/`gen-query` run (Phase 4)
 - [ ] `verify-spec` ran; chain aborted if any violation (Phase 5)
 - [ ] `scaffold-domain` / `-infra-db` / `-usecase` / `-controller` each ran successfully (or failed and chain halted) (Phase 6)
-- [ ] Final `make go-fix` + `make go-test` run after all child skills; runtime curl / auth / key error paths / o11y trace confirmed (Phase 7)
+- [ ] Runtime curl, authentication, key error paths and traces checked in Phase 7.
 - [ ] Quality Review ran (`impl-review` + `arch-check` + `test-review`); findings surfaced and fix decision taken (Phase 8)
-- [ ] Consolidated Japanese summary with per-layer file counts and coverage (Phase 9)
+- [ ] Consolidated Japanese summary with per-layer file counts and verification status (Phase 9)
 - [ ] No commits / pushes
 - [ ] On any failure, this skill did NOT auto-rollback already-written files
