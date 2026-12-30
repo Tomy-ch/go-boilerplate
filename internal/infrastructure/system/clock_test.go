@@ -68,8 +68,8 @@ func Test_truncateToMicrosecond(t *testing.T) {
 			loc := time.FixedZone("UTC+9", 9*60*60)
 
 			assert.Equal(t,
-				time.Date(2026, time.July, 25, 12, 0, 0, 123_456_000, loc),
-				truncateToMicrosecond(time.Date(2026, time.July, 25, 12, 0, 0, 123_456_789, loc)),
+				time.Date(2026, time.July, 25, 12, 0, 0, 123456000, loc),
+				truncateToMicrosecond(time.Date(2026, time.July, 25, 12, 0, 0, 123456789, loc)),
 			)
 		})
 
@@ -77,15 +77,15 @@ func Test_truncateToMicrosecond(t *testing.T) {
 			t.Parallel()
 
 			assert.Equal(t,
-				time.Date(1969, time.December, 31, 23, 59, 59, 999_999_000, time.UTC),
-				truncateToMicrosecond(time.Date(1969, time.December, 31, 23, 59, 59, 999_999_999, time.UTC)),
+				time.Date(1969, time.December, 31, 23, 59, 59, 999999000, time.UTC),
+				truncateToMicrosecond(time.Date(1969, time.December, 31, 23, 59, 59, 999999999, time.UTC)),
 			)
 		})
 
 		t.Run("端数の無い時刻は変えない", func(t *testing.T) {
 			t.Parallel()
 
-			at := time.Date(2026, time.July, 25, 12, 0, 0, 123_456_000, time.UTC)
+			at := time.Date(2026, time.July, 25, 12, 0, 0, 123456000, time.UTC)
 
 			assert.Equal(t, at, truncateToMicrosecond(at))
 		})

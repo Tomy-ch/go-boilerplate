@@ -16,12 +16,14 @@ import (
 const (
 	idempotencyKeyHeader = "Idempotency-Key"
 	bearerAuthScheme     = "BearerAuth"
+	requestBodyField     = "requestBody"
 	specPathsDir         = "openapi/paths"
 )
 
 var (
 	idempotencyKeyMentionRe = regexp.MustCompile(`(?m)^\s*- \$ref:.*/IdempotencyKey\w*\.yaml`)
 	bearerAuthMentionRe     = regexp.MustCompile(`(?m)^\s*- BearerAuth:`)
+	requestBodyMentionRe    = regexp.MustCompile(`(?m)^\s*requestBody:`)
 )
 
 type responseRule struct {
@@ -34,8 +36,9 @@ type responseRule struct {
 
 // TestOpenAPIResponseDeclaration は、共通部品を使う operation が、その部品の返し得る応答を宣言していることを
 // 機械検証する。Idempotency-Key を受け取る operation は、同じキーの処理が終わる前の再送に 409 を返し得る。
-// security に BearerAuth を含む operation は、認証の依存先が止まると 503 を返し得る。どちらもハンドラの外か
-// 共通処理で決まるため、ハンドラを読んでも宣言の漏れに気づけない。
+// security に BearerAuth を含む operation は、認証の依存先が止まると 503 を返し得る。requestBody を持つ
+// operation は、本文が上限を超えると 413 を返し得る。どれもハンドラの外か共通処理で決まるため、
+// ハンドラを読んでも宣言の漏れに気づけない。
 func TestOpenAPIResponseDeclaration(t *testing.T) {
 	t.Parallel()
 
@@ -99,6 +102,24 @@ func Test_responseRule_inspect(t *testing.T) {
 			subjects, violations := bearerAuthRule().inspect(spec)
 
 			assert.Equal(t, []string{"GET /v1/purchases (GetPurchases)"}, subjects)
+			assert.Empty(t, violations)
+		})
+
+		t.Run("requestBody を持ち 413 を宣言した operation は違反にならない", func(t *testing.T) {
+			t.Parallel()
+
+			spec := loadSpec(t, `
+  /v1/messages:
+    post:
+      operationId: PostMessages
+      requestBody: { content: { application/json: { schema: { type: object } } } }
+      responses:
+        '201': { description: ok }
+        '413': { description: too large }
+`)
+			subjects, violations := requestBodyRule().inspect(spec)
+
+			assert.Equal(t, []string{"POST /v1/messages (PostMessages)"}, subjects)
 			assert.Empty(t, violations)
 		})
 
@@ -233,6 +254,23 @@ components:
 			assert.Contains(t, violations[0], "POST /v1/messages (PostMessages): Idempotency-Key を使うのに '409' が無い")
 		})
 
+		t.Run("requestBody を持つのに 413 を宣言していない operation を違反にする", func(t *testing.T) {
+			t.Parallel()
+
+			spec := loadSpec(t, `
+  /v1/messages:
+    post:
+      operationId: PostMessages
+      requestBody: { content: { application/json: { schema: { type: object } } } }
+      responses:
+        '201': { description: ok }
+`)
+			_, violations := requestBodyRule().inspect(spec)
+
+			require.Len(t, violations, 1)
+			assert.Contains(t, violations[0], "POST /v1/messages (PostMessages): requestBody を使うのに '413' が無い")
+		})
+
 		t.Run("文書全体から引き継いだ BearerAuth も対象にする", func(t *testing.T) {
 			t.Parallel()
 
@@ -278,6 +316,7 @@ func Test_responseRule_undetected(t *testing.T) {
 
 	sources := map[string]string{
 		"openapi/paths/v1/b.yaml": "post:\n  security:\n    - BearerAuth: []\n",
+		"openapi/paths/v1/c.yaml": "post:\n  requestBody:\n    required: true\n",
 		"openapi/paths/v1/a.yaml": "post:\n  parameters:\n" +
 			"    - $ref: '../../components/parameters/idempotency/IdempotencyKeyParam.yaml'\n",
 		"openapi/paths/health.yaml": "get:\n  description: Idempotency-Key と BearerAuth を使わない。\n" +
@@ -323,11 +362,17 @@ func Test_responseRule_undetected(t *testing.T) {
 
 			assert.Equal(t, []string{"openapi/paths/v1/b.yaml"}, bearerAuthRule().undetected(sources, nil))
 		})
+
+		t.Run("requestBody が書かれているのに対象が 0 件なら、書いたファイルを返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, []string{"openapi/paths/v1/c.yaml"}, requestBodyRule().undetected(sources, nil))
+		})
 	})
 }
 
 func responseRules() []responseRule {
-	return []responseRule{idempotencyKeyRule(), bearerAuthRule()}
+	return []responseRule{idempotencyKeyRule(), bearerAuthRule(), requestBodyRule()}
 }
 
 func idempotencyKeyRule() responseRule {
@@ -359,6 +404,18 @@ func bearerAuthRule() responseRule {
 				}
 			}
 			return false
+		},
+	}
+}
+
+func requestBodyRule() responseRule {
+	return responseRule{
+		subject:   requestBodyField,
+		status:    "413",
+		component: "PayloadTooLarge413.yaml",
+		mention:   requestBodyMentionRe,
+		applies: func(_ *openapi3.T, _ *openapi3.PathItem, op *openapi3.Operation) bool {
+			return op.RequestBody != nil
 		},
 	}
 }

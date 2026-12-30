@@ -160,10 +160,11 @@ func Test_ddbSmoke_putSequence(t *testing.T) {
 	require.NoError(t, s.putSequence(t.Context(), 7))
 
 	mu.Lock()
-	defer mu.Unlock()
-	assert.Equal(t, "7", jsonPath(got.json, "Item", attrSequence, "N"))
-	assert.Equal(t, streamID, jsonPath(got.json, "Item", attrStream, "S"))
-	assert.Equal(t, "attribute_not_exists("+attrStream+")", got.json["ConditionExpression"])
+	sent := got
+	mu.Unlock()
+	assert.Equal(t, "7", jsonPath(sent.json, "Item", attrSequence, "N"))
+	assert.Equal(t, streamID, jsonPath(sent.json, "Item", attrStream, "S"))
+	assert.Equal(t, "attribute_not_exists("+attrStream+")", sent.json["ConditionExpression"])
 }
 
 func Test_ddbSmoke_conditionalPut(t *testing.T) {

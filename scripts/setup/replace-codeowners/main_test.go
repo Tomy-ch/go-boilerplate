@@ -116,7 +116,7 @@ func Test_replace(t *testing.T) {
 			t.Parallel()
 
 			root := t.TempDir()
-			write(t, root, "[My Team]\ngo.mod @a\nfoo\\ bar.txt @a\n")
+			write(t, root, "[My Team]\ngo.mod @a\nfoo.txt team\n")
 
 			report, err := replace(root, "@b", false)
 			require.NoError(t, err)
@@ -192,6 +192,15 @@ func Test_replaceOwners(t *testing.T) {
 			assert.Equal(t, "go.mod @org/team  # 供給網\n", got.content)
 		})
 
+		t.Run("空白をエスケープしたパターンのルールも変える", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := replaceOwners("foo\\ bar.txt @a\n", "@org/team")
+			require.NoError(t, err)
+			assert.Equal(t, "foo\\ bar.txt @org/team\n", got.content)
+			assert.Empty(t, got.skipped)
+		})
+
 		t.Run("CRLF の行は CR を残す", func(t *testing.T) {
 			t.Parallel()
 
@@ -208,18 +217,18 @@ func Test_replaceOwners(t *testing.T) {
 		t.Run("コメント、空行、所有者を持たない行は変えない", func(t *testing.T) {
 			t.Parallel()
 
-			got, err := replaceOwners("# 例: @old/team\n\n/vendor/\ngo.mod @a\n", "@org/team")
+			got, err := replaceOwners("# 例: @old/team\n\n/vendor/\n/docs # @a\ngo.mod @a\n", "@org/team")
 			require.NoError(t, err)
-			assert.Equal(t, "# 例: @old/team\n\n/vendor/\ngo.mod @org/team\n", got.content)
+			assert.Equal(t, "# 例: @old/team\n\n/vendor/\n/docs # @a\ngo.mod @org/team\n", got.content)
 			assert.Empty(t, got.skipped)
 		})
 
-		t.Run("空白をエスケープしたパターンと複数の語の見出しは、変えずに行番号を返す", func(t *testing.T) {
+		t.Run("所有者を読み取れない行は、変えずに行番号を返す", func(t *testing.T) {
 			t.Parallel()
 
-			got, err := replaceOwners("foo\\ bar.txt @a\n[My Team]\ngo.mod @b\n", "@org/team")
+			got, err := replaceOwners("foo.txt team\n[My Team]\ngo.mod @b\n", "@org/team")
 			require.NoError(t, err)
-			assert.Equal(t, "foo\\ bar.txt @a\n[My Team]\ngo.mod @org/team\n", got.content)
+			assert.Equal(t, "foo.txt team\n[My Team]\ngo.mod @org/team\n", got.content)
 			assert.Equal(t, []string{"1", "2"}, got.skipped)
 		})
 
@@ -228,33 +237,6 @@ func Test_replaceOwners(t *testing.T) {
 
 			_, err := replaceOwners("/vendor/\n", "@org/team")
 			require.ErrorIs(t, err, errNoRules)
-		})
-	})
-}
-
-func Test_hasOwnerField(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("空白で区切られた語が 2 つ以上あれば真になる", func(t *testing.T) {
-			t.Parallel()
-
-			assert.True(t, hasOwnerField("go.mod @a"))
-			assert.True(t, hasOwnerField("go.mod\t@a"))
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("コメント、空行、パターンだけの行は偽になる", func(t *testing.T) {
-			t.Parallel()
-
-			assert.False(t, hasOwnerField("  # go.mod @a"))
-			assert.False(t, hasOwnerField(""))
-			assert.False(t, hasOwnerField("/vendor/  "))
 		})
 	})
 }

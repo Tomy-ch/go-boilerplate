@@ -115,6 +115,7 @@ func (u *unit) belongs(t types.Type, paths []string) bool {
 	case *types.Tuple:
 		return slices.ContainsFunc(slices.Collect(t.Variables()),
 			func(v *types.Var) bool { return u.belongs(v.Type(), paths) })
+	default:
 	}
 	return false
 }
@@ -131,6 +132,7 @@ func (u *unit) object(e ast.Expr) types.Object {
 		return u.info.Uses[e]
 	case *ast.SelectorExpr:
 		return u.info.Uses[e.Sel]
+	default:
 	}
 	return nil
 }
@@ -176,6 +178,7 @@ func (c *checker) walk(n ast.Node) {
 				c.operation(n)
 				return false
 			}
+		default:
 		}
 		e, ok := n.(ast.Expr)
 		return !ok || c.plain(e)
@@ -306,6 +309,7 @@ func (c *checker) tableRef(e ast.Expr) *table {
 		if id, ok := ast.Unparen(e.X).(*ast.Ident); ok && c.queries[c.info.Uses[id]] {
 			return c.tables[c.info.Uses[e.Sel]]
 		}
+	default:
 	}
 	return nil
 }

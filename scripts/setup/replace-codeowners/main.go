@@ -6,12 +6,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 
 	"go-boilerplate/pkg/xerrors"
 	"go-boilerplate/scripts/setup/lib/cliargs"
+	"go-boilerplate/scripts/setup/lib/codeowners"
 	"go-boilerplate/scripts/setup/lib/files"
 	"go-boilerplate/scripts/setup/lib/space"
 	"go-boilerplate/scripts/setup/lib/validate"
@@ -19,13 +19,7 @@ import (
 
 const codeownersFile = ".github/CODEOWNERS"
 
-const ownerToken = `(?:@[^#` + space.Chars + `]+|[^@#` + space.Chars + `]+@[^#` + space.Chars + `]+)`
-
-var (
-	ruleLine = regexp.MustCompile(`^([^` + space.Chars + `]+[ \t]+)` + ownerToken + `(?:[ \t]+` + ownerToken + `)*` +
-		`([ \t]*#[^\n\r\x{2028}\x{2029}]*)?[ \t]*$`)
-	errNoRules = xerrors.New("所有者を持つルール行が見つかりませんでした")
-)
+var errNoRules = xerrors.New("所有者を持つルール行が見つかりませんでした")
 
 type update struct {
 	content string
@@ -110,19 +104,18 @@ func replaceOwners(content, owners string) (update, error) {
 
 	for i, raw := range lines {
 		line, cr := strings.CutSuffix(raw, "\r")
-		if !hasOwnerField(line) {
-			continue
+
+		rule, kind := codeowners.Parse(line)
+		if kind == codeowners.Unreadable {
+			skipped = append(skipped, strconv.Itoa(i+1))
 		}
 
-		matched := ruleLine.FindStringSubmatch(line)
-		if matched == nil {
-			skipped = append(skipped, strconv.Itoa(i+1))
-
+		if kind != codeowners.Owned {
 			continue
 		}
 
 		replaced = true
-		lines[i] = matched[1] + owners + matched[2]
+		lines[i] = rule.Head + owners + rule.Tail
 
 		if cr {
 			lines[i] += "\r"
@@ -134,10 +127,4 @@ func replaceOwners(content, owners string) (update, error) {
 	}
 
 	return update{content: strings.Join(lines, "\n"), skipped: skipped}, nil
-}
-
-func hasOwnerField(line string) bool {
-	trimmed := space.Trim(line)
-
-	return !strings.HasPrefix(strings.TrimLeft(line, " \t"), "#") && strings.ContainsAny(trimmed, " \t")
 }

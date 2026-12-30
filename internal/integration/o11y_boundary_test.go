@@ -749,6 +749,28 @@ func TestRejectedRequestMetrics(t *testing.T) {
 			assert.Equal(t, "no-store", res.Header.Get(echo.HeaderCacheControl))
 		})
 
+		t.Run("長さを知らせない本文が上限を超えた413は、認証もハンドラも呼ばずに計上される", func(t *testing.T) {
+			t.Parallel()
+
+			red := mock_redmetrics.NewMockRecorder(gomock.NewController(t))
+			red.EXPECT().
+				Observe(http.MethodPost, signInsPath, http.StatusRequestEntityTooLarge, "4xx", gomock.Any()).Times(1)
+			e, passed := guardedSignIns(t, red, nil, 0)
+			limit := config.NewServerConfig(config.MockConfigForTest(t)).BodyLimitMB() * 1_000_000
+			body := io.NopCloser(strings.NewReader(`{"a":"` + strings.Repeat("a", limit) + `"}`))
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, signInsPath, body)
+			req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+			res := httptest.NewRecorder()
+
+			e.ServeHTTP(res, req)
+
+			assert.Equal(t, http.StatusRequestEntityTooLarge, res.Code)
+			assert.Contains(t, res.Body.String(), `"PAYLOAD_TOO_LARGE"`)
+			assert.Contains(t, res.Body.String(), "送信する内容が大きすぎます。サイズを小さくして再度お試しください。")
+			assert.Equal(t, "no-store", res.Header().Get(echo.HeaderCacheControl))
+			assert.False(t, passed.Load())
+		})
+
 		t.Run("申告された長さが上限を超える本文の413は計上されない", func(t *testing.T) {
 			t.Parallel()
 
