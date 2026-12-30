@@ -117,7 +117,6 @@ const (
 	otherToolFile = "scripts/setup/other-tool/main.go"
 )
 
-// newSetupRepository は、newRepository に、この道具と共有の部品と、extra のファイルを足したリポジトリを作る。
 func newSetupRepository(t *testing.T, extra ...string) string {
 	t.Helper()
 
@@ -132,7 +131,6 @@ func newSetupRepository(t *testing.T, extra ...string) string {
 	return root
 }
 
-// setupProducts は、beta と一緒にこの道具を消す products を返す。
 func setupProducts() []scanner {
 	declared := products()
 	declared[1].toolPaths = []string{toolDir}
@@ -384,9 +382,11 @@ func Test_remover_removeAll(t *testing.T) {
 			t.Parallel()
 
 			root := newSetupRepository(t)
+			before := git(t, root, "rev-parse", "HEAD")
 			target, output := newRemover(root, true)
 
 			require.NoError(t, target.removeAll(t.Context(), setupProducts()))
+			assert.Equal(t, before, git(t, root, "rev-parse", "HEAD"))
 			assert.Contains(t, output.String(), "  - "+toolDir+"\n  - scripts/setup/lib\n")
 			assert.FileExists(t, filepath.Join(root, filepath.FromSlash(sharedFile)))
 			assert.Empty(t, git(t, root, "status", "--porcelain"))
