@@ -170,7 +170,6 @@ Pointer manipulation utilities using generics.
 
 |Function|Description|
 |---|---|
-|`To[T]`|Create a pointer from a value|
 |`Copy[T]`|Copy a pointer (nil-safe)|
 |`Map[T,U]`|Apply a function to the pointed-to value, preserving nil|
 |`Deref[T]`|Dereference a pointer, returning a fallback when nil|

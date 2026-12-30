@@ -16,7 +16,6 @@ import (
 	cartuc "go-boilerplate/internal/usecase/cart"
 	mock_cartuc "go-boilerplate/internal/usecase/cart/mock"
 	"go-boilerplate/pkg/decimal"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/safecast"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
@@ -99,13 +98,13 @@ func Test_server_PutCartsMeItem(t *testing.T) {
 					require.NotNil(t, params.Subject.SessionToken)
 					assert.Equal(t, testSessionToken, *params.Subject.SessionToken)
 					return cartuc.CartView{
-						SessionToken: ptr.To(testSessionToken),
+						SessionToken: new(testSessionToken),
 						Items:        []cartuc.CartItemView{},
 					}, nil
 				})
 
 			request := newPutRequest(productID, 1)
-			request.Params = gen.PutCartsMeItemParams{XCartSession: ptr.To(testSessionToken)}
+			request.Params = gen.PutCartsMeItemParams{XCartSession: new(testSessionToken)}
 
 			resp, err := s.PutCartsMeItem(context.Background(), request)
 			require.NoError(t, err)
@@ -221,7 +220,7 @@ func Test_server_DeleteCartsMeItem(t *testing.T) {
 				})
 
 			request := newDeleteRequest()
-			request.Params = gen.DeleteCartsMeItemParams{XCartSession: ptr.To(testSessionToken)}
+			request.Params = gen.DeleteCartsMeItemParams{XCartSession: new(testSessionToken)}
 
 			resp, err := s.DeleteCartsMeItem(context.Background(), request)
 			require.NoError(t, err)
@@ -292,7 +291,7 @@ func Test_toSubject(t *testing.T) {
 
 			userID := uuidtestkit.NewTestFromSalt(t, "items_sub_both")
 
-			actual, err := toSubject(testauth.MakeResolvedAuthn(context.Background(), t, "subject", userID), ptr.To(testSessionToken))
+			actual, err := toSubject(testauth.MakeResolvedAuthn(context.Background(), t, "subject", userID), new(testSessionToken))
 			require.NoError(t, err)
 
 			// 両方を詰めると、どちらのカートへ入れるのかがユースケース側で決められなくなる。
@@ -303,7 +302,7 @@ func Test_toSubject(t *testing.T) {
 		t.Run("認証コンテキストが無ければヘッダを主体にする", func(t *testing.T) {
 			t.Parallel()
 
-			actual, err := toSubject(context.Background(), ptr.To(testSessionToken))
+			actual, err := toSubject(context.Background(), new(testSessionToken))
 			require.NoError(t, err)
 
 			assert.Nil(t, actual.UserID)
@@ -351,7 +350,7 @@ func Test_toCartResponse(t *testing.T) {
 			expiresAt := time.Date(2026, time.July, 1, 0, 0, 0, 0, time.UTC)
 
 			actual, err := toCartResponse(cartuc.CartView{
-				SessionToken:   ptr.To(testSessionToken),
+				SessionToken:   new(testSessionToken),
 				Items:          []cartuc.CartItemView{},
 				SubtotalAmount: 3998,
 				ExpiresAt:      &expiresAt,
@@ -408,12 +407,12 @@ func Test_toCartItemResponses(t *testing.T) {
 
 			actual, err := toCartItemResponses([]cartuc.CartItemView{{
 				ProductID:         productID,
-				ProductName:       ptr.To("エルゴノミクスチェア"),
-				ImagePath:         ptr.To("products/first.png"),
+				ProductName:       new("エルゴノミクスチェア"),
+				ImagePath:         new("products/first.png"),
 				Quantity:          2,
 				UnitPrice:         &price,
 				Issues:            []cartuc.ItemIssue{cartuc.ItemIssueInsufficientStock},
-				AvailableQuantity: ptr.To(1),
+				AvailableQuantity: new(1),
 			}})
 			require.NoError(t, err)
 
@@ -475,7 +474,7 @@ func Test_toCartItemResponses(t *testing.T) {
 
 			_, err := toCartItemResponses([]cartuc.CartItemView{{
 				Quantity:          1,
-				AvailableQuantity: ptr.To(math.MaxInt32 + 1),
+				AvailableQuantity: new(math.MaxInt32 + 1),
 			}})
 
 			require.ErrorIs(t, err, safecast.ErrOverflow)
@@ -492,7 +491,7 @@ func Test_toAvailableQuantity(t *testing.T) {
 		t.Run("指定された上限をint32へ変換する", func(t *testing.T) {
 			t.Parallel()
 
-			actual, err := toAvailableQuantity(ptr.To(3))
+			actual, err := toAvailableQuantity(new(3))
 			require.NoError(t, err)
 
 			require.NotNil(t, actual)
@@ -515,7 +514,7 @@ func Test_toAvailableQuantity(t *testing.T) {
 		t.Run("int32へ収まらない場合はエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
-			_, err := toAvailableQuantity(ptr.To(math.MaxInt32 + 1))
+			_, err := toAvailableQuantity(new(math.MaxInt32 + 1))
 
 			require.ErrorIs(t, err, safecast.ErrOverflow)
 		})

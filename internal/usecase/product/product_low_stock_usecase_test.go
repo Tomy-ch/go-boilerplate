@@ -11,7 +11,6 @@ import (
 	"go-boilerplate/internal/usecase/boundary/auth"
 	"go-boilerplate/internal/usecase/boundary/authz"
 	mock_authz "go-boilerplate/internal/usecase/boundary/authz/mock"
-	"go-boilerplate/pkg/ptr"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 	"go-boilerplate/pkg/xerrors"
 
@@ -55,10 +54,10 @@ func newLowStockProduct(t *testing.T, salt string, quantity int) *domainproduct.
 
 	p, err := domainproduct.Reconstruct(uuidtestkit.NewTestFromSalt(t, salt), domainproduct.Attributes{
 		Name:                  "商品-" + salt,
-		Description:           ptr.To("説明-" + salt),
+		Description:           new("説明-" + salt),
 		Price:                 mustPrice(t, "10.5"),
 		Quantity:              quantity,
-		StockWarningThreshold: ptr.To(10),
+		StockWarningThreshold: new(10),
 		Status:                statusRef,
 		Category:              categoryRef,
 		PublishedAt:           nil,

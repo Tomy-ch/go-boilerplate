@@ -18,7 +18,6 @@ import (
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 	"go-boilerplate/pkg/xerrors"
@@ -53,7 +52,7 @@ func insertDiscontinueUser(ctx context.Context, t *testing.T, db driver.Database
 		PrefectureID: parseID(t, seedPrefecture), City: "City", Street: "Street", PostalCode: "000-0000",
 	}
 	if deleted {
-		row.DeletedAt = ptr.To(time.Now())
+		row.DeletedAt = new(time.Now())
 	}
 	q := daoquery.Use(driver.Gorm(ctx, db))
 	require.NoError(t, q.User.WithContext(driver.WithQueryName(ctx, "test.create_user")).

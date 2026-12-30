@@ -15,7 +15,6 @@ import (
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 
@@ -254,7 +253,7 @@ func Test_service_FindDetailByUserAndCode(t *testing.T) {
 				couponID := mustParse(t, "e6000000-0000-4000-8000-0000000000c1")
 				createCoupon(ctx, t, testDB, &model.Coupon{
 					ID: couponID, UserID: userA, DiscountKind: 2, DiscountValue: decimaltestkit.MustParse(t, "0.75"),
-					DiscountMaxAmount: ptr.To(int64(2005)), ScopeKind: 3, ScopeTargetID: &target,
+					DiscountMaxAmount: new(int64(2005)), ScopeKind: 3, ScopeTargetID: &target,
 				})
 				orderedAt := time.Date(2026, time.July, 1, 1, 0, 0, 0, time.UTC)
 				paidAt := orderedAt.Add(time.Hour)
@@ -292,7 +291,7 @@ func Test_service_FindDetailByUserAndCode(t *testing.T) {
 				assert.Equal(t, couponID, got.AppliedCoupon.ID)
 				assert.Equal(t, 2, got.AppliedCoupon.DiscountKind)
 				assert.Equal(t, "0.75", got.AppliedCoupon.DiscountValue.String())
-				assert.Equal(t, ptr.To(int64(2005)), got.AppliedCoupon.DiscountMaxAmount)
+				assert.Equal(t, new(int64(2005)), got.AppliedCoupon.DiscountMaxAmount)
 				assert.Equal(t, 3, got.AppliedCoupon.ScopeKind)
 				require.NotNil(t, got.AppliedCoupon.ScopeTargetID)
 				assert.Equal(t, target, *got.AppliedCoupon.ScopeTargetID)
@@ -433,7 +432,7 @@ func Test_toAppliedCoupon(t *testing.T) {
 				CouponID:                &couponID,
 				CouponDiscountKind:      &kind,
 				CouponDiscountValue:     &value,
-				CouponDiscountMaxAmount: ptr.To(int64(2000)),
+				CouponDiscountMaxAmount: new(int64(2000)),
 				CouponScopeKind:         &scopeKind,
 				CouponScopeTargetID:     &target,
 			})
@@ -442,7 +441,7 @@ func Test_toAppliedCoupon(t *testing.T) {
 			assert.Equal(t, couponID, got.ID)
 			assert.Equal(t, 2, got.DiscountKind)
 			assert.True(t, value.Equal(got.DiscountValue))
-			assert.Equal(t, ptr.To(int64(2000)), got.DiscountMaxAmount)
+			assert.Equal(t, new(int64(2000)), got.DiscountMaxAmount)
 			assert.Equal(t, 2, got.ScopeKind)
 			require.NotNil(t, got.ScopeTargetID)
 			assert.Equal(t, target, *got.ScopeTargetID)

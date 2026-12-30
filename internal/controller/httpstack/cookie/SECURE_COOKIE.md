@@ -48,8 +48,8 @@
 - **意味**: `Secure` 属性を強制する（`nil` なら上書きしない）
 - **型**: `*bool`
 - **挙動**:
-  - `ptr.To(true)`  → 常に `Secure` を付与
-  - `ptr.To(false)` → 常に `Secure` を削除（※基本非推奨）
+  - `new(true)`  → 常に `Secure` を付与
+  - `new(false)` → 常に `Secure` を削除（※基本非推奨）
   - `nil`           → 既存値を尊重（ただし prefix の強制は別で入る）
 - **推奨**:
   - 本番/ステージング: `true`

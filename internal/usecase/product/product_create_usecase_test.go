@@ -19,7 +19,6 @@ import (
 	mock_clock "go-boilerplate/internal/usecase/boundary/clock/mock"
 	clocktestkit "go-boilerplate/internal/usecase/boundary/clock/testkit"
 	mock_tx "go-boilerplate/internal/usecase/boundary/tx/mock"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 	"go-boilerplate/pkg/xerrors"
@@ -60,13 +59,13 @@ func Test_usecase_CreateProduct(t *testing.T) {
 		publishedAt := time.Date(2026, time.January, 2, 0, 0, 0, 0, time.UTC)
 		return CreateProductParams{
 			Name:                  "ワイヤレスイヤホン",
-			Description:           ptr.To("<p>ノイズキャンセリング対応</p>"),
+			Description:           new("<p>ノイズキャンセリング対応</p>"),
 			Price:                 "19.99",
 			Quantity:              100,
-			StockWarningThreshold: ptr.To(10),
+			StockWarningThreshold: new(10),
 			CategoryID:            categoryID,
 			StatusID:              statusID,
-			PublishedAt:           ptr.To(publishedAt),
+			PublishedAt:           new(publishedAt),
 			Images: []ProductImageParams{
 				{ImagePath: imageKeyAt(t, testCreatedAt, 1), DisplaySort: 1},
 				{ImagePath: imageKeyAt(t, testCreatedAt, 2), DisplaySort: 2},

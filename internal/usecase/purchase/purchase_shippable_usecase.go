@@ -10,7 +10,6 @@ import (
 	"go-boilerplate/internal/usecase/boundary/auth"
 	"go-boilerplate/internal/usecase/boundary/authz"
 	"go-boilerplate/internal/usecase/tools/paging"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 	"go-boilerplate/pkg/xerrors"
 )
@@ -76,7 +75,7 @@ func (u *usecase) ListShippablePurchases(
 		return PurchaseShippableListView{}, err
 	}
 
-	limit := paging.NewLimit(ptr.To(params.Limit), shippableLimitPolicy)
+	limit := paging.NewLimit(new(params.Limit), shippableLimitPolicy)
 	purchases, err := u.repo.FindShippable(ctx, limit.Value32())
 	if err != nil {
 		return PurchaseShippableListView{}, err

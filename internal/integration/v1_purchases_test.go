@@ -30,7 +30,6 @@ import (
 	purchaseuc "go-boilerplate/internal/usecase/purchase"
 	mock_purchaseuc "go-boilerplate/internal/usecase/purchase/mock"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 
@@ -414,7 +413,7 @@ func TestV1Purchases_Integration(t *testing.T) {
 				ID:                uuidtestkit.NewTestFromSalt(t, "purchase_capped_coupon"),
 				DiscountKind:      "rate",
 				DiscountValue:     decimaltestkit.MustParse(t, "0.10"),
-				DiscountMaxAmount: ptr.To(int64(2000)),
+				DiscountMaxAmount: new(int64(2000)),
 				ScopeKind:         "all",
 			}
 
@@ -423,7 +422,7 @@ func TestV1Purchases_Integration(t *testing.T) {
 			var createdBody gen.PurchaseResponse
 			require.NoError(t, json.NewDecoder(created.Body).Decode(&createdBody))
 			require.NotNil(t, createdBody.AppliedCoupon)
-			assert.Equal(t, ptr.To(int64(2000)), createdBody.AppliedCoupon.Discount.MaxAmount)
+			assert.Equal(t, new(int64(2000)), createdBody.AppliedCoupon.Discount.MaxAmount)
 
 			replayed := purchaseViewWithKey(t, store, owner, nil, "/v1/purchases")
 			require.Equal(t, http.StatusCreated, replayed.StatusCode)

@@ -17,7 +17,6 @@ import (
 	mock_purchaseuc "go-boilerplate/internal/usecase/purchase/mock"
 	"go-boilerplate/pkg/decimal"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/safecast"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 
@@ -207,7 +206,7 @@ func Test_toPurchaseGetDetailResponse(t *testing.T) {
 				ID:                couponID,
 				DiscountKind:      "rate",
 				DiscountValue:     decimaltestkit.MustParse(t, "0.10"),
-				DiscountMaxAmount: ptr.To(int64(17000)),
+				DiscountMaxAmount: new(int64(17000)),
 				ScopeKind:         "all",
 			}
 
@@ -218,7 +217,7 @@ func Test_toPurchaseGetDetailResponse(t *testing.T) {
 			require.NotNil(t, r.AppliedCoupon)
 			assert.Equal(t, couponID.ToPrimitive(), r.AppliedCoupon.Id)
 			assert.Equal(t, gen.CouponDiscountKind("rate"), r.AppliedCoupon.Discount.Kind)
-			assert.Equal(t, ptr.To(int64(17000)), r.AppliedCoupon.Discount.MaxAmount)
+			assert.Equal(t, new(int64(17000)), r.AppliedCoupon.Discount.MaxAmount)
 			assert.Equal(t, gen.CouponScopeKind("all"), r.AppliedCoupon.Scope.Kind)
 		})
 
@@ -269,7 +268,7 @@ func Test_toAppliedCouponResponse(t *testing.T) {
 				ID:                uuidtestkit.NewTestFromSalt(t, "applied_coupon"),
 				DiscountKind:      "rate",
 				DiscountValue:     value,
-				DiscountMaxAmount: ptr.To(int64(2000)),
+				DiscountMaxAmount: new(int64(2000)),
 				ScopeKind:         "category",
 				ScopeTargetID:     &target,
 			}
@@ -280,7 +279,7 @@ func Test_toAppliedCouponResponse(t *testing.T) {
 			assert.Equal(t, view.ID.ToPrimitive(), got.Id)
 			assert.Equal(t, gen.CouponDiscountKind("rate"), got.Discount.Kind)
 			assert.Equal(t, "0.1", got.Discount.Value)
-			assert.Equal(t, ptr.To(int64(2000)), got.Discount.MaxAmount)
+			assert.Equal(t, new(int64(2000)), got.Discount.MaxAmount)
 			assert.Equal(t, gen.CouponScopeKind("category"), got.Scope.Kind)
 			require.NotNil(t, got.Scope.TargetId)
 			assert.Equal(t, target.ToPrimitive(), *got.Scope.TargetId)

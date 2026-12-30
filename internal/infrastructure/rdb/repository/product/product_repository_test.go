@@ -22,7 +22,6 @@ import (
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/pkg/decimal"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/safecast"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
@@ -185,13 +184,13 @@ func assertDistinctRow(ctx context.Context, t *testing.T, db driver.DatabaseDriv
 	assert.Equal(t, model.Product{
 		ID:                    id,
 		Name:                  "列の確認の商品",
-		Description:           ptr.To("列の確認の説明"),
+		Description:           new("列の確認の説明"),
 		Price:                 got.Price,
 		Quantity:              7,
-		StockWarningThreshold: ptr.To(int32(3)),
+		StockWarningThreshold: new(int32(3)),
 		StatusID:              mustParse(t, statusOutOfStock),
 		CategoryID:            mustParse(t, categoryBooks),
-		PublishedAt:           ptr.To(time.Date(2099, time.June, 1, 2, 3, 4, 123456000, time.UTC)),
+		PublishedAt:           new(time.Date(2099, time.June, 1, 2, 3, 4, 123456000, time.UTC)),
 		LockVersion:           version,
 		CreatedAt:             testCreatedAt,
 		UpdatedAt:             got.UpdatedAt,
@@ -211,7 +210,7 @@ func assertZeroStock(ctx context.Context, t *testing.T, db driver.DatabaseDriver
 	t.Helper()
 	row := takeProductRow(ctx, t, db, id)
 	assert.Equal(t, int32(0), row.Quantity)
-	assert.Equal(t, ptr.To(int32(0)), row.StockWarningThreshold)
+	assert.Equal(t, new(int32(0)), row.StockWarningThreshold)
 }
 
 // distinctAttributes は、列の取り違えを見分けられるよう、項目ごとに違う値を持つ公開中の商品の属性を返します。
@@ -227,13 +226,13 @@ func distinctAttributes(t *testing.T) domainproduct.Attributes {
 	require.NoError(t, err)
 	return domainproduct.Attributes{
 		Name:                  "列の確認の商品",
-		Description:           ptr.To("列の確認の説明"),
+		Description:           new("列の確認の説明"),
 		Price:                 price,
 		Quantity:              7,
-		StockWarningThreshold: ptr.To(3),
+		StockWarningThreshold: new(3),
 		Status:                statusRef,
 		Category:              categoryRef,
-		PublishedAt:           ptr.To(time.Date(2099, time.June, 1, 2, 3, 4, 123456000, time.UTC)),
+		PublishedAt:           new(time.Date(2099, time.June, 1, 2, 3, 4, 123456000, time.UTC)),
 	}
 }
 
@@ -371,10 +370,10 @@ func Test_repository_FindPublishedList(t *testing.T) {
 	// insertProbeSet は、tie ペア + 2 件 + 未公開(NULL) を probeKeyword 付きで挿入します。
 	insertProbeSet := func(ctx context.Context, t *testing.T, db driver.DatabaseDriver) {
 		t.Helper()
-		insertProduct(ctx, t, db, tieHigh, probeKeyword+"-A", nil, 1000, statusInStock, categoryElectronics, ptr.To(base))
-		insertProduct(ctx, t, db, tieLow, probeKeyword+"-B", nil, 1000, statusInStock, categoryElectronics, ptr.To(base))
-		insertProduct(ctx, t, db, mid, probeKeyword+"-C", nil, 1000, statusInStock, categoryElectronics, ptr.To(base.Add(-time.Hour)))
-		insertProduct(ctx, t, db, old, probeKeyword+"-D", nil, 1000, statusInStock, categoryElectronics, ptr.To(base.Add(-2*time.Hour)))
+		insertProduct(ctx, t, db, tieHigh, probeKeyword+"-A", nil, 1000, statusInStock, categoryElectronics, new(base))
+		insertProduct(ctx, t, db, tieLow, probeKeyword+"-B", nil, 1000, statusInStock, categoryElectronics, new(base))
+		insertProduct(ctx, t, db, mid, probeKeyword+"-C", nil, 1000, statusInStock, categoryElectronics, new(base.Add(-time.Hour)))
+		insertProduct(ctx, t, db, old, probeKeyword+"-D", nil, 1000, statusInStock, categoryElectronics, new(base.Add(-2*time.Hour)))
 		insertProduct(ctx, t, db, null, probeKeyword+"-NULL", nil, 1000, statusInStock, categoryElectronics, nil)
 	}
 
@@ -391,7 +390,7 @@ func Test_repository_FindPublishedList(t *testing.T) {
 
 				// 先頭ページ(limit=2): 公開日時降順・id降順で tieHigh, tieLow。
 				firstPage, err := repo.FindPublishedList(ctx, domainproduct.ListParams{
-					Keyword:     ptr.To(probeKeyword),
+					Keyword:     new(probeKeyword),
 					MinPrice:    &price,
 					MaxPrice:    &price,
 					MinQuantity: &quantity,
@@ -407,7 +406,7 @@ func Test_repository_FindPublishedList(t *testing.T) {
 				// 次ページ: 末尾行(tieLow)を境界に keyset を進めると mid → old。
 				last := firstPage[len(firstPage)-1]
 				secondPage, err := repo.FindPublishedList(ctx, domainproduct.ListParams{
-					Keyword:          ptr.To(probeKeyword),
+					Keyword:          new(probeKeyword),
 					MinPrice:         &price,
 					MaxPrice:         &price,
 					MinQuantity:      &quantity,
@@ -415,7 +414,7 @@ func Test_repository_FindPublishedList(t *testing.T) {
 					Limit:            2,
 					Ascending:        false,
 					AfterPublishedAt: last.PublishedAt(),
-					AfterID:          ptr.To(last.ID()),
+					AfterID:          new(last.ID()),
 				})
 				require.NoError(t, err)
 				require.Len(t, secondPage, 2)
@@ -424,7 +423,7 @@ func Test_repository_FindPublishedList(t *testing.T) {
 
 				// 未公開(NULL)行はどのページにも現れない。
 				all, err := repo.FindPublishedList(ctx, domainproduct.ListParams{
-					Keyword:   ptr.To(probeKeyword),
+					Keyword:   new(probeKeyword),
 					Limit:     100,
 					Ascending: false,
 				})
@@ -444,7 +443,7 @@ func Test_repository_FindPublishedList(t *testing.T) {
 				quantity := int32(10)
 
 				firstPage, err := repo.FindPublishedList(ctx, domainproduct.ListParams{
-					Keyword:     ptr.To(probeKeyword),
+					Keyword:     new(probeKeyword),
 					MinPrice:    &price,
 					MaxPrice:    &price,
 					MinQuantity: &quantity,
@@ -459,7 +458,7 @@ func Test_repository_FindPublishedList(t *testing.T) {
 
 				last := firstPage[len(firstPage)-1]
 				secondPage, err := repo.FindPublishedList(ctx, domainproduct.ListParams{
-					Keyword:          ptr.To(probeKeyword),
+					Keyword:          new(probeKeyword),
 					MinPrice:         &price,
 					MaxPrice:         &price,
 					MinQuantity:      &quantity,
@@ -467,7 +466,7 @@ func Test_repository_FindPublishedList(t *testing.T) {
 					Limit:            2,
 					Ascending:        true,
 					AfterPublishedAt: last.PublishedAt(),
-					AfterID:          ptr.To(last.ID()),
+					AfterID:          new(last.ID()),
 				})
 				require.NoError(t, err)
 				require.Len(t, secondPage, 2)
@@ -481,12 +480,12 @@ func Test_repository_FindPublishedList(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				bookID := "eeeeeeee-0000-4000-8000-0000000000b1"
-				insertProduct(ctx, t, testDB, tieHigh, probeKeyword+"-E", nil, 1000, statusInStock, categoryElectronics, ptr.To(base))
-				insertProduct(ctx, t, testDB, bookID, probeKeyword+"-BOOK", nil, 1000, statusInStock, categoryBooks, ptr.To(base))
+				insertProduct(ctx, t, testDB, tieHigh, probeKeyword+"-E", nil, 1000, statusInStock, categoryElectronics, new(base))
+				insertProduct(ctx, t, testDB, bookID, probeKeyword+"-BOOK", nil, 1000, statusInStock, categoryBooks, new(base))
 
 				categoryID := mustParse(t, categoryBooks)
 				page, err := repo.FindPublishedList(ctx, domainproduct.ListParams{
-					Keyword: ptr.To(probeKeyword), CategoryID: &categoryID,
+					Keyword: new(probeKeyword), CategoryID: &categoryID,
 					Limit:     10,
 					Ascending: false,
 				})
@@ -502,12 +501,12 @@ func Test_repository_FindPublishedList(t *testing.T) {
 			txm.WithinTx(func(ctx context.Context) {
 				bookID := "eeeeeeee-0000-4000-8000-0000000000b2"
 				clothesID := "eeeeeeee-0000-4000-8000-0000000000b3"
-				insertProduct(ctx, t, testDB, tieHigh, probeKeyword+"-CE", nil, 1000, statusInStock, categoryElectronics, ptr.To(base))
-				insertProduct(ctx, t, testDB, bookID, probeKeyword+"-CB", nil, 1000, statusInStock, categoryBooks, ptr.To(base))
-				insertProduct(ctx, t, testDB, clothesID, probeKeyword+"-CC", nil, 1000, statusInStock, categoryClothes, ptr.To(base))
+				insertProduct(ctx, t, testDB, tieHigh, probeKeyword+"-CE", nil, 1000, statusInStock, categoryElectronics, new(base))
+				insertProduct(ctx, t, testDB, bookID, probeKeyword+"-CB", nil, 1000, statusInStock, categoryBooks, new(base))
+				insertProduct(ctx, t, testDB, clothesID, probeKeyword+"-CC", nil, 1000, statusInStock, categoryClothes, new(base))
 
 				page, err := repo.FindPublishedList(ctx, domainproduct.ListParams{
-					Keyword:       ptr.To(probeKeyword),
+					Keyword:       new(probeKeyword),
 					CategoryCodes: []int16{categoryCodeElectronics, categoryCodeBooks},
 					Limit:         10,
 					Ascending:     false,
@@ -524,11 +523,11 @@ func Test_repository_FindPublishedList(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				insertProduct(ctx, t, testDB, tieHigh, probeKeyword+"-CZ", nil, 1000, statusInStock, categoryElectronics, ptr.To(base))
+				insertProduct(ctx, t, testDB, tieHigh, probeKeyword+"-CZ", nil, 1000, statusInStock, categoryElectronics, new(base))
 
 				// 非 nil の空スライスは「未指定」であり「どのコードにも一致しない」ではない。
 				page, err := repo.FindPublishedList(ctx, domainproduct.ListParams{
-					Keyword:       ptr.To(probeKeyword),
+					Keyword:       new(probeKeyword),
 					CategoryCodes: []int16{},
 					Limit:         10,
 					Ascending:     false,
@@ -543,10 +542,10 @@ func Test_repository_FindPublishedList(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				insertProduct(ctx, t, testDB, tieHigh, probeKeyword+"-CN", nil, 1000, statusInStock, categoryElectronics, ptr.To(base))
+				insertProduct(ctx, t, testDB, tieHigh, probeKeyword+"-CN", nil, 1000, statusInStock, categoryElectronics, new(base))
 
 				page, err := repo.FindPublishedList(ctx, domainproduct.ListParams{
-					Keyword:       ptr.To(probeKeyword),
+					Keyword:       new(probeKeyword),
 					CategoryCodes: []int16{maxCategoryCode},
 					Limit:         10,
 					Ascending:     false,
@@ -561,11 +560,11 @@ func Test_repository_FindPublishedList(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				outID := "eeeeeeee-0000-4000-8000-0000000000c2"
-				insertProduct(ctx, t, testDB, tieHigh, probeKeyword+"-SI", nil, 1000, statusInStock, categoryElectronics, ptr.To(base))
-				insertProduct(ctx, t, testDB, outID, probeKeyword+"-SO", nil, 1000, statusOutOfStock, categoryElectronics, ptr.To(base))
+				insertProduct(ctx, t, testDB, tieHigh, probeKeyword+"-SI", nil, 1000, statusInStock, categoryElectronics, new(base))
+				insertProduct(ctx, t, testDB, outID, probeKeyword+"-SO", nil, 1000, statusOutOfStock, categoryElectronics, new(base))
 
 				page, err := repo.FindPublishedList(ctx, domainproduct.ListParams{
-					Keyword:     ptr.To(probeKeyword),
+					Keyword:     new(probeKeyword),
 					StatusCodes: []int16{statusCodeInStock, statusCodeOutOfStock},
 					Limit:       10,
 					Ascending:   false,
@@ -583,11 +582,11 @@ func Test_repository_FindPublishedList(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				outID := "eeeeeeee-0000-4000-8000-0000000000c3"
-				insertProduct(ctx, t, testDB, tieHigh, probeKeyword+"-SX", nil, 1000, statusInStock, categoryElectronics, ptr.To(base))
-				insertProduct(ctx, t, testDB, outID, probeKeyword+"-SY", nil, 1000, statusOutOfStock, categoryElectronics, ptr.To(base))
+				insertProduct(ctx, t, testDB, tieHigh, probeKeyword+"-SX", nil, 1000, statusInStock, categoryElectronics, new(base))
+				insertProduct(ctx, t, testDB, outID, probeKeyword+"-SY", nil, 1000, statusOutOfStock, categoryElectronics, new(base))
 
 				page, err := repo.FindPublishedList(ctx, domainproduct.ListParams{
-					Keyword:     ptr.To(probeKeyword),
+					Keyword:     new(probeKeyword),
 					StatusCodes: []int16{statusCodeOutOfStock},
 					Limit:       10,
 					Ascending:   false,
@@ -603,11 +602,11 @@ func Test_repository_FindPublishedList(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				bookID := "eeeeeeee-0000-4000-8000-0000000000c4"
-				insertProduct(ctx, t, testDB, tieHigh, probeKeyword+"-AA", nil, 1000, statusInStock, categoryElectronics, ptr.To(base))
-				insertProduct(ctx, t, testDB, bookID, probeKeyword+"-AB", nil, 1000, statusInStock, categoryBooks, ptr.To(base.Add(time.Hour)))
+				insertProduct(ctx, t, testDB, tieHigh, probeKeyword+"-AA", nil, 1000, statusInStock, categoryElectronics, new(base))
+				insertProduct(ctx, t, testDB, bookID, probeKeyword+"-AB", nil, 1000, statusInStock, categoryBooks, new(base.Add(time.Hour)))
 
 				filter := domainproduct.SearchFilter{
-					Keyword:       ptr.To(probeKeyword),
+					Keyword:       new(probeKeyword),
 					CategoryCodes: []int16{categoryCodeElectronics, categoryCodeBooks},
 				}
 
@@ -623,7 +622,7 @@ func Test_repository_FindPublishedList(t *testing.T) {
 					Limit:            10,
 					Ascending:        true,
 					AfterPublishedAt: first[0].PublishedAt(),
-					AfterID:          ptr.To(first[0].ID()),
+					AfterID:          new(first[0].ID()),
 				})
 				require.NoError(t, err)
 				require.Len(t, next, 1)
@@ -636,12 +635,12 @@ func Test_repository_FindPublishedList(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				outID := "eeeeeeee-0000-4000-8000-0000000000c1"
-				insertProduct(ctx, t, testDB, tieHigh, probeKeyword+"-F", nil, 1000, statusInStock, categoryElectronics, ptr.To(base))
-				insertProduct(ctx, t, testDB, outID, probeKeyword+"-OUT", nil, 1000, statusOutOfStock, categoryElectronics, ptr.To(base))
+				insertProduct(ctx, t, testDB, tieHigh, probeKeyword+"-F", nil, 1000, statusInStock, categoryElectronics, new(base))
+				insertProduct(ctx, t, testDB, outID, probeKeyword+"-OUT", nil, 1000, statusOutOfStock, categoryElectronics, new(base))
 
 				statusID := mustParse(t, statusOutOfStock)
 				page, err := repo.FindPublishedList(ctx, domainproduct.ListParams{
-					Keyword: ptr.To(probeKeyword), StatusID: &statusID,
+					Keyword: new(probeKeyword), StatusID: &statusID,
 					Limit:     10,
 					Ascending: false,
 				})
@@ -658,7 +657,7 @@ func Test_repository_FindPublishedList(t *testing.T) {
 				nameHit := "eeeeeeee-0000-4000-8000-0000000000d1"
 				descHit := "eeeeeeee-0000-4000-8000-0000000000d2"
 				// name に一致。
-				insertProduct(ctx, t, testDB, nameHit, probeKeyword+"-NAME", nil, 1000, statusInStock, categoryElectronics, ptr.To(base))
+				insertProduct(ctx, t, testDB, nameHit, probeKeyword+"-NAME", nil, 1000, statusInStock, categoryElectronics, new(base))
 				// description に一致（name は非一致）。
 				insertProduct(
 					ctx,
@@ -666,15 +665,15 @@ func Test_repository_FindPublishedList(t *testing.T) {
 					testDB,
 					descHit,
 					"無関係な商品名",
-					ptr.To("これは "+probeKeyword+" を含む説明"),
+					new("これは "+probeKeyword+" を含む説明"),
 					1000,
 					statusInStock,
 					categoryElectronics,
-					ptr.To(base.Add(-time.Hour)),
+					new(base.Add(-time.Hour)),
 				)
 
 				page, err := repo.FindPublishedList(ctx, domainproduct.ListParams{
-					Keyword:   ptr.To(probeKeyword),
+					Keyword:   new(probeKeyword),
 					Limit:     10,
 					Ascending: false,
 				})
@@ -692,16 +691,16 @@ func Test_repository_FindPublishedList(t *testing.T) {
 				highID := "eeeeeeee-0000-4000-8000-0000000000f3"
 				priceInQuantityOutID := "eeeeeeee-0000-4000-8000-0000000000f4"
 				priceOutQuantityInID := "eeeeeeee-0000-4000-8000-0000000000f5"
-				insertProduct(ctx, t, testDB, lowID, probeKeyword+"-RANGE-LOW", nil, 999, statusInStock, categoryElectronics, ptr.To(base))
-				insertProduct(ctx, t, testDB, matchID, probeKeyword+"-RANGE-MATCH", nil, 1000, statusInStock, categoryElectronics, ptr.To(base))
-				insertProduct(ctx, t, testDB, highID, probeKeyword+"-RANGE-HIGH", nil, 1001, statusInStock, categoryElectronics, ptr.To(base))
+				insertProduct(ctx, t, testDB, lowID, probeKeyword+"-RANGE-LOW", nil, 999, statusInStock, categoryElectronics, new(base))
+				insertProduct(ctx, t, testDB, matchID, probeKeyword+"-RANGE-MATCH", nil, 1000, statusInStock, categoryElectronics, new(base))
+				insertProduct(ctx, t, testDB, highID, probeKeyword+"-RANGE-HIGH", nil, 1001, statusInStock, categoryElectronics, new(base))
 				insertProduct(
 					ctx, t, testDB, priceInQuantityOutID, probeKeyword+"-RANGE-QUANTITY-OUT", nil,
-					1000, statusInStock, categoryElectronics, ptr.To(base),
+					1000, statusInStock, categoryElectronics, new(base),
 				)
 				insertProduct(
 					ctx, t, testDB, priceOutQuantityInID, probeKeyword+"-RANGE-PRICE-OUT", nil,
-					1001, statusInStock, categoryElectronics, ptr.To(base),
+					1001, statusInStock, categoryElectronics, new(base),
 				)
 				setQuantity(ctx, t, testDB, 9, lowID)
 				setQuantity(ctx, t, testDB, 10, matchID, priceOutQuantityInID)
@@ -710,7 +709,7 @@ func Test_repository_FindPublishedList(t *testing.T) {
 				price := mustPriceFilter(t)
 				quantity := int32(10)
 				page, err := repo.FindPublishedList(ctx, domainproduct.ListParams{
-					Keyword:     ptr.To(probeKeyword + "-RANGE"),
+					Keyword:     new(probeKeyword + "-RANGE"),
 					MinPrice:    &price,
 					MaxPrice:    &price,
 					MinQuantity: &quantity,
@@ -735,7 +734,7 @@ func Test_repository_FindPublishedList(t *testing.T) {
 				insertSearchProbes(ctx, t, testDB, middle, low, high)
 
 				params := domainproduct.ListParams{
-					Keyword:   ptr.To(probeKeyword),
+					Keyword:   new(probeKeyword),
 					Limit:     1,
 					Ascending: true,
 				}
@@ -744,7 +743,7 @@ func Test_repository_FindPublishedList(t *testing.T) {
 					[]string{probeIDs[0], probeIDs[1], probeIDs[2]},
 					func(last *domainproduct.Product) (domainproduct.Products, error) {
 						if last != nil {
-							params.AfterPublishedAt, params.AfterID = last.PublishedAt(), ptr.To(last.ID())
+							params.AfterPublishedAt, params.AfterID = last.PublishedAt(), new(last.ID())
 						}
 						return repo.FindPublishedList(ctx, params)
 					},
@@ -763,7 +762,7 @@ func Test_repository_FindPublishedList(t *testing.T) {
 				insertSearchProbes(ctx, t, testDB, middle, low, high)
 
 				params := domainproduct.ListParams{
-					Keyword:   ptr.To(probeKeyword),
+					Keyword:   new(probeKeyword),
 					Limit:     1,
 					Ascending: false,
 				}
@@ -772,7 +771,7 @@ func Test_repository_FindPublishedList(t *testing.T) {
 					[]string{probeIDs[2], probeIDs[1], probeIDs[0]},
 					func(last *domainproduct.Product) (domainproduct.Products, error) {
 						if last != nil {
-							params.AfterPublishedAt, params.AfterID = last.PublishedAt(), ptr.To(last.ID())
+							params.AfterPublishedAt, params.AfterID = last.PublishedAt(), new(last.ID())
 						}
 						return repo.FindPublishedList(ctx, params)
 					},
@@ -799,12 +798,12 @@ func Test_repository_FindPublishedList(t *testing.T) {
 			txm.WithinTx(func(ctx context.Context) {
 				first, second := newSearchProbe(probeIDs[0], probeKeyword+"-1"), newSearchProbe(probeIDs[1], probeKeyword+"-2")
 				second.statusID, second.categoryID = statusOutOfStock, categoryBooks
-				second.description, second.threshold = ptr.To("説明"), ptr.To(int32(3))
+				second.description, second.threshold = new("説明"), new(int32(3))
 				insertSearchProbes(ctx, t, testDB, first, second)
 				insertProbeImages(ctx, t, testDB, first, second)
 
 				actual, err := repo.FindPublishedList(ctx, domainproduct.ListParams{
-					Keyword: ptr.To(probeKeyword), Limit: 10, Ascending: true,
+					Keyword: new(probeKeyword), Limit: 10, Ascending: true,
 				})
 				require.NoError(t, err)
 				require.Len(t, actual, 2)
@@ -812,8 +811,8 @@ func Test_repository_FindPublishedList(t *testing.T) {
 				assertOwnMastersAndImage(ctx, t, testDB, second, actual[1])
 				assert.Nil(t, actual[0].Description())
 				assert.Nil(t, actual[0].StockWarningThreshold())
-				assert.Equal(t, ptr.To("説明"), actual[1].Description())
-				assert.Equal(t, ptr.To(3), actual[1].StockWarningThreshold())
+				assert.Equal(t, new("説明"), actual[1].Description())
+				assert.Equal(t, new(3), actual[1].StockWarningThreshold())
 			})
 		})
 	})
@@ -837,10 +836,10 @@ func Test_repository_FindPublishedList(t *testing.T) {
 			txm.WithinTx(func(ctx context.Context) {
 				invalidID := "eeeeeeee-0000-4000-8000-0000000000e1"
 				// price=-1 はドメイン不変条件違反(再構築エラー)を誘発する。
-				insertProduct(ctx, t, testDB, invalidID, probeKeyword+"-BADPRICE", nil, -1, statusInStock, categoryElectronics, ptr.To(base))
+				insertProduct(ctx, t, testDB, invalidID, probeKeyword+"-BADPRICE", nil, -1, statusInStock, categoryElectronics, new(base))
 
 				actual, err := repo.FindPublishedList(ctx, domainproduct.ListParams{
-					Keyword:   ptr.To(probeKeyword),
+					Keyword:   new(probeKeyword),
 					Limit:     10,
 					Ascending: false,
 				})
@@ -905,10 +904,10 @@ func Test_repository_CountPublished(t *testing.T) {
 
 				price := mustPriceFilter(t)
 				count, err := repo.CountPublished(ctx, domainproduct.SearchFilter{
-					CategoryID: ptr.To(mustParse(t, categoryElectronics)),
-					StatusID:   ptr.To(mustParse(t, statusInStock)), Keyword: &keyword,
+					CategoryID: new(mustParse(t, categoryElectronics)),
+					StatusID:   new(mustParse(t, statusInStock)), Keyword: &keyword,
 					MinPrice: &price, MaxPrice: &price,
-					MinQuantity: ptr.To[int32](10), MaxQuantity: ptr.To[int32](10),
+					MinQuantity: new(int32(10)), MaxQuantity: new(int32(10)),
 				})
 				require.NoError(t, err)
 				assert.Equal(t, int64(1), count)
@@ -931,7 +930,7 @@ func Test_repository_CountPublished(t *testing.T) {
 				)
 
 				count, err := repo.CountPublished(ctx, domainproduct.SearchFilter{
-					CategoryID: ptr.To(mustParse(t, categoryElectronics)), Keyword: &keyword,
+					CategoryID: new(mustParse(t, categoryElectronics)), Keyword: &keyword,
 				})
 				require.NoError(t, err)
 				assert.Equal(t, int64(1), count)
@@ -1012,7 +1011,7 @@ func Test_repository_CountPublished(t *testing.T) {
 				)
 
 				count, err := repo.CountPublished(ctx, domainproduct.SearchFilter{
-					StatusID: ptr.To(mustParse(t, statusInStock)), Keyword: &keyword,
+					StatusID: new(mustParse(t, statusInStock)), Keyword: &keyword,
 				})
 				require.NoError(t, err)
 				assert.Equal(t, int64(1), count)
@@ -1031,7 +1030,7 @@ func Test_repository_CountPublished(t *testing.T) {
 				)
 				insertProduct(
 					ctx, t, testDB, "dddddddd-0000-4000-8000-00000000000f",
-					"unrelated-name", ptr.To("説明に"+keyword+"を含む"),
+					"unrelated-name", new("説明に"+keyword+"を含む"),
 					1000, statusInStock, categoryElectronics, &publishedAt,
 				)
 				insertProduct(
@@ -1092,7 +1091,7 @@ func Test_repository_CountPublished(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				count, err := repo.CountPublished(ctx, domainproduct.SearchFilter{
-					Keyword: ptr.To("COUNTPROBENOMATCH"),
+					Keyword: new("COUNTPROBENOMATCH"),
 				})
 				require.NoError(t, err)
 				assert.Equal(t, int64(0), count)
@@ -1118,7 +1117,7 @@ func Test_repository_CountPublished(t *testing.T) {
 					keyword+"-unpublished", nil, 1000, statusInStock, categoryElectronics, nil,
 				)
 
-				categoryID := ptr.To(mustParse(t, categoryElectronics))
+				categoryID := new(mustParse(t, categoryElectronics))
 				page, err := repo.FindPublishedList(ctx, domainproduct.ListParams{
 					CategoryID: categoryID, Keyword: &keyword,
 					Limit:     100,
@@ -1189,7 +1188,7 @@ func Test_repository_FindPublishedByID(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				insertProduct(ctx, t, testDB, publishedID, probeKeyword+"-PUB", ptr.To("説明"), 1999, statusInStock, categoryElectronics, ptr.To(base))
+				insertProduct(ctx, t, testDB, publishedID, probeKeyword+"-PUB", new("説明"), 1999, statusInStock, categoryElectronics, new(base))
 
 				got, err := repo.FindPublishedByID(ctx, mustParse(t, publishedID))
 				require.NoError(t, err)
@@ -1266,7 +1265,7 @@ func Test_repository_FindPublishedByID(t *testing.T) {
 			txm.WithinTx(func(ctx context.Context) {
 				invalidID := "ffffffff-0000-4000-8000-000000000003"
 				// price=-1 はドメイン不変条件違反(再構築エラー)を誘発する。公開述語を通すため published_at は設定する。
-				insertProduct(ctx, t, testDB, invalidID, probeKeyword+"-BADPRICE", nil, -1, statusInStock, categoryElectronics, ptr.To(base))
+				insertProduct(ctx, t, testDB, invalidID, probeKeyword+"-BADPRICE", nil, -1, statusInStock, categoryElectronics, new(base))
 
 				got, err := repo.FindPublishedByID(ctx, mustParse(t, invalidID))
 				assert.Nil(t, got)
@@ -1293,13 +1292,13 @@ func Test_rowToProduct(t *testing.T) {
 			row := model.Product{
 				ID:                    id,
 				Name:                  "商品",
-				Description:           ptr.To("説明"),
+				Description:           new("説明"),
 				Price:                 decimal.FromInt(1999),
 				Quantity:              100,
-				StockWarningThreshold: ptr.To(int32(10)),
+				StockWarningThreshold: new(int32(10)),
 				StatusID:              statusID,
 				CategoryID:            categoryID,
-				PublishedAt:           ptr.To(publishedAt),
+				PublishedAt:           new(publishedAt),
 				LockVersion:           3,
 				CreatedAt:             testCreatedAt,
 			}
@@ -1343,7 +1342,7 @@ func Test_rowToProduct(t *testing.T) {
 				Quantity:    100,
 				StatusID:    statusID,
 				CategoryID:  categoryID,
-				PublishedAt: ptr.To(publishedAt),
+				PublishedAt: new(publishedAt),
 				CreatedAt:   testCreatedAt,
 			}
 			got, err := rowToProduct(productRow{Product: row, StatusName: "在庫あり", CategoryName: "電子機器"}, nil)
@@ -1360,7 +1359,7 @@ func Test_rowToProduct(t *testing.T) {
 				Quantity:    100,
 				StatusID:    statusID,
 				CategoryID:  categoryID,
-				PublishedAt: ptr.To(publishedAt),
+				PublishedAt: new(publishedAt),
 				CreatedAt:   testCreatedAt,
 			}
 			got, err := rowToProduct(productRow{Product: row, StatusName: "", CategoryName: "電子機器"}, nil)
@@ -1377,7 +1376,7 @@ func Test_rowToProduct(t *testing.T) {
 				Quantity:    100,
 				StatusID:    statusID,
 				CategoryID:  categoryID,
-				PublishedAt: ptr.To(publishedAt),
+				PublishedAt: new(publishedAt),
 				CreatedAt:   testCreatedAt,
 			}
 			got, err := rowToProduct(productRow{Product: row, StatusName: "在庫あり", CategoryName: ""}, nil)
@@ -1394,7 +1393,7 @@ func Test_rowToProduct(t *testing.T) {
 				Quantity:    100,
 				StatusID:    statusID,
 				CategoryID:  categoryID,
-				PublishedAt: ptr.To(publishedAt),
+				PublishedAt: new(publishedAt),
 				LockVersion: 0,
 				CreatedAt:   testCreatedAt,
 			}
@@ -1432,13 +1431,13 @@ func Test_repository_Create(t *testing.T) {
 				require.NoError(t, err)
 				entity, err := domainproduct.New(id, domainproduct.Attributes{
 					Name:                  "作成商品",
-					Description:           ptr.To("<p>リッチテキスト説明</p>"),
+					Description:           new("<p>リッチテキスト説明</p>"),
 					Price:                 price,
 					Quantity:              100,
-					StockWarningThreshold: ptr.To(10),
+					StockWarningThreshold: new(10),
 					Status:                statusRef,
 					Category:              categoryRef,
-					PublishedAt:           ptr.To(publishedAt),
+					PublishedAt:           new(publishedAt),
 					Images: []domainproduct.Image{
 						domainproduct.NewImage(
 							uuidtestkit.NewTestFromSalt(t, "create_image_1"),
@@ -1514,7 +1513,7 @@ func Test_repository_Create(t *testing.T) {
 			txm.WithinTx(func(ctx context.Context) {
 				id := uuidtestkit.NewTestFromSalt(t, "create_zero_id")
 				attrs := distinctAttributes(t)
-				attrs.Quantity, attrs.StockWarningThreshold = 0, ptr.To(0)
+				attrs.Quantity, attrs.StockWarningThreshold = 0, new(0)
 				entity, err := domainproduct.New(id, attrs, testCreatedAt)
 				require.NoError(t, err)
 
@@ -1651,7 +1650,7 @@ func Test_repository_FindByID(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				insertProduct(ctx, t, testDB, versionedID, probeKeyword+"-VER", nil, 1999, statusInStock, categoryElectronics, ptr.To(base))
+				insertProduct(ctx, t, testDB, versionedID, probeKeyword+"-VER", nil, 1999, statusInStock, categoryElectronics, new(base))
 				// 初期値(1)との区別が付くよう、DB 側のバージョンだけを進めた行を用意する。
 				setVersion(ctx, t, testDB, 3, mustParse(t, versionedID))
 
@@ -1738,13 +1737,13 @@ func Test_repository_Update(t *testing.T) {
 				publishedAt := base.Add(24 * time.Hour)
 				require.NoError(t, entity.Update(domainproduct.Attributes{
 					Name:                  "更新後商品",
-					Description:           ptr.To("更新後の説明"),
+					Description:           new("更新後の説明"),
 					Price:                 price,
 					Quantity:              5,
-					StockWarningThreshold: ptr.To(3),
+					StockWarningThreshold: new(3),
 					Status:                statusRef,
 					Category:              categoryRef,
-					PublishedAt:           ptr.To(publishedAt),
+					PublishedAt:           new(publishedAt),
 				}))
 
 				version, err := repo.Update(ctx, entity)
@@ -1783,13 +1782,13 @@ func Test_repository_Update(t *testing.T) {
 				require.NoError(t, err)
 				entity, err := domainproduct.New(id, domainproduct.Attributes{
 					Name:                  "クリア対象商品",
-					Description:           ptr.To("<p>クリア前の説明</p>"),
+					Description:           new("<p>クリア前の説明</p>"),
 					Price:                 price,
 					Quantity:              5,
-					StockWarningThreshold: ptr.To(10),
+					StockWarningThreshold: new(10),
 					Status:                statusRef,
 					Category:              categoryRef,
-					PublishedAt:           ptr.To(base),
+					PublishedAt:           new(base),
 				}, testCreatedAt)
 				require.NoError(t, err)
 				require.NoError(t, repo.Create(ctx, entity))
@@ -1858,11 +1857,11 @@ func Test_repository_Update(t *testing.T) {
 			txm.WithinTx(func(ctx context.Context) {
 				id := uuidtestkit.NewTestFromSalt(t, "update_zero_id")
 				productfixture.InsertProduct(ctx, t, testDB, productfixture.Product{
-					ID: id, Name: probeKeyword + "-ZERO", Price: decimal.FromInt(1999), Quantity: 8, StockWarningThreshold: ptr.To(int32(5)),
+					ID: id, Name: probeKeyword + "-ZERO", Price: decimal.FromInt(1999), Quantity: 8, StockWarningThreshold: new(int32(5)),
 					StatusID: mustParse(t, statusInStock), CategoryID: mustParse(t, categoryElectronics),
 				})
 				attrs := distinctAttributes(t)
-				attrs.Quantity, attrs.StockWarningThreshold = 0, ptr.To(0)
+				attrs.Quantity, attrs.StockWarningThreshold = 0, new(0)
 				entity, err := domainproduct.Reconstruct(id, attrs, 1, testCreatedAt)
 				require.NoError(t, err)
 
@@ -1878,7 +1877,7 @@ func Test_repository_Update(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				id := uuidtestkit.NewTestFromSalt(t, "update_discontinued_id")
-				insertProduct(ctx, t, testDB, id.String(), probeKeyword+"-DISC", nil, 1999, statusInStock, categoryElectronics, ptr.To(base))
+				insertProduct(ctx, t, testDB, id.String(), probeKeyword+"-DISC", nil, 1999, statusInStock, categoryElectronics, new(base))
 				attrs := distinctAttributes(t)
 				attrs.PublishedAt = nil
 				discontinuedAt := time.Date(2099, time.July, 2, 3, 4, 5, 0, time.UTC)
@@ -2044,7 +2043,7 @@ func Test_repository_Update(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				insertProduct(ctx, t, testDB, conflictID, probeKeyword+"-CONFLICT", nil, 1999, statusInStock, categoryElectronics, ptr.To(base))
+				insertProduct(ctx, t, testDB, conflictID, probeKeyword+"-CONFLICT", nil, 1999, statusInStock, categoryElectronics, new(base))
 
 				stale, err := repo.FindByID(ctx, mustParse(t, conflictID))
 				require.NoError(t, err)
@@ -2086,7 +2085,7 @@ func Test_repository_Update(t *testing.T) {
 			ctx := t.Context()
 			isolated := newIsolatedRepository(t, "products", "product_images")
 			insertProduct(
-				ctx, t, isolated.db, conflictID, probeKeyword+"-OTHER", nil, 1999, statusInStock, categoryElectronics, ptr.To(base),
+				ctx, t, isolated.db, conflictID, probeKeyword+"-OTHER", nil, 1999, statusInStock, categoryElectronics, new(base),
 			)
 			before := findAllProductRows(ctx, t, isolated.db)
 
@@ -2217,7 +2216,7 @@ func Test_repository_LockByID(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				insertProduct(ctx, t, testDB, versionedID, probeKeyword+"-LOCK-VER", nil, 1999, statusInStock, categoryElectronics, ptr.To(base))
+				insertProduct(ctx, t, testDB, versionedID, probeKeyword+"-LOCK-VER", nil, 1999, statusInStock, categoryElectronics, new(base))
 				// 初期値(1)との区別が付くよう、DB 側のバージョンだけを進めた行を用意する。
 				setVersion(ctx, t, testDB, 4, mustParse(t, versionedID))
 
@@ -2276,7 +2275,7 @@ func assertBatchProductFetchContract(
 
 			txm.WithinTx(func(ctx context.Context) {
 				// 挿入順を id 降順にし、戻り値が挿入順ではなく id 昇順であることを検証する。
-				insertProduct(ctx, t, testDB, highID, probeKeyword+"-"+nameTag+"-PUB", nil, 1999, statusInStock, categoryElectronics, ptr.To(base))
+				insertProduct(ctx, t, testDB, highID, probeKeyword+"-"+nameTag+"-PUB", nil, 1999, statusInStock, categoryElectronics, new(base))
 				insertProduct(ctx, t, testDB, lowID, probeKeyword+"-"+nameTag+"-UNPUB", nil, 2999, statusInStock, categoryElectronics, nil)
 
 				got, err := fetch(ctx, []uuid.UUID{mustParse(t, highID), mustParse(t, lowID)})
@@ -2307,7 +2306,7 @@ func assertBatchProductFetchContract(
 				existing := idPrefix + "000000000003"
 				insertProduct(
 					ctx, t, testDB, existing, probeKeyword+"-"+nameTag+"-PARTIAL", nil,
-					1999, statusInStock, categoryElectronics, ptr.To(base),
+					1999, statusInStock, categoryElectronics, new(base),
 				)
 
 				ids := []uuid.UUID{mustParse(t, existing), uuidtestkit.NewTestFromSalt(t, nameTag+"_missing")}
@@ -2437,7 +2436,7 @@ func Test_repository_UpdateStock(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				insertProduct(ctx, t, testDB, adjustedID, probeKeyword+"-STOCK", nil, 1999, statusInStock, categoryElectronics, ptr.To(base))
+				insertProduct(ctx, t, testDB, adjustedID, probeKeyword+"-STOCK", nil, 1999, statusInStock, categoryElectronics, new(base))
 
 				entity, err := repo.LockByID(ctx, mustParse(t, adjustedID))
 				require.NoError(t, err)
@@ -2466,11 +2465,11 @@ func Test_repository_UpdateStock(t *testing.T) {
 					testDB,
 					untouchedID,
 					probeKeyword+"-STOCK-KEEP",
-					ptr.To("据え置きの説明"),
+					new("据え置きの説明"),
 					1999,
 					statusInStock,
 					categoryElectronics,
-					ptr.To(base),
+					new(base),
 				)
 
 				entity, err := repo.LockByID(ctx, mustParse(t, untouchedID))
@@ -2506,7 +2505,7 @@ func Test_repository_UpdateStock(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				insertProduct(ctx, t, testDB, conflictID, probeKeyword+"-STOCK-CONFLICT", nil, 1999, statusInStock, categoryElectronics, ptr.To(base))
+				insertProduct(ctx, t, testDB, conflictID, probeKeyword+"-STOCK-CONFLICT", nil, 1999, statusInStock, categoryElectronics, new(base))
 
 				stale, err := repo.FindByID(ctx, mustParse(t, conflictID))
 				require.NoError(t, err)
@@ -2537,7 +2536,7 @@ func Test_repository_UpdateStock(t *testing.T) {
 			ctx := t.Context()
 			isolated := newIsolatedRepository(t, "products", "product_images")
 			insertProduct(
-				ctx, t, isolated.db, conflictID, probeKeyword+"-OTHER", nil, 1999, statusInStock, categoryElectronics, ptr.To(base),
+				ctx, t, isolated.db, conflictID, probeKeyword+"-OTHER", nil, 1999, statusInStock, categoryElectronics, new(base),
 			)
 			before := findAllProductRows(ctx, t, isolated.db)
 
@@ -2614,9 +2613,9 @@ func Test_repository_UpdateStock_concurrentRowLock(t *testing.T) {
 	productID := mustParse(t, "9a592000-0000-4000-8000-000000000001")
 
 	t.Cleanup(func() {
-		_ = txm.Do(context.Background(), func(ctx context.Context) error {
+		require.NoError(t, txm.Do(context.Background(), func(ctx context.Context) error {
 			return deleteProduct(ctx, testDB, productID)
-		})
+		}))
 	})
 
 	// 両 tx から見える commit 済みの在庫 10・バージョン 1 の行を用意する。
@@ -2719,7 +2718,7 @@ func Test_repository_Count(t *testing.T) {
 					Create(
 						&model.Product{
 							ID: mustParse(t, "e1000000-0000-4000-8000-000000000001"), Name: "集計対象の公開商品", Price: price,
-							StatusID: mustParse(t, statusInStock), CategoryID: mustParse(t, categoryElectronics), PublishedAt: ptr.To(time.Now()),
+							StatusID: mustParse(t, statusInStock), CategoryID: mustParse(t, categoryElectronics), PublishedAt: new(time.Now()),
 						},
 						&model.Product{
 							ID: mustParse(t, "e1000000-0000-4000-8000-000000000002"), Name: "集計対象の非公開商品", Price: price,
@@ -2783,7 +2782,7 @@ func insertStockProduct(
 func insertNegativePriceLowStockProduct(ctx context.Context, t *testing.T, db driver.DatabaseDriver, id string) {
 	t.Helper()
 	productfixture.InsertProduct(ctx, t, db, productfixture.Product{
-		ID: mustParse(t, id), Name: "在庫僅少-価格不正", Price: decimal.FromInt(-1), StockWarningThreshold: ptr.To(int32(100)),
+		ID: mustParse(t, id), Name: "在庫僅少-価格不正", Price: decimal.FromInt(-1), StockWarningThreshold: new(int32(100)),
 		StatusID: mustParse(t, statusInStock), CategoryID: mustParse(t, categoryElectronics),
 	})
 }
@@ -2812,12 +2811,12 @@ func Test_repository_FindAllLowStock(t *testing.T) {
 
 	insertProbeSet := func(ctx context.Context, t *testing.T, db driver.DatabaseDriver) {
 		t.Helper()
-		insertStockProduct(ctx, t, db, below, "在庫僅少-閾値未満", 50, ptr.To(int32(100)), &publishedAt)
-		insertStockProduct(ctx, t, db, unpublished, "在庫僅少-未公開", 55, ptr.To(int32(100)), nil)
-		insertStockProduct(ctx, t, db, tieLow, "在庫僅少-同数A", 60, ptr.To(int32(100)), &publishedAt)
-		insertStockProduct(ctx, t, db, tieHigh, "在庫僅少-同数B", 60, ptr.To(int32(100)), &publishedAt)
-		insertStockProduct(ctx, t, db, equal, "在庫僅少-閾値ちょうど", 100, ptr.To(int32(100)), &publishedAt)
-		insertStockProduct(ctx, t, db, above, "在庫十分-閾値超過", 101, ptr.To(int32(100)), &publishedAt)
+		insertStockProduct(ctx, t, db, below, "在庫僅少-閾値未満", 50, new(int32(100)), &publishedAt)
+		insertStockProduct(ctx, t, db, unpublished, "在庫僅少-未公開", 55, new(int32(100)), nil)
+		insertStockProduct(ctx, t, db, tieLow, "在庫僅少-同数A", 60, new(int32(100)), &publishedAt)
+		insertStockProduct(ctx, t, db, tieHigh, "在庫僅少-同数B", 60, new(int32(100)), &publishedAt)
+		insertStockProduct(ctx, t, db, equal, "在庫僅少-閾値ちょうど", 100, new(int32(100)), &publishedAt)
+		insertStockProduct(ctx, t, db, above, "在庫十分-閾値超過", 101, new(int32(100)), &publishedAt)
 		insertStockProduct(ctx, t, db, noThreshold, "閾値未設定-在庫ゼロ", 0, nil, &publishedAt)
 	}
 
@@ -3024,10 +3023,10 @@ func Test_repository_FindAllList(t *testing.T) {
 
 	insertProbeSet := func(ctx context.Context, t *testing.T, db driver.DatabaseDriver) {
 		t.Helper()
-		insertProductAt(ctx, t, db, tieHigh, allKeyword+"-A", ptr.To(base), base)
+		insertProductAt(ctx, t, db, tieHigh, allKeyword+"-A", new(base), base)
 		insertProductAt(ctx, t, db, tieLow, allKeyword+"-B", nil, base)
 		insertProductAt(ctx, t, db, mid, allKeyword+"-C", nil, base.Add(-time.Hour))
-		insertProductAt(ctx, t, db, oldest, allKeyword+"-D", ptr.To(base), base.Add(-2*time.Hour))
+		insertProductAt(ctx, t, db, oldest, allKeyword+"-D", new(base), base.Add(-2*time.Hour))
 	}
 
 	probeFilter := func(t *testing.T) domainproduct.SearchFilter {
@@ -3035,7 +3034,7 @@ func Test_repository_FindAllList(t *testing.T) {
 		price := mustPriceFilter(t)
 		quantity := int32(10)
 		return domainproduct.SearchFilter{
-			Keyword:     ptr.To(allKeyword),
+			Keyword:     new(allKeyword),
 			MinPrice:    &price,
 			MaxPrice:    &price,
 			MinQuantity: &quantity,
@@ -3109,7 +3108,7 @@ func Test_repository_FindAllList(t *testing.T) {
 				insertProbeSet(ctx, t, testDB)
 
 				filter := probeFilter(t)
-				filter.Keyword = ptr.To(allKeyword + "-C")
+				filter.Keyword = new(allKeyword + "-C")
 				actual, err := repo.FindAllList(ctx, domainproduct.AllListParams{
 					SearchFilter: filter,
 					Limit:        10,
@@ -3128,11 +3127,11 @@ func Test_repository_FindAllList(t *testing.T) {
 				low, middle := newSearchProbe(probeIDs[0], probeKeyword+"-1"), newSearchProbe(probeIDs[1], probeKeyword+"-2")
 				high := newSearchProbe(probeIDs[2], probeKeyword+"-3")
 				// 公開日時だけを ID と違う順にして、公開日時でページを送る誤りを見つけられるようにします。
-				low.publishedAt, high.publishedAt = ptr.To(searchBase.Add(time.Hour)), ptr.To(searchBase.Add(2*time.Hour))
+				low.publishedAt, high.publishedAt = new(searchBase.Add(time.Hour)), new(searchBase.Add(2*time.Hour))
 				insertSearchProbes(ctx, t, testDB, middle, low, high)
 
 				params := domainproduct.AllListParams{
-					Keyword:   ptr.To(probeKeyword),
+					Keyword:   new(probeKeyword),
 					Limit:     1,
 					Ascending: true,
 				}
@@ -3141,7 +3140,7 @@ func Test_repository_FindAllList(t *testing.T) {
 					[]string{probeIDs[0], probeIDs[1], probeIDs[2]},
 					func(last *domainproduct.Product) (domainproduct.Products, error) {
 						if last != nil {
-							params.AfterCreatedAt, params.AfterID = ptr.To(last.CreatedAt()), ptr.To(last.ID())
+							params.AfterCreatedAt, params.AfterID = new(last.CreatedAt()), new(last.ID())
 						}
 						return repo.FindAllList(ctx, params)
 					},
@@ -3156,11 +3155,11 @@ func Test_repository_FindAllList(t *testing.T) {
 				low, middle := newSearchProbe(probeIDs[0], probeKeyword+"-1"), newSearchProbe(probeIDs[1], probeKeyword+"-2")
 				high := newSearchProbe(probeIDs[2], probeKeyword+"-3")
 				// 公開日時だけを ID と違う順にして、公開日時でページを送る誤りを見つけられるようにします。
-				low.publishedAt, high.publishedAt = ptr.To(searchBase.Add(time.Hour)), ptr.To(searchBase.Add(2*time.Hour))
+				low.publishedAt, high.publishedAt = new(searchBase.Add(time.Hour)), new(searchBase.Add(2*time.Hour))
 				insertSearchProbes(ctx, t, testDB, middle, low, high)
 
 				params := domainproduct.AllListParams{
-					Keyword:   ptr.To(probeKeyword),
+					Keyword:   new(probeKeyword),
 					Limit:     1,
 					Ascending: false,
 				}
@@ -3169,7 +3168,7 @@ func Test_repository_FindAllList(t *testing.T) {
 					[]string{probeIDs[2], probeIDs[1], probeIDs[0]},
 					func(last *domainproduct.Product) (domainproduct.Products, error) {
 						if last != nil {
-							params.AfterCreatedAt, params.AfterID = ptr.To(last.CreatedAt()), ptr.To(last.ID())
+							params.AfterCreatedAt, params.AfterID = new(last.CreatedAt()), new(last.ID())
 						}
 						return repo.FindAllList(ctx, params)
 					},
@@ -3197,13 +3196,13 @@ func Test_repository_FindAllList(t *testing.T) {
 				first, second := newSearchProbe(probeIDs[0], probeKeyword+"-1"), newSearchProbe(probeIDs[1], probeKeyword+"-2")
 				second.statusID, second.categoryID = statusOutOfStock, categoryBooks
 				discontinuedAt := searchBase.Add(time.Hour)
-				second.description, second.threshold = ptr.To("説明"), ptr.To(int32(3))
+				second.description, second.threshold = new("説明"), new(int32(3))
 				second.publishedAt, second.discontinuedAt = nil, &discontinuedAt
 				insertSearchProbes(ctx, t, testDB, first, second)
 				insertProbeImages(ctx, t, testDB, first, second)
 
 				actual, err := repo.FindAllList(ctx, domainproduct.AllListParams{
-					Keyword: ptr.To(probeKeyword), Limit: 10, Ascending: true,
+					Keyword: new(probeKeyword), Limit: 10, Ascending: true,
 				})
 				require.NoError(t, err)
 				require.Len(t, actual, 2)
@@ -3212,8 +3211,8 @@ func Test_repository_FindAllList(t *testing.T) {
 				assert.Nil(t, actual[0].Description())
 				assert.Nil(t, actual[0].StockWarningThreshold())
 				assert.Nil(t, actual[0].DiscontinuedAt())
-				assert.Equal(t, ptr.To("説明"), actual[1].Description())
-				assert.Equal(t, ptr.To(3), actual[1].StockWarningThreshold())
+				assert.Equal(t, new("説明"), actual[1].Description())
+				assert.Equal(t, new(3), actual[1].StockWarningThreshold())
 				assert.Nil(t, actual[1].PublishedAt())
 				require.NotNil(t, actual[1].DiscontinuedAt())
 				assert.True(t, discontinuedAt.Equal(*actual[1].DiscontinuedAt()))
@@ -3234,10 +3233,10 @@ func Test_repository_FindAllList(t *testing.T) {
 				insertSearchProbes(ctx, t, testDB, hit, otherCategory, otherStatus, live, draft)
 
 				filter := domainproduct.SearchFilter{
-					Keyword:       ptr.To(probeKeyword),
+					Keyword:       new(probeKeyword),
 					CategoryCodes: []int16{categoryCodeElectronics},
 					StatusCodes:   []int16{statusCodeInStock},
-					Discontinued:  ptr.To(true),
+					Discontinued:  new(true),
 				}
 				actual, err := repo.FindAllList(ctx, domainproduct.AllListParams{SearchFilter: filter, Limit: 10})
 				require.NoError(t, err)
@@ -3293,14 +3292,14 @@ func Test_repository_CountAll(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				insertProductAt(ctx, t, testDB, "eeeeeeee-2222-4000-8000-000000000001",
-					countKeyword+"-A", ptr.To(base), base)
+					countKeyword+"-A", new(base), base)
 				insertProductAt(ctx, t, testDB, "eeeeeeee-2222-4000-8000-000000000002",
 					countKeyword+"-B", nil, base)
 
 				price := mustPriceFilter(t)
 				quantity := int32(10)
 				filter := domainproduct.SearchFilter{
-					Keyword:     ptr.To(countKeyword),
+					Keyword:     new(countKeyword),
 					MinPrice:    &price,
 					MaxPrice:    &price,
 					MinQuantity: &quantity,
@@ -3322,7 +3321,7 @@ func Test_repository_CountAll(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				actual, err := repo.CountAll(ctx, domainproduct.SearchFilter{
-					Keyword: ptr.To("countall-no-such-keyword"),
+					Keyword: new("countall-no-such-keyword"),
 				})
 				require.NoError(t, err)
 				assert.Equal(t, int64(0), actual)
@@ -3340,13 +3339,13 @@ func Test_repository_CountAll(t *testing.T) {
 				insertSearchProbes(ctx, t, testDB, hit, otherCategory, firstStatus, secondStatus)
 
 				byCategory, err := repo.CountAll(ctx, domainproduct.SearchFilter{
-					Keyword: ptr.To(probeKeyword), CategoryCodes: []int16{categoryCodeBooks},
+					Keyword: new(probeKeyword), CategoryCodes: []int16{categoryCodeBooks},
 				})
 				require.NoError(t, err)
 				assert.Equal(t, int64(1), byCategory)
 
 				byStatus, err := repo.CountAll(ctx, domainproduct.SearchFilter{
-					Keyword: ptr.To(probeKeyword), StatusCodes: []int16{statusCodeOutOfStock},
+					Keyword: new(probeKeyword), StatusCodes: []int16{statusCodeOutOfStock},
 				})
 				require.NoError(t, err)
 				assert.Equal(t, int64(2), byStatus)
@@ -3367,10 +3366,10 @@ func Test_repository_CountAll(t *testing.T) {
 				insertSearchProbes(ctx, t, testDB, hit, otherCategory, otherStatus, live, draft)
 
 				filter := domainproduct.SearchFilter{
-					Keyword:       ptr.To(probeKeyword),
+					Keyword:       new(probeKeyword),
 					CategoryCodes: []int16{categoryCodeElectronics},
 					StatusCodes:   []int16{statusCodeInStock},
-					Discontinued:  ptr.To(true),
+					Discontinued:  new(true),
 				}
 				actual, err := repo.CountAll(ctx, filter)
 				require.NoError(t, err)

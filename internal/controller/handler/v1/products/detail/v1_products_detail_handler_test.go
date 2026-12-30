@@ -18,7 +18,6 @@ import (
 	mock_product "go-boilerplate/internal/usecase/product/mock"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
 	"go-boilerplate/pkg/patch"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/safecast"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
@@ -51,15 +50,15 @@ func newProductView(t *testing.T, salt string) productuc.ProductView {
 	return productuc.ProductView{
 		ID:                    uuidtestkit.NewTestFromSalt(t, salt),
 		Name:                  "商品-" + salt,
-		Description:           ptr.To("説明-" + salt),
+		Description:           new("説明-" + salt),
 		Price:                 decimaltestkit.MustParse(t, "19.99"),
 		Quantity:              100,
-		StockWarningThreshold: ptr.To(10),
+		StockWarningThreshold: new(10),
 		StatusID:              uuidtestkit.NewTestFromSalt(t, salt+"_status"),
 		StatusName:            "在庫あり",
 		CategoryID:            uuidtestkit.NewTestFromSalt(t, salt+"_category"),
 		CategoryName:          "電子機器",
-		PublishedAt:           ptr.To(time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)),
+		PublishedAt:           new(time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)),
 		Images: []productuc.ProductImageItemView{
 			{Path: "products/" + salt + ".png", DisplaySort: 1},
 		},
@@ -182,11 +181,11 @@ func newPatchProductsDetailRequest(t *testing.T, productID uuid.UUID) gen.PatchP
 		ProductId: productID.ToPrimitive(),
 		Body: &gen.ProductPatchRequest{
 			Version:               7,
-			Name:                  ptr.To("更新後の商品名"),
-			Price:                 ptr.To("29.99"),
-			Quantity:              ptr.To(int32(50)),
-			CategoryId:            ptr.To(uuidtestkit.NewTestFromSalt(t, "patch_category").ToPrimitive()),
-			StatusId:              ptr.To(uuidtestkit.NewTestFromSalt(t, "patch_status").ToPrimitive()),
+			Name:                  new("更新後の商品名"),
+			Price:                 new("29.99"),
+			Quantity:              new(int32(50)),
+			CategoryId:            new(uuidtestkit.NewTestFromSalt(t, "patch_category").ToPrimitive()),
+			StatusId:              new(uuidtestkit.NewTestFromSalt(t, "patch_status").ToPrimitive()),
 			Description:           nullable.NewNullableWithValue("<p>更新後の説明</p>"),
 			StockWarningThreshold: nullable.NewNullableWithValue(int32(5)),
 			PublishedAt:           nullable.NewNullableWithValue(patchPublishedAt),
@@ -512,7 +511,7 @@ func Test_toProductResponse(t *testing.T) {
 			dto := newProductView(t, "conv_boundary")
 			dto.Quantity = math.MaxInt32
 			dto.Version = math.MaxInt32
-			dto.StockWarningThreshold = ptr.To(math.MaxInt32)
+			dto.StockWarningThreshold = new(math.MaxInt32)
 
 			actual, err := toProductResponse(dto)
 			require.NoError(t, err)
@@ -538,7 +537,7 @@ func Test_toProductResponse(t *testing.T) {
 		t.Run("在庫警告閾値がint32の範囲を超える場合、オーバーフローとして返す", func(t *testing.T) {
 			t.Parallel()
 			dto := newProductView(t, "conv_over_threshold")
-			dto.StockWarningThreshold = ptr.To(math.MaxInt32 + 1)
+			dto.StockWarningThreshold = new(math.MaxInt32 + 1)
 
 			_, err := toProductResponse(dto)
 			require.ErrorIs(t, err, safecast.ErrOverflow)
