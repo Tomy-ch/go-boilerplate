@@ -680,6 +680,24 @@ description. **Read the run record and the planning-stage sidecar, and work down
 trip-wire recorded rather than halted on lands here, and these files are the only place they all
 survive.
 
+### Temporary databases and files this run created
+
+When you create a temporary schema, database or directory for a comparison or a check, write its exact
+name and the command that created it in the run record at that moment. At the end of the run, delete an
+item only when all of these hold:
+
+- The run record says that this run created it. A matching name or prefix is not proof.
+- Nothing uses it any more.
+- The command names that one item. No wildcard, no prune, no force.
+
+Never delete the databases of a slot, the shared infrastructure and its volumes, anything in another
+worktree or in the user's checkout, or anything that existed before this run. When you are not sure,
+leave it and list it in the handover.
+
+This section grants no permission. A command that is denied or waits for a confirmation stays so: do not
+look for another way to do it, and list what remains. The record stops counting when the run ends; a
+later run asks before it deletes anything left behind.
+
 ## Delegating without double-asking
 
 Sub-skills ask their own questions. Since this skill already settled them with the user, pass the
