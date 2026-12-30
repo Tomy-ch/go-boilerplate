@@ -86,7 +86,7 @@ func NewAuthenticator(
 
 		if !isBearerScheme(input.SecurityScheme) {
 			failure := withHTTPStatus(xerrors.Wrap(ErrUnauthorizedSchemeUnsupported, input.SecuritySchemeName))
-			//nolint:contextcheck // 同上
+			//nolint:contextcheck // input が内包する request の context のスロットへ書き戻すため
 			ctxhelper.SetAuthnFailure(req.Context(), failure)
 			return failure
 		}
@@ -119,11 +119,7 @@ func NewAuthenticator(
 
 		//nolint:contextcheck // input が内包する request の context のスロットへ書き戻すため
 		if !ctxhelper.SetAuthn(req.Context(), *authn) {
-			failure := withHTTPStatus(ErrAuthnSlotNotFound)
-			// 認証は成立したが結果を運べていない。記録しなければ、認証済みの主体が匿名として通る。
-			//nolint:contextcheck // 同上
-			ctxhelper.SetAuthnFailure(req.Context(), failure)
-			return failure
+			return withHTTPStatus(ErrAuthnSlotNotFound)
 		}
 		return nil
 	}, nil

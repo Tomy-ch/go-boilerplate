@@ -238,7 +238,7 @@ classes = ["mise"]
 classes = ["mise"]
 
 [job."go-test.yaml:go-test"]
-classes = ["image"]
+classes = ["mise"]
 
 [job."go-test-cache-warm.yaml:go-test-cache-warm"]
 classes = ["mise"]

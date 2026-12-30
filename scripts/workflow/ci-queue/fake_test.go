@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -35,6 +36,8 @@ type fakeGh struct {
 	// refuse と ignore は、操作を断る実行と、受け付けても変わらない実行。
 	refuse map[int64]bool
 	ignore map[int64]bool
+	// jobs は、実行ごとの job の結果。
+	jobs map[int64][]workflowJob
 	// onPost は、操作を受け付けた直後に呼ぶ。
 	onPost   func(id int64)
 	answer   func(call string) ([]byte, bool, error)
@@ -49,7 +52,7 @@ func (brokenWriter) Write([]byte) (int, error) {
 func newFakeGh(runs ...workflowRun) *fakeGh {
 	return &fakeGh{
 		pr:   pullRequest{Number: prNumber, Title: "題", State: stateOpen, Head: head, Base: "main", Merge: "CLEAN"},
-		runs: runs, refuse: map[int64]bool{}, ignore: map[int64]bool{},
+		runs: runs, refuse: map[int64]bool{}, ignore: map[int64]bool{}, jobs: map[int64][]workflowJob{},
 	}
 }
 
@@ -74,6 +77,8 @@ func (f *fakeGh) Output(_ context.Context, _ string, _ []string, name string, ar
 		return nil, f.post(args[len(args)-1])
 	case strings.Contains(call, "head_sha="+f.pr.Head+"&event=pull_request&"):
 		return page(len(f.runs), f.runs...), nil
+	case strings.Contains(call, "/jobs?"):
+		return f.jobPage(args[len(args)-1])
 	case strings.Contains(call, "?status="):
 		return page(2), nil
 	}
@@ -128,6 +133,19 @@ func (f *fakeGh) post(endpoint string) error {
 	}
 
 	return nil
+}
+
+func (f *fakeGh) jobPage(endpoint string) ([]byte, error) {
+	for _, run := range f.runs {
+		if strings.HasSuffix(endpoint, fmt.Sprintf("/runs/%d/attempts/%d/jobs?per_page=100", run.ID, run.Attempt)) {
+			jobs := append([]workflowJob{}, f.jobs[run.ID]...)
+			total := len(jobs)
+
+			return json.Marshal(jobPage{Total: &total, Jobs: jobs})
+		}
+	}
+
+	return nil, xerrors.Wrap(errGh, endpoint)
 }
 
 func (f *fakeGh) apply(id int64, action string) {

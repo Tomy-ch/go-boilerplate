@@ -77,7 +77,7 @@ func (s *streamTicket) Authenticate(validatorCtx context.Context, input *openapi
 		return ErrStreamGrantSlotNotFound
 	}
 
-	//nolint:contextcheck // 同上
+	//nolint:contextcheck // input が内包する request の context のスロットへ書き戻すため
 	if !ctxhelper.SetStreamRevalidator(ctx, func(ctx context.Context) error {
 		_, err := s.verifier.Verify(ctx, value, destination)
 
