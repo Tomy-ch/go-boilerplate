@@ -50,6 +50,7 @@ BEGIN
 
     IF
         has_schema_privilege('app', 'public', 'CREATE')
+        OR has_database_privilege('app', current_database(), 'CREATE')
         OR EXISTS (
             SELECT FROM pg_shdepend AS d
             WHERE d.refclassid = 'pg_authid'::regclass AND d.refobjid = 'app'::regrole

@@ -389,6 +389,7 @@ func TestAppLoginRole(t *testing.T) {
 		t.Run("アプリの役割でつなぎ、行を足して、ロックを取って読める", func(t *testing.T) {
 			t.Parallel()
 
+			testkit.HoldSuiteSerialization(t, testkit.NewTestDB(t))
 			require.NoError(t, withinAppTx(t, func(ctx context.Context, db driver.DatabaseDriver) error {
 				user, err := readCurrentUser(ctx, db)
 				if err != nil {
