@@ -21,14 +21,14 @@ approved=$2
 cd "$(dirname "$0")/../.."
 origin=$(git remote get-url origin 2>/dev/null) || origin=
 case "${origin%.git}" in
-  https://github.com/Tomy-ch/go-boilerplate|git@github.com:Tomy-ch/go-boilerplate|ssh://git@github.com/Tomy-ch/go-boilerplate) ;;
+  https://github.com/CompLever/go-boilerplate|git@github.com:CompLever/go-boilerplate|ssh://git@github.com/CompLever/go-boilerplate) ;;
   *)
     printf '%s\n' 'GBP を origin に設定したチェックアウトで実行してください。' >&2
     exit 1
     ;;
 esac
 
-repo=github.com/Tomy-ch/go-boilerplate
+repo=github.com/CompLever/go-boilerplate
 read_base() {
   base=$(gh pr view "$pr" --repo "$repo" --json baseRefName --jq .baseRefName)
   # ls-remote は、名前の末尾が一致する別の ref も返す。
