@@ -160,12 +160,13 @@ jobs:
             docker exec -i "${POSTGRES_CONTAINER}" psql -X -1 -v ON_ERROR_STOP=1 -U postgres -d test "$@"
           }
           rejects() {
-            if output="$(admin -c "$1" -f - < "${sql}" 2>&1)"; then
-              echo "FAIL: the preparation accepted: $1"
+            local statement="$1" expected="$2" output
+            if output="$(admin -c "${statement}" -f - < "${sql}" 2>&1)"; then
+              echo "FAIL: the preparation accepted: ${statement}"
               exit 1
             fi
-            if ! grep -Fq "$2" <<< "${output}"; then
-              printf 'FAIL: unexpected error after: %s\n%s\n' "$1" "${output}"
+            if ! grep -Fq "${expected}" <<< "${output}"; then
+              printf 'FAIL: unexpected error after: %s\n%s\n' "${statement}" "${output}"
               exit 1
             fi
           }
