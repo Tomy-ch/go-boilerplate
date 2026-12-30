@@ -204,7 +204,7 @@ func Test<Subject>(t *testing.T) {
 - **意味的品質バー（`docs/testing-conventions.md` section 10）を満たす。** 生成する各ケースはその分岐*固有*の outcome を assert すること — エラー分岐は固有 sentinel を `require.ErrorIs`、成功 / 状態変更分岐は結果の値 / フィールド、境界は両側 — 分岐が実行されたことだけを示す空虚な `require.NoError` / `assert.NotNil` のみの本体にしない。 §10 のアンチパターン（弱いアサーション、ケース名の過剰約束、内部結合の脆さ、過剰モック、時刻リテラル漏れ、冗長コメント）を一切出力しない。 これは `test-review` がレビューする節と同一 — リストを本スキルに再掲せず runtime で読む。
 - **テストヘルパ**は package 内既存のもの（例: `newValidUser(t)`）を再利用。 未定義かつ同じ fixture を 3 回以上繰り返すならば、test ファイル末尾に `t.Helper()` 付きの unexported ヘルパを生成。
 - **`uuid.NewTestFromSalt(t, "<salt>")`** がテスト内で deterministic な UUID を取得する canonical 手段（`pkg/uuid`）。
-- **`ptr.To(...)` / `ptr.Copy(...)`** は nullable ポインタフィールドで利用（domain README の "Handling time and ID" / "Invariants" 節 参照）。
+- **`new(...)` / `ptr.Copy(...)`** は nullable ポインタフィールドで利用（domain README の "Handling time and ID" / "Invariants" 節 参照）。
 - **mock セットアップ**: 対象が DI 注入インタフェースを使う場合、対応する `mock.NewMock<Interface>(t)` を生成し、 `.EXPECT().<Method>(...).Return(...)` を対象の呼び出し順序通りに並べる。
 - **import**: 同一 package の sibling test と同じ構成に揃える。未使用 import は入れない。
 

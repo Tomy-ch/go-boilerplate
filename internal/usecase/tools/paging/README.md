@@ -64,7 +64,7 @@ limit := paging.NewLimit(req.Limit, topNLimitPolicy)
 ### Offset-based
 
 ```go
-pg, err := paging.NewPageFrom1Based(ptr.To(2), ptr.To(20))
+pg, err := paging.NewPageFrom1Based(new(2), new(20))
 // pg.Limit() == 20, pg.Offset() == 20
 ```
 
