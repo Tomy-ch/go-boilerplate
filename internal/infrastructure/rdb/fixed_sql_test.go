@@ -412,9 +412,10 @@ func Test_fixedSQLProblems(t *testing.T) {
 	t.Parallel()
 
 	db := testkit.NewTestDB(t)
-	testkit.HoldSuiteSerialization(t, db)
 	problems := func(t *testing.T, text string, want received) []string {
 		t.Helper()
+		// 親で占有すると、並列の子が実行の枠を待つ間も占有が続き、枠を持つほかのテストと待ち合う。
+		testkit.HoldSuiteSerialization(t, db)
 
 		return fixedSQLProblems(t.Context(), db, []fixedSQL{{name: "sample", at: "dir", text: text, want: want}})
 	}
@@ -500,6 +501,7 @@ func Test_fixedSQLProblems(t *testing.T) {
 		t.Run("正しい文の後に続く違反も、全部返す", func(t *testing.T) {
 			t.Parallel()
 
+			testkit.HoldSuiteSerialization(t, db)
 			got := fixedSQLProblems(t.Context(), db, []fixedSQL{
 				{name: "ok", at: "dir", text: "SELECT id FROM outbox", want: received{single: true}},
 				{name: "broken", at: "dir", text: "SELECT id FROM no_such_table", want: received{single: true}},
