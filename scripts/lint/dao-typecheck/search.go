@@ -252,6 +252,7 @@ func (c *checker) partStmt(s ast.Stmt, out types.Object, order bool) {
 			}
 		}
 		return
+	default:
 	}
 	c.refusePart(s)
 }
