@@ -159,7 +159,7 @@ These are technically OpenAPI **response objects** (they carry `description` + `
 |`NotImplemented501`|501|`ErrUnimplemented`|unimplemented operation|
 |`ServiceUnavailable503`|503|`ErrUnavailable`|DB transient errors (`40001`/`40P01`/`57014`/connection) via `pgerror`|
 
-`ClientClosedRequest499` is listed for completeness and no operation declares it. The client has already disconnected when it is produced, so no caller can observe it; it appears only in logs, traces and metrics.
+`ClientClosedRequest499` is listed for completeness and no operation declares it. It means the request was canceled, usually because the client disconnected, so it is not a response for callers to handle; look for it mainly in logs, traces and metrics.
 
 A fragment not referenced by any operation is not included by `redocly bundle`, so `no-unused-components` does not flag it. When a code path starts producing that status, wire it up by adding a `'<code>': { $ref: ... }` entry to the operation's `responses`.
 

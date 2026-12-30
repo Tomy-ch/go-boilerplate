@@ -157,7 +157,7 @@ content:
 |`NotImplemented501`|501|`ErrUnimplemented`|未実装オペレーション|
 |`ServiceUnavailable503`|503|`ErrUnavailable`|DB の一時障害（`40001`/`40P01`/`57014`/接続）を `pgerror` 経由|
 
-`ClientClosedRequest499` は一覧をそろえるために載せており、どの operation も宣言しません。起きる時にはクライアントが切断しているため、呼び出し側は受け取れません。現れるのはログ・トレース・メトリクスだけです。
+`ClientClosedRequest499` は一覧をそろえるために載せており、どの operation も宣言しません。リクエストが取り消されたことを表し、多くはクライアントの切断で起きるため、呼び出し側が受け取って扱う応答ではありません。主にログ・トレース・メトリクスで見ます。
 
 どのオペレーションからも `$ref` されていないフラグメントは `redocly bundle` がバンドルに含めないため `no-unused-components` にも掛かりません。そのステータスを返す経路ができたら、オペレーションの `responses` に `'<コード>': { $ref: ... }` を足すだけで使えます。
 
