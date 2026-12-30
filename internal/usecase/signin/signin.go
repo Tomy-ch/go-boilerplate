@@ -144,8 +144,12 @@ func (s *Service) claim(ctx context.Context, in StartParams, now time.Time) erro
 }
 
 func (s *Service) finishStep(ctx context.Context, step boundary.Step, pending pendingChallenge) (Result, error) {
-	if ctx.Err() != nil {
-		return Result{}, apperror.ErrCanceled
+	if err := ctx.Err(); err != nil {
+		kind := apperror.ErrUnavailable
+		if xerrors.Is(err, context.Canceled) {
+			kind = apperror.ErrCanceled
+		}
+		return Result{}, xerrors.Join(kind, err)
 	}
 	now := s.clock.Now()
 	if !now.Before(pending.deadline) {

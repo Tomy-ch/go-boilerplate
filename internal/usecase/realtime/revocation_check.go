@@ -10,7 +10,6 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
-	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/observability"
 	rt "go-boilerplate/internal/usecase/boundary/realtime"
 	"go-boilerplate/pkg/xerrors"
@@ -71,7 +70,7 @@ func (c *revocationChecker) Check(
 	for _, target := range targets {
 		group.Go(func() error {
 			if err := ctx.Err(); err != nil {
-				return xerrors.Join(apperror.ErrCanceled, err)
+				return interrupted(err)
 			}
 
 			until, revoked, err := c.tickets.RevokedUntil(ctx, target.Subject, target.Destination)
