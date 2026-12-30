@@ -20,7 +20,6 @@ type Runner interface {
 	// Output は dir をカレントとしてコマンドを実行し、標準出力を返します。
 	// env は追加で設定する環境変数（"KEY=VALUE"）で、資格情報を引数に載せず渡す用途に使います。
 	// 標準エラーは os.Stderr へ流します。コマンドが非ゼロ終了した場合はエラーを返します。
-	// ctx が取り消せるものなら、ctx が終わったときと、エラーを返すときに、コマンドと同じプロセスグループの子孫を強制終了します。
 	Output(ctx context.Context, dir string, env []string, name string, args []string) ([]byte, error)
 }
 
@@ -29,6 +28,9 @@ type OS struct{}
 
 // Output は、dir をカレントとしてコマンドを実行し、標準出力を返します。
 // env は追加で設定する環境変数（"KEY=VALUE"）です。標準エラーは os.Stderr へ流します。コマンドが非ゼロ終了した場合はエラーを返します。
+//
+// ctx が取り消せるものなら、コマンドは専用のプロセスグループで動きます。ctx が終わったときと、エラーを返すときに、そのグループを強制終了します。
+// コマンドが終わった後も子孫が標準出力を開いたままなら、5 秒で待つのをやめてエラーを返します。
 func (OS) Output(ctx context.Context, dir string, env []string, name string, args []string) ([]byte, error) {
 	var stdout bytes.Buffer
 	cmd := osexec.CommandContext(ctx, name, args...) //nolint:gosec // name/args は呼び出し側で固定された信頼値
