@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"go-boilerplate/pkg/xerrors"
+	"go-boilerplate/scripts/lib/command"
 	"go-boilerplate/scripts/lib/ghtarget"
 )
 
@@ -34,10 +35,8 @@ const (
 	// commandTimeout は、git / gh 1 コマンドあたりの上限。push や Release 作成は
 	// ネットワーク越しのため、対話が無い前提で余裕を持たせる。
 	commandTimeout = 120 * time.Second
-	// waitDelay は、コマンドが終わるか期限が切れた後、子が出力を持ったままでも待つのをやめるまでの時間。
-	waitDelay   = 5 * time.Second
-	tagsPrefix  = "refs/tags/"
-	headsPrefix = "refs/heads/"
+	tagsPrefix     = "refs/tags/"
+	headsPrefix    = "refs/heads/"
 	// commitSuffix は、ID の後ろに付けて、同じ綴りの名前のブランチでなくそのコミットを git に選ばせる。
 	commitSuffix = "^{commit}"
 	remotePrefix = "refs/remotes/origin/"
@@ -656,17 +655,10 @@ func output(name string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
 
-	out, err := command(ctx, name, args...).Output()
+	out, err := command.New(ctx, name, args...).Output()
 	if err != nil {
 		return "", xerrors.Wrap(err, "failed: "+name+" "+strings.Join(args, " "))
 	}
 
 	return string(out), nil
-}
-
-func command(ctx context.Context, name string, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // 引数は本ファイル内で組み立てた値
-	cmd.WaitDelay = waitDelay
-
-	return cmd
 }

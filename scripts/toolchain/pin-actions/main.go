@@ -19,7 +19,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -27,6 +26,7 @@ import (
 	"time"
 
 	"go-boilerplate/pkg/xerrors"
+	"go-boilerplate/scripts/lib/command"
 	"go-boilerplate/scripts/lib/ghfiles"
 	"go-boilerplate/scripts/lib/pinlock"
 	"go-boilerplate/scripts/lib/pinselection"
@@ -41,9 +41,7 @@ const (
 	dockerScheme    = "docker://"
 	lsRemoteCols    = 2 // <sha>\t<refname>
 	lsRemoteTimeout = 30 * time.Second
-	// waitDelay は、コマンドが終わるか期限が切れた後、子が出力を持ったままでも待つのをやめるまでの時間。
-	waitDelay   = 5 * time.Second
-	hoursPerDay = 24
+	hoursPerDay     = 24
 	// githubAPIBase は経過日数の問い合わせ先となる GitHub API のルート URL。
 	githubAPIBase = "https://api.github.com"
 )
@@ -689,10 +687,7 @@ func resolveSHA(ctx context.Context, repo, tag string) (string, error) {
 	defer cancel()
 	url := "https://github.com/" + repo
 	// --end-of-options 以降を確実に ref 名として扱わせ、`-` 始まりの tag のオプション誤解釈を防ぐ。
-	cmd := exec.CommandContext(cctx, "git", "ls-remote", url, "--end-of-options", tag, tag+"^{}") //nolint:gosec // 参照名は workflow 由来
-	cmd.WaitDelay = waitDelay
-
-	out, err := cmd.Output()
+	out, err := command.New(cctx, "git", "ls-remote", url, "--end-of-options", tag, tag+"^{}").Output()
 	if err != nil {
 		return "", xerrors.Wrap(err, "git ls-remote")
 	}
