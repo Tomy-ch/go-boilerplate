@@ -5,8 +5,6 @@ const (
 
 	dbArgumentDeny = "Codex は、`DB=` で相手を選ぶ汎用の DB 操作を止める（.codex/README.md）"
 	stepsDeny      = "Codex の規則は語の完全一致で、段数を付けた名前の全体を書けない"
-	setupDeny      = "未対応。Claude の deny に、初期化の撤去のターゲットがそろっていない"
-	renamedDeny    = "未対応。Claude の deny は、改名前の `fix-collation` を指している"
 )
 
 var (
@@ -30,11 +28,6 @@ var (
 		{"db-reinit", codexSide, dbArgumentDeny},
 		{"db-seed", codexSide, dbArgumentDeny},
 		{"db-test-migrate-down-%", claudeSide, stepsDeny},
-		{"setup-remove-boilerplate-identity", codexSide, setupDeny},
-		{"setup-remove-licensed-scanners", codexSide, setupDeny},
-		{"setup-verify", codexSide, setupDeny},
-		{"sql-fix-collation", codexSide, renamedDeny},
-		{"sql-fix-collation-ci", codexSide, renamedDeny},
 	}
 )
 
