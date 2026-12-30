@@ -102,6 +102,7 @@ func Test_residueWords(t *testing.T) {
 				`"example/internal/controller/handler/v1/users/me/coupons"`,
 				`"example/internal/usecase/purchase"`,
 				`"example/internal/infrastructure/rdb/dao/gen/app/query"`,
+				`"example/internal/infrastructure/rdb/command_service/user"`,
 				`"example/internal/usecase/product/status"`,
 				`"example/internal/infrastructure/rdb/query_service/product"`,
 				`"example/internal/infrastructure/rdb/command_service/product"`,
@@ -135,6 +136,16 @@ func Test_residueWords(t *testing.T) {
 			} {
 				assert.False(t, hasResidue(line), line)
 			}
+		})
+
+		t.Run("消す Go のディレクトリに、残留を探す語が当たらない物が無い", func(t *testing.T) {
+			t.Parallel()
+
+			missed := slices.DeleteFunc(registeredPaths(), func(rel string) bool {
+				return !isSourcePath(rel) || strings.HasSuffix(rel, ".go") || hasResidue(rel)
+			})
+
+			assert.Empty(t, missed)
 		})
 
 		t.Run("撤去の後に残る Go のソースに、残留を探す語が無い", func(t *testing.T) {
