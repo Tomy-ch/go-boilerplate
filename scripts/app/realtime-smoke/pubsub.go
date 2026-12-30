@@ -42,16 +42,16 @@ type notification struct {
 // queuePolicy は、対象 topic からの送信だけを許す SQS queue policy です。
 type queuePolicy struct {
 	Version   string            `json:"Version"`   //nolint:tagliatelle // IAM policy document のフィールド名
-	Statement []policyStatement `json:"Statement"` //nolint:tagliatelle // 同上
+	Statement []policyStatement `json:"Statement"` //nolint:tagliatelle // IAM policy document のフィールド名
 }
 
 type policyStatement struct {
 	Sid       string            `json:"Sid"`       //nolint:tagliatelle // IAM policy document のフィールド名
-	Effect    string            `json:"Effect"`    //nolint:tagliatelle // 同上
-	Principal map[string]string `json:"Principal"` //nolint:tagliatelle // 同上
-	Action    string            `json:"Action"`    //nolint:tagliatelle // 同上
-	Resource  string            `json:"Resource"`  //nolint:tagliatelle // 同上
-	Condition map[string]any    `json:"Condition"` //nolint:tagliatelle // 同上
+	Effect    string            `json:"Effect"`    //nolint:tagliatelle // IAM policy document のフィールド名
+	Principal map[string]string `json:"Principal"` //nolint:tagliatelle // IAM policy document のフィールド名
+	Action    string            `json:"Action"`    //nolint:tagliatelle // IAM policy document のフィールド名
+	Resource  string            `json:"Resource"`  //nolint:tagliatelle // IAM policy document のフィールド名
+	Condition map[string]any    `json:"Condition"` //nolint:tagliatelle // IAM policy document のフィールド名
 }
 
 // pubSubSmoke は、SNS / SQS 検査の状態です。
