@@ -130,13 +130,14 @@ func requireHeldThroughout(t *testing.T, got recipeResult, slot int) {
 	requireSlotIdle(t, got.slotLocks(), slot)
 }
 
-// requireOnlyWrite は、レシピが、call を含む書き込みを 1 つだけして失敗したことを確かめます。
-func requireOnlyWrite(t *testing.T, got recipeResult, call string) {
+// requireLastWriteAfterEnsure は、レシピが、db-ensure の 2 つの呼び出しの次に、call を含む書き込みをして失敗したことを確かめます。
+func requireLastWriteAfterEnsure(t *testing.T, got recipeResult, call string) {
 	t.Helper()
 
 	require.Error(t, got.err)
-	require.Len(t, got.writes(), 1, got.output)
-	assert.Contains(t, got.writes()[0], call)
+	require.Len(t, got.writes(), 3, got.output)
+	assert.Contains(t, got.writes()[1], "[-1]")
+	assert.Contains(t, got.writes()[2], call)
 }
 
 func TestSlotUseRecipes(t *testing.T) {
@@ -296,7 +297,7 @@ func TestSlotUseRecipes(t *testing.T) {
 
 			got := runRecipe(t, withSlotUse(t, withMarkers(slotWorld(GitLinkedWorktree), "down-fails"), 3), "db-init-local")
 
-			requireOnlyWrite(t, got, "[db-migrate-ci-down][DB=wt3_local]")
+			requireLastWriteAfterEnsure(t, got, "[db-migrate-ci-down][DB=wt3_local]")
 			requireSlotIdle(t, got.slotLocks(), 3)
 		})
 
@@ -305,7 +306,7 @@ func TestSlotUseRecipes(t *testing.T) {
 
 			got := runRecipe(t, withSlotUse(t, withMarkers(slotWorld(GitLinkedWorktree), "down-fails"), 3), "db-init-test")
 
-			requireOnlyWrite(t, got, "[db-migrate-ci-down][DB=wt3_test]")
+			requireLastWriteAfterEnsure(t, got, "[db-migrate-ci-down][DB=wt3_test]")
 			requireSlotIdle(t, got.slotLocks(), 3)
 		})
 
@@ -315,9 +316,9 @@ func TestSlotUseRecipes(t *testing.T) {
 			got := runRecipe(t, withSlotUse(t, withMarkers(noSlotWorld(), "drop-fails"), 5), "slot-acquire")
 
 			require.Error(t, got.err)
-			require.Len(t, got.writes(), 2, got.output)
+			require.Len(t, got.writes(), 4, got.output)
 			assert.Contains(t, got.writes()[0], "[db-slot][acquire]")
-			assert.Contains(t, got.writes()[1], "[-d][wt5_local]")
+			assert.Contains(t, got.writes()[3], "[-d][wt5_local][-v]")
 			requireSlotIdle(t, got.slotLocks(), 5)
 		})
 
@@ -326,7 +327,18 @@ func TestSlotUseRecipes(t *testing.T) {
 
 			got := runRecipe(t, withSlotUse(t, withMarkers(slotWorld(GitLinkedWorktree), "drop-fails"), 3), "db-local-reinit")
 
-			requireOnlyWrite(t, got, "[-d][wt3_local]")
+			requireLastWriteAfterEnsure(t, got, "[-d][wt3_local][-v]")
+			requireSlotIdle(t, got.slotLocks(), 3)
+		})
+
+		t.Run("役割と持ち主の準備に失敗したら、migration へ進まない", func(t *testing.T) {
+			t.Parallel()
+
+			got := runRecipe(t, withSlotUse(t, withMarkers(slotWorld(GitLinkedWorktree), "prepare-fails"), 3), "db-init-local")
+
+			require.Error(t, got.err)
+			require.Len(t, got.writes(), 2, got.output)
+			assert.Contains(t, got.writes()[1], "[-d][wt3_local][-1]")
 			requireSlotIdle(t, got.slotLocks(), 3)
 		})
 

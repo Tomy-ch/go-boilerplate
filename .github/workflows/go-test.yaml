@@ -40,8 +40,6 @@ jobs:
     env:
       ENV: ci
       DB: test
-      DB_USER: postgres
-      DB_PASSWORD: postgres-password
     services:
       database:
         image: postgres:18.4-trixie@sha256:a02db8cac496f15b094798a38254f14d6e00741f709360e5e00bb6668ea31636
@@ -167,18 +165,18 @@ jobs:
         with:
           container_id: ${{ job.services.database.id }}
           db: ${{ env.DB }}
-          user: ${{ env.DB_USER }}
-          password: ${{ env.DB_PASSWORD }}
-          init_sql: docker/database/sql/004-init-extensions-test-db.sql
+          user: postgres
+          password: postgres-password
+          init_sql: docker/database/sql/lib/prepare-database.sql
 
       - name: Materialize ci env for embedding
         run: make materialize-env
 
       - name: Initialize Database Table
-        run: go run ./cmd/ migrate-up --database "$DB"
+        run: make db-migrate-ci-up DB="$DB"
 
       - name: Seed Database
-        run: go run ./cmd/ db-seed --database "$DB"
+        run: make db-seed-ci DB="$DB"
 
       # The console gets the filtered stream, not the raw one. Why, and why folding is no substitute:
       # .makefiles/README.md, `make go-test-fails`.

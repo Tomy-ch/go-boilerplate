@@ -31,8 +31,6 @@ jobs:
     env:
       ENV: ci
       DB: test
-      DB_USER: postgres
-      DB_PASSWORD: postgres-password
       PORT: 8080
     services:
       database:
@@ -162,9 +160,9 @@ jobs:
         with:
           container_id: ${{ job.services.database.id }}
           db: ${{ env.DB }}
-          user: ${{ env.DB_USER }}
-          password: ${{ env.DB_PASSWORD }}
-          init_sql: docker/database/sql/004-init-extensions-test-db.sql
+          user: postgres
+          password: postgres-password
+          init_sql: docker/database/sql/lib/prepare-database.sql
 
       # setup-localize:begin
       - name: Localize the repository
@@ -192,8 +190,8 @@ jobs:
           CONTAINER_ID: ${{ job.services.database.id }}
         run: |
           set -euo pipefail
-          docker exec "$CONTAINER_ID" createdb -U "$DB_USER" -T "$DB" localized
-          go run ./cmd/ migrate-up --database localized
+          docker exec "$CONTAINER_ID" createdb -U postgres -O app_owner -T "$DB" localized
+          make db-migrate-ci-up DB=localized
           dao=internal/infrastructure/rdb/dao/gen
           cp -R "$dao" "$RUNNER_TEMP/dao-localized"
           find "$dao" -name '*.gen.go' -delete
@@ -246,8 +244,8 @@ jobs:
 
       - name: Migrate & seed core-only schema
         run: |
-          go run ./cmd/ migrate-up --database "${DB}"
-          go run ./cmd/ db-seed --database "${DB}"
+          make db-migrate-ci-up DB="${DB}"
+          make db-seed-ci DB="${DB}"
 
       - name: Verify the DAO regenerates without the sample
         shell: bash

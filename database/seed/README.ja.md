@@ -28,6 +28,8 @@ make db-seed
 ./server db-seed
 ```
 
+このコマンドは `DB_USER` と `DB_PASSWORD` でつなぎます。表を所有する役割（手元では `app_owner`）の値を渡してください。`env/.env` の値はアプリ用です。
+
 ## 命名規則
 
 ```text

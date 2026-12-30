@@ -141,9 +141,9 @@ Provides migration, seed insertion, schema and DAO generation, DB initialization
 | Command | Description | Notes |
 | --- | --- | --- |
 | `make db-init` | Executes initialization for both the owned local and test databases. | Calls `db-init-local` and `db-init-test` sequentially. |
-| `make db-init-local` | Initializes the owned local database. | Executes `db-local-migrate-down` → `db-local-migrate-up` → `db-local-seed`. |
-| `make db-init-test` | Initializes the owned test database. | Executes `db-test-migrate-down` → `db-test-migrate-up` → `db-test-seed`. |
-| `make db-reinit` | Rebuilds the database named by `DB`: `db-drop-tables` → `db-migrate-up` → `db-seed`. | Does not go through `migrate-down`, so it recovers a database whose migration history no longer matches this branch. |
+| `make db-init-local` | Initializes the owned local database. | Executes `db-local-ensure` → `db-local-migrate-down` → `db-local-migrate-up` → `db-local-seed` → `realtime-reset`. |
+| `make db-init-test` | Initializes the owned test database. | Executes `db-test-ensure` → `db-test-migrate-down` → `db-test-migrate-up` → `db-test-seed`. |
+| `make db-reinit` | Rebuilds the database named by `DB`: `db-ensure` → `db-drop-tables` → `db-migrate-up` → `db-seed`. | Does not go through `migrate-down`, so it recovers a database whose migration history no longer matches this branch. |
 | `make db-local-reinit` | Rebuilds the `local` database this checkout owns that way, then runs `realtime-reset`. | Uses `$(DB_LOCAL)`. A `DB` that names another database is refused, not ignored; the same goes for every `db-local-*` / `db-test-*` target. |
 | `make db-test-reinit` | Rebuilds the `test` database this checkout owns that way. | Uses `$(DB_TEST)`. |
 | `make db-drop-tables` | Drops every table in `public`, keeping extensions. | Feeds `database/maintenance/drop-all-tables.sql` to `psql` with `ON_ERROR_STOP=1`. For maintenance where `migrate-down` cannot be used. Requires a database owner. |
@@ -205,7 +205,8 @@ make db-migrate-up-10 DB=local
 | `make gen-dao-ci` | Regenerates them from the database named by `DB_NAME`, without Docker. | CI target |
 | `make sql-fix-collation` | Reindexes one database this checkout owns and refreshes its collation version. | Uses the local database unless `DB=<name>` names another one this checkout owns; a worktree without a slot is refused. For `template1`, run `fix-collation --database template1` directly. |
 | `make sql-fix-collation-ci` | Executes collation fix directly without Docker. | CI target. Takes `DB=<name>` without checking who owns it. |
-| `make db-ensure` | Creates the database named by `DB` if it does not exist, then initializes the `pg_trgm` extension. | Idempotent. Requires a database owner. |
+| `make db-ensure` | Creates the database named by `DB` if it does not exist, then prepares its roles, ownership and the `pg_trgm` extension. | Feeds `docker/database/sql/lib/prepare-database.sql` to `psql`. Idempotent. Requires a database owner. |
+| `make db-local-ensure` / `make db-test-ensure` | Runs `db-ensure` on the `local` / `test` database this checkout owns. | Uses `$(DB_LOCAL)` / `$(DB_TEST)`. |
 
 ### DB slot pool (worktree) related
 

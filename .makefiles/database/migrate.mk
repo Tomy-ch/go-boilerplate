@@ -126,13 +126,13 @@ db-test-migrate-down-%: require-db-owner
 # down は DB の所有を確かめる。git の無いツールランナーの中では確かめられないので、ホスト側で確かめた down だけが
 # OWNER_CHECKED を渡して省く。ホストで直接呼ぶときは付かない。
 db-migrate-ci-up:
-	go run ./cmd/ migrate-up --database $(DB)
+	$(as_db_owner) go run ./cmd/ migrate-up --database $(DB)
 
 db-migrate-ci-up-%:
-	go run ./cmd/ migrate-up --database $(DB) --steps $*
+	$(as_db_owner) go run ./cmd/ migrate-up --database $(DB) --steps $*
 
 db-migrate-ci-down-%:
-	@$(call require_owned_db,$(DB),$(owner_exemption)); go run ./cmd/ migrate-down --database $(DB) --steps $*
+	@$(call require_owned_db,$(DB),$(owner_exemption)); $(as_db_owner) go run ./cmd/ migrate-down --database $(DB) --steps $*
 
 db-migrate-ci-down:
-	@$(call require_owned_db,$(DB),$(owner_exemption)); go run ./cmd/ migrate-down --database $(DB)
+	@$(call require_owned_db,$(DB),$(owner_exemption)); $(as_db_owner) go run ./cmd/ migrate-down --database $(DB)

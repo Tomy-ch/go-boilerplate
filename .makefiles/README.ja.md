@@ -141,9 +141,9 @@ DB 操作全般を扱うターゲット群です。
 | コマンド | 説明 | 補足 |
 | --- | --- | --- |
 | `make db-init` | 所有している local / test データベースの初期化をまとめて実行します。 | `db-init-local` と `db-init-test` を順に呼び出します。 |
-| `make db-init-local` | 所有している local データベースを初期化します。 | `db-local-migrate-down` → `db-local-migrate-up` → `db-local-seed` を実行します。 |
-| `make db-init-test` | 所有している test データベースを初期化します。 | `db-test-migrate-down` → `db-test-migrate-up` → `db-test-seed` を実行します。 |
-| `make db-reinit` | `DB` が指すデータベースを `db-drop-tables` → `db-migrate-up` → `db-seed` で再構築します。 | `migrate-down` を経由しないため、マイグレーション履歴がこのブランチと食い違ったデータベースでも復旧できます。 |
+| `make db-init-local` | 所有している local データベースを初期化します。 | `db-local-ensure` → `db-local-migrate-down` → `db-local-migrate-up` → `db-local-seed` → `realtime-reset` を実行します。 |
+| `make db-init-test` | 所有している test データベースを初期化します。 | `db-test-ensure` → `db-test-migrate-down` → `db-test-migrate-up` → `db-test-seed` を実行します。 |
+| `make db-reinit` | `DB` が指すデータベースを `db-ensure` → `db-drop-tables` → `db-migrate-up` → `db-seed` で再構築します。 | `migrate-down` を経由しないため、マイグレーション履歴がこのブランチと食い違ったデータベースでも復旧できます。 |
 | `make db-local-reinit` | この checkout が所有する `local` データベースを同じ手順で再構築し、続けて `realtime-reset` を実行します。 | `$(DB_LOCAL)` を使います。別のデータベースを指す `DB` は、無視せず断ります。`db-local-*` / `db-test-*` のすべてで同じです。 |
 | `make db-test-reinit` | この checkout が所有する `test` データベースを同じ手順で再構築します。 | `$(DB_TEST)` を使います。 |
 | `make db-drop-tables` | `public` の全テーブルを削除します（拡張は残します）。 | `database/maintenance/drop-all-tables.sql` を `ON_ERROR_STOP=1` 付きの `psql` へ流します。`migrate-down` が使えない状況の保守用です。データベースの所有を必要とします。 |
@@ -205,7 +205,8 @@ make db-migrate-up-10 DB=local
 | `make gen-dao-ci` | Docker を介さず、`DB_NAME` が指すデータベースから作り直します。 | CI 用ターゲットです。 |
 | `make sql-fix-collation` | この checkout が所有するデータベース 1 つの索引を作り直し、コラテーションのバージョンを更新します。 | この checkout が所有する別のデータベースを `DB=<name>` で指定しなければ、local のデータベースを使います。スロットの無い worktree では断ります。`template1` には `fix-collation --database template1` を直接実行します。 |
 | `make sql-fix-collation-ci` | Docker を介さず、直接コラテーション修正処理を実行します。 | CI 用ターゲットです。`DB=<name>` を、所有者を確かめずに使います。 |
-| `make db-ensure` | `DB` が指すデータベースを、無ければ作成し、`pg_trgm` 拡張を初期化します。 | 冪等です。データベースの所有を必要とします。 |
+| `make db-ensure` | `DB` が指すデータベースを、無ければ作成し、役割・持ち主・`pg_trgm` 拡張を準備します。 | `docker/database/sql/lib/prepare-database.sql` を `psql` に流します。冪等です。データベースの所有を必要とします。 |
+| `make db-local-ensure` / `make db-test-ensure` | この checkout が所有する `local` / `test` データベースに `db-ensure` を実行します。 | `$(DB_LOCAL)` / `$(DB_TEST)` を使います。 |
 
 ### DB スロットプール（worktree）関連
 
