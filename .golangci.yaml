@@ -733,10 +733,6 @@ linters:
           - bodyclose
           # 標準の変数を差し替えて戻すのは試験の正しい使い方なので除外する。
           - reassign
-      # modernize の new(expr) 置換提案は ptr_test.go では不適のため除外する。
-      - path: pkg/ptr/ptr_test\.go
-        linters:
-          - modernize
       # time.Now の禁止（forbidigo）は domain / usecase 層でのみ適用する。
       # infrastructure は clock の具体実装を提供し、controller / di は計測・ロギング用途で time.Now() を許容する。
       - path-except: internal/(domain|usecase)/
