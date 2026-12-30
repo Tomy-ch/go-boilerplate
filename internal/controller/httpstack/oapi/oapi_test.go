@@ -324,7 +324,7 @@ func TestMiddleware(t *testing.T) {
 			assert.False(t, reached)
 		})
 
-		t.Run("ハンドラが返した413は、検証の失敗として扱わずそのまま返す", func(t *testing.T) {
+		t.Run("ハンドラが返したエラーは、原因に413を含んでいてもそのまま返す", func(t *testing.T) {
 			t.Parallel()
 
 			spec, err := openapi3.NewLoader().LoadFromData([]byte(testSpec))
@@ -411,6 +411,16 @@ func Test_restoreBodyLimitStatus(t *testing.T) {
 			var got *openapi3filter.RequestError
 			require.ErrorAs(t, err, &got)
 			assert.Same(t, cause, got)
+		})
+
+		t.Run("認証が選んだステータスは、原因に413を含んでいても変えない", func(t *testing.T) {
+			t.Parallel()
+
+			var original *echo.HTTPError
+			require.ErrorAs(t, echo.NewHTTPError(http.StatusServiceUnavailable, "").
+				Wrap(echo.ErrStatusRequestEntityTooLarge), &original)
+
+			assert.Same(t, original, restoreBodyLimitStatus(nil, original))
 		})
 
 		t.Run("ほかの失敗は、そのまま返す", func(t *testing.T) {
