@@ -188,7 +188,8 @@ func dropTable(t *testing.T, c *dynamodb.Client, name string) {
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), tableWaitTimeout)
 		defer cancel()
-		_, _ = c.DeleteTable(ctx, &dynamodb.DeleteTableInput{TableName: aws.String(name)})
+		_, err := c.DeleteTable(ctx, &dynamodb.DeleteTableInput{TableName: aws.String(name)})
+		require.NoError(t, err)
 	})
 }
 
