@@ -2,6 +2,8 @@
 -- 管理者の役割で流す。資格情報は手元と CI だけの物で、ほかの環境では使わない。
 DO $$
 DECLARE
+    bundle_role CONSTANT TEXT := 'app_readwrite';
+    owner_role CONSTANT TEXT := 'app_owner';
     app_table RECORD;
     mismatched TEXT;
 BEGIN
@@ -12,10 +14,10 @@ BEGIN
     -- 役割は全データベースに共通なので、別のデータベースで同時に流れる同じ処理を待つ。advisory lock はデータベースごとで、効かない。
     LOCK TABLE pg_catalog.pg_authid IN SHARE ROW EXCLUSIVE MODE;
 
-    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'app_readwrite') THEN
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = bundle_role) THEN
         CREATE ROLE app_readwrite NOLOGIN;
     END IF;
-    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'app_owner') THEN
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = owner_role) THEN
         CREATE ROLE app_owner LOGIN PASSWORD 'app-owner-password';
     END IF;
     IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'app') THEN
@@ -28,10 +30,10 @@ BEGIN
     -- 同じ名前の役割が先に在ると、上の作成は何もしない。権限の広い役割でアプリが動くのを防ぐ。
     SELECT string_agg(expected.name, ', ') INTO mismatched
     FROM (VALUES
-        ('app_readwrite', FALSE, FALSE, ''),
-        ('app_owner', TRUE, FALSE, ''),
-        ('app', TRUE, FALSE, 'app_readwrite'),
-        ('app_test', TRUE, TRUE, 'app_owner')
+        (bundle_role, FALSE, FALSE, ''),
+        (owner_role, TRUE, FALSE, ''),
+        ('app', TRUE, FALSE, bundle_role),
+        ('app_test', TRUE, TRUE, owner_role)
     ) AS expected (name, can_login, can_create_db, member_of)
     INNER JOIN pg_roles AS r ON expected.name = r.rolname
     WHERE (r.rolcanlogin, r.rolcreatedb) <> (expected.can_login, expected.can_create_db)
@@ -66,7 +68,7 @@ BEGIN
         FROM pg_class AS c
         WHERE c.relnamespace = 'public'::regnamespace
             AND c.relkind IN ('r', 'p')
-            AND c.relowner <> 'app_owner'::regrole
+            AND c.relowner <> owner_role::regrole
     LOOP
         EXECUTE format('ALTER TABLE %s OWNER TO app_owner', app_table.name);
     END LOOP;
