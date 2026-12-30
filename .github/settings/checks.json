@@ -627,6 +627,7 @@
         "env/.env*",
         "makefile",
         "scripts/**/testdata/**",
+        "scripts/workflow/scan-report/filter/accepted.json",
         "scripts/**.tpl",
         "scripts/*.ts",
         "scripts/**/*.ts",

@@ -72,13 +72,14 @@ const github = {
   },
 };
 const context = {
-  repo: { owner: "owner", repo: "project" }, serverUrl: "https://github.com", runId: 1,
+  repo: input.repository ?? { owner: "owner", repo: "project" }, serverUrl: "https://github.com", runId: 1,
   workflow: "Tool Version Report", payload: input.payload ?? {},
 };
 const core = { setFailed: (message) => { failed = message; }, warning: (message) => warnings.push(message), info: () => {} };
 const byId = new Map((input.artifacts ?? []).map((artifact) => [String(artifact.id), artifact.files]));
 const idOf = (text) => /(\d+)(?:\.zip|\/zip)$/.exec(text)[1];
 const execFileSync = (command, args, options = {}) => {
+  if (command === "go") return require("node:child_process").execFileSync(command, args, options);
   const text = command === "gh" ? "zip" + idOf(args[1])
     : args[0] === "-Z1" ? Object.keys(byId.get(idOf(args[1]))).join("\n")
     : byId.get(idOf(args[1]))[args[2]];
@@ -177,6 +178,9 @@ func play(t *testing.T, rel string, input object, env ...string) outcome {
 	var stderr bytes.Buffer
 	cmd := exec.CommandContext(context.Background(), node, "-e", harness) //nolint:gosec // G204: 引数はテストの中で決めた値のみ
 	cmd.Dir = dir
+	if rel == scanReport {
+		cmd.Dir = root
+	}
 	cmd.Env = append(os.Environ(), env...)
 	cmd.Stdin = bytes.NewReader(encoded)
 	cmd.Stderr = &stderr
@@ -214,8 +218,14 @@ func grype(sarif string) object {
 func sarifOf(t *testing.T, results ...object) string {
 	t.Helper()
 
+	return sarifWithDriver(t, "", results...)
+}
+
+func sarifWithDriver(t *testing.T, driver string, results ...object) string {
+	t.Helper()
+
 	encoded, err := json.Marshal(object{"runs": []object{{
-		"tool": object{"driver": object{"rules": []object{
+		"tool": object{"driver": object{"name": driver, "rules": []object{
 			{"id": "quiet", "defaultConfiguration": object{"level": "note"}},
 			{"id": "loud", "defaultConfiguration": object{"level": "error"}},
 			{"id": "plain"},
@@ -232,6 +242,13 @@ func finding(ruleID, level, message string) object {
 	if level != "" {
 		result["level"] = level
 	}
+
+	return result
+}
+
+func locatedFinding(ruleID, message, uri string) object {
+	result := finding(ruleID, "error", message)
+	result["locations"] = []object{{"physicalLocation": object{"artifactLocation": object{"uri": uri}}}}
 
 	return result
 }
@@ -278,6 +295,105 @@ func assertUnknown(t *testing.T, scan string, input object) {
 	got = play(t, scanReport, input)
 	require.Equal(t, []string{"comment"}, got.ops())
 	assert.Contains(t, got.Calls[0].Body, "開いたままにします")
+}
+
+func Test_scanIssueReport_acceptedScorecardFindings(t *testing.T) {
+	t.Parallel()
+
+	const (
+		scan        = "OpenSSF Scorecard"
+		scope       = "no file associated with this alert"
+		remediation = "\nClick Remediation section below to solve this issue"
+		protection  = "score is 3: branch protection is not maximal on development and all release branches:"
+		approval    = "\nWarn: branch 'release/v3.0.0' does not require approvers"
+	)
+
+	accepted := []object{
+		locatedFinding("BranchProtectionID", protection+approval+remediation, scope),
+		locatedFinding("CodeReviewID", "score is 0: Found 0/8 approved changesets -- score normalized to 0"+remediation, scope),
+		locatedFinding("CIIBestPracticesID", "score is 0: no effort to earn an OpenSSF best practices badge detected"+remediation, scope),
+	}
+
+	newInput := func(t *testing.T, results ...object) object {
+		t.Helper()
+
+		input := scanInput(scan, success, artifact(1, "scorecard", map[string]string{
+			"scorecard.sarif": sarifWithDriver(t, "Scorecard", results...),
+		}))
+		input["repository"] = object{"owner": "Tomy-ch", "repo": "go-boilerplate"}
+		input["issues"] = []object{report(2344, titleHead+scan, scanMarker)}
+
+		return input
+	}
+
+	t.Run("既知の3件だけなら既存の報告を閉じる", func(t *testing.T) {
+		t.Parallel()
+
+		got := play(t, scanReport, newInput(t, accepted...))
+		assert.Equal(t, []string{"comment", "close"}, got.ops())
+		assert.Empty(t, got.Failed)
+	})
+
+	t.Run("別の指摘と同じ規則の新しい警告は報告する", func(t *testing.T) {
+		t.Parallel()
+
+		results := append([]object{}, accepted...)
+		results = append(results,
+			locatedFinding("VulnerabilitiesID", "新しい指摘", scope),
+			locatedFinding("BranchProtectionID", protection+approval+"\nWarn: new branch protection concern"+remediation, scope),
+		)
+		got := play(t, scanReport, newInput(t, results...))
+		require.Equal(t, []string{"update"}, got.ops())
+		assert.Contains(t, got.Calls[0].Body, "エラー: **2**")
+		assert.Contains(t, got.Calls[0].Body, "[VulnerabilitiesID]")
+		assert.Contains(t, got.Calls[0].Body, "new branch protection concern")
+	})
+
+	t.Run("派生リポジトリでは例外を適用しない", func(t *testing.T) {
+		t.Parallel()
+
+		input := newInput(t, accepted...)
+		input["repository"] = object{"owner": "another-owner", "repo": "go-boilerplate"}
+		got := play(t, scanReport, input)
+		require.Equal(t, []string{"update"}, got.ops())
+		assert.Contains(t, got.Calls[0].Body, "エラー: **3**")
+	})
+}
+
+func Test_scanIssueReport_acceptedBearerFinding(t *testing.T) {
+	t.Parallel()
+
+	const (
+		scan        = "Bearer Scan"
+		rule        = "go_gosec_leak_pprof_endpoint"
+		message     = "Usage of active debug code (pprof enabled)"
+		uri         = "internal/cli/server/metrics.go"
+		fingerprint = "2df20a0401f6ba16da53038dd68118ad_0"
+	)
+
+	requireRegistered(t, scan)
+
+	for _, tc := range []struct {
+		name, uri, fingerprint string
+		want                   []string
+	}{
+		{"既知の検出だけなら報告を閉じる", uri, fingerprint, []string{"comment", "close"}},
+		{"同じ規則でも別ファイルの検出は報告する", "internal/cli/server/other.go", fingerprint, []string{"update"}},
+		{"同じファイルでも別の指摘は報告する", uri, "another-finding", []string{"update"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			result := locatedFinding(rule, message, tc.uri)
+			result["partialFingerprints"] = object{"primaryLocationLineHash": tc.fingerprint}
+			input := scanInput(scan, success, artifact(1, "bearer", map[string]string{
+				"bearer.sarif": sarifWithDriver(t, "Bearer", result),
+			}))
+			input["repository"] = object{"owner": "Tomy-ch", "repo": "go-boilerplate"}
+			input["issues"] = []object{report(2376, titleHead+scan, scanMarker)}
+			assert.Equal(t, tc.want, play(t, scanReport, input).ops())
+		})
+	}
 }
 
 func Test_scanIssueReport_script(t *testing.T) {

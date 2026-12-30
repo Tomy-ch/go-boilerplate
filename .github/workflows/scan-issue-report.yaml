@@ -2,8 +2,7 @@ name: Scan Issue Report
 
 on:
   # zizmor: ignore[dangerous-triggers]
-  # This privileged run streams known report files only; it never checks out or executes
-  # content from the completed workflow.
+  # 完了したワークフローの成果物は報告データとしてのみ扱い、実行するコードは既定ブランチから取得する。
   workflow_run:
     workflows:
       - CodeQL Scan
@@ -65,6 +64,24 @@ jobs:
             release-assets.githubusercontent.com
             *.actions.githubusercontent.com
             *.blob.core.windows.net
+
+      - name: 報告処理を既定ブランチの固定 SHA から取得
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          filter=scripts/workflow/scan-report/filter
+          mkdir -p "$filter"
+          for file in go.mod "$filter/main.go" "$filter/accepted.json"; do
+            gh api -H 'Accept: application/vnd.github.raw+json' \
+              "repos/$GITHUB_REPOSITORY/contents/$file?ref=$GITHUB_SHA" > "$file"
+          done
+
+      - name: Go の準備
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+          cache: false
 
       - name: Create or update scan issues
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
@@ -157,11 +174,27 @@ jobs:
               return rule?.defaultConfiguration?.level ?? 'warning';
             };
 
-            const summarizeSarif = (sarif, countOnly) => {
+            const filterDir = './scripts/workflow/scan-report/filter';
+            const policy = JSON.parse(fs.readFileSync(path.join(filterDir, 'accepted.json'), 'utf8'));
+            const reportable = (target, tool, results) => {
+              const scanPolicy = policy.scans[target.name];
+              if (policy.repository !== `${owner}/${repo}` || !scanPolicy || scanPolicy.driver !== tool?.driver?.name) return results;
+              const findings = results.map(result => ({
+                ruleId: result.ruleId,
+                uri: result.locations?.length === 1 ? result.locations[0]?.physicalLocation?.artifactLocation?.uri : undefined,
+                message: result.message?.text,
+                primaryLocationLineHash: result.partialFingerprints?.primaryLocationLineHash,
+              }));
+              const input = JSON.stringify({ findings, suffix: scanPolicy.suffix, rules: scanPolicy.rules });
+              const accepted = JSON.parse(execFileSync('go', ['run', filterDir], { input, maxBuffer, encoding: 'utf8' }));
+              return results.filter((_, index) => !accepted[index]);
+            };
+
+            const summarizeSarif = (sarif, target) => {
               if (!Array.isArray(sarif.runs) || sarif.runs.length === 0) throw new Error('the SARIF log has no run');
               const findings = sarif.runs.flatMap(({ tool, results }) => {
                 if (!Array.isArray(results)) throw new Error('a SARIF run has no results');
-                return results.filter(result => !isSuppressed(result))
+                return reportable(target, tool, results).filter(result => !isSuppressed(result))
                   .map(result => ({ result, level: effectiveLevel(result, tool || {}) }));
               });
               if (findings.some(({ level }) => !['error', 'warning', 'note', 'none'].includes(level))) {
@@ -169,7 +202,7 @@ jobs:
               }
               const errors = findings.filter(({ level }) => level === 'error');
               const warnings = findings.filter(({ level }) => level === 'warning');
-              const detail = countOnly ? [] : [...errors, ...warnings].filter(({ result }) => result.level).map(({ result }) => {
+              const detail = target.countOnly ? [] : [...errors, ...warnings].filter(({ result }) => result.level).map(({ result }) => {
                 const message = (result.message?.text || result.message?.markdown || '詳細なし').replace(/\s+/g, ' ').trim();
                 return `[${result.ruleId || 'unknown'}] ${message}`;
               });
@@ -180,7 +213,7 @@ jobs:
               if (!artifact) return unknown('スキャン結果の成果物がありません');
               try {
                 const content = JSON.parse(readArtifactFile(tempDir, artifact, target.file));
-                if (target.file.endsWith('.sarif')) return summarizeSarif(content, target.countOnly);
+                if (target.file.endsWith('.sarif')) return summarizeSarif(content, target);
                 if (!Number.isSafeInteger(content.count) || content.count < 0) throw new Error('count is not a count');
                 return { count: content.count, detail: [] };
               } catch (error) {
@@ -242,7 +275,7 @@ jobs:
               }
               if (!summary.unknown && countOf(summary) === 0) {
                 if (!existing) return;
-                await comment(`検出が 0 件になったので閉じます。実行: ${runLink}`);
+                await comment(`報告対象の検出が 0 件になったので閉じます。実行: ${runLink}`);
                 await github.rest.issues.update({ owner, repo, issue_number: existing.number, state: 'closed' });
                 return;
               }
