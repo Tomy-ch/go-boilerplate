@@ -131,7 +131,7 @@ setup-remove-boilerplate-identity:
 # 削除ツールの片割れと、削除対象パスを全て書き出した記録が作成先へ居座る。
 setup-remove-sample-api:
 	@$(refuse_ignored_errors)$(if $(user_gave_db),echo "❌ local と test の両方を作り直すため、DB は指定できません。何も削除していません（環境に残っていれば unset DB）" >&2; exit 1)
-	@$(SETUP_REMOVE_SAMPLE_API) $(SETUP_DRY_RUN_FLAG)
+	@$(if $(DRY_RUN),,$(call require_owned_db,$(DB_LOCAL),--role local); )$(SETUP_REMOVE_SAMPLE_API) $(SETUP_DRY_RUN_FLAG)
 	@if [ -n "$(DRY_RUN)" ]; then \
 		echo "🟡 DRY_RUN のため再生成・整形・検証はスキップしました。"; \
 	else \

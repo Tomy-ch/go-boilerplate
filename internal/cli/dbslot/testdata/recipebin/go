@@ -16,6 +16,7 @@ case "$2" in
 ./scripts/agent/load-band) echo "GO_TEST_LOAD_ENV=''"; exit 0 ;;
 ./scripts/toolchain/tool-image) echo tag; exit 0 ;;
 ./cmd/) ;;
+./scripts/setup/remove-sample-api) [ "$3" = --dry-run ] || exit 97; exit 0 ;; # sample-api:line
 *) exit 97 ;;
 esac
 case "$3" in migrate-down | migrate-up | db-seed | fix-collation) exit 0 ;; db-slot) ;; *) exit 97 ;; esac
