@@ -177,6 +177,8 @@ type MethodNotAllowed405JSONResponse ErrorResponse
 
 type NotFound404JSONResponse ErrorResponse
 
+type PayloadTooLarge413JSONResponse ErrorResponse
+
 type ServiceUnavailable503JSONResponse ErrorResponse
 
 type Unauthorized401JSONResponse ErrorResponse
@@ -649,6 +651,20 @@ func (response PatchUsersDetail409JSONResponse) VisitPatchUsersDetailResponse(w 
 	return err
 }
 
+type PatchUsersDetail413JSONResponse struct{ PayloadTooLarge413JSONResponse }
+
+func (response PatchUsersDetail413JSONResponse) VisitPatchUsersDetailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PayloadTooLarge413JSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type PatchUsersDetail422JSONResponse struct {
 	UnprocessableEntity422JSONResponse
 }
@@ -802,6 +818,20 @@ func (response PutUsersDetail409JSONResponse) VisitPutUsersDetailResponse(w http
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutUsersDetail413JSONResponse struct{ PayloadTooLarge413JSONResponse }
+
+func (response PutUsersDetail413JSONResponse) VisitPutUsersDetailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PayloadTooLarge413JSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
 	_, err := buf.WriteTo(w)
 	return err
 }
