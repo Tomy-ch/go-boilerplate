@@ -9,7 +9,6 @@ import (
 	"go-boilerplate/internal/infrastructure/rdb/daoexpr/internal/sample"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/pkg/decimal"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -332,7 +331,7 @@ func TestSumBigint(t *testing.T) {
 		t.Run("NULLを除いて合計する", func(t *testing.T) {
 			t.Parallel()
 
-			got, err := sum(t, sample.Row{ID: 1, Name: "a", Amount: ptr.To[int64](3)}, sample.Row{ID: 2, Name: "b", Amount: ptr.To[int64](-1)})
+			got, err := sum(t, sample.Row{ID: 1, Name: "a", Amount: new(int64(3))}, sample.Row{ID: 2, Name: "b", Amount: new(int64(-1))})
 			require.NoError(t, err)
 			assert.Equal(t, int64(2), got)
 		})
@@ -348,7 +347,7 @@ func TestSumBigint(t *testing.T) {
 		t.Run("int64の最大の値を返す", func(t *testing.T) {
 			t.Parallel()
 
-			got, err := sum(t, sample.Row{ID: 1, Name: "a", Amount: ptr.To[int64](math.MaxInt64)})
+			got, err := sum(t, sample.Row{ID: 1, Name: "a", Amount: new(int64(math.MaxInt64))})
 			require.NoError(t, err)
 			assert.Equal(t, int64(math.MaxInt64), got)
 		})
@@ -362,8 +361,8 @@ func TestSumBigint(t *testing.T) {
 
 			_, err := sum(
 				t,
-				sample.Row{ID: 1, Name: "a", Amount: ptr.To[int64](math.MaxInt64)},
-				sample.Row{ID: 2, Name: "b", Amount: ptr.To[int64](1)},
+				sample.Row{ID: 1, Name: "a", Amount: new(int64(math.MaxInt64))},
+				sample.Row{ID: 2, Name: "b", Amount: new(int64(1))},
 			)
 			var pgErr *pgconn.PgError
 			require.ErrorAs(t, err, &pgErr)
@@ -401,9 +400,9 @@ func TestSumProduct(t *testing.T) {
 					ID:       1,
 					Name:     "a",
 					Price:    &price,
-					Quantity: ptr.To[int32](2),
+					Quantity: new(int32(2)),
 				},
-				sample.Row{ID: 2, Name: "b", Price: &price, Quantity: ptr.To[int32](3)},
+				sample.Row{ID: 2, Name: "b", Price: &price, Quantity: new(int32(3))},
 			))
 		})
 

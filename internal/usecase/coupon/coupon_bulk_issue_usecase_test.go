@@ -13,7 +13,6 @@ import (
 	"go-boilerplate/internal/usecase/boundary/auth"
 	"go-boilerplate/internal/usecase/boundary/authz"
 	"go-boilerplate/internal/usecase/coupon/command"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 	"go-boilerplate/pkg/xerrors"
@@ -88,7 +87,7 @@ func Test_usecase_IssuePromotionalCoupons(t *testing.T) {
 				Return(nil)
 			deps.clock.EXPECT().Now().Return(testNow)
 			deps.txm.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(runBulkIssueInTx)
-			deps.userRepo.EXPECT().CountByActive(gomock.Any(), ptr.To(true)).Return(int64(3), nil)
+			deps.userRepo.EXPECT().CountByActive(gomock.Any(), new(true)).Return(int64(3), nil)
 			deps.bulkIssueCmd.EXPECT().
 				IssuePromotionalCoupons(gomock.Any(), gomock.Any()).
 				DoAndReturn(func(_ any, p command.IssuePromotionalCouponsParams) (command.IssuePromotionalCouponsResult, error) {
@@ -116,16 +115,16 @@ func Test_usecase_IssuePromotionalCoupons(t *testing.T) {
 
 			u, deps := newTestUsecase(t)
 			params := newBulkIssueParams(t)
-			params.MaxAmount = ptr.To(int64(2000))
+			params.MaxAmount = new(int64(2000))
 
 			deps.authorizer.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
 			deps.clock.EXPECT().Now().Return(testNow)
 			deps.txm.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(runBulkIssueInTx)
-			deps.userRepo.EXPECT().CountByActive(gomock.Any(), ptr.To(true)).Return(int64(1), nil)
+			deps.userRepo.EXPECT().CountByActive(gomock.Any(), new(true)).Return(int64(1), nil)
 			deps.bulkIssueCmd.EXPECT().
 				IssuePromotionalCoupons(gomock.Any(), gomock.Any()).
 				DoAndReturn(func(_ any, p command.IssuePromotionalCouponsParams) (command.IssuePromotionalCouponsResult, error) {
-					assert.Equal(t, ptr.To(int64(2000)), p.Discount.MaxAmount())
+					assert.Equal(t, new(int64(2000)), p.Discount.MaxAmount())
 
 					return command.IssuePromotionalCouponsResult{RecipientCount: 1, IssuedCouponCount: 1}, nil
 				})
@@ -146,7 +145,7 @@ func Test_usecase_IssuePromotionalCoupons(t *testing.T) {
 			deps.authorizer.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
 			deps.clock.EXPECT().Now().Return(testNow)
 			deps.txm.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(runBulkIssueInTx)
-			deps.userRepo.EXPECT().CountByActive(gomock.Any(), ptr.To(true)).Return(int64(1), nil)
+			deps.userRepo.EXPECT().CountByActive(gomock.Any(), new(true)).Return(int64(1), nil)
 			deps.bulkIssueCmd.EXPECT().
 				IssuePromotionalCoupons(gomock.Any(), gomock.Any()).
 				DoAndReturn(func(_ any, p command.IssuePromotionalCouponsParams) (command.IssuePromotionalCouponsResult, error) {
@@ -169,7 +168,7 @@ func Test_usecase_IssuePromotionalCoupons(t *testing.T) {
 			deps.authorizer.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
 			deps.clock.EXPECT().Now().Return(testNow)
 			deps.txm.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(runBulkIssueInTx)
-			deps.userRepo.EXPECT().CountByActive(gomock.Any(), ptr.To(true)).Return(int64(0), nil)
+			deps.userRepo.EXPECT().CountByActive(gomock.Any(), new(true)).Return(int64(0), nil)
 			deps.bulkIssueCmd.EXPECT().
 				IssuePromotionalCoupons(gomock.Any(), gomock.Any()).
 				Return(command.IssuePromotionalCouponsResult{}, nil)
@@ -190,7 +189,7 @@ func Test_usecase_IssuePromotionalCoupons(t *testing.T) {
 			deps.clock.EXPECT().Now().Return(testNow)
 			deps.txm.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(runBulkIssueInTx)
 			deps.userRepo.EXPECT().
-				CountByActive(gomock.Any(), ptr.To(true)).
+				CountByActive(gomock.Any(), new(true)).
 				Return(maxPromotionRecipients, nil)
 			deps.bulkIssueCmd.EXPECT().
 				IssuePromotionalCoupons(gomock.Any(), gomock.Any()).
@@ -219,7 +218,7 @@ func Test_usecase_IssuePromotionalCoupons(t *testing.T) {
 			deps.clock.EXPECT().Now().Return(testNow)
 			deps.categoryRepo.EXPECT().FindByID(gomock.Any(), categoryID).Return(newTestCategoryEntity(t, categoryID), nil)
 			deps.txm.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(runBulkIssueInTx)
-			deps.userRepo.EXPECT().CountByActive(gomock.Any(), ptr.To(true)).Return(int64(1), nil)
+			deps.userRepo.EXPECT().CountByActive(gomock.Any(), new(true)).Return(int64(1), nil)
 			deps.bulkIssueCmd.EXPECT().
 				IssuePromotionalCoupons(gomock.Any(), gomock.Any()).
 				DoAndReturn(func(_ any, p command.IssuePromotionalCouponsParams) (command.IssuePromotionalCouponsResult, error) {
@@ -248,7 +247,7 @@ func Test_usecase_IssuePromotionalCoupons(t *testing.T) {
 			deps.clock.EXPECT().Now().Return(testNow)
 			deps.productRepo.EXPECT().FindByID(gomock.Any(), productID).Return(newTestProductEntity(t, productID), nil)
 			deps.txm.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(runBulkIssueInTx)
-			deps.userRepo.EXPECT().CountByActive(gomock.Any(), ptr.To(true)).Return(int64(1), nil)
+			deps.userRepo.EXPECT().CountByActive(gomock.Any(), new(true)).Return(int64(1), nil)
 			deps.bulkIssueCmd.EXPECT().
 				IssuePromotionalCoupons(gomock.Any(), gomock.Any()).
 				DoAndReturn(func(_ any, p command.IssuePromotionalCouponsParams) (command.IssuePromotionalCouponsResult, error) {
@@ -275,7 +274,7 @@ func Test_usecase_IssuePromotionalCoupons(t *testing.T) {
 			deps.authorizer.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
 			deps.clock.EXPECT().Now().Return(testNow)
 			deps.txm.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(runBulkIssueInTx)
-			deps.userRepo.EXPECT().CountByActive(gomock.Any(), ptr.To(true)).Return(int64(1), nil)
+			deps.userRepo.EXPECT().CountByActive(gomock.Any(), new(true)).Return(int64(1), nil)
 			deps.bulkIssueCmd.EXPECT().
 				IssuePromotionalCoupons(gomock.Any(), gomock.Any()).
 				DoAndReturn(func(_ any, p command.IssuePromotionalCouponsParams) (command.IssuePromotionalCouponsResult, error) {
@@ -337,7 +336,7 @@ func Test_usecase_IssuePromotionalCoupons(t *testing.T) {
 			params := newBulkIssueParams(t)
 			params.DiscountKind = domaincoupon.DiscountKindFlat.Name()
 			params.DiscountValue = newDecimal(t, "500")
-			params.MaxAmount = ptr.To(int64(2000))
+			params.MaxAmount = new(int64(2000))
 
 			deps.authorizer.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
 
@@ -353,7 +352,7 @@ func Test_usecase_IssuePromotionalCoupons(t *testing.T) {
 			u, deps := newTestUsecase(t)
 
 			params := newBulkIssueParams(t)
-			params.MaxAmount = ptr.To(int64(0))
+			params.MaxAmount = new(int64(0))
 
 			deps.authorizer.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
 
@@ -369,7 +368,7 @@ func Test_usecase_IssuePromotionalCoupons(t *testing.T) {
 			u, deps := newTestUsecase(t)
 
 			params := newBulkIssueParams(t)
-			params.MaxAmount = ptr.To(int64(-1))
+			params.MaxAmount = new(int64(-1))
 
 			deps.authorizer.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
 
@@ -391,7 +390,7 @@ func Test_usecase_IssuePromotionalCoupons(t *testing.T) {
 			deps.authorizer.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
 			deps.clock.EXPECT().Now().Return(testNow)
 			deps.txm.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(runBulkIssueInTx)
-			deps.userRepo.EXPECT().CountByActive(gomock.Any(), ptr.To(true)).Return(int64(1), nil)
+			deps.userRepo.EXPECT().CountByActive(gomock.Any(), new(true)).Return(int64(1), nil)
 			deps.bulkIssueCmd.EXPECT().
 				IssuePromotionalCoupons(gomock.Any(), gomock.Any()).
 				Return(command.IssuePromotionalCouponsResult{RecipientCount: 1, IssuedCouponCount: 1}, nil)
@@ -543,7 +542,7 @@ func Test_usecase_IssuePromotionalCoupons(t *testing.T) {
 			deps.clock.EXPECT().Now().Return(testNow)
 			deps.txm.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(runBulkIssueInTx)
 			deps.userRepo.EXPECT().
-				CountByActive(gomock.Any(), ptr.To(true)).
+				CountByActive(gomock.Any(), new(true)).
 				Return(maxPromotionRecipients+1, nil)
 			// 発行を行わないことを、EXPECT を置かないことで表す。
 
@@ -562,7 +561,7 @@ func Test_usecase_IssuePromotionalCoupons(t *testing.T) {
 			deps.clock.EXPECT().Now().Return(testNow)
 			deps.txm.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(runBulkIssueInTx)
 			deps.userRepo.EXPECT().
-				CountByActive(gomock.Any(), ptr.To(true)).
+				CountByActive(gomock.Any(), new(true)).
 				Return(maxPromotionRecipients, nil)
 			deps.bulkIssueCmd.EXPECT().
 				IssuePromotionalCoupons(gomock.Any(), gomock.Any()).
@@ -585,7 +584,7 @@ func Test_usecase_IssuePromotionalCoupons(t *testing.T) {
 			deps.clock.EXPECT().Now().Return(testNow)
 			deps.txm.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(runBulkIssueInTx)
 			deps.userRepo.EXPECT().
-				CountByActive(gomock.Any(), ptr.To(true)).
+				CountByActive(gomock.Any(), new(true)).
 				Return(int64(0), apperror.ErrInternal)
 
 			_, err := u.IssuePromotionalCoupons(t.Context(), &auth.Authn{}, newBulkIssueParams(t))
@@ -601,7 +600,7 @@ func Test_usecase_IssuePromotionalCoupons(t *testing.T) {
 			deps.authorizer.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
 			deps.clock.EXPECT().Now().Return(testNow)
 			deps.txm.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(runBulkIssueInTx)
-			deps.userRepo.EXPECT().CountByActive(gomock.Any(), ptr.To(true)).Return(int64(1), nil)
+			deps.userRepo.EXPECT().CountByActive(gomock.Any(), new(true)).Return(int64(1), nil)
 			deps.bulkIssueCmd.EXPECT().
 				IssuePromotionalCoupons(gomock.Any(), gomock.Any()).
 				Return(command.IssuePromotionalCouponsResult{}, apperror.ErrInternal)
@@ -706,12 +705,12 @@ func Test_newDiscount(t *testing.T) {
 		t.Run("上限を渡すと上限を持つ値引きを組み立てる", func(t *testing.T) {
 			t.Parallel()
 
-			discount, err := newDiscount(domaincoupon.DiscountKindRate.Name(), newDecimal(t, "0.15"), ptr.To(int64(2000)))
+			discount, err := newDiscount(domaincoupon.DiscountKindRate.Name(), newDecimal(t, "0.15"), new(int64(2000)))
 
 			require.NoError(t, err)
 			assert.Equal(t, domaincoupon.DiscountKindRate, discount.Kind())
 			assert.Equal(t, "0.15", discount.Value().String())
-			assert.Equal(t, ptr.To(int64(2000)), discount.MaxAmount())
+			assert.Equal(t, new(int64(2000)), discount.MaxAmount())
 		})
 	})
 
@@ -729,7 +728,7 @@ func Test_newDiscount(t *testing.T) {
 		t.Run("値がドメインの範囲外なら上限を渡しても値のエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
-			_, err := newDiscount(domaincoupon.DiscountKindRate.Name(), newDecimal(t, "2"), ptr.To(int64(2000)))
+			_, err := newDiscount(domaincoupon.DiscountKindRate.Name(), newDecimal(t, "2"), new(int64(2000)))
 
 			require.ErrorIs(t, err, domaincoupon.ErrInvalidDiscountValue)
 		})
@@ -737,7 +736,7 @@ func Test_newDiscount(t *testing.T) {
 		t.Run("定額に上限を渡すと検証エラーを返す", func(t *testing.T) {
 			t.Parallel()
 
-			_, err := newDiscount(domaincoupon.DiscountKindFlat.Name(), newDecimal(t, "500"), ptr.To(int64(2000)))
+			_, err := newDiscount(domaincoupon.DiscountKindFlat.Name(), newDecimal(t, "500"), new(int64(2000)))
 
 			require.ErrorIs(t, err, domaincoupon.ErrInvalidMaxAmount)
 		})

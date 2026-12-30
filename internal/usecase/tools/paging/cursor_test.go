@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"go-boilerplate/internal/apperror"
-	"go-boilerplate/pkg/ptr"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -29,7 +28,7 @@ func TestNewCursor(t *testing.T) {
 
 		t.Run("afterが空文字の場合、先頭ページとして扱われる", func(t *testing.T) {
 			t.Parallel()
-			actual, err := NewCursor(ptr.To(""), nil)
+			actual, err := NewCursor(new(""), nil)
 
 			require.NoError(t, err)
 			assert.False(t, actual.HasCursor())
@@ -38,7 +37,7 @@ func TestNewCursor(t *testing.T) {
 
 		t.Run("firstが0以下の場合、デフォルト件数が使用される", func(t *testing.T) {
 			t.Parallel()
-			actual, err := NewCursor(nil, ptr.To(0))
+			actual, err := NewCursor(nil, new(0))
 
 			require.NoError(t, err)
 			assert.Equal(t, defaultPerPage, actual.Limit())
@@ -46,7 +45,7 @@ func TestNewCursor(t *testing.T) {
 
 		t.Run("firstが最大件数を超える場合、最大件数にクランプされる", func(t *testing.T) {
 			t.Parallel()
-			actual, err := NewCursor(nil, ptr.To(maxPerPage+1))
+			actual, err := NewCursor(nil, new(maxPerPage+1))
 
 			require.NoError(t, err)
 			assert.Equal(t, maxPerPage, actual.Limit())
@@ -55,7 +54,7 @@ func TestNewCursor(t *testing.T) {
 		t.Run("有効なカーソルが渡された場合、ソートキーが復号される", func(t *testing.T) {
 			t.Parallel()
 			cursor := EncodeCursor("2024-01-01T00:00:00Z", "11111111-1111-1111-1111-111111111111")
-			actual, err := NewCursor(&cursor, ptr.To(20))
+			actual, err := NewCursor(&cursor, new(20))
 
 			require.NoError(t, err)
 			assert.Equal(t, 20, actual.Limit())
@@ -69,7 +68,7 @@ func TestNewCursor(t *testing.T) {
 
 		t.Run("afterがbase64として不正な場合、エラーが返される", func(t *testing.T) {
 			t.Parallel()
-			actual, err := NewCursor(ptr.To("!!!not-base64!!!"), nil)
+			actual, err := NewCursor(new("!!!not-base64!!!"), nil)
 
 			require.ErrorIs(t, err, apperror.ErrInvalidArgument)
 			require.Nil(t, actual)
@@ -202,7 +201,7 @@ func Test_decodeCursor(t *testing.T) {
 
 		t.Run("空文字の場合、nil を返す", func(t *testing.T) {
 			t.Parallel()
-			keys, err := decodeCursor(ptr.To(""))
+			keys, err := decodeCursor(new(""))
 
 			require.NoError(t, err)
 			assert.Nil(t, keys)
@@ -223,7 +222,7 @@ func Test_decodeCursor(t *testing.T) {
 
 		t.Run("base64 として不正な場合、ErrInvalidArgument を返す", func(t *testing.T) {
 			t.Parallel()
-			keys, err := decodeCursor(ptr.To("!!!not-base64!!!"))
+			keys, err := decodeCursor(new("!!!not-base64!!!"))
 
 			require.ErrorIs(t, err, apperror.ErrInvalidArgument)
 			assert.Nil(t, keys)

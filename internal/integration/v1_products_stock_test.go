@@ -17,7 +17,6 @@ import (
 	productuc "go-boilerplate/internal/usecase/product"
 	mock_product "go-boilerplate/internal/usecase/product/mock"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 
@@ -41,15 +40,15 @@ func TestV1ProductsStock_Integration(t *testing.T) {
 		return productuc.ProductView{
 			ID:                    uuidtestkit.NewTestFromSalt(t, "integration_product_stock"),
 			Name:                  "商品",
-			Description:           ptr.To("説明"),
+			Description:           new("説明"),
 			Price:                 decimaltestkit.MustParse(t, "19.99"),
 			Quantity:              quantity,
-			StockWarningThreshold: ptr.To(10),
+			StockWarningThreshold: new(10),
 			StatusID:              uuidtestkit.NewTestFromSalt(t, "integration_stock_status"),
 			StatusName:            "在庫あり",
 			CategoryID:            uuidtestkit.NewTestFromSalt(t, "integration_stock_category"),
 			CategoryName:          "電子機器",
-			PublishedAt:           ptr.To(time.Date(2026, time.January, 2, 0, 0, 0, 0, time.UTC)),
+			PublishedAt:           new(time.Date(2026, time.January, 2, 0, 0, 0, 0, time.UTC)),
 			Images: []productuc.ProductImageItemView{
 				{Path: "products/integration_stock.png", DisplaySort: 1},
 			},

@@ -17,7 +17,6 @@ import (
 	productuc "go-boilerplate/internal/usecase/product"
 	mock_product "go-boilerplate/internal/usecase/product/mock"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/safecast"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 
@@ -40,15 +39,15 @@ func newProductView(t *testing.T, salt string) productuc.ProductView {
 	return productuc.ProductView{
 		ID:                    uuidtestkit.NewTestFromSalt(t, salt),
 		Name:                  "商品-" + salt,
-		Description:           ptr.To("説明-" + salt),
+		Description:           new("説明-" + salt),
 		Price:                 decimaltestkit.MustParse(t, "19.99"),
 		Quantity:              3,
-		StockWarningThreshold: ptr.To(10),
+		StockWarningThreshold: new(10),
 		StatusID:              uuidtestkit.NewTestFromSalt(t, salt+"_status"),
 		StatusName:            "在庫あり",
 		CategoryID:            uuidtestkit.NewTestFromSalt(t, salt+"_category"),
 		CategoryName:          "電子機器",
-		PublishedAt:           ptr.To(time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)),
+		PublishedAt:           new(time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)),
 		Images: []productuc.ProductImageItemView{
 			{Path: "products/" + salt + ".png", DisplaySort: 1},
 		},
@@ -130,7 +129,7 @@ func Test_server_GetProductsLowStock(t *testing.T) {
 
 			resp, err := s.GetProductsLowStock(
 				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "lowstock_h_user")),
-				gen.GetProductsLowStockRequestObject{Params: gen.GetProductsLowStockParams{Limit: ptr.To(20)}},
+				gen.GetProductsLowStockRequestObject{Params: gen.GetProductsLowStockParams{Limit: new(20)}},
 			)
 			require.NoError(t, err)
 
@@ -147,7 +146,7 @@ func Test_server_GetProductsLowStock(t *testing.T) {
 			s, mockUC := newServer(t)
 			dto := newProductView(t, "lowstock_h_price")
 			dto.Price = decimaltestkit.MustParse(t, "0.125")
-			dto.StockWarningThreshold = ptr.To(5)
+			dto.StockWarningThreshold = new(5)
 			mockUC.EXPECT().ListLowStockProducts(gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(productuc.ProductLowStockListView{Items: []productuc.ProductView{dto}}, nil)
 
@@ -186,7 +185,7 @@ func Test_server_GetProductsLowStock(t *testing.T) {
 
 			_, err := s.GetProductsLowStock(
 				testauth.MakeResolvedAuthn(context.Background(), t, "subject", userID),
-				gen.GetProductsLowStockRequestObject{Params: gen.GetProductsLowStockParams{Limit: ptr.To(7)}},
+				gen.GetProductsLowStockRequestObject{Params: gen.GetProductsLowStockParams{Limit: new(7)}},
 			)
 			require.NoError(t, err)
 			assert.Equal(t, 7, captured.Limit)
@@ -278,7 +277,7 @@ func Test_limitParam(t *testing.T) {
 
 		t.Run("非nilの場合は指定値をそのまま返す", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, 42, limitParam(ptr.To(42)))
+			assert.Equal(t, 42, limitParam(new(42)))
 		})
 	})
 }
@@ -320,7 +319,7 @@ func Test_toProductResponse(t *testing.T) {
 			dto := newProductView(t, "lowstock_conv_boundary")
 			dto.Quantity = math.MaxInt32
 			dto.Version = math.MaxInt32
-			dto.StockWarningThreshold = ptr.To(math.MaxInt32)
+			dto.StockWarningThreshold = new(math.MaxInt32)
 
 			actual, err := toProductResponse(dto)
 			require.NoError(t, err)
@@ -346,7 +345,7 @@ func Test_toProductResponse(t *testing.T) {
 		t.Run("在庫警告閾値がint32の範囲を超える場合、オーバーフローとして返す", func(t *testing.T) {
 			t.Parallel()
 			dto := newProductView(t, "lowstock_conv_over_threshold")
-			dto.StockWarningThreshold = ptr.To(math.MaxInt32 + 1)
+			dto.StockWarningThreshold = new(math.MaxInt32 + 1)
 
 			_, err := toProductResponse(dto)
 			require.ErrorIs(t, err, safecast.ErrOverflow)

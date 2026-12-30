@@ -15,7 +15,6 @@ import (
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/pkg/decimal"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 
 	"github.com/stretchr/testify/assert"
@@ -53,7 +52,7 @@ func newSearchProbe(id, name string) searchProbe {
 	return searchProbe{
 		id: id, name: name, price: "1000", quantity: 10,
 		statusID: statusInStock, categoryID: categoryElectronics,
-		publishedAt: ptr.To(searchBase), createdAt: searchBase,
+		publishedAt: new(searchBase), createdAt: searchBase,
 	}
 }
 
@@ -138,14 +137,14 @@ func assertAfterContract(t *testing.T, matched func(t *testing.T, p searchPage) 
 	t.Run("昇順では、後の日時と、同じ日時でIDの大きい商品を返す", func(t *testing.T) {
 		t.Parallel()
 
-		p := searchPage{ascending: true, afterAt: &searchBase, afterID: ptr.To(mustParse(t, probeIDs[2]))}
+		p := searchPage{ascending: true, afterAt: &searchBase, afterID: new(mustParse(t, probeIDs[2]))}
 		assert.ElementsMatch(t, []string{"同時刻の大", "後"}, matched(t, p))
 	})
 
 	t.Run("降順では、前の日時と、同じ日時でIDの小さい商品を返す", func(t *testing.T) {
 		t.Parallel()
 
-		p := searchPage{afterAt: &searchBase, afterID: ptr.To(mustParse(t, probeIDs[2]))}
+		p := searchPage{afterAt: &searchBase, afterID: new(mustParse(t, probeIDs[2]))}
 		assert.ElementsMatch(t, []string{"同時刻の小", "前"}, matched(t, p))
 	})
 
@@ -158,7 +157,7 @@ func assertAfterContract(t *testing.T, matched func(t *testing.T, p searchPage) 
 	t.Run("IDだけでは絞り込まない", func(t *testing.T) {
 		t.Parallel()
 
-		p := searchPage{afterID: ptr.To(mustParse(t, probeIDs[2]))}
+		p := searchPage{afterID: new(mustParse(t, probeIDs[2]))}
 		assert.Len(t, matched(t, p), len(probeIDs))
 	})
 }
@@ -222,7 +221,7 @@ func Test_productConditions(t *testing.T) {
 
 			hit, miss := newSearchProbe(probeIDs[0], "一致"), newSearchProbe(probeIDs[1], "不一致")
 			hit.categoryID = categoryBooks
-			f := domainproduct.SearchFilter{CategoryID: ptr.To(mustParse(t, categoryBooks))}
+			f := domainproduct.SearchFilter{CategoryID: new(mustParse(t, categoryBooks))}
 			assert.Equal(t, []string{"一致"}, matchedNames(t, f, hit, miss))
 		})
 
@@ -231,7 +230,7 @@ func Test_productConditions(t *testing.T) {
 
 			hit, miss := newSearchProbe(probeIDs[0], "一致"), newSearchProbe(probeIDs[1], "不一致")
 			hit.statusID = statusOutOfStock
-			f := domainproduct.SearchFilter{StatusID: ptr.To(mustParse(t, statusOutOfStock))}
+			f := domainproduct.SearchFilter{StatusID: new(mustParse(t, statusOutOfStock))}
 			assert.Equal(t, []string{"一致"}, matchedNames(t, f, hit, miss))
 		})
 
@@ -241,7 +240,7 @@ func Test_productConditions(t *testing.T) {
 			edge, inside := newSearchProbe(probeIDs[0], "境目"), newSearchProbe(probeIDs[1], "範囲の中")
 			outside := newSearchProbe(probeIDs[2], "範囲の外")
 			edge.quantity, inside.quantity, outside.quantity = 10, 11, 9
-			f := domainproduct.SearchFilter{MinQuantity: ptr.To(int32(10))}
+			f := domainproduct.SearchFilter{MinQuantity: new(int32(10))}
 			assert.ElementsMatch(t, []string{"境目", "範囲の中"}, matchedNames(t, f, edge, inside, outside))
 		})
 
@@ -251,7 +250,7 @@ func Test_productConditions(t *testing.T) {
 			edge, inside := newSearchProbe(probeIDs[0], "境目"), newSearchProbe(probeIDs[1], "範囲の中")
 			outside := newSearchProbe(probeIDs[2], "範囲の外")
 			edge.quantity, inside.quantity, outside.quantity = 10, 9, 11
-			f := domainproduct.SearchFilter{MaxQuantity: ptr.To(int32(10))}
+			f := domainproduct.SearchFilter{MaxQuantity: new(int32(10))}
 			assert.ElementsMatch(t, []string{"境目", "範囲の中"}, matchedNames(t, f, edge, inside, outside))
 		})
 
@@ -280,7 +279,7 @@ func Test_productConditions(t *testing.T) {
 
 			hit, miss := newSearchProbe(probeIDs[0], "一致"), newSearchProbe(probeIDs[1], "不一致")
 			hit.discontinuedAt = &searchBase
-			f := domainproduct.SearchFilter{Discontinued: ptr.To(true)}
+			f := domainproduct.SearchFilter{Discontinued: new(true)}
 			assert.Equal(t, []string{"一致"}, matchedNames(t, f, hit, miss))
 		})
 
@@ -289,7 +288,7 @@ func Test_productConditions(t *testing.T) {
 
 			hit, miss := newSearchProbe(probeIDs[0], "一致"), newSearchProbe(probeIDs[1], "不一致")
 			miss.discontinuedAt = &searchBase
-			f := domainproduct.SearchFilter{Discontinued: ptr.To(false)}
+			f := domainproduct.SearchFilter{Discontinued: new(false)}
 			assert.Equal(t, []string{"一致"}, matchedNames(t, f, hit, miss))
 		})
 
@@ -297,8 +296,8 @@ func Test_productConditions(t *testing.T) {
 			t.Parallel()
 
 			byName, byDescription := newSearchProbe(probeIDs[0], "Dark Blue Pen"), newSearchProbe(probeIDs[1], "説明だけ")
-			byDescription.description = ptr.To("a BLUE one")
-			f := domainproduct.SearchFilter{Keyword: ptr.To("blue")}
+			byDescription.description = new("a BLUE one")
+			f := domainproduct.SearchFilter{Keyword: new("blue")}
 			actual := matchedNames(t, f, byName, byDescription, newSearchProbe(probeIDs[2], "Red Pen"))
 			assert.ElementsMatch(t, []string{"Dark Blue Pen", "説明だけ"}, actual)
 		})
@@ -307,8 +306,8 @@ func Test_productConditions(t *testing.T) {
 			t.Parallel()
 
 			described := newSearchProbe(probeIDs[1], "説明あり")
-			described.description = ptr.To("説明")
-			f := domainproduct.SearchFilter{Keyword: ptr.To("")}
+			described.description = new("説明")
+			f := domainproduct.SearchFilter{Keyword: new("")}
 			actual := matchedNames(t, f, newSearchProbe(probeIDs[0], "説明なし"), described)
 			assert.ElementsMatch(t, []string{"説明なし", "説明あり"}, actual)
 		})
@@ -316,7 +315,7 @@ func Test_productConditions(t *testing.T) {
 		t.Run("キーワードの%は、任意の並びに一致する", func(t *testing.T) {
 			t.Parallel()
 
-			f := domainproduct.SearchFilter{Keyword: ptr.To("a%b")}
+			f := domainproduct.SearchFilter{Keyword: new("a%b")}
 			actual := matchedNames(t, f, newSearchProbe(probeIDs[0], "axxb"), newSearchProbe(probeIDs[1], "ba"))
 			assert.Equal(t, []string{"axxb"}, actual)
 		})
@@ -324,7 +323,7 @@ func Test_productConditions(t *testing.T) {
 		t.Run("キーワードの_は、任意の1文字に一致する", func(t *testing.T) {
 			t.Parallel()
 
-			f := domainproduct.SearchFilter{Keyword: ptr.To("a_b")}
+			f := domainproduct.SearchFilter{Keyword: new("a_b")}
 			actual := matchedNames(t, f, newSearchProbe(probeIDs[0], "axb"), newSearchProbe(probeIDs[1], "axxb"))
 			assert.Equal(t, []string{"axb"}, actual)
 		})
@@ -332,7 +331,7 @@ func Test_productConditions(t *testing.T) {
 		t.Run("キーワードの逆斜線は、次の文字を文字どおりに扱わせる", func(t *testing.T) {
 			t.Parallel()
 
-			f := domainproduct.SearchFilter{Keyword: ptr.To(`a\%b`)}
+			f := domainproduct.SearchFilter{Keyword: new(`a\%b`)}
 			actual := matchedNames(t, f, newSearchProbe(probeIDs[0], "a%b"), newSearchProbe(probeIDs[1], "axb"))
 			assert.Equal(t, []string{"a%b"}, actual)
 		})
@@ -342,9 +341,9 @@ func Test_productConditions(t *testing.T) {
 
 			hit, byName := newSearchProbe(probeIDs[0], "pen"), newSearchProbe(probeIDs[1], "cheap pen")
 			byDescription := newSearchProbe(probeIDs[2], "説明だけ")
-			byDescription.description = ptr.To("pen")
+			byDescription.description = new("pen")
 			byName.price, byDescription.price = "10", "10"
-			f := domainproduct.SearchFilter{Keyword: ptr.To("pen"), MinPrice: mustPrice(t, "1000")}
+			f := domainproduct.SearchFilter{Keyword: new("pen"), MinPrice: mustPrice(t, "1000")}
 			assert.Equal(t, []string{"pen"}, matchedNames(t, f, hit, byName, byDescription))
 		})
 	})
@@ -502,7 +501,7 @@ func Test_afterPublished(t *testing.T) {
 
 		t.Run("公開日の無い商品は、昇順でも降順でも返さない", func(t *testing.T) {
 			t.Parallel()
-			afterID := ptr.To(mustParse(t, probeIDs[2]))
+			afterID := new(mustParse(t, probeIDs[2]))
 
 			ascending := matched(t, searchPage{ascending: true, afterAt: &searchBase, afterID: afterID}, clearPublishedAt)
 			descending := matched(t, searchPage{afterAt: &searchBase, afterID: afterID}, clearPublishedAt)
@@ -552,7 +551,7 @@ func Test_afterCreated(t *testing.T) {
 
 		t.Run("公開日の無い商品も、登録日時とIDの境目で分けて返す", func(t *testing.T) {
 			t.Parallel()
-			afterID := ptr.To(mustParse(t, probeIDs[2]))
+			afterID := new(mustParse(t, probeIDs[2]))
 
 			ascending := matched(t, searchPage{ascending: true, afterAt: &searchBase, afterID: afterID}, clearPublishedAt)
 			descending := matched(t, searchPage{afterAt: &searchBase, afterID: afterID}, clearPublishedAt)

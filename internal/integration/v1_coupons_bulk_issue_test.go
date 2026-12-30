@@ -19,7 +19,6 @@ import (
 	couponuc "go-boilerplate/internal/usecase/coupon"
 	mock_coupon "go-boilerplate/internal/usecase/coupon/mock"
 	"go-boilerplate/internal/usecase/idempotency"
-	"go-boilerplate/pkg/ptr"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 
 	"github.com/labstack/echo/v5"
@@ -107,7 +106,7 @@ func TestV1CouponsBulkIssue_Integration(t *testing.T) {
 			couponsbulkissue.BindHandler(e, tf, mockUC, newIdempotencyDeps(t, 1, 1))
 
 			reqBody := newBody()
-			reqBody.Discount.MaxAmount = ptr.To(int64(2000))
+			reqBody.Discount.MaxAmount = new(int64(2000))
 			actual := StartServer(t, e).DoJSON(http.MethodPost, couponsBulkIssuePath, reqBody, availableAdmin(t, e, "ok-basic"))
 			assert.Equal(t, http.StatusOK, actual.StatusCode)
 			var body couponsbulkissuegen.CouponBulkIssueResponse
@@ -119,7 +118,7 @@ func TestV1CouponsBulkIssue_Integration(t *testing.T) {
 			assert.Equal(t, int64(1204), body.IssuedCouponCount)
 			assert.Equal(t, "rate", captured.DiscountKind)
 			assert.Equal(t, "0.15", captured.DiscountValue.String())
-			assert.Equal(t, ptr.To(int64(2000)), captured.MaxAmount)
+			assert.Equal(t, new(int64(2000)), captured.MaxAmount)
 			assert.Equal(t, "all", captured.ScopeKind)
 			assert.Nil(t, captured.ScopeTargetID)
 			assert.Equal(t, expiresAt, captured.ExpiresAt)
@@ -216,7 +215,7 @@ func TestV1CouponsBulkIssue_Integration(t *testing.T) {
 				DoAndReturn(func(
 					_ context.Context, _ *auth.Authn, params couponuc.IssuePromotionalCouponsParams,
 				) (couponuc.IssuePromotionalCouponsView, error) {
-					assert.Equal(t, ptr.To(int64(0)), params.MaxAmount)
+					assert.Equal(t, new(int64(0)), params.MaxAmount)
 
 					return couponuc.IssuePromotionalCouponsView{}, domaincoupon.ErrInvalidMaxAmount
 				})
@@ -224,7 +223,7 @@ func TestV1CouponsBulkIssue_Integration(t *testing.T) {
 			couponsbulkissue.BindHandler(e, tf, mockUC, newIdempotencyDeps(t, 1, 0))
 
 			body := newBody()
-			body.Discount.MaxAmount = ptr.To(int64(0))
+			body.Discount.MaxAmount = new(int64(0))
 
 			actual := StartServer(t, e).DoJSON(http.MethodPost, couponsBulkIssuePath, body, availableAdmin(t, e, "bad-max-amount"))
 			AssertErrorResponse(t, actual, http.StatusUnprocessableEntity)

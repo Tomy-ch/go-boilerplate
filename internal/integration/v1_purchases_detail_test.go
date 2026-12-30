@@ -16,7 +16,6 @@ import (
 	purchaseuc "go-boilerplate/internal/usecase/purchase"
 	mock_purchaseuc "go-boilerplate/internal/usecase/purchase/mock"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 
@@ -74,7 +73,7 @@ func TestV1PurchasesDetail_Integration(t *testing.T) {
 				ID:                uuidtestkit.NewTestFromSalt(t, "detail_int_coupon"),
 				DiscountKind:      "rate",
 				DiscountValue:     decimaltestkit.MustParse(t, "0.10"),
-				DiscountMaxAmount: ptr.To(int64(17000)),
+				DiscountMaxAmount: new(int64(17000)),
 				ScopeKind:         "all",
 			}
 			uc.EXPECT().GetPurchaseDetail(gomock.Any(), gomock.Any(), gomock.Any()).Return(view, nil)
@@ -99,7 +98,7 @@ func TestV1PurchasesDetail_Integration(t *testing.T) {
 			require.NotNil(t, body.PaidAt)
 			assert.Nil(t, body.CanceledAt)
 			require.NotNil(t, body.AppliedCoupon)
-			assert.Equal(t, ptr.To(int64(17000)), body.AppliedCoupon.Discount.MaxAmount)
+			assert.Equal(t, new(int64(17000)), body.AppliedCoupon.Discount.MaxAmount)
 		})
 
 		t.Run("認証主体のuserIDと購入IDがUsecaseへバインドされる", func(t *testing.T) {
