@@ -33,6 +33,8 @@ func main() {
 	log.SetFlags(0)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	// 出力が詰まっていても、2 度目の信号で終われるようにする。
+	context.AfterFunc(ctx, stop)
 	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
 	err := run(ctx, os.Args[1:], github{runner: exec.OS{}, sleep: sleep}, os.Stdout)
 	cancel()

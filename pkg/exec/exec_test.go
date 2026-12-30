@@ -30,6 +30,35 @@ func requireDone(t *testing.T, done <-chan error, message string) error {
 	}
 }
 
+// watchChild は、fifo の書き込み口を持つ子を見張ります。子は起動したら 1 行を書きます。
+// 書き込み口を持つのが子だけなら、読み取りの終わりで子の終了が分かります。
+func watchChild(t *testing.T, fifo string) (<-chan error, <-chan error) {
+	t.Helper()
+	require.NoError(t, syscall.Mkfifo(fifo, 0o600))
+
+	ready, gone := make(chan error, 1), make(chan error, 1)
+	go func() {
+		alive, err := os.Open(fifo)
+		if err != nil {
+			ready <- err
+			return
+		}
+		defer func() { _ = alive.Close() }()
+		_, err = io.ReadFull(alive, make([]byte, len("ready\n")))
+		ready <- err
+		_, err = io.Copy(io.Discard, alive)
+		gone <- err
+	}()
+	t.Cleanup(func() {
+		// 子が起動しなかったとき、書き込み口を待つ読み手を起こす。
+		if w, err := os.OpenFile(fifo, os.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil {
+			_ = w.Close()
+		}
+	})
+
+	return ready, gone
+}
+
 func TestOS_Output(t *testing.T) {
 	t.Parallel()
 
@@ -53,13 +82,17 @@ func TestOS_Output(t *testing.T) {
 		t.Run("取り消せない ctx なら、呼び出し元と同じプロセスグループで動く", func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
-			done := make(chan error, 1)
+			done, finished := make(chan error, 1), make(chan struct{})
 			go func() {
+				defer close(finished)
 				script := `echo $$ > pid.tmp && mv pid.tmp pid; while [ ! -e checked ]; do sleep 0.1; done`
 				_, err := OS{}.Output(context.Background(), dir, nil, "sh", []string{"-c", script})
 				done <- err
 			}()
-			t.Cleanup(func() { _ = os.WriteFile(filepath.Join(dir, "checked"), nil, 0o600) })
+			t.Cleanup(func() {
+				_ = os.WriteFile(filepath.Join(dir, "checked"), nil, 0o600)
+				<-finished
+			})
 
 			var body []byte
 			require.Eventually(t, func() bool {
@@ -98,22 +131,7 @@ func TestOS_Output(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			fifo := filepath.Join(t.TempDir(), "alive")
-			require.NoError(t, syscall.Mkfifo(fifo, 0o600))
-
-			// 子だけが書き込み口を持つので、読み取りの終わりで子の終了が分かる。
-			ready, gone := make(chan error, 1), make(chan error, 1)
-			go func() {
-				alive, err := os.Open(fifo)
-				if err != nil {
-					ready <- err
-					return
-				}
-				defer func() { _ = alive.Close() }()
-				_, err = io.ReadFull(alive, make([]byte, len("ready\n")))
-				ready <- err
-				_, err = io.Copy(io.Discard, alive)
-				gone <- err
-			}()
+			ready, gone := watchChild(t, fifo)
 			returned := make(chan error, 1)
 			go func() {
 				script := `{ echo ready >&3; exec sleep 60; } 3>"$1" & wait`
@@ -126,6 +144,24 @@ func TestOS_Output(t *testing.T) {
 
 			require.NoError(t, requireDone(t, gone, "子が残っている"))
 			require.Error(t, requireDone(t, returned, "ctx が終わっても戻らない"))
+		})
+
+		t.Run("コマンドが先に終わり、子が標準出力を持ち続けると、子を止めてエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			fifo := filepath.Join(t.TempDir(), "alive")
+			ready, gone := watchChild(t, fifo)
+			returned := make(chan error, 1)
+			go func() {
+				script := `{ echo ready >&3; exec sleep 60; } 3>"$1" &`
+				_, err := OS{}.Output(ctx, "", nil, "sh", []string{"-c", script, "sh", fifo})
+				returned <- err
+			}()
+			require.NoError(t, requireDone(t, ready, "子が起動しない"))
+
+			require.ErrorIs(t, requireDone(t, returned, "標準出力が閉じるのを待ち続けている"), osexec.ErrWaitDelay)
+			require.NoError(t, requireDone(t, gone, "子が残っている"))
 		})
 	})
 }
