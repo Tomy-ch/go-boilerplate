@@ -120,7 +120,7 @@ The `migration-check.yaml` workflow automatically verifies:
 
 ## Notes
 
-- Place only DDL (table definitions, schema changes) and the rows of reference masters in this directory
+- Place only DDL (table definitions, schema changes), the grants on those tables and the rows of reference masters in this directory
   ([ADR-0031](../../docs/adr/0031-master-data-via-migration.md))
 - Queries (data manipulation) belong in `internal/infrastructure/rdb/`, written in Go with the generated DAO, or as fixed SQL where neither the DAO nor `daoexpr` can express them, or where they would change them in a way that matters
 - Seed data belongs in `database/seed/`

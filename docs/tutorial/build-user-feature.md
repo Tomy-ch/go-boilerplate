@@ -184,6 +184,8 @@ cross-references.
 
 Skip the fragments of the endpoints you do not build, such as the roles and the registration status.
 Where the description of an operation promises a part you leave out, such as the check of open purchases, drop it.
+For `DELETE`, that also means the revocation of subscriptions and the `409` response; `POST` keeps its `409`, for a
+duplicate email.
 
 **Why:** **OpenAPI-first is non-negotiable** (`rules.md`). The handler interface, request,
 and response types are *generated* from this; you may not hand-write a handler for an
