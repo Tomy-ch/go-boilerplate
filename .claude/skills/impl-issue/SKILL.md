@@ -683,8 +683,8 @@ survive.
 ### Temporary databases and files this run created
 
 When you create a temporary schema, database or directory for a comparison or a check, write its exact
-name and the command that created it in the run record at that moment. At the end of the run, delete an
-item only when all of these hold:
+name and the command that created it, without any credential, in the run record at that moment. At the
+end of the run, delete an item only when all of these hold:
 
 - The run record says that this run created it. A matching name or prefix is not proof.
 - Nothing uses it any more.
