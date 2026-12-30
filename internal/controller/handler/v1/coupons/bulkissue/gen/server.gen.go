@@ -119,6 +119,8 @@ type MethodNotAllowed405JSONResponse ErrorResponse
 
 type NotFound404JSONResponse ErrorResponse
 
+type PayloadTooLarge413JSONResponse ErrorResponse
+
 type ServiceUnavailable503JSONResponse ErrorResponse
 
 type Unauthorized401JSONResponse ErrorResponse
@@ -230,6 +232,20 @@ func (response PostCouponsBulkIssue409JSONResponse) VisitPostCouponsBulkIssueRes
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PostCouponsBulkIssue413JSONResponse struct{ PayloadTooLarge413JSONResponse }
+
+func (response PostCouponsBulkIssue413JSONResponse) VisitPostCouponsBulkIssueResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PayloadTooLarge413JSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
 	_, err := buf.WriteTo(w)
 	return err
 }

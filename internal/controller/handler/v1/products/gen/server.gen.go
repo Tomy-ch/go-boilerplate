@@ -422,6 +422,20 @@ func (response PostProducts405JSONResponse) VisitPostProductsResponse(w http.Res
 	return err
 }
 
+type PostProducts413JSONResponse struct{ PayloadTooLarge413JSONResponse }
+
+func (response PostProducts413JSONResponse) VisitPostProductsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PayloadTooLarge413JSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type PostProducts422JSONResponse struct {
 	UnprocessableEntity422JSONResponse
 }
