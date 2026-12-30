@@ -34,9 +34,19 @@ type Report struct {
 	WaitDominated []int          `json:"waitDominated"`
 	Closures      Closures       `json:"closures"`
 	Reevaluations []Reevaluation `json:"reevaluations"`
+	Workers       *WorkerTotals  `json:"workerObservations,omitempty"`
 	Windows       []Window       `json:"-"`
 	// PullRequestsError は、PR の時刻を読めなかった理由です。
 	PullRequestsError error `json:"-"`
+}
+
+// WorkerTotals は、worker の窓数、計測のある窓数、呼び出し・失敗・中断の合計です。
+type WorkerTotals struct {
+	Windows    int `json:"windows"`
+	Measured   int `json:"measured"`
+	ToolCalls  int `json:"toolCalls"`
+	Failures   int `json:"failures"`
+	Interrupts int `json:"interrupts"`
 }
 
 // Cluster は、同じ分類の Issue をまとめた検討課題です。
@@ -78,6 +88,23 @@ type feedback struct {
 	createdAt   int64
 	improvement string
 	pull        *PullRequest
+}
+
+// CountWorkers は、Period 内に閉じた worker の観測を集計して Workers を置き換えます。
+func (r *Report) CountWorkers(observations map[string]issue.Observation) {
+	r.Workers = &WorkerTotals{}
+	for _, observation := range observations {
+		if observation.ClosedAt == nil || !r.Period.Contains(*observation.ClosedAt) {
+			continue
+		}
+		r.Workers.Windows++
+		if observation.ToolCalls != nil {
+			r.Workers.Measured++
+		}
+		r.Workers.ToolCalls += orZero(observation.ToolCalls)
+		r.Workers.Failures += orZero(observation.ToolFailures)
+		r.Workers.Interrupts += orZero(observation.Interrupts)
+	}
 }
 
 // Summarize は、期間の観測から検討課題を並べ、期間の終わりまでの閉じ方と測り直しを添えます。
@@ -243,7 +270,6 @@ func waitDominated(items []feedback) []int {
 	return numbers
 }
 
-// workBeforePR は、PR を開くまでの区間の秒数を足します。負の区間は 0 とみなします。区間が無ければ偽です。
 func workBeforePR(phases []issue.Phase) (int64, bool) {
 	sum, found := int64(0), false
 	opened := slices.Index(window.MarkOrder, markPROpened)
@@ -251,7 +277,11 @@ func workBeforePR(phases []issue.Phase) (int64, bool) {
 	for _, phase := range phases {
 		from, to := slices.Index(window.MarkOrder, phase.From), slices.Index(window.MarkOrder, phase.To)
 		if from >= 0 && from < to && to <= opened {
-			sum, found = sum+int64(max(phase.Sec, 0)), true
+			if phase.Sec < 0 {
+				return 0, false
+			}
+
+			sum, found = sum+int64(phase.Sec), true
 		}
 	}
 
@@ -267,7 +297,7 @@ func failureRate(o issue.Observation) *float64 {
 }
 
 func (f feedback) mergeWait() *int64 {
-	if f.pull == nil || f.pull.MergedAt == nil {
+	if f.pull == nil || f.pull.MergedAt == nil || *f.pull.MergedAt < f.pull.CreatedAt {
 		return nil
 	}
 

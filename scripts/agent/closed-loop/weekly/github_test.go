@@ -144,6 +144,19 @@ func TestGitHub_Integrations(t *testing.T) {
 	})
 }
 
+func TestGitHub_WorkerObservations(t *testing.T) {
+	t.Parallel()
+	github, runner := newGitHub(t)
+	runner.EXPECT().Output(t.Context(), "/clone", nil, "gh", []string{
+		"api", "--hostname", "github.com", "--paginate", "--slurp",
+		"repos/example/feedback/issues?state=open&labels=feedback-worker-observations&per_page=100",
+	}).Return([]byte("[[]]"), nil)
+
+	got, err := github.WorkerObservations(t.Context())
+	require.NoError(t, err)
+	assert.Nil(t, got)
+}
+
 func TestGitHub_PullRequests(t *testing.T) {
 	t.Parallel()
 

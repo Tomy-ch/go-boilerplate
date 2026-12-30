@@ -94,12 +94,13 @@ stay in the clone.
 Each phase uses the first recorded stamp of its endpoints and follows the declared order in
 `scripts/agent/closed-loop/window/window.go`. A negative duration appears as `out-of-order` in the window report.
 The report and the feedback observation retain the signed difference for diagnosis. The weekly
-wait-to-work comparison uses only observed work intervals ending at or before PR opening. It uses
-zero for a negative work interval. Observations require both a pre-PR work interval and a merge
-wait to enter the comparison. A negative merge wait cannot qualify as longer than the work.
+wait-to-work comparison uses observed work intervals ending at or before PR opening. A negative
+pre-PR interval makes the measurement unavailable for the comparison because the positive
+intervals can overlap. Observations require both a pre-PR work interval and a merge wait.
 
 The merge wait comes from the pull request's creation and merge times on GitHub. A window without a
-single matching pull request, or whose pull request has not merged, has no merge wait.
+single matching pull request, an unmerged pull request, or a merge time before creation has no
+usable merge wait.
 
 The order can differ in a valid workflow. A review of uncommitted changes may start before the
 first commit. An implementation review may also start after the pull request opens. Either case
@@ -151,10 +152,32 @@ Findings record which half produced them: `model_kinds` lists the classification
 or `none`. Where the field is present, a `feedback/*` label missing from it was added by a person. A count and a reading are not equally strong evidence,
 and a report that blurs them cannot be argued with.
 
-## Issue and pull request comments are not read yet
+## Cluster worker assignments
+
+The worker starts a marked development window when it receives an assignment. The window ID is
+recorded with the assignment and stays available after automatic compaction. Before returning a
+blocked or handoff report, the worker saves publishable friction, evidence and a concrete
+improvement in the window's local checkpoint. The checkpoint travels with the window in the Git
+common directory. Explicit completion closes the window and starts delivery outside the worker's
+context. Manual compaction and session end retain their normal window boundaries.
+
+A checkpoint with all three sections and a recognized classification becomes a regular Feedback
+Issue. Delivery applies the existing publication filter to every section. A window with metrics
+alone adds a structured comment to the repository's dedicated worker observation Issue. Its
+comments contain the window ID and deterministic observation data. Worker observation comments
+omit the branch, PR and free text. The sender verifies the destination and reconciles the comment
+by window ID before it retries a send. Weekly reports deduplicate the same ID and tally those
+windows by close time in the requested period. Findings enter the usual Issue consolidation.
+
+To enable the metrics route for a repository, create one open Issue with the label
+`feedback-worker-observations` and put `<!-- closed-loop-worker-sink:v1 -->` on the first line of
+its body. Only observation comments on that Issue from repository owners, members or collaborators
+are counted. Multiple matching Issues make the destination ambiguous.
+
+## Other Issue and pull request comments
 
 A reviewer's remark is where a problem is finally stated in words, and it appears in no session
-log. The loop does not fetch those comments yet. When it does, it must filter them, because on this
+log. The loop does not fetch review comments yet. When it does, it must filter them, because on this
 repository most comments are scanner output rather than remarks. The
 declared list of machine authors is in `.agents/closed-loop/comment-authors.yaml`; an author not on
 it is treated as human, since admitting noise degrades a report while dropping a person's remark
@@ -183,10 +206,7 @@ period report shows per-client input coverage. Its JSON `inputs` field records r
 file counts and unreadable directory counts. `uncalledSkills` is `null` when a conclusion is
 unavailable, including when part of the input is missing or there are Codex sessions whose skill
 calls the parser cannot observe. Counts still reflect the events the report could read. A count
-alone does not justify retiring a skill. Reading comments on issues and pull requests is also
-pending. The machine-author list exists, and the aggregation that would consult it does not yet
-fetch comments.
-Both are named here because the gap is worth seeing; neither is named as if it were running.
+alone does not justify retiring a skill.
 
 ## What the loop may not do
 

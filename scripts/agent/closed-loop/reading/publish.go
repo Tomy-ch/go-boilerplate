@@ -81,6 +81,7 @@ var observationLines = []*regexp.Regexp{
 	regexp.MustCompile(`^(?:phases|skills):$`),
 	regexp.MustCompile(`^window_id: [A-Za-z0-9][\w-]*$`),
 	regexp.MustCompile(`^client: (?:claude|codex)$`),
+	regexp.MustCompile(`^kind: cluster-worker$`),
 	regexp.MustCompile(`^branch: [A-Za-z0-9][\w./-]*$`),
 	regexp.MustCompile(`^(?:branch_state|pr_state): (?:missing|ambiguous)$`),
 	regexp.MustCompile(`^(?:pr|parent_issue|opened_at|closed_at|sessions|prompts|tool_calls|tool_failures|interrupts|dropped_sections): [0-9]+$`),

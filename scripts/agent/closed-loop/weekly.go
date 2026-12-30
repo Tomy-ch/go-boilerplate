@@ -157,6 +157,14 @@ func summarize(ctx context.Context, opts weeklyOptions, env environment, github 
 		return err
 	}
 
+	workers, err := github.WorkerObservations(ctx)
+	if err != nil {
+		return xerrors.Wrap(err, "worker 観測を読めません")
+	}
+	if workers != nil {
+		summary.CountWorkers(workers)
+	}
+
 	if summary.PullRequestsUnreadable {
 		_, _ = fmt.Fprintf(env.errOut, "closed-loop: PR の時刻を読めません: %v\n", summary.PullRequestsError)
 	}
