@@ -151,17 +151,21 @@ func Test_usecase_IssueFeedTicket(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("管理者でなければ発行しない", func(t *testing.T) {
+		t.Run("認可が拒否された場合は発行しない", func(t *testing.T) {
 			t.Parallel()
+
+			authn := newResolvedAuthn(t, uuidtestkit.NewTestFromSalt(t, "caller"))
+			denied := xerrors.Wrap(authz.ErrForbidden, "denied")
 			u, d := newTestUsecase(t)
-			authn := newTestAuthn(t)
 
-			d.authz.EXPECT().Authorize(gomock.Any(), authn, authz.ActionInquiryFeedSubscribe, gomock.Any()).
-				Return(apperror.ErrPermissionDenied)
+			d.authz.EXPECT().
+				Authorize(gomock.Any(), authn, authz.ActionInquiryFeedSubscribe, authz.NewResource("inquiry", nil)).
+				Return(denied)
 
-			_, err := u.IssueFeedTicket(context.Background(), authn)
+			actual, err := u.IssueFeedTicket(context.Background(), authn)
 
-			require.ErrorIs(t, err, apperror.ErrPermissionDenied)
+			require.ErrorIs(t, err, denied)
+			assert.Empty(t, actual)
 		})
 
 		t.Run("認可が通っても、内部ユーザーIDが未解決なら発行しない", func(t *testing.T) {
