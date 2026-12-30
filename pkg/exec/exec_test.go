@@ -31,7 +31,7 @@ func requireDone(t *testing.T, done <-chan error, message string) error {
 }
 
 // watchChild は、fifo の書き込み口を持つ子を見張ります。子は起動したら 1 行を書きます。
-// 書き込み口を持つのが子だけなら、読み取りの終わりで子の終了が分かります。
+// 子だけが書き込み口を持ち、終わるまで閉じないなら、読み取りの終わりで子の終了が分かります。
 func watchChild(t *testing.T, fifo string) (<-chan error, <-chan error) {
 	t.Helper()
 	require.NoError(t, syscall.Mkfifo(fifo, 0o600))
@@ -85,7 +85,7 @@ func TestOS_Output(t *testing.T) {
 			done, finished := make(chan error, 1), make(chan struct{})
 			go func() {
 				defer close(finished)
-				script := `echo $$ > pid.tmp && mv pid.tmp pid; while [ ! -e checked ]; do sleep 0.1; done`
+				script := `echo $$ > pid.tmp && mv pid.tmp pid; n=0; while [ ! -e checked ] && [ $n -lt 300 ]; do sleep 0.1; n=$((n+1)); done`
 				_, err := OS{}.Output(context.Background(), dir, nil, "sh", []string{"-c", script})
 				done <- err
 			}()
@@ -140,10 +140,31 @@ func TestOS_Output(t *testing.T) {
 			}()
 			require.NoError(t, requireDone(t, ready, "子が起動しない"))
 
+			canceled := time.Now()
 			cancel()
 
 			require.NoError(t, requireDone(t, gone, "子が残っている"))
+			assert.Less(t, time.Since(canceled), drainLimit, "取り消しではなく、待つ上限で止まっている")
 			require.Error(t, requireDone(t, returned, "ctx が終わっても戻らない"))
+		})
+
+		t.Run("コマンドが先に終わり、取り消しの後に子が標準出力を閉じても、子を止める", func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			dir := t.TempDir()
+			fifo, closing := filepath.Join(dir, "alive"), filepath.Join(dir, "closing")
+			ready, gone := watchChild(t, fifo)
+			go func() {
+				script := `{ echo ready >&3; while [ ! -e "$2" ]; do sleep 0.1; done; exec sleep 60 >/dev/null; } 3>"$1" &`
+				_, _ = OS{}.Output(ctx, "", nil, "sh", []string{"-c", script, "sh", fifo, closing})
+			}()
+			require.NoError(t, requireDone(t, ready, "子が起動しない"))
+
+			cancel()
+			require.NoError(t, os.WriteFile(closing, nil, 0o600))
+
+			require.NoError(t, requireDone(t, gone, "子が残っている"))
 		})
 
 		t.Run("コマンドが先に終わり、子が標準出力を持ち続けると、子を止めてエラーを返す", func(t *testing.T) {

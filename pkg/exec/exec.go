@@ -44,11 +44,12 @@ func (OS) Output(ctx context.Context, dir string, env []string, name string, arg
 		cmd.Cancel = func() error { return killGroup(cmd.Process) }
 		cmd.WaitDelay = drainLimit
 	}
-	if err := cmd.Run(); err != nil {
-		// コマンドが先に終わると Cancel は呼ばれないので、残った子孫はここで止める。
-		if cancelable && cmd.Process != nil {
-			_ = killGroup(cmd.Process)
-		}
+	err := cmd.Run()
+	// コマンドを回収した後の取り消しでは Cancel が呼ばれないので、残った子孫はここで止める。
+	if cancelable && cmd.Process != nil && (err != nil || ctx.Err() != nil) {
+		_ = killGroup(cmd.Process)
+	}
+	if err != nil {
 		return nil, err
 	}
 	return stdout.Bytes(), nil
