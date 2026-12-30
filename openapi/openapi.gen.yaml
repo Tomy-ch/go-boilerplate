@@ -2120,6 +2120,8 @@ paths:
           $ref: '#/components/responses/Unauthorized401'
         '405':
           $ref: '#/components/responses/MethodNotAllowed405'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity422'
         '500':
           $ref: '#/components/responses/InternalServerError500'
         '503':
@@ -2355,6 +2357,8 @@ paths:
           $ref: '#/components/responses/Unauthorized401'
         '405':
           $ref: '#/components/responses/MethodNotAllowed405'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity422'
         '500':
           $ref: '#/components/responses/InternalServerError500'
         '503':

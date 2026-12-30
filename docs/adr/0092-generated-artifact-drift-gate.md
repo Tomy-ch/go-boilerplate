@@ -41,22 +41,23 @@ Split the generated-artifact CI story into two complementary mechanisms:
 ### 1. PR-time drift gate (three workflows)
 
 **`gen-go-artifacts-check.yaml`**: On every PR that touches Go source, the OpenAPI
-definition, templates, `go.mod`, `go.sum`, or makefile files, run `make gen-go-code-ci` on the
-runner, then `git add -A` and inspect the diff. If generated files changed:
+definition, templates, `go.mod`, `go.sum`, or makefile files, delete the generated Go files, run
+`make gen-go-code-ci` on the runner, then `git add -A` and inspect the diff. Deleting first makes a
+file that no generator writes any more show up as a deletion. If generated files changed:
 
-- Guess the likely cause from the files the PR changed. A hand-written `.go` file changed: the
-  regenerated output was probably not committed. No hand-written `.go` file but a generated one
-  changed: it may have been edited by hand. Neither: the drift may come from outside the PR, such as
-  a generator version that differs on the base. The guess can be wrong, for example when only the
-  OpenAPI definition and its output changed.
+- Guess the likely cause from the files the PR changed since its branch was cut. A hand-written `.go`
+  file or the OpenAPI definition changed: the regenerated output was probably not committed. The
+  generator changed: its output has to be regenerated. Only a drifted file itself changed: it may
+  have been edited by hand. None of them: the drift may come from outside the PR, such as stale
+  output on the base. When the PR's changes could not be read, say that the cause is unknown. The
+  guess can be wrong, and it never decides the result of the check.
 - Post an upsert PR comment with that diagnosis and the list of drifted files.
 - Exit non-zero unconditionally if any diff exists.
 
 **`gen-db-artifacts-check.yaml`**: Same pattern for database artifacts. Runs the full
 DB generation pipeline (migrate, dump the schema, delete the generated `.gen.go` files of the DAO
 and generate them again, render the schema page, format), then checks for drift. The comment
-guesses the cause in the same way, from whether the PR changed the SQL source, the generator, or
-only the generated output, and says so when the PR's changes could not be read.
+guesses the cause in the same way, with the SQL as the source.
 
 **`gen-oapi-artifacts-check.yaml`**: Same pattern for the OpenAPI bundle and its HTML page.
 
