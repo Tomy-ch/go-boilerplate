@@ -19,6 +19,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+const testFinding = "kind: skill\n## Friction\n設定が失われます\n## Suggested Improvement\n保存手順を追加する\n## Evidence\n設定を復元するチェックが失敗しました"
+
 // outside は、送出が触れる外側の代わりです。
 type outside struct {
 	out, errOut bytes.Buffer
@@ -63,7 +65,7 @@ func TestSender_Send(t *testing.T) {
 				"feedback",
 			}, o.created[0])
 			assert.Contains(t, o.bodies()[0], "\nbranch: feature/a\npr_state: missing\n")
-			assert.Contains(t, o.bodies()[0], "\nsummary_state: disabled\n")
+			assert.Contains(t, o.bodies()[0], "\n## Suggested Improvement\n保存手順を追加する\n")
 			assert.Equal(t, []entry{{WindowID: "w1", Branch: "feature/a", FeedbackIssue: new(321), UpdatedAt: 1000}}, entriesOf(t, s))
 			assert.NoFileExists(t, state{records: s.Records}.attemptFile("w1"))
 			assert.Equal(t, "送出 1 件\n", o.out.String())
@@ -748,7 +750,7 @@ func Test_delivery_create(t *testing.T) {
 
 			d, o := newDelivery(t)
 			o.labels = `[{"name":"feedback"},{"name":"feedback/skill"}]`
-			d.Model = replying("## Outcome\n要約できました\n\nkinds: skill, ci")
+			d.Model = replying("## Outcome\n要約できました\n" + strings.SplitN(testFinding, "\n", 2)[1] + "\n\nkinds: skill, ci")
 
 			assert.Equal(t, sent, createdAs(t, d))
 			assert.Contains(t, o.bodies()[0], "\nmodel_kinds: skill,ci\n")
@@ -800,7 +802,7 @@ func Test_delivery_create(t *testing.T) {
 
 			d, o := newDelivery(t)
 			o.failed = "label"
-			d.Model = replying("## Outcome\n要約できました\n\nkinds: skill")
+			d.Model = replying(strings.SplitN(testFinding, "\n", 2)[1] + "\n\nkinds: skill")
 
 			assert.Equal(t, pending, createdAs(t, d))
 			assert.Contains(t, o.errOut.String(), "分類ラベル")
@@ -831,7 +833,9 @@ func Test_delivery_create(t *testing.T) {
 			d, o := newDelivery(t)
 			put(t, d.Records.Attempts, "")
 
-			_, err := d.create(t.Context(), "w1", *measured())
+			target := *measured()
+			target.window.FeedbackNote = testFinding
+			_, err := d.create(t.Context(), "w1", target)
 
 			require.Error(t, err)
 			assert.Empty(t, o.created)
@@ -869,7 +873,9 @@ func Test_delivery_create(t *testing.T) {
 				return "", errCommand
 			}
 
-			_, err := d.create(ctx, "w1", *measured())
+			target := *measured()
+			target.window.FeedbackNote = testFinding
+			_, err := d.create(ctx, "w1", target)
 
 			require.ErrorIs(t, err, context.Canceled)
 			assert.FileExists(t, d.state.attemptFile("w1"))
@@ -881,7 +887,9 @@ func Test_delivery_create(t *testing.T) {
 			d, _ := newDelivery(t)
 			require.NoError(t, os.MkdirAll(d.Records.Index, 0o700))
 
-			_, err := d.create(t.Context(), "w1", *measured())
+			target := *measured()
+			target.window.FeedbackNote = testFinding
+			_, err := d.create(t.Context(), "w1", target)
 
 			require.Error(t, err)
 			assert.FileExists(t, d.state.attemptFile("w1"))
@@ -1175,7 +1183,7 @@ func newSender(t *testing.T) (Sender, *outside) {
 		Out:      &o.out,
 		ErrOut:   &o.errOut,
 	}
-	mark(t, s, "w1", nil)
+	mark(t, s, "w1", map[string]string{"feedbackNote": testFinding})
 
 	return s, o
 }
@@ -1267,7 +1275,12 @@ func settledAs(t *testing.T, d *delivery, target *observed) outcome {
 func createdAs(t *testing.T, d *delivery) outcome {
 	t.Helper()
 
-	got, err := d.create(t.Context(), "w1", spoken())
+	target := spoken()
+	if d.Model == nil {
+		target.window.FeedbackNote = testFinding
+	}
+
+	got, err := d.create(t.Context(), "w1", target)
 	require.NoError(t, err)
 
 	return got

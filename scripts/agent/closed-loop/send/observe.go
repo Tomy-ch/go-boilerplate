@@ -53,7 +53,7 @@ func DeclaredSkills(git origin.Command) []string {
 	return names
 }
 
-// observe は、窓を計測します。閉じていないか、送るに値しない窓は nil です。
+// observe は、窓を計測します。閉じていない窓と、所見も活動も無い窓は nil です。
 func (o Observer) observe(w window.Window) *observed {
 	closedAt, ok := w.At(window.Closed)
 	if !ok {
@@ -81,7 +81,7 @@ func (o Observer) observe(w window.Window) *observed {
 
 	activity := o.Activity(w)
 	if activity == nil {
-		if !w.IsSubstantive(nil) {
+		if w.FeedbackNote == "" && !w.IsSubstantive(nil) {
 			return nil
 		}
 
@@ -89,7 +89,7 @@ func (o Observer) observe(w window.Window) *observed {
 	}
 
 	facts := activity.Facts
-	if !w.IsSubstantive(&facts) {
+	if w.FeedbackNote == "" && !w.IsSubstantive(&facts) {
 		return nil
 	}
 
