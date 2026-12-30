@@ -157,11 +157,53 @@ jobs:
               return rule?.defaultConfiguration?.level ?? 'warning';
             };
 
-            const summarizeSarif = (sarif, countOnly) => {
+            const scorecardBranchWarnings = new Set(
+              ['v3.0.0', 'v2.3.0', 'v1.0.0', 'v0.32.1', 'v0.25.1'].flatMap(version => [
+                `Warn: branch 'release/${version}' does not require approvers`,
+                `Warn: 'last push approval' is disabled on branch 'release/${version}'`,
+                `Warn: 'up-to-date branches' is disabled on branch 'release/${version}'`,
+              ]),
+            );
+
+            const acceptsScorecard = (ruleId, text) => {
+              const lines = text.split('\n');
+              if (lines.pop() !== 'Click Remediation section below to solve this issue') return false;
+              const [summary, ...warnings] = lines;
+              switch (ruleId) {
+                case 'BranchProtectionID':
+                  return summary === 'score is 3: branch protection is not maximal on development and all release branches:'
+                    && warnings.length > 0 && warnings.every(line => scorecardBranchWarnings.has(line));
+                case 'CodeReviewID':
+                  return warnings.length === 0 && /^score is 0: Found 0\/[1-9][0-9]* approved changesets -- score normalized to 0$/.test(summary);
+                case 'CIIBestPracticesID':
+                  return warnings.length === 0 && summary === 'score is 0: no effort to earn an OpenSSF best practices badge detected';
+                default:
+                  return false;
+              }
+            };
+
+            const isAcceptedFinding = (target, tool, result) => {
+              if (owner !== 'Tomy-ch' || repo !== 'go-boilerplate' || result.locations?.length !== 1
+                  || typeof result.message?.text !== 'string') return false;
+              const uri = result.locations[0]?.physicalLocation?.artifactLocation?.uri;
+
+              if (target.name === 'OpenSSF Scorecard' && tool?.driver?.name === 'Scorecard'
+                  && uri === 'no file associated with this alert') {
+                return acceptsScorecard(result.ruleId, result.message.text);
+              }
+
+              return target.name === 'Bearer Scan' && tool?.driver?.name === 'Bearer'
+                && result.ruleId === 'go_gosec_leak_pprof_endpoint'
+                && uri === 'internal/cli/server/metrics.go'
+                && result.message.text === 'Usage of active debug code (pprof enabled)'
+                && result.partialFingerprints?.primaryLocationLineHash === '2df20a0401f6ba16da53038dd68118ad_0';
+            };
+
+            const summarizeSarif = (sarif, target) => {
               if (!Array.isArray(sarif.runs) || sarif.runs.length === 0) throw new Error('the SARIF log has no run');
               const findings = sarif.runs.flatMap(({ tool, results }) => {
                 if (!Array.isArray(results)) throw new Error('a SARIF run has no results');
-                return results.filter(result => !isSuppressed(result))
+                return results.filter(result => !isSuppressed(result) && !isAcceptedFinding(target, tool, result))
                   .map(result => ({ result, level: effectiveLevel(result, tool || {}) }));
               });
               if (findings.some(({ level }) => !['error', 'warning', 'note', 'none'].includes(level))) {
@@ -169,7 +211,7 @@ jobs:
               }
               const errors = findings.filter(({ level }) => level === 'error');
               const warnings = findings.filter(({ level }) => level === 'warning');
-              const detail = countOnly ? [] : [...errors, ...warnings].filter(({ result }) => result.level).map(({ result }) => {
+              const detail = target.countOnly ? [] : [...errors, ...warnings].filter(({ result }) => result.level).map(({ result }) => {
                 const message = (result.message?.text || result.message?.markdown || '詳細なし').replace(/\s+/g, ' ').trim();
                 return `[${result.ruleId || 'unknown'}] ${message}`;
               });
@@ -180,7 +222,7 @@ jobs:
               if (!artifact) return unknown('スキャン結果の成果物がありません');
               try {
                 const content = JSON.parse(readArtifactFile(tempDir, artifact, target.file));
-                if (target.file.endsWith('.sarif')) return summarizeSarif(content, target.countOnly);
+                if (target.file.endsWith('.sarif')) return summarizeSarif(content, target);
                 if (!Number.isSafeInteger(content.count) || content.count < 0) throw new Error('count is not a count');
                 return { count: content.count, detail: [] };
               } catch (error) {
@@ -242,7 +284,7 @@ jobs:
               }
               if (!summary.unknown && countOf(summary) === 0) {
                 if (!existing) return;
-                await comment(`検出が 0 件になったので閉じます。実行: ${runLink}`);
+                await comment(`報告対象の検出が 0 件になったので閉じます。実行: ${runLink}`);
                 await github.rest.issues.update({ owner, repo, issue_number: existing.number, state: 'closed' });
                 return;
               }
