@@ -308,9 +308,7 @@ anything about it.** "Unrelated to my change" and "a pre-existing failure on the
 conclusions, and a stale image produces evidence for both. So spend the rebuild first: run
 `make tool-runners-build-clean`, restart whatever is already up (`make dev-up`, and ask a human to run
 `make tools` for the tool stack, not only the runner that failed), then re-run the gate.
-It costs minutes and it is the cheapest way to
-eliminate the one explanation that mimics every other one. Reaching for `--no-verify` while the cause
-is unknown skips that check rather than passing it.
+It costs minutes and rules out a stale image before further diagnosis. Identify the cause before retrying.
 
 The node runner also carries `/app/scripts/node_modules` as an anonymous volume (so the bind mount
 does not shadow it); helper scripts resolve their binaries from there, which
@@ -332,16 +330,13 @@ pinned version is a separate supply-chain-window task owned by `tools-upgrade`. 
 | Hook | Glob → command (abridged) |
 | --- | --- |
 | commit-msg | `make commitlint COMMIT_MSG_FILE={1}` |
-| pre-push | `make secret-scan`; `.github/workflows/**`, `.github/actions/**`, `.github/actions-pin.toml` → `make pin-actions-check`; `.github/workflows/**`, `.github/egress.toml` and the egress tool → `make egress-check` |
+| pre-push | `make secret-scan`, `make secret-scan-push`; `.github/workflows/**`, `.github/actions/**`, `.github/actions-pin.toml` → `make pin-actions-check`; `.github/workflows/**`, `.github/egress.toml` and the egress tool → `make egress-check` |
 
-Every other check runs in CI (ADR-0089 (local-hooks-irreversible-only)).
+The hooks guard what is too late to fix after publication. Generated-artifact checks run in CI
+(ADR-0089 (local-hooks-irreversible-only)).
 
-The pre-push `gen-go-check` regenerates in Docker and fails on any diff — the fix is to commit the
-regenerated output (§2, §4), not to re-run it. When a hook is red for a reason unrelated to your
-change (a pre-existing failure on the base branch, an environment problem), push with `--no-verify`
-and fix the cause separately rather than reshaping your change around it. Rule out a stale
-tool-runner image (§9) before calling it pre-existing — the failure text alone does not tell the two
-apart.
+Keep pre-push hooks enabled. Resolve a failing hook before retrying the push. When the cause
+looks unrelated, first rule out a stale tool-runner image (§9) or an unrelated local file (§6).
 
 ## 11. `pin-images-check` / `pin-actions-check` — fail-closed lockfiles
 
@@ -494,7 +489,7 @@ because nobody runs it in a loop.
 CI log and apply the single formatter or linter it named (§8 has the config choice); a full local run
 costs minutes of saturated host to rediscover what CI already printed.
 
-For a hook already red for an outside reason, §10 covers the `--no-verify` carve-out.
+For a failing pre-push hook, follow the diagnosis in §10 before retrying.
 
 ## 20. A cooldown gate refused a version you just declared
 

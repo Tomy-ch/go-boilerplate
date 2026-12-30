@@ -80,19 +80,7 @@ ADR または spec がすでに決めているなら、その決定を報告し�
 cursor は「window」という語を共有せずに time window に必要な形を確定できる。利用可能ならリポジトリの
 グラフで構造を探索し、候補は必ずソースで確認する。
 
-```bash
-# Reverse traversal: callers and load-bearing relationships.
-node .claude/scripts/graph-affected.ts <symbol> --depth 2
-
-# Structural query. The default budget is too small for this repository.
-GRAPHIFY="${XDG_CACHE_HOME:-$HOME/.cache}/go-boilerplate/graphify/bin/graphify"
-"$GRAPHIFY" query "<structural question>" --budget 8000
-```
-
-グラフの挙動は、Claude 側の `.claude/README.md` に環境非依存のリポジトリ知識として記録されている。
-そのファイルを参照する。グラフの edge は手がかりであり、同型性の証明ではない。
-`graphify-out/GRAPH_REPORT.md` の `Built from commit:` と `git rev-parse HEAD` を比較する。グラフが
-存在しない、または古い場合、前例なしという主張が弱くなるため明示する。
+構造の探索は `.codex/skills/graphify-code/SKILL.md` に従う。候補に依存するコードを調べ、グラフの鮮度を報告する。各候補をソースで確認する。グラフがない、または古くて調べられなかった範囲があれば明示する。
 
 見つけた前例は独立に検査できる。一方、前例が存在しないという主張には探索範囲が必要である。数え上げた
 全レイヤーとパッケージ群を示す。構造探索が部分的なら、分岐が実在すると断定せず、比較を暫定扱いにする。

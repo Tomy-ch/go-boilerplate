@@ -243,11 +243,12 @@ the PR step resumed.
 
 ### Let the Pre-push Hook Size Itself — Do Not Pre-empt It
 
-`pre-push` runs the secret scan, and the action-pin and egress checks when the push touches workflows. The Go lint and tests run in CI.
+`pre-push` scans the working tree and the commits being pushed for secrets. It also runs the action-pin
+and egress checks when the push touches their inputs. Go lint and tests run in CI.
 
 Do **not** run `make go-lint` or `make go-test` manually before pushing "to make sure." With several worktrees open, that needlessly saturates the host for minutes to rediscover what CI runs identically, and the saturation itself can make unrelated gates fail. In the `ci-first` band, pushing is the verification step.
 
-If the hook fails for a reason outside this change, follow the `--no-verify` carve-out in `repo-ops` section 11. When the resolved band deferred gates to CI, state that in the Japanese report in Step 8 and treat the PR as unverified until its checks land; never describe local verification as passed when it did not run.
+Keep pre-push hooks enabled. Diagnose and fix a hook failure before retrying, using `repo-ops` section 10. When the resolved band deferred gates to CI, state that in the Japanese report in Step 8 and treat the PR as unverified until its checks land; never describe local verification as passed when it did not run.
 
 ## Step 7. Create or Update the PR
 
@@ -301,7 +302,11 @@ applying a deferred link. If the scope or automatic closure effect changed, ask 
 
 ## Step 8. Report
 
-Print the PR URL, the verified or pending Development links, and a brief summary in Japanese. Run `make -s load-status`. Wait for delegated CI in `ci-first`, or when needed to complete this run's acceptance checks, using [Check CI before waiting](#check-ci-before-waiting). If CI supplies the last acceptance evidence, return to [Verify the Development link](#verify-the-development-link) before reporting. Include the CI result or the reason it remains unverified.
+Print the PR URL, the verified or pending Development links, and a brief summary in Japanese.
+Run `make -s load-status`. Always wait for CI after creating or updating the PR, using
+[Check CI before waiting](#check-ci-before-waiting). If CI supplies the last acceptance evidence,
+return to [Verify the Development link](#verify-the-development-link) before reporting. Include
+the CI result or the reason it remains unverified. Report failed checks and keep the link pending.
 
 ### Check CI before waiting
 

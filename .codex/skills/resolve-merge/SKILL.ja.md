@@ -201,12 +201,12 @@ PR への自動 push を所有する場合、その状態で選択肢 2 は実�
   ```bash
   test -z "$(git diff --name-only --diff-filter=U)" \
     && ! git diff --cached --check | grep 'leftover conflict marker' \
-    && git commit --no-verify --no-edit
+    && git commit --no-edit
   ```
 
   未解決パスとステージ済みの衝突マーカーがどちらも残っていない場合だけコミットします。`--no-edit` は Git が
-  生成したマージメッセージを保持します。`--no-verify` は `commit` と同じ指定です。Step 5 でゲートを実行するか、
-  CI へ延期したゲートを明示済みです。
+  生成したマージメッセージを保持します。`commit-msg` フックは有効にしておきます。
+  実行済みの検査と CI に委ねた検査は Step 5 に記録します。
 - **ない** — マージは衝突せず、Git がすでにコミットしています。Step 4 で変更が生じた場合は
   `.codex/skills/commit/SKILL.md` を読み、通常の変更としてその workflow に従います。Step 4 で変更が生じなければ、
   コミットするものはありません。

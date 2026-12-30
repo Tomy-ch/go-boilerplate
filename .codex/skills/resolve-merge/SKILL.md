@@ -231,12 +231,12 @@ Check `MERGE_HEAD` after the user chooses to commit:
   ```bash
   test -z "$(git diff --name-only --diff-filter=U)" \
     && ! git diff --cached --check | grep 'leftover conflict marker' \
-    && git commit --no-verify --no-edit
+    && git commit --no-edit
   ```
 
   Commit only when no path is unmerged and no staged conflict marker remains. `--no-edit` preserves
-  Git's generated merge message. `--no-verify` matches `commit`; Step 5 ran the gates or identified
-  those deferred to CI.
+  Git's generated merge message. Keep the `commit-msg` hook enabled. Step 5 records the checks
+  already run and those deferred to CI.
 - **Unset** — The merge was clean and Git already committed it. If Step 4 produced changes, read
   `.codex/skills/commit/SKILL.md` and use that workflow for the ordinary changes. If Step 4 produced
   no changes, there is nothing to commit.

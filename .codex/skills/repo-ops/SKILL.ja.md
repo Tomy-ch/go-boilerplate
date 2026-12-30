@@ -214,7 +214,7 @@ make tool-runners-build           # go / node / python ランナーを再ビル�
 make tool-runners-build-clean     # --no-cache --pull。キャッシュ層が原因のとき
 ```
 
-**コンテナ側の失敗の原因が特定できていないうちは、何かを結論づける前にクリーンビルドすること。** 「自分の変更と無関係」も「base ブランチに元からある失敗」も結論であり、古いイメージはそのどちらの証拠も作り出す。だから先に再ビルドを払う——`make tool-runners-build-clean` を回し、既に起動しているものは（落ちたランナーだけでなく）再起動し（app は `make dev-up`、ツールスタックは人間に `make tools` を頼む）、そのうえでゲートを回し直す。数分で済み、他のあらゆる説明を模倣してしまう唯一の説明を消すには最も安い。原因不明のまま `--no-verify` に手を伸ばすのは、この確認を通過することではなく飛ばすこと。
+**コンテナ側の失敗の原因が特定できていないうちは、何かを結論づける前にクリーンビルドすること。** 「自分の変更と無関係」も「base ブランチに元からある失敗」も結論であり、古いイメージはそのどちらの証拠も作り出す。だから先に再ビルドを払う——`make tool-runners-build-clean` を回し、既に起動しているものは（落ちたランナーだけでなく）再起動し（app は `make dev-up`、ツールスタックは人間に `make tools` を頼む）、そのうえでゲートを回し直す。数分で済み、他のあらゆる説明を模倣してしまう唯一の説明を消すには最も安い。原因を特定してから再試行すること。
 
 node ランナーは `/app/scripts/node_modules` を匿名ボリュームとして持つ（バインドマウントによる shadow を防ぐため）。補助スクリプトはここからバイナリを解決するので、イメージが古いとこれらが壊れる。
 
@@ -231,11 +231,11 @@ commit-msg フックは `node_tool_runner` 経由で `make commitlint COMMIT_MSG
 | フック | glob → コマンド（抜粋） |
 | --- | --- |
 | commit-msg | `make commitlint COMMIT_MSG_FILE={1}` |
-| pre-push | `make secret-scan`／`.github/workflows/**`・`.github/actions/**`・`.github/actions-pin.toml` → `make pin-actions-check`／`.github/workflows/**`・`.github/egress.toml`・egress のツール → `make egress-check` |
+| pre-push | `make secret-scan`、`make secret-scan-push`／`.github/workflows/**`・`.github/actions/**`・`.github/actions-pin.toml` → `make pin-actions-check`／`.github/workflows/**`・`.github/egress.toml`・egress のツール → `make egress-check` |
 
-ほかの検査はすべて CI で走る（ADR-0089 (local-hooks-irreversible-only)）。
+フックは公開後に取り消せない問題を止める。生成物の検査は CI で実行する（ADR-0089 (local-hooks-irreversible-only)）。
 
-pre-push の `gen-go-check` は Docker で再生成して差分があれば落ちる。対処は再実行ではなく、再生成物をコミットすること（§2・§4）。自分の変更と無関係な理由で赤いとき（base ブランチに元からある失敗・環境要因）は `--no-verify` で push し、原因は別途つぶす。変更のほうを歪めない。ただし「元からある失敗」と断ずる前に、ツールランナーのイメージが古い線（§9）を消しておくこと。失敗メッセージだけでは両者を区別できない。
+pre-push フックは有効にしておく。フックの失敗原因を解消してから push を再試行する。変更と無関係に見える場合は、まず古いツールランナーのイメージ（§9）と今回の変更に含まれないローカルファイル（§6）を確認する。
 
 ## 11. `pin-images-check` / `pin-actions-check` — fail-closed な lockfile
 
@@ -338,7 +338,7 @@ make go-test GOBP_LOAD=full      # 帯を無視する（単一窓のマシン向
 
 **窓が多いときに、CI の lint 失敗を再現するため `make go-lint` をローカルで回さないこと。** CI のログを読み、そこに名指しされた formatter / linter だけを当てる（config の選択は §8）。フルのローカル実行は、CI が既に出力した内容を再発見するために飽和したホストを数分間占有するだけである。
 
-自分の変更と無関係な理由で既に赤いフックについては、§10 が `--no-verify` の例外を扱う。
+pre-push フックが失敗した場合は、§10 に従って原因を解消してから再試行する。
 
 ## 20. 宣言したばかりの版を cooldown ゲートが弾いた
 

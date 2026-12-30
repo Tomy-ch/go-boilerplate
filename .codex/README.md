@@ -40,10 +40,13 @@ codex execpolicy check --rules .codex/rules/routine-approvals.rules --rules .cod
 
 ## Graphify
 
-The shared affected wrapper in `.claude/scripts/graph-affected.ts` compares the selected
-graph's generation commit with the worktree's HEAD. It reports the result on stderr and uses the
-downloaded graph when a local graph is absent. See the [shared Graphify guide](../.claude/README.md)
-for the freshness rules and how to check the same commit when using the Graphify CLI directly.
+Follow [graphify-code](skills/graphify-code/SKILL.md) to select a graph, check its freshness, and
+look up callers and impact. The query wrapper shows results directly and accepts a search question
+and one of the two graph paths:
+
+```bash
+sh .codex/scripts/make-ai.sh graphify-query Q="transaction boundary" GRAPH=graphify-out/shared/graph.json
+```
 
 ## First-time setup
 
@@ -72,7 +75,7 @@ This repo officially recommends `graphify` (`/graphify`); see
 One bootstrap covers both Codex and Claude Code, and reads the pinned version from `python/graphify.in`:
 
 ```bash
-bash .claude/scripts/bootstrap-external-skills.sh
+make graphify-install
 ```
 
 The script lives under `.claude/` only because that is where this repo keeps agent-tooling scripts;
@@ -117,7 +120,7 @@ two cooldown gates). The script accepts one approved `ai-` target per call and r
 targets, Make options, and arbitrary variable assignments. It clears inherited Make option
 overrides for every target. Direct Make restrictions in `rules/make-safety.rules` carry over the
 prohibited operations in `../.claude/settings.json`, including their Codex `ai-` forms. Use the same
-script with `help`, `load-status`, `base-branch`, or `slot-status` to keep the output visible. The same
+script with `help`, `load-status`, `base-branch`, or `slot-status` to keep the output visible. For `graphify-query`, use the fixed `Q` and `GRAPH` arguments above. The same
 entry point allows slot acquisition and the owner-scoped DB targets without extra arguments; it clears DB and Make
 overrides and requires a valid slot owner before running an owner-scoped target. Migration rollback,
 generic `DB=...` targets, and shared infrastructure shutdown stay blocked.
