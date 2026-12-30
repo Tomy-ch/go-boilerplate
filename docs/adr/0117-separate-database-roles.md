@@ -35,6 +35,6 @@ Migrations and the application connect with different database roles. The migrat
 ## Alternatives Considered
 
 - *Default privileges for reads and writes* cover every new table, the migration history included, and depend on which role created the table.
-- *Grant to the login roles directly* fixes their names for every user of the template.
+- *Grant to the login roles directly* fixes their names for every environment.
 - *Grant outside the migrations* hides a privilege change from the migration review.
 - *A read-only role for DAO generation* drops the primary keys from the models without an error, because the view that the generator reads them from, `constraint_column_usage`, shows rows only to a role that has the privileges of the table's owner.
