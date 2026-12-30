@@ -189,10 +189,12 @@ operation の説明が、省く部分（進行中の購入の確認など）を�
 番号は、残った最後のマイグレーションの次から付ける。5 組残っているなら、次のとおり:
 
 - `database/migrations/000006_create_prefectures.up.sql` / `.down.sql` —— `prefectures` テーブルとその行。`users` が
-  参照する。この練習の対象ではないので、参照用の worktree から、新しい番号で 1 組を写す。
+  参照する。この練習の対象ではないので、参照用の worktree から、新しい番号で 1 組を写し、このテーブルに要る
+  権限を足す。
 - `database/migrations/000007_create_users.up.sql` / `.down.sql` —— `users` テーブル
   （`id` UUID PK、`email` UNIQUE、`prefecture_id` FK、住所カラム、論理削除用の `created_at` /
-  `updated_at` / `deleted_at`）。
+  `updated_at` / `deleted_at`）。アプリのグループ役割に要る操作も与える:
+  `GRANT SELECT, INSERT, UPDATE ON users TO app_readwrite;`
 - `database/migrations/000008_add_users_table_search_text_column.up.sql` / `.down.sql` ——
   `GENERATED ALWAYS` の `search_text` カラム + キーワード検索用の GIN トライグラム索引。
 - `internal/infrastructure/rdb/role_grants_test.go` —— 2 つのテーブルを、同じ操作で `appGrants` に足す。
@@ -202,6 +204,7 @@ operation の説明が、省く部分（進行中の購入の確認など）を�
 ref=../user-reference/database/migrations
 cp "$ref/000003_create_prefectures.up.sql" database/migrations/000006_create_prefectures.up.sql
 cp "$ref/000003_create_prefectures.down.sql" database/migrations/000006_create_prefectures.down.sql
+echo 'GRANT SELECT ON prefectures TO app_readwrite;' >> database/migrations/000006_create_prefectures.up.sql
 ```
 
 **なぜ:** **マイグレーションは追記専用** —— 既存のマイグレーションを編集してはならない。新しい連番の

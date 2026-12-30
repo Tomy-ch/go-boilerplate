@@ -197,10 +197,12 @@ endpoint that has no contract. Each `operationId` (`GetUsers`, `PostUsers`, `Get
 Number them after the last migration that stayed. With five left, that is:
 
 - `database/migrations/000006_create_prefectures.up.sql` / `.down.sql` — the `prefectures` table and its rows, which `users`
-  references. It is not part of this exercise, so copy the pair from the reference worktree under the new number.
+  references. It is not part of this exercise, so copy the pair from the reference worktree under the new number,
+  and add the grant that its table needs.
 - `database/migrations/000007_create_users.up.sql` / `.down.sql` — the `users` table
   (`id` UUID PK, `email` UNIQUE, `prefecture_id` FK, address columns, `created_at` /
-  `updated_at` / `deleted_at` for soft delete).
+  `updated_at` / `deleted_at` for soft delete). It also grants the application's group role what it needs:
+  `GRANT SELECT, INSERT, UPDATE ON users TO app_readwrite;`
 - `database/migrations/000008_add_users_table_search_text_column.up.sql` / `.down.sql` — a
   `GENERATED ALWAYS` `search_text` column + a GIN trigram index for keyword search.
 - `internal/infrastructure/rdb/role_grants_test.go` — add both tables to `appGrants`, with the same operations.
@@ -210,6 +212,7 @@ Number them after the last migration that stayed. With five left, that is:
 ref=../user-reference/database/migrations
 cp "$ref/000003_create_prefectures.up.sql" database/migrations/000006_create_prefectures.up.sql
 cp "$ref/000003_create_prefectures.down.sql" database/migrations/000006_create_prefectures.down.sql
+echo 'GRANT SELECT ON prefectures TO app_readwrite;' >> database/migrations/000006_create_prefectures.up.sql
 ```
 
 **Why:** **migrations are append-only** — never edit an existing migration; add a new
