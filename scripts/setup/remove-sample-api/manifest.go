@@ -579,6 +579,14 @@ var (
 			},
 		},
 		{
+			name:        "sampleTableGrants",
+			description: "サンプルの表に対する、アプリのグループ役割の権限（基盤の表の権限は別の Migration に在り、残す）",
+			paths: []string{
+				"database/migrations/000032_grant_app_readwrite_on_sample_tables.up.sql",
+				"database/migrations/000032_grant_app_readwrite_on_sample_tables.down.sql",
+			},
+		},
+		{
 			name:        "sampleTooling",
 			description: "サンプル削除ツール自身（削除完了後は不要）",
 			// ディレクトリごと挙げる。ファイルを 1 本ずつ列挙すると、判定モジュールを足したときに
