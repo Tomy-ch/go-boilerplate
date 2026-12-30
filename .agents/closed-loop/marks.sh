@@ -549,13 +549,15 @@ last_staged_name() {
 }
 
 worker_task() {
+  worker_action=$1
+  worker_requested_id=${2:-}
   if [ -z "${session_id}" ] || ! writable || ! acquire_lock; then
     echo "worker のセッションまたは打刻の書き込み先を確認できません。" >&2
     return 1
   fi
   collect_staged
   id=$(current_window_unsafe) || id=""
-  if [ "$1" = "--worker-start" ]; then
+  if [ "${worker_action}" = "--worker-start" ]; then
     if [ ! -f "${LOOP_DIR}/marks/${id}/worker" ] || is_window_closed "${id}"; then
       now=$(date +%s)
       close_window "${now}" || return 1
@@ -566,11 +568,11 @@ worker_task() {
     fi
     printf '%s\n' "${id}"
   else
-    [ -n "${id}" ] && [ "${id}" = "$2" ] && [ -f "${LOOP_DIR}/marks/${id}/worker" ] || {
+    [ -n "${id}" ] && [ "${id}" = "${worker_requested_id}" ] && [ -f "${LOOP_DIR}/marks/${id}/worker" ] || {
       echo "現在の worker の担当 ID を指定してください。" >&2
       return 1
     }
-    if [ "$1" = "--worker-finish" ]; then
+    if [ "${worker_action}" = "--worker-finish" ]; then
       close_window "$(date +%s)" "${id}"
     elif ! is_window_closed "${id}"; then
       dir="${LOOP_DIR}/marks/${id}"
