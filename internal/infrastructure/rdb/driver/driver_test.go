@@ -293,9 +293,9 @@ func Test_dbDriver_Query(t *testing.T) {
 			t.Parallel()
 
 			rows, err := db.Query(context.Background(), "SELECT 1 FROM table_that_does_not_exist")
-			defer rows.Close()
 
 			var pgErr *pgconn.PgError
+			defer rows.Close()
 			require.ErrorAs(t, err, &pgErr)
 			assert.Equal(t, "42P01", pgErr.Code) // undefined_table
 		})
