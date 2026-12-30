@@ -2,12 +2,15 @@ package oapi
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/controller/ctxhelper"
+	"go-boilerplate/internal/controller/httpstack/bodylimit"
 	"go-boilerplate/internal/controller/httpstack/oapi/auth"
 	authbd "go-boilerplate/internal/usecase/boundary/auth"
 	mock_auth "go-boilerplate/internal/usecase/boundary/auth/mock"
@@ -59,6 +62,38 @@ components:
     BearerAuth:
       type: http
       scheme: bearer
+`
+
+// bodyTestSpec は、本文を受ける operation を、通常の経路とサインインの経路に 1 本ずつ持つ spec。
+const bodyTestSpec = `
+openapi: 3.0.3
+info:
+  title: body limit test
+  version: 1.0.0
+paths:
+  /messages:
+    post:
+      operationId: postMessages
+      security: []
+      requestBody: &body
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                text:
+                  type: string
+      responses: &responses
+        "200":
+          description: ok
+  /v1/sign-ins:
+    post:
+      operationId: postSignIns
+      security: []
+      requestBody: *body
+      responses: *responses
 `
 
 // authnStub は、Authenticate / Resolve の結果を宣言してから本物の authFunc を組み立てるための指定。
@@ -126,6 +161,31 @@ func serveTestSpec(t *testing.T, stub authnStub, path, authorization string) (in
 			return he.Code, reached
 		}
 		return http.StatusInternalServerError, reached
+	}
+	return rec.Code, reached
+}
+
+// serveBodyWithoutLength は、上限 1MB の body limit の後ろにミドルウェアを置き、長さを知らせずに body を送る。
+// 返り値は、エラーから決まるステータスとハンドラ到達の有無。
+func serveBodyWithoutLength(t *testing.T, path, body string) (int, bool) {
+	t.Helper()
+
+	spec, err := openapi3.NewLoader().LoadFromData([]byte(bodyTestSpec))
+	require.NoError(t, err)
+
+	reached := false
+	handler := bodylimit.Middleware(1)(Middleware(spec, nil, nil)(func(c *echo.Context) error {
+		reached = true
+		return c.NoContent(http.StatusOK)
+	}))
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, io.NopCloser(strings.NewReader(body)))
+	require.Equal(t, int64(-1), req.ContentLength)
+	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+	rec := httptest.NewRecorder()
+
+	if herr := handler(echo.New().NewContext(req, rec)); herr != nil {
+		return echo.StatusCode(herr), reached
 	}
 	return rec.Code, reached
 }
@@ -235,10 +295,42 @@ func TestMiddleware(t *testing.T) {
 			assert.Equal(t, http.StatusOK, status)
 			assert.True(t, reached)
 		})
+
+		t.Run("長さを知らせない本文も、上限内なら到達する", func(t *testing.T) {
+			t.Parallel()
+
+			status, reached := serveBodyWithoutLength(t, "/messages", `{"text":"a"}`)
+			assert.Equal(t, http.StatusOK, status)
+			assert.True(t, reached)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("長さを知らせない本文が上限を超えたら413で拒否する", func(t *testing.T) {
+			t.Parallel()
+
+			status, reached := serveBodyWithoutLength(t, "/messages", `{"text":"`+strings.Repeat("a", 1_000_000)+`"}`)
+			assert.Equal(t, http.StatusRequestEntityTooLarge, status)
+			assert.False(t, reached)
+		})
+
+		t.Run("サインインでも、長さを知らせない本文が上限を超えたら413で拒否する", func(t *testing.T) {
+			t.Parallel()
+
+			status, reached := serveBodyWithoutLength(t, "/v1/sign-ins", `{"text":"`+strings.Repeat("a", 1_000_000)+`"}`)
+			assert.Equal(t, http.StatusRequestEntityTooLarge, status)
+			assert.False(t, reached)
+		})
+
+		t.Run("上限内でも、スキーマに合わない本文は400で拒否する", func(t *testing.T) {
+			t.Parallel()
+
+			status, reached := serveBodyWithoutLength(t, "/messages", `{}`)
+			assert.Equal(t, http.StatusBadRequest, status)
+			assert.False(t, reached)
+		})
 
 		t.Run("完全保護のoperationは無効なトークンを401で拒否する", func(t *testing.T) {
 			t.Parallel()

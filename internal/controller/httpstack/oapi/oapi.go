@@ -21,6 +21,7 @@ import (
 // Middleware は、OpenAPI スキーマでリクエストを検証し、authFunc で認証します。
 // authFunc は、サインインの BFF 認証結果を含め、リクエストコンテキストに認証結果を書き込めます。
 // 認証が失敗したリクエストは、spec がそれを任意と宣言していてもハンドラへ到達しません。
+// 検証の途中で本文が上限を超えたと分かったリクエストは、400 ではなく 413 で拒否します。
 // サインインと追加認証の Echo HTTP エラーは、ステータスを保ち、メッセージを空にして返します。
 func Middleware(
 	spec *openapi3.T,
@@ -47,6 +48,9 @@ func Middleware(
 			c.SetRequest(req)
 
 			err := oapiValidator(failClosed(next))(c)
+			if xerrors.Is(err, echo.ErrStatusRequestEntityTooLarge) {
+				return echo.ErrStatusRequestEntityTooLarge
+			}
 			if isSignIn {
 				setSignInRetryAfter(c, err)
 			}
