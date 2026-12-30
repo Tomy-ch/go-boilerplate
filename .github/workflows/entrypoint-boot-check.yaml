@@ -15,6 +15,7 @@ on:
       - '*.go'
       - 'env/.env.ci'
       - 'env/.env'
+      - 'docker/database/sql/lib/prepare-database.sql'
       - 'go.mod'
       - 'go.sum'
       - '.makefiles/**/*.mk'
@@ -138,6 +139,14 @@ jobs:
 
       - name: Materialize ci env for embedding
         run: make materialize-env
+
+      # The entrypoints connect with the application role of env/.env.ci, which the image does not create.
+      - name: Prepare the database roles
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.database.id }}
+        run: |
+          docker exec -i "${POSTGRES_CONTAINER}" psql -X -v ON_ERROR_STOP=1 -U postgres -d test \
+            < docker/database/sql/lib/prepare-database.sql
 
       # Built before the first check, so that a compile error is not reported as that check's failure.
       - name: Build the application

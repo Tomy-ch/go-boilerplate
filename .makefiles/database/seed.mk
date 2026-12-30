@@ -22,7 +22,7 @@ db-seed: require-db-owner
 # AUTH_ISSUER の注入は呼び出し元（db-seed / CI の env 材料化）が持つ。スロット保持中にこのターゲットを
 # 単独で叩くと env/.env の既定値（2010）で投入され、mock 認証サーバーのポートと食い違う。
 db-seed-ci:
-	go run ./cmd/ db-seed --database $(DB)
+	$(as_db_owner) go run ./cmd/ db-seed --database $(DB)
 
 # -----LocalDBに対してのシードデータ投入エイリアス-----
 db-local-seed: require-db-owner

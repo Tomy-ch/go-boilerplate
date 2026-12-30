@@ -52,11 +52,11 @@ func TestSchemaGenRecipes(t *testing.T) {
 
 			got := runRecipe(t, slotWorld(GitLinkedWorktree), "gen-db-schema")
 			require.NoError(t, got.err, got.output)
-			require.Len(t, got.writes(), 7)
+			require.Len(t, got.writes(), 6)
 			assert.Equal(t, recreateCalls("gen_schema_wt3"), got.writes()[:4])
-			assert.Contains(t, got.writes()[6], "docker DB=gen_schema_wt3[run]")
-			assert.Contains(t, got.writes()[6], "[--env][DB]")
-			assert.Contains(t, got.writes()[6], `--database="$DB"`)
+			assert.Contains(t, got.writes()[5], "docker DB=gen_schema_wt3[run]")
+			assert.Contains(t, got.writes()[5], "[--env][DB]")
+			assert.Contains(t, got.writes()[5], `--database="$DB"`)
 		})
 
 		t.Run("主 checkout の図は、その生成用データベースのタグで build した image で描く", func(t *testing.T) {
@@ -64,9 +64,9 @@ func TestSchemaGenRecipes(t *testing.T) {
 
 			got := runRecipe(t, mainCheckoutWorld(), "gen-db-schema")
 			require.NoError(t, got.err, got.output)
-			require.Len(t, got.writes(), 7)
-			assert.Contains(t, got.writes()[5], "[build][--tag][gobp-schema-docs:gen_schema]")
-			assert.Contains(t, got.writes()[6], "[gobp-schema-docs:gen_schema][sh]")
+			require.Len(t, got.writes(), 6)
+			assert.Contains(t, got.writes()[4], "[build][--tag][gobp-schema-docs:gen_schema]")
+			assert.Contains(t, got.writes()[5], "[gobp-schema-docs:gen_schema][sh]")
 		})
 
 		t.Run("スロットの図は、その生成用データベースのタグで build した image で描く", func(t *testing.T) {
@@ -74,9 +74,9 @@ func TestSchemaGenRecipes(t *testing.T) {
 
 			got := runRecipe(t, slotWorld(GitLinkedWorktree), "gen-db-schema")
 			require.NoError(t, got.err, got.output)
-			require.Len(t, got.writes(), 7)
-			assert.Contains(t, got.writes()[5], "[build][--tag][gobp-schema-docs:gen_schema_wt3]")
-			assert.Contains(t, got.writes()[6], "[gobp-schema-docs:gen_schema_wt3][sh]")
+			require.Len(t, got.writes(), 6)
+			assert.Contains(t, got.writes()[4], "[build][--tag][gobp-schema-docs:gen_schema_wt3]")
+			assert.Contains(t, got.writes()[5], "[gobp-schema-docs:gen_schema_wt3][sh]")
 		})
 
 		t.Run("所有する生成用データベースから、DAO を 1 度だけ作り直す", func(t *testing.T) {
@@ -255,7 +255,7 @@ func recreateCalls(name string) []string {
 		"docker DB=" + psql + "[-v][ON_ERROR_STOP=1][-c][DROP DATABASE IF EXISTS " + name + "]" +
 			"[-c][CREATE DATABASE " + name + " TEMPLATE template0]",
 		"docker DB=" + name + psql + "[-tAc][SELECT 1 FROM pg_database WHERE datname = '" + name + "']",
-		"docker DB=" + name + psql + "[-d][" + name + "][-c][CREATE EXTENSION IF NOT EXISTS pg_trgm;]",
+		"docker DB=" + name + psql + "[-d][" + name + "][-1][-v][ON_ERROR_STOP=1]",
 		"docker DB=" + name + "[compose][-f][docker-compose.yaml][-f][docker/tools/compose.yaml][run][--rm]" +
 			"[go_tool_runner][make][db-migrate-ci-up][DB=" + name + "]",
 	}

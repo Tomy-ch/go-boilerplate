@@ -102,8 +102,9 @@ o11y は共有が利点になる（全 checkout のトレース / メトリク�
   export する）。素の `go test` は `DB_NAME_TEST` も スロットの issuer も受け取らないため、DB を使うテストは
   これらのターゲットから実行すること。
 - **拡張のブートストラップ**: acquire は `wt<N>_local` / `wt<N>_test` を CREATE DATABASE
-  （存在ガード）した後、各 DB に `pg_trgm` 拡張を設定する（init スクリプトが `local` / `test` に施すのと
-  同じもの。動的に作る worktree DB には明示設定が必要）。timezone は DB 単位では設定しない。`database`
+  （存在ガード）した後、各 DB に `pg_trgm` 拡張を設定する（動的に作る worktree DB には
+  明示設定が必要）。役割と持ち主は、続く作り直しの中で、init スクリプトが `local` / `test` に流すのと同じ SQL
+  （`docker/database/sql/lib/prepare-database.sql`）で準備する。timezone は DB 単位では設定しない。`database`
   サービスの `TZ` が `initdb` 時に `postgresql.conf` へ書き込まれてクラスタ既定になり、後から作った DB も
   それを継承するため。結果として、`TZ` を設定する前に初期化された共有 volume は旧クラスタ既定を保持し、
   そこでリースしたスロットは `psql` でその timezone を表示する（アプリは接続ごとに DSN で timezone を

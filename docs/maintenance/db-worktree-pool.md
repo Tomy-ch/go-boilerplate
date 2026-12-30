@@ -116,9 +116,10 @@ That is the point — before this guard it quietly ran against the shared `test`
   `go test` only through `make` (`make go-test` / `go-test-cached` export it) — run DB-backed tests through
   those targets, since a bare `go test` gets neither `DB_NAME_TEST` nor the slot's issuer.
 - **extension bootstrap**: after `CREATE DATABASE` (guarded by an existence check) for
-  `wt<N>_local` / `wt<N>_test`, acquire sets the `pg_trgm` extension on each database (the same thing
-  the init script applies to `local` / `test`; a dynamically created worktree database needs it set
-  explicitly). Timezone is *not* set per database: the `database` service's `TZ` is written into
+  `wt<N>_local` / `wt<N>_test`, acquire sets the `pg_trgm` extension on each database (a
+  dynamically created worktree database needs it set explicitly). The rebuild that follows prepares the
+  roles and the ownership with the same SQL that the init script runs on `local` / `test`
+  (`docker/database/sql/lib/prepare-database.sql`). Timezone is *not* set per database: the `database` service's `TZ` is written into
   `postgresql.conf` at `initdb` time, so it is the cluster default and a database created later
   inherits it. The consequence is that a shared volume initialised before `TZ` was set keeps its old
   cluster default, and a slot leased in it shows that timezone in `psql` — the application is

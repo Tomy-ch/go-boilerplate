@@ -46,8 +46,6 @@ jobs:
       security-events: write
     env:
       DB: test
-      DB_USER: postgres
-      DB_PASSWORD: postgres-password
       PORT: 8080
       # The `dast` profile wires the real JWKS-backed authenticator (docs/design/auth.md), so
       # the scan drives signature verification, `typ` checking and `kid` resolution the way a
@@ -213,10 +211,10 @@ jobs:
         uses: ./.github/actions/setup-postgres
         with:
           db: ${{ env.DB }}
-          user: ${{ env.DB_USER }}
-          password: ${{ env.DB_PASSWORD }}
+          user: postgres
+          password: postgres-password
           install_psql: "false"
-          init_sql: docker/database/sql/004-init-extensions-test-db.sql
+          init_sql: docker/database/sql/lib/prepare-database.sql
 
       - name: Materialize the dast env for embedding
         run: make materialize-env
@@ -289,8 +287,8 @@ jobs:
       # every read endpoint, so the seed is what gives the scan something to find.
       - name: Migrate & seed
         run: |
-          go run ./cmd/ migrate-up --database "${DB}"
-          go run ./cmd/ db-seed --database "${DB}"
+          make db-migrate-ci-up DB="${DB}"
+          make db-seed-ci DB="${DB}"
 
       - name: Build server
         run: go build -o ./bin/server ./cmd/
