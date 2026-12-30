@@ -152,8 +152,8 @@ jobs:
         with:
           tools: aqua:opengrep/opengrep
           github-token: ${{ secrets.GITHUB_TOKEN }}
-
-      # The version is pinned in mise.toml (SSOT) — never duplicated here.
+        env:
+          MISE_AQUA_REGISTRIES: https://raw.githubusercontent.com/aquaproj/aqua-registry/2640e1b8a079d87778539b5e7563ce901f520af5/pkgs/opengrep/opengrep/registry.yaml
 
       - name: Opengrep scan (JSON)
         run: |

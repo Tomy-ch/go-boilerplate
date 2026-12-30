@@ -16,3 +16,9 @@
 
 "uv@0.13.16" = { expires = 2026-12-30, issue = 1735, reason = "供給網トリアージ LOW。Python 3.14.11 の取得に必要。公式の変更不能なリリースで、主要3配布物の署名とタグコミットの一致を確認。Linux x64 は約295万取得で公開侵害報告なし。CI とツールランナーに使用" }
 "hadolint@2.17.0" = { expires = 2027-01-02, issue = 1905, reason = "供給網トリアージ LOW。公開者は継続。Linux の amd64 と arm64 の配布物を公式のタグコミットの署名と照合。Dockerfile の検査改善と XML 出力ライブラリ変更に対応" }
+
+"aqua:anchore/grype@0.124.0" = { expires = 2027-01-01, issue = 2391, reason = "先行採用を承認。公開タグ間で依存更新と Docker 配布変更を確認。現行 CI は既知の不具合条件の --vex を使わない" }
+"aqua:google/osv-scanner@2.8.1" = { expires = 2027-01-06, issue = 2391, reason = "先行採用を承認。公開タグ間で OSV-SCALIBR の更新を確認。2.8.0 の Apple M5 での起動不良を修正した版を採用" }
+"aqua:opengrep/opengrep@2.2.0" = { expires = 2026-12-31, issue = 2391, reason = "先行採用を承認。公式の変更不能リリース。現行版の無視ファイル参照に関する公開勧告の修正版。Go の検出差分は移行時に確認する" }
+"aqua:trufflesecurity/trufflehog@3.101.0" = { expires = 2027-01-06, issue = 2391, reason = "先行採用を承認。公開タグ間で新しい検出器とサービスへの資格情報検証を確認。Homebrew と Void Linux で採用済み" }
+"github:rtk-ai/rtk@1.4.0" = { expires = 2026-12-31, issue = 2391, reason = "先行採用を承認。Linux ARM64 の公式 OSS 版で基本動作を確認。リポジトリの実行環境でテレメトリと初期設定時の外部取得案内を無効化" }

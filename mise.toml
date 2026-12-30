@@ -27,10 +27,10 @@ lefthook = "2.3.3"
 "go:github.com/go-delve/delve/cmd/dlv" = "1.28.0"
 "go:golang.org/x/tools/gopls" = "0.25.0"
 
-# Rust ベース（標準レジストリで解決可）
+# Rust ベース（backend 明示）
 # エージェントの Bash 出力を圧縮するトークンプロキシ。make target が呼ぶのではなく
 # アシスタントのフックが host で直接呼ぶ点が、ここの他の宣言と違う。
-rtk = "0.51.0"
+"github:rtk-ai/rtk" = { version = "1.4.0", matching_regex = '^rtk-oss-.*[.](tar[.]gz|zip)$' }
 
 # Rust ベース（backend 明示）
 "aqua:zizmorcore/zizmor" = "1.33.1"
@@ -48,4 +48,6 @@ uv = "0.13.16"
 
 # Docker イメージのバージョン。[tools] は mise の解決対象専用のため [env] で宣言する。
 [env]
+RTK_TELEMETRY_DISABLED = "1"
+RTK_ONRAMP_DISABLED = "1"
 OTEL_LGTM_VERSION = "0.30.0"
