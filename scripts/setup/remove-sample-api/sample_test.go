@@ -23,8 +23,8 @@ func hasResidue(line string) bool {
 }
 
 func isKeptSource(rel string) bool {
-	return (strings.HasPrefix(rel, "internal/") || strings.HasPrefix(rel, "cmd/")) &&
-		strings.HasSuffix(rel, ".go") && !strings.HasSuffix(rel, "_test.go") && !strings.HasSuffix(rel, ".gen.go") && isScanTarget(rel)
+	return isSourcePath(rel) && strings.HasSuffix(rel, ".go") &&
+		!strings.HasSuffix(rel, "_test.go") && !strings.HasSuffix(rel, ".gen.go") && isScanTarget(rel)
 }
 
 // keptLines は、撤去の後に残る Go のソースの行を返す。自分の import のモジュール名は落とす。
@@ -34,11 +34,11 @@ func keptLines(t *testing.T, root string) []string {
 	first, _, _ := strings.Cut(read(t, root, "go.mod"), "\n")
 	module := strings.TrimPrefix(first, "module ")
 	sources, err := files.List(root, func(rel string) bool {
-		return !strings.HasPrefix(rel+"/", "internal/") && !strings.HasPrefix(rel+"/", "cmd/")
+		return !isSourcePath(rel + "/")
 	}, isKeptSource)
 	require.NoError(t, err)
 
-	var lines []string
+	lines := make([]string, 0, len(sources))
 
 	for _, rel := range sources {
 		kept, err := markers.Strip(read(t, root, rel), marker)
