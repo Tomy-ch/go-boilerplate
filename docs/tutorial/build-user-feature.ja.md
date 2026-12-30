@@ -44,7 +44,7 @@ User サンプルの中心の部分: 不変条件を持つ集約、キーワー�
 |controller|OpenAPI 生成の `ServerInterface` + usecase インターフェースから **導出**（spec ファイルなし）|
 
 つまり *内側* の 2 レイヤーには spec を書き、*外側* の 2 レイヤーは生成された契約から従わせる。これを
-覚えておくこと —— Step 1 が spec ファイルを 2 つしか作らない理由がこれである。
+覚えておくこと —— Step 1 がこの 2 つのレイヤーの spec しか作らない理由がこれである。
 
 ## 依存順
 
@@ -121,7 +121,7 @@ migration + seed、そして `docs/spec/{domain,usecase}/user.md`。
 
 ## Step 1 —— spec（内側の契約）
 
-**目的:** lean A の 2 つの spec ファイルに、ドメイン集約とアプリケーションサービスを宣言する。これらは
+**目的:** lean A の spec ファイルに、ドメイン集約とアプリケーションサービスを宣言する。これらは
 内側のレイヤーが実装する、人間が書いた意図である。
 
 **ファイル:**
@@ -137,6 +137,10 @@ migration + seed、そして `docs/spec/{domain,usecase}/user.md`。
 
 domain の spec からも同じ部分を省く: ロールと、物理削除だけが使う Repository のメソッド（`FindDeletedBefore`・
 `PurgeByIDs`）。以降のステップでも、参照用の worktree にあるファイルのうち、これらのためだけのものと、そのテストは書かない。
+
+残すファイルにも、これらへの参照が在ることがある。その import・フィールド・補助関数・テストケースを消し、残りがコンパイル
+できるようにする。逆に、残すテストが、写さないテストファイルの補助関数（`insertPurgeUser` や `useOpenAPIValidation` など）を
+呼ぶこともある。その補助関数を、それが呼ぶものと一緒に、別のテストファイルへ写す。
 
 **なぜ最初か:** lean A では domain と usecase の実装はこれらの spec に対して検証され（`/verify-spec`）、
 spec の Entity フィールド表は SQL マイグレーションに対して照合されるソフト契約である。これらを最初に
@@ -168,8 +172,10 @@ provider に委譲され、トークンの `(issuer, subject)` から内部ユ�
   マーカーブロックに収められている。
 - 同じファイルの `components.securitySchemes` の下の `BearerAuth` と `BearerAuthRegistration`。リセットはこの項目だけを
   削除し、参照先のファイルは残している。
+- 同じファイルの、これらのエンドポイントのルートの `tags`。
 
 ロールや登録状態など、作らないエンドポイントの断片は戻さない。
+operation の説明が、省く部分（進行中の購入の確認など）を約束していたら、その文を消す。
 
 **なぜ:** **OpenAPI-first は譲れない**（`rules.md`）。ハンドラーのインターフェース、リクエスト、
 レスポンス型はここから *生成* される。契約のないエンドポイントにハンドラーを手書きしてはならない。
@@ -257,6 +263,7 @@ sentinel エラー、定数、そして Repository インターフェース。
 - `user_repository.go` —— Repository インターフェース。`//go:generate mockgen` ディレクティブを持つ
   （→ `mock/`）。
 - `lock_repository.go` —— `DeleteUser` のために、行ロックを取ってユーザーを読むインターフェース。
+- `user_feed.go` —— フィードのカーソル。
 - `*_test.go` —— 不変条件、振る舞いメソッド、VO 境界。
 
 user の usecase は都道府県も読む。このパッケージは書かずに写す:
@@ -314,7 +321,8 @@ go test ./internal/domain/user/...
   分離せず Repository にキーワード検索も持たせており、読み取り側も別の射影ではなくエンティティを返す。
 - `internal/infrastructure/rdb/repository/user/user_lock_repository.go` —— `user.LockRepository` の実装。
 - `*_test.go` —— トランザクションロールバックを伴う **実 DB** に対する結合テスト（rdb の `testkit`
-  経由）。
+  経由）。`user_access_test.go` と `user_access_outbox_test.go` は、ロールとクーポンを使うので省く。
+- `userfixture/` —— テストのためにユーザーを挿入する。
 
 prefecture の repository も写す。写したマイグレーションから Step 3 で生成した DAO を使う:
 
@@ -358,7 +366,7 @@ func (r *repository) Create(ctx context.Context, u *user.User) error {
 go test ./internal/infrastructure/rdb/repository/user/...
 ```
 
-`git worktree` では、代わりに `make go-test` を使う。素の `go test` には、自分のスロットのデータベース名が渡らない。
+`git worktree` では、これは Step 11 の `make go-test` に任せる。素の `go test` には、自分のスロットのデータベース名が渡らない。
 
 ---
 
@@ -372,12 +380,16 @@ go test ./internal/infrastructure/rdb/repository/user/...
 
 - `user_usecase.go` —— `Usecase` インターフェース + `usecase` 構造体 + `New` コンストラクタ。実物のファイルは、
   purchase・coupon・identity の依存も受け取る。それらと、`CreateUser` と `DeleteUser` でそれらを使う行は省く。
-  その場合、`CreateUser` はユーザーを作成した後に `return nil` で終わる。
+  その場合、`CreateUser` のトランザクションのコールバックは、ユーザーを作成した後に `return nil` で終わる。
+- `feed_cursor.go` —— フィードのカーソルを符号化・復号する。
 - `event/withdrawn.go` —— `DeleteUser` が outbox に書くイベントの payload。
+- `event/payload_parity.yaml` —— その payload と集約の対応を宣言する。そのまま写す。
 - `prefectures/prefectures.go` —— ユーザーの一覧の都道府県名を解決する。
 - `search/user_search_usecase.go` —— キーワード検索サービス。domain の `user.Repository` を通して読む。
 - `mock/…gen.go` —— usecase インターフェースの生成モック（controller/結合テスト用）。
 - `*_test.go` —— テーブル駆動、domain リポジトリはモック。
+- `internal/usecase/boundary/authz/action.go` —— リセットが削除した 4 つの `ActionUser*` 定数と、`action_test.go` のその
+  ケース。
 
 **それを正しくする規約**（`internal/usecase/README.md`、`boundary/README.md`）:
 
@@ -505,6 +517,8 @@ Handler → Presenter。
 `v1_users_detail_test.go` では、`TestV1UsersDetail_WithdrawalClosesStreams_Integration` を省く。削除された問い合わせと
 worker のサンプルをテストするものだからである。
 
+このファイルと `v1_users_me_test.go` では、Step 7 と同じく、退会の usecase を渡さずに `BindHandler` を呼ぶ。
+
 **Step 5 のテストとどう違うか:** これらは `httptest` 経由で実際の Echo サーバーを起動するが、
 **usecase はモックする**（`internal/integration/README.md`）。DB テストではない —— HTTP 配線
 （ステータスコード、JSON 形状、path/param 解析、認証ヘッダー処理）を証明するものであり、ハンドラーの
@@ -574,6 +588,8 @@ make go-test   # 全テスト、キャッシュなし。テスト DB のマイ�
 **カバレッジ:** `make go-test` はカバレッジを下げてはならない。新規/変更したパッケージは **90%** を超える
 こと（`make cover-gate` は CI で全体の 90% を強制する）。生成パッケージ（`gen`、`cmd`、`mock`、`apperror`、
 `scripts`）は計算から除外される。
+
+手元で確かめるなら、先に `make go-test-cover-ci` を実行する。`make cover-gate` が読むプロファイルを書き出す。
 
 パッケージが 90% に届かない場合は、先へ進む前に不足している分岐テストを追加すること —— これは Definition
 of Done の一部であり、任意の仕上げではない。

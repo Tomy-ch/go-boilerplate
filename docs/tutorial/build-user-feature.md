@@ -45,7 +45,7 @@ This repository follows a **lean A** spec policy. Only two layers are spec-drive
 |controller|**derived** from the OpenAPI-generated `ServerInterface` + usecase interface (no spec file)|
 
 So you write specs for the *inner* two layers and let the *outer* two layers follow from
-generated contracts. Keep this in mind — it explains why Step 1 only produces two spec files.
+generated contracts. Keep this in mind — it explains why Step 1 only produces specs for these two layers.
 
 ## Dependency order
 
@@ -126,7 +126,7 @@ state. Everything below rebuilds it.
 
 ## Step 1 — Specs (the inner contract)
 
-**Goal:** declare the domain aggregate and the application service in the two lean-A spec
+**Goal:** declare the domain aggregate and the application service in the lean-A spec
 files. These are the human-authored intent the inner layers will implement.
 
 **Files:**
@@ -143,6 +143,10 @@ purchases, and the physical deletion of withdrawn users.
 Leave the same parts out of the domain spec: the roles, and the repository methods that only the physical deletion uses
 (`FindDeletedBefore` and `PurgeByIDs`). In the later steps, a file in the reference worktree that exists only for these
 parts is not yours to write, and its tests are not either.
+
+A file you do keep can still refer to them. Remove those imports, fields, helpers and test cases, so that what is left
+compiles. The other way round, a test you keep can call a helper from a test file you do not copy, such as `insertPurgeUser`
+or `useOpenAPIValidation`. Copy that helper, with what it calls, into a test file of its own.
 
 **Why first:** in lean A the domain and usecase implementations are validated against these
 specs (`/verify-spec`), and the spec's Entity field table is the soft contract checked
@@ -176,8 +180,10 @@ cross-references.
   `components.parameters`, and `components.schemas`.
 - In the same file, the `BearerAuth` and `BearerAuthRegistration` entries under `components.securitySchemes`. The reset
   removed the entries but kept the files they point to.
+- In the same file, the root `tags` of these endpoints.
 
 Skip the fragments of the endpoints you do not build, such as the roles and the registration status.
+Where the description of an operation promises a part you leave out, such as the check of open purchases, drop it.
 
 **Why:** **OpenAPI-first is non-negotiable** (`rules.md`). The handler interface, request,
 and response types are *generated* from this; you may not hand-write a handler for an
@@ -267,6 +273,7 @@ methods, value objects, sentinel errors, constants, and the Repository interface
 - `user_repository.go` — the Repository interface, carrying a `//go:generate mockgen`
   directive (→ `mock/`).
 - `lock_repository.go` — the interface that reads a user under a row lock, for `DeleteUser`.
+- `user_feed.go` — the cursor of the feed.
 - `*_test.go` — invariants, behavior methods, VO boundaries.
 
 The user usecase also reads prefectures. Copy that package instead of writing it:
@@ -326,7 +333,8 @@ go test ./internal/domain/user/...
   entities, not a separate projection.
 - `internal/infrastructure/rdb/repository/user/user_lock_repository.go` — the implementation of `user.LockRepository`.
 - `*_test.go` — integration tests against a **real DB** with transaction rollback (via the
-  rdb `testkit`).
+  rdb `testkit`). Leave out `user_access_test.go` and `user_access_outbox_test.go`: they run on the roles and the coupons.
+- `userfixture/` — inserts users for the tests.
 
 Copy the prefecture repository too. It uses the DAO that Step 3 generated from the migration you copied:
 
@@ -372,7 +380,7 @@ Register the implementations with `fx.Provide` in
 go test ./internal/infrastructure/rdb/repository/user/...
 ```
 
-In a `git worktree`, run `make go-test` instead: a bare `go test` does not get the name of your slot's database.
+In a `git worktree`, leave this to `make go-test` in Step 11: a bare `go test` does not get the name of your slot's database.
 
 ---
 
@@ -385,14 +393,18 @@ boundaries, and return DTOs. No business *rules* are invented here — this laye
 
 - `user_usecase.go` — the `Usecase` interface + `usecase` struct + `New` constructor. The real file also takes purchase,
   coupon and identity dependencies. Leave them out, with the lines of `CreateUser` and `DeleteUser` that use them.
-  `CreateUser` then ends with `return nil` once the user is created.
+  The transaction callback of `CreateUser` then ends with `return nil` once the user is created.
+- `feed_cursor.go` — encodes and decodes the cursor of the feed.
 - `event/withdrawn.go` — the payload of the event that `DeleteUser` writes to the outbox.
+- `event/payload_parity.yaml` — declares how that payload corresponds to the aggregate. Copy it as it is.
 - `prefectures/prefectures.go` — resolves the prefecture names of a list of users.
 - `search/user_search_usecase.go` — the keyword-search service. It reads through the domain
   `user.Repository`.
 - `mock/…gen.go` — generated mocks for the usecase interfaces (for controller/integration
   tests).
 - `*_test.go` — table-driven, domain repositories mocked.
+- `internal/usecase/boundary/authz/action.go` — the four `ActionUser*` constants, which the reset removed, and their cases
+  in `action_test.go`.
 
 **The conventions that make it correct** (`internal/usecase/README.md`,
 `boundary/README.md`):
@@ -524,6 +536,8 @@ Handler → Presenter.
 In `v1_users_detail_test.go`, leave out `TestV1UsersDetail_WithdrawalClosesStreams_Integration`: it tests the removed
 inquiry and worker samples.
 
+In this file and in `v1_users_me_test.go`, call `BindHandler` without the withdrawal usecase, as in Step 7.
+
 **Why these are different from Step 5's tests:** they boot a real Echo server via `httptest`
 but **mock the usecase** (`internal/integration/README.md`). They are not DB tests — they
 prove the HTTP wiring (status codes, JSON shape, path/param parsing, auth header handling),
@@ -595,6 +609,8 @@ make go-test   # all tests, no cache; needs the test DB migrated
 **Coverage:** `make go-test` must not drop coverage; new/modified packages must exceed **90%**
 (`make cover-gate` enforces 90% of the total in CI). Generated packages (`gen`, `cmd`, `mock`,
 `apperror`, `scripts`) are excluded from the calculation.
+
+To check it locally, run `make go-test-cover-ci` first: it writes the profile that `make cover-gate` reads.
 
 If a package is short of 90%, add the missing branch tests before moving on — this is part of
 the Definition of Done, not an optional polish.

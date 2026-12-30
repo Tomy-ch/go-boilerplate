@@ -243,7 +243,7 @@ flowchart LR
 | 用語 | 意味 |
 | --- | --- |
 | **Idempotency-Key** | クライアント供給のリクエストヘッダ（≤255 印字可能 ASCII）。scope 内で 1 つの論理操作を識別。 |
-| **scope** | キー一意性の名前空間 ＝ 認証プリンシパル（`authn.Subject()`）。`UNIQUE(scope, idempotency_key)` で越境（IDOR）を防ぐ。`Store` の全呼び出しで必須。 |
+| **scope** | キー一意性の名前空間 ＝ 認証プリンシパル（`authn.Subject()`）。`UNIQUE(scope, idempotency_key)` で利用者間のキー衝突と越境（IDOR）を防ぐ。`Store` の全呼び出しで必須。 |
 | **fingerprint** | `SHA-256(method + "\n" + path + "\n" + json(request))`。同一キーを別の要求で再利用したことを検出（→ 422）。middleware が fail-closed で計算。 |
 | **Claim** | `SET LOCAL lock_timeout='3s'` 下の `INSERT ... ON CONFLICT DO NOTHING`。`claimed=true`（新規）/ `false`（既存）/ `ErrLockTimeout` を返す。業務 tx 内で実行。 |
 | **claimed / completed** | 2 つの `status` 値。`claimed` ＝ 予約済み・結果未保存、`completed` ＝ `businessFn` 成功・応答保存済み。 |
