@@ -78,7 +78,7 @@ func Test_run(t *testing.T) {
 
 			var stdout bytes.Buffer
 			require.NoError(t, run(soundFiles(), &stdout))
-			assert.Contains(t, stdout.String(), "✓ skill-lint: .claude 5 スキル / 1 エージェント / ")
+			assert.Contains(t, stdout.String(), "✓ skill-lint: .claude 4 スキル / 1 エージェント / ")
 			assert.Contains(t, stdout.String(), "すべて OK\n")
 		})
 	})
@@ -186,7 +186,7 @@ func Test_inspect(t *testing.T) {
 
 			files := soundFiles()
 			for name := range files {
-				if strings.HasPrefix(name, ".claude/skills/graphify-code/") {
+				if strings.HasPrefix(name, ".claude/skills/cluster-worker/") {
 					delete(files, name)
 				}
 			}
