@@ -692,13 +692,16 @@ func TestSetupRemoveSampleAPIRecipe(t *testing.T) {
 			t.Parallel()
 
 			got := runRecipe(t, mainCheckoutWorld(), "setup-remove-sample-api")
+			require.Error(t, got.err)
 			assert.Equal(t, []string{"go[run][./cmd/][db-slot][hold-slot][--fd][9][--db][local][--role][local]", removal}, got.calls, got.output)
 		})
 
-		t.Run("スロットを持つ worktree の本実行は、自分の local の所有を確かめてから撤去の道具を呼ぶ", func(t *testing.T) {
+		t.Run("スロットを持つ worktree の本実行は、自分の local の所有を確かめ、ロックを持ったまま撤去の道具を呼ぶ", func(t *testing.T) {
 			t.Parallel()
 
-			got := runRecipe(t, slotWorld(GitLinkedWorktree), "setup-remove-sample-api")
+			got := runRecipe(t, withSlotUse(t, slotWorld(GitLinkedWorktree), 3), "setup-remove-sample-api")
+			require.Error(t, got.err)
+			assert.Contains(t, got.uses, slotUseRecord{state: probeHeld, call: "go run ./scripts/setup/remove-sample-api"})
 			assert.Equal(t, []string{"go[run][./cmd/][db-slot][hold-slot][--fd][9][--db][wt3_local][--role][local]", removal}, got.calls, got.output)
 		})
 
@@ -706,6 +709,7 @@ func TestSetupRemoveSampleAPIRecipe(t *testing.T) {
 			t.Parallel()
 
 			got := runRecipe(t, noSlotWorld(), "setup-remove-sample-api", "DRY_RUN=1")
+			require.NoError(t, got.err, got.output)
 			assert.Equal(t, []string{removal + "[--dry-run]"}, got.calls, got.output)
 		})
 	})

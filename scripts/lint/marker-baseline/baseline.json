@@ -114,6 +114,7 @@
   "internal/architest/bindhandler_di_parity_test.go": 2,
   "internal/architest/raw_sql_in_tests_test.go": 1,
   "internal/cli/dbslot/recipe_test.go": 2,
+  "internal/cli/dbslot/testdata/recipebin/go": 1,
   "internal/config/config_test.go": 2,
   "internal/config/config_testing_fixtures.go": 6,
   "internal/config/config_testing_fixtures_test.go": 4,
