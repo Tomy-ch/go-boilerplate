@@ -3,6 +3,7 @@ package exec
 import (
 	"context"
 	"io"
+	"io/fs"
 	"os"
 	osexec "os/exec"
 	"path/filepath"
@@ -35,10 +36,12 @@ func requireDone(t *testing.T, done <-chan error, message string) error {
 func watchChild(t *testing.T, fifo string) (<-chan error, <-chan error) {
 	t.Helper()
 	require.NoError(t, syscall.Mkfifo(fifo, 0o600))
+	root, err := os.OpenRoot(filepath.Dir(fifo))
+	require.NoError(t, err)
 
 	ready, gone := make(chan error, 1), make(chan error, 1)
 	go func() {
-		alive, err := os.Open(fifo)
+		alive, err := root.Open(filepath.Base(fifo))
 		if err != nil {
 			ready <- err
 			return
@@ -51,9 +54,10 @@ func watchChild(t *testing.T, fifo string) (<-chan error, <-chan error) {
 	}()
 	t.Cleanup(func() {
 		// 子が起動しなかったとき、書き込み口を待つ読み手を起こす。
-		if w, err := os.OpenFile(fifo, os.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil {
+		if w, err := root.OpenFile(filepath.Base(fifo), os.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil {
 			_ = w.Close()
 		}
+		_ = root.Close()
 	})
 
 	return ready, gone
@@ -97,7 +101,7 @@ func TestOS_Output(t *testing.T) {
 			var body []byte
 			require.Eventually(t, func() bool {
 				var err error
-				body, err = os.ReadFile(filepath.Join(dir, "pid"))
+				body, err = fs.ReadFile(os.DirFS(dir), "pid")
 				return err == nil
 			}, childLimit, 10*time.Millisecond)
 			pid, err := strconv.Atoi(strings.TrimSpace(string(body)))
@@ -197,8 +201,9 @@ func Test_killGroup(t *testing.T) {
 
 		t.Run("終わったプロセスなら、終わっていることを表すエラーを返す", func(t *testing.T) {
 			t.Parallel()
-			cmd := osexec.CommandContext(t.Context(), "true")
-			cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+			path, err := osexec.LookPath("true")
+			require.NoError(t, err)
+			cmd := &osexec.Cmd{Path: path, SysProcAttr: &syscall.SysProcAttr{Setpgid: true}}
 			require.NoError(t, cmd.Run())
 
 			require.ErrorIs(t, killGroup(cmd.Process), os.ErrProcessDone)
