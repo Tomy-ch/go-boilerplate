@@ -12,6 +12,7 @@ import (
 	clocktest "go-boilerplate/internal/usecase/boundary/clock/testkit"
 	mock_tx "go-boilerplate/internal/usecase/boundary/tx/mock"
 	"go-boilerplate/internal/usecase/testkit"
+	mock_command "go-boilerplate/internal/usecase/user/command/mock"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 	"go-boilerplate/pkg/xerrors"
@@ -37,6 +38,7 @@ func TestNewPurge(t *testing.T) {
 			userRepo := mock_user.NewMockRepository(ctrl)
 			purchaseRepo := mock_purchase.NewMockRepository(ctrl)
 			inquiryRepo := mock_inquiry.NewMockRepository(ctrl)
+			purgeCmd := mock_command.NewMockCommandService(ctrl)
 
 			expected := &purgeUsecase{
 				tracer:       tf.Usecase(),
@@ -45,9 +47,10 @@ func TestNewPurge(t *testing.T) {
 				userRepo:     userRepo,
 				purchaseRepo: purchaseRepo,
 				inquiryRepo:  inquiryRepo,
+				purgeCmd:     purgeCmd,
 			}
 
-			assert.Equal(t, expected, NewPurge(tf, txm, clk, userRepo, purchaseRepo, inquiryRepo))
+			assert.Equal(t, expected, NewPurge(tf, txm, clk, userRepo, purchaseRepo, inquiryRepo, purgeCmd))
 		})
 	})
 }
@@ -68,11 +71,13 @@ func Test_purgeUsecase_PurgeDeleted(t *testing.T) {
 
 	newUsecase := func(t *testing.T, ctrl *gomock.Controller, currentTime time.Time) (
 		*purgeUsecase, *mock_user.MockRepository, *mock_purchase.MockRepository, *mock_inquiry.MockRepository,
+		*mock_command.MockCommandService,
 	) {
 		t.Helper()
 		userRepo := mock_user.NewMockRepository(ctrl)
 		purchaseRepo := mock_purchase.NewMockRepository(ctrl)
 		inquiryRepo := mock_inquiry.NewMockRepository(ctrl)
+		purgeCmd := mock_command.NewMockCommandService(ctrl)
 		return &purgeUsecase{
 			tracer:       observability.NewMockUsecaseLayerTracer(t),
 			txm:          testkit.NewMockTransactionManager(t),
@@ -80,7 +85,8 @@ func Test_purgeUsecase_PurgeDeleted(t *testing.T) {
 			userRepo:     userRepo,
 			purchaseRepo: purchaseRepo,
 			inquiryRepo:  inquiryRepo,
-		}, userRepo, purchaseRepo, inquiryRepo
+			purgeCmd:     purgeCmd,
+		}, userRepo, purchaseRepo, inquiryRepo, purgeCmd
 	}
 
 	t.Run("正常系", func(t *testing.T) {
@@ -90,7 +96,7 @@ func Test_purgeUsecase_PurgeDeleted(t *testing.T) {
 			t.Parallel()
 
 			ctrl := gomock.NewController(t)
-			uc, userRepo, purchaseRepo, inquiryRepo := newUsecase(t, ctrl, now)
+			uc, userRepo, purchaseRepo, inquiryRepo, purgeCmd := newUsecase(t, ctrl, now)
 
 			userRepo.EXPECT().FindDeletedBefore(gomock.Any(), cutoff, nil, int32(2)).
 				Return([]uuid.UUID{id1}, nil)
@@ -98,7 +104,7 @@ func Test_purgeUsecase_PurgeDeleted(t *testing.T) {
 				Return(nil, nil)
 			inquiryRepo.EXPECT().FindUserIDsWithInquiries(gomock.Any(), []uuid.UUID{id1}).
 				Return(nil, nil)
-			userRepo.EXPECT().PurgeByIDs(gomock.Any(), []uuid.UUID{id1}).Return(int64(1), nil)
+			purgeCmd.EXPECT().PurgeWithdrawnUsers(gomock.Any(), []uuid.UUID{id1}).Return(int64(1), nil)
 
 			got, err := uc.PurgeDeleted(context.Background(), retention, 2, false)
 
@@ -110,7 +116,7 @@ func Test_purgeUsecase_PurgeDeleted(t *testing.T) {
 			t.Parallel()
 
 			ctrl := gomock.NewController(t)
-			uc, userRepo, purchaseRepo, inquiryRepo := newUsecase(t, ctrl, now)
+			uc, userRepo, purchaseRepo, inquiryRepo, purgeCmd := newUsecase(t, ctrl, now)
 
 			userRepo.EXPECT().FindDeletedBefore(gomock.Any(), cutoff, nil, int32(3)).
 				Return([]uuid.UUID{id1, id2}, nil)
@@ -118,7 +124,7 @@ func Test_purgeUsecase_PurgeDeleted(t *testing.T) {
 				Return([]uuid.UUID{id2}, nil)
 			inquiryRepo.EXPECT().FindUserIDsWithInquiries(gomock.Any(), []uuid.UUID{id1, id2}).
 				Return(nil, nil)
-			userRepo.EXPECT().PurgeByIDs(gomock.Any(), []uuid.UUID{id1}).Return(int64(1), nil)
+			purgeCmd.EXPECT().PurgeWithdrawnUsers(gomock.Any(), []uuid.UUID{id1}).Return(int64(1), nil)
 
 			got, err := uc.PurgeDeleted(context.Background(), retention, 3, false)
 
@@ -130,7 +136,7 @@ func Test_purgeUsecase_PurgeDeleted(t *testing.T) {
 			t.Parallel()
 
 			ctrl := gomock.NewController(t)
-			uc, userRepo, purchaseRepo, inquiryRepo := newUsecase(t, ctrl, now)
+			uc, userRepo, purchaseRepo, inquiryRepo, purgeCmd := newUsecase(t, ctrl, now)
 			candidates := []uuid.UUID{id1, id2, id3, id4, id5}
 
 			userRepo.EXPECT().FindDeletedBefore(gomock.Any(), cutoff, nil, int32(6)).
@@ -139,7 +145,7 @@ func Test_purgeUsecase_PurgeDeleted(t *testing.T) {
 				Return([]uuid.UUID{id2}, nil)
 			inquiryRepo.EXPECT().FindUserIDsWithInquiries(gomock.Any(), candidates).
 				Return([]uuid.UUID{id4, id2, id3}, nil)
-			userRepo.EXPECT().PurgeByIDs(gomock.Any(), []uuid.UUID{id1, id5}).Return(int64(2), nil)
+			purgeCmd.EXPECT().PurgeWithdrawnUsers(gomock.Any(), []uuid.UUID{id1, id5}).Return(int64(2), nil)
 
 			got, err := uc.PurgeDeleted(context.Background(), retention, 6, false)
 
@@ -151,7 +157,7 @@ func Test_purgeUsecase_PurgeDeleted(t *testing.T) {
 			t.Parallel()
 
 			ctrl := gomock.NewController(t)
-			uc, userRepo, purchaseRepo, inquiryRepo := newUsecase(t, ctrl, now)
+			uc, userRepo, purchaseRepo, inquiryRepo, purgeCmd := newUsecase(t, ctrl, now)
 
 			userRepo.EXPECT().FindDeletedBefore(gomock.Any(), cutoff, nil, int32(3)).
 				Return([]uuid.UUID{id1, id2}, nil)
@@ -159,7 +165,7 @@ func Test_purgeUsecase_PurgeDeleted(t *testing.T) {
 				Return(nil, nil)
 			inquiryRepo.EXPECT().FindUserIDsWithInquiries(gomock.Any(), []uuid.UUID{id1, id2}).
 				Return([]uuid.UUID{id2}, nil)
-			userRepo.EXPECT().PurgeByIDs(gomock.Any(), []uuid.UUID{id1}).Return(int64(1), nil)
+			purgeCmd.EXPECT().PurgeWithdrawnUsers(gomock.Any(), []uuid.UUID{id1}).Return(int64(1), nil)
 
 			got, err := uc.PurgeDeleted(context.Background(), retention, 3, false)
 
@@ -171,7 +177,7 @@ func Test_purgeUsecase_PurgeDeleted(t *testing.T) {
 			t.Parallel()
 
 			ctrl := gomock.NewController(t)
-			uc, userRepo, purchaseRepo, inquiryRepo := newUsecase(t, ctrl, now)
+			uc, userRepo, purchaseRepo, inquiryRepo, purgeCmd := newUsecase(t, ctrl, now)
 
 			userRepo.EXPECT().FindDeletedBefore(gomock.Any(), cutoff, nil, int32(3)).
 				Return([]uuid.UUID{id1, id2}, nil)
@@ -179,7 +185,7 @@ func Test_purgeUsecase_PurgeDeleted(t *testing.T) {
 				Return(nil, nil)
 			inquiryRepo.EXPECT().FindUserIDsWithInquiries(gomock.Any(), []uuid.UUID{id1, id2}).
 				Return(nil, nil)
-			userRepo.EXPECT().PurgeByIDs(gomock.Any(), []uuid.UUID{id1, id2}).Return(int64(1), nil)
+			purgeCmd.EXPECT().PurgeWithdrawnUsers(gomock.Any(), []uuid.UUID{id1, id2}).Return(int64(1), nil)
 
 			got, err := uc.PurgeDeleted(context.Background(), retention, 3, false)
 
@@ -191,7 +197,7 @@ func Test_purgeUsecase_PurgeDeleted(t *testing.T) {
 			t.Parallel()
 
 			ctrl := gomock.NewController(t)
-			uc, userRepo, purchaseRepo, inquiryRepo := newUsecase(t, ctrl, now)
+			uc, userRepo, purchaseRepo, inquiryRepo, purgeCmd := newUsecase(t, ctrl, now)
 			// 打ち切り時刻はバッチ数によらず 1 度だけ決める。反復中に取り直すと保持期間の境界が
 			// 実行中に前進し、削除対象がジョブの途中で変わってしまう。
 			uc.clock = clocktest.NewMockClockOnce(t, now)
@@ -210,8 +216,8 @@ func Test_purgeUsecase_PurgeDeleted(t *testing.T) {
 				Return(nil, nil)
 			inquiryRepo.EXPECT().FindUserIDsWithInquiries(gomock.Any(), []uuid.UUID{id3}).
 				Return(nil, nil)
-			userRepo.EXPECT().PurgeByIDs(gomock.Any(), []uuid.UUID{}).Return(int64(0), nil)
-			userRepo.EXPECT().PurgeByIDs(gomock.Any(), []uuid.UUID{id3}).Return(int64(1), nil)
+			purgeCmd.EXPECT().PurgeWithdrawnUsers(gomock.Any(), []uuid.UUID{}).Return(int64(0), nil)
+			purgeCmd.EXPECT().PurgeWithdrawnUsers(gomock.Any(), []uuid.UUID{id3}).Return(int64(1), nil)
 
 			got, err := uc.PurgeDeleted(context.Background(), retention, 2, false)
 
@@ -223,7 +229,7 @@ func Test_purgeUsecase_PurgeDeleted(t *testing.T) {
 			t.Parallel()
 
 			ctrl := gomock.NewController(t)
-			uc, userRepo, purchaseRepo, inquiryRepo := newUsecase(t, ctrl, now)
+			uc, userRepo, purchaseRepo, inquiryRepo, purgeCmd := newUsecase(t, ctrl, now)
 			uc.clock = clocktest.NewMockClockOnce(t, now)
 			txm := mock_tx.NewMockManager(ctrl)
 			uc.txm = txm
@@ -241,10 +247,10 @@ func Test_purgeUsecase_PurgeDeleted(t *testing.T) {
 			gomock.InOrder(
 				userRepo.EXPECT().FindDeletedBefore(inTx(1), cutoff, nil, int32(2)).
 					Return([]uuid.UUID{id1, id2}, nil),
-				userRepo.EXPECT().PurgeByIDs(inTx(1), []uuid.UUID{id1, id2}).Return(int64(2), nil),
+				purgeCmd.EXPECT().PurgeWithdrawnUsers(inTx(1), []uuid.UUID{id1, id2}).Return(int64(2), nil),
 				userRepo.EXPECT().FindDeletedBefore(inTx(2), cutoff, &id2, int32(2)).
 					Return([]uuid.UUID{id3}, nil),
-				userRepo.EXPECT().PurgeByIDs(inTx(2), []uuid.UUID{id3}).Return(int64(1), nil),
+				purgeCmd.EXPECT().PurgeWithdrawnUsers(inTx(2), []uuid.UUID{id3}).Return(int64(1), nil),
 			)
 			purchaseRepo.EXPECT().FindUserIDsWithPurchases(inTx(1), []uuid.UUID{id1, id2}).Return(nil, nil)
 			purchaseRepo.EXPECT().FindUserIDsWithPurchases(inTx(2), []uuid.UUID{id3}).Return(nil, nil)
@@ -261,7 +267,7 @@ func Test_purgeUsecase_PurgeDeleted(t *testing.T) {
 			t.Parallel()
 
 			ctrl := gomock.NewController(t)
-			uc, userRepo, _, _ := newUsecase(t, ctrl, now)
+			uc, userRepo, _, _, _ := newUsecase(t, ctrl, now)
 
 			userRepo.EXPECT().
 				FindDeletedBefore(gomock.Any(), now.Add(-DefaultPurgeRetention), nil, int32(1)).
@@ -277,7 +283,7 @@ func Test_purgeUsecase_PurgeDeleted(t *testing.T) {
 			t.Parallel()
 
 			ctrl := gomock.NewController(t)
-			uc, userRepo, _, _ := newUsecase(t, ctrl, now)
+			uc, userRepo, _, _, _ := newUsecase(t, ctrl, now)
 
 			userRepo.EXPECT().
 				FindDeletedBefore(gomock.Any(), cutoff, nil, DefaultPurgeBatchSize).
@@ -293,7 +299,7 @@ func Test_purgeUsecase_PurgeDeleted(t *testing.T) {
 			t.Parallel()
 
 			ctrl := gomock.NewController(t)
-			uc, userRepo, purchaseRepo, inquiryRepo := newUsecase(t, ctrl, now)
+			uc, userRepo, purchaseRepo, inquiryRepo, _ := newUsecase(t, ctrl, now)
 
 			userRepo.EXPECT().FindDeletedBefore(gomock.Any(), cutoff, nil, int32(5)).
 				Return([]uuid.UUID{id1, id2, id3, id4}, nil)
@@ -301,7 +307,7 @@ func Test_purgeUsecase_PurgeDeleted(t *testing.T) {
 				Return([]uuid.UUID{id2, id4}, nil)
 			inquiryRepo.EXPECT().FindUserIDsWithInquiries(gomock.Any(), []uuid.UUID{id1, id2, id3, id4}).
 				Return([]uuid.UUID{id3, id4}, nil)
-			// PurgeByIDs の EXPECT を置かないため、呼ばれた時点で gomock が失敗させる。
+			// PurgeWithdrawnUsers の EXPECT を置かないため、呼ばれた時点で gomock が失敗させる。
 
 			got, err := uc.PurgeDeleted(context.Background(), retention, 5, true)
 
@@ -309,11 +315,35 @@ func Test_purgeUsecase_PurgeDeleted(t *testing.T) {
 			assert.Equal(t, PurgeResult{Purged: 1, Skipped: 3, SkippedWithPurchases: 2, SkippedWithInquiries: 2}, got)
 		})
 
+		t.Run("dryRunでも、バッチが満ちる限り反復して合計件数を返す", func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			uc, userRepo, purchaseRepo, inquiryRepo, _ := newUsecase(t, ctrl, now)
+
+			gomock.InOrder(
+				userRepo.EXPECT().FindDeletedBefore(gomock.Any(), cutoff, nil, int32(2)).
+					Return([]uuid.UUID{id1, id2}, nil),
+				userRepo.EXPECT().FindDeletedBefore(gomock.Any(), cutoff, &id2, int32(2)).
+					Return([]uuid.UUID{id3}, nil),
+			)
+			purchaseRepo.EXPECT().FindUserIDsWithPurchases(gomock.Any(), []uuid.UUID{id1, id2}).
+				Return([]uuid.UUID{id1}, nil)
+			purchaseRepo.EXPECT().FindUserIDsWithPurchases(gomock.Any(), []uuid.UUID{id3}).Return(nil, nil)
+			inquiryRepo.EXPECT().FindUserIDsWithInquiries(gomock.Any(), []uuid.UUID{id1, id2}).Return(nil, nil)
+			inquiryRepo.EXPECT().FindUserIDsWithInquiries(gomock.Any(), []uuid.UUID{id3}).Return(nil, nil)
+
+			got, err := uc.PurgeDeleted(context.Background(), retention, 2, true)
+
+			require.NoError(t, err)
+			assert.Equal(t, PurgeResult{Purged: 2, Skipped: 1, SkippedWithPurchases: 1}, got)
+		})
+
 		t.Run("候補が1件も無ければ何も削除せずゼロ件を返す", func(t *testing.T) {
 			t.Parallel()
 
 			ctrl := gomock.NewController(t)
-			uc, userRepo, _, _ := newUsecase(t, ctrl, now)
+			uc, userRepo, _, _, _ := newUsecase(t, ctrl, now)
 
 			userRepo.EXPECT().FindDeletedBefore(gomock.Any(), cutoff, nil, int32(5)).
 				Return(nil, nil)
@@ -332,7 +362,7 @@ func Test_purgeUsecase_PurgeDeleted(t *testing.T) {
 			t.Parallel()
 
 			ctrl := gomock.NewController(t)
-			uc, userRepo, _, _ := newUsecase(t, ctrl, now)
+			uc, userRepo, _, _, _ := newUsecase(t, ctrl, now)
 
 			userRepo.EXPECT().FindDeletedBefore(gomock.Any(), cutoff, nil, int32(2)).
 				Return(nil, testkit.ExpectedDBError())
@@ -347,7 +377,7 @@ func Test_purgeUsecase_PurgeDeleted(t *testing.T) {
 			t.Parallel()
 
 			ctrl := gomock.NewController(t)
-			uc, userRepo, purchaseRepo, _ := newUsecase(t, ctrl, now)
+			uc, userRepo, purchaseRepo, _, _ := newUsecase(t, ctrl, now)
 
 			userRepo.EXPECT().FindDeletedBefore(gomock.Any(), cutoff, nil, int32(2)).
 				Return([]uuid.UUID{id1}, nil)
@@ -364,7 +394,7 @@ func Test_purgeUsecase_PurgeDeleted(t *testing.T) {
 			t.Parallel()
 
 			ctrl := gomock.NewController(t)
-			uc, userRepo, purchaseRepo, inquiryRepo := newUsecase(t, ctrl, now)
+			uc, userRepo, purchaseRepo, inquiryRepo, _ := newUsecase(t, ctrl, now)
 
 			userRepo.EXPECT().FindDeletedBefore(gomock.Any(), cutoff, nil, int32(2)).
 				Return([]uuid.UUID{id1}, nil)
@@ -379,11 +409,19 @@ func Test_purgeUsecase_PurgeDeleted(t *testing.T) {
 			assert.Equal(t, PurgeResult{}, got)
 		})
 
-		t.Run("物理削除の失敗はゼロ値とエラーを返す", func(t *testing.T) {
+		t.Run("物理削除の失敗はトランザクションにも伝え、ゼロ値とエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
 			ctrl := gomock.NewController(t)
-			uc, userRepo, purchaseRepo, inquiryRepo := newUsecase(t, ctrl, now)
+			uc, userRepo, purchaseRepo, inquiryRepo, purgeCmd := newUsecase(t, ctrl, now)
+			txm := mock_tx.NewMockManager(ctrl)
+			uc.txm = txm
+			var txErr error
+			txm.EXPECT().Do(gomock.Any(), gomock.Any()).
+				DoAndReturn(func(ctx context.Context, fn func(context.Context) error) error {
+					txErr = fn(ctx)
+					return txErr
+				})
 
 			userRepo.EXPECT().FindDeletedBefore(gomock.Any(), cutoff, nil, int32(2)).
 				Return([]uuid.UUID{id1}, nil)
@@ -391,11 +429,12 @@ func Test_purgeUsecase_PurgeDeleted(t *testing.T) {
 				Return(nil, nil)
 			inquiryRepo.EXPECT().FindUserIDsWithInquiries(gomock.Any(), []uuid.UUID{id1}).
 				Return(nil, nil)
-			userRepo.EXPECT().PurgeByIDs(gomock.Any(), []uuid.UUID{id1}).
+			purgeCmd.EXPECT().PurgeWithdrawnUsers(gomock.Any(), []uuid.UUID{id1}).
 				Return(int64(0), testkit.ExpectedDBError())
 
 			got, err := uc.PurgeDeleted(context.Background(), retention, 2, false)
 
+			require.ErrorIs(t, txErr, testkit.ExpectedDBError())
 			require.ErrorIs(t, err, testkit.ExpectedDBError())
 			assert.Equal(t, PurgeResult{}, got)
 		})
@@ -404,7 +443,7 @@ func Test_purgeUsecase_PurgeDeleted(t *testing.T) {
 			t.Parallel()
 
 			ctrl := gomock.NewController(t)
-			uc, userRepo, purchaseRepo, inquiryRepo := newUsecase(t, ctrl, now)
+			uc, userRepo, purchaseRepo, inquiryRepo, purgeCmd := newUsecase(t, ctrl, now)
 
 			gomock.InOrder(
 				userRepo.EXPECT().FindDeletedBefore(gomock.Any(), cutoff, nil, int32(1)).
@@ -416,7 +455,7 @@ func Test_purgeUsecase_PurgeDeleted(t *testing.T) {
 				Return(nil, nil)
 			inquiryRepo.EXPECT().FindUserIDsWithInquiries(gomock.Any(), []uuid.UUID{id1}).
 				Return(nil, nil)
-			userRepo.EXPECT().PurgeByIDs(gomock.Any(), []uuid.UUID{id1}).Return(int64(1), nil)
+			purgeCmd.EXPECT().PurgeWithdrawnUsers(gomock.Any(), []uuid.UUID{id1}).Return(int64(1), nil)
 
 			got, err := uc.PurgeDeleted(context.Background(), retention, 1, false)
 
@@ -428,7 +467,7 @@ func Test_purgeUsecase_PurgeDeleted(t *testing.T) {
 			t.Parallel()
 
 			ctrl := gomock.NewController(t)
-			uc, userRepo, purchaseRepo, inquiryRepo := newUsecase(t, ctrl, now)
+			uc, userRepo, purchaseRepo, inquiryRepo, purgeCmd := newUsecase(t, ctrl, now)
 
 			gomock.InOrder(
 				userRepo.EXPECT().FindDeletedBefore(gomock.Any(), cutoff, nil, int32(1)).
@@ -440,7 +479,7 @@ func Test_purgeUsecase_PurgeDeleted(t *testing.T) {
 				Return([]uuid.UUID{id1}, nil)
 			inquiryRepo.EXPECT().FindUserIDsWithInquiries(gomock.Any(), []uuid.UUID{id1}).
 				Return(nil, nil)
-			userRepo.EXPECT().PurgeByIDs(gomock.Any(), []uuid.UUID{}).Return(int64(0), nil)
+			purgeCmd.EXPECT().PurgeWithdrawnUsers(gomock.Any(), []uuid.UUID{}).Return(int64(0), nil)
 
 			got, err := uc.PurgeDeleted(context.Background(), retention, 1, false)
 
@@ -452,7 +491,7 @@ func Test_purgeUsecase_PurgeDeleted(t *testing.T) {
 			t.Parallel()
 
 			ctrl := gomock.NewController(t)
-			uc, userRepo, purchaseRepo, inquiryRepo := newUsecase(t, ctrl, now)
+			uc, userRepo, purchaseRepo, inquiryRepo, purgeCmd := newUsecase(t, ctrl, now)
 
 			gomock.InOrder(
 				userRepo.EXPECT().FindDeletedBefore(gomock.Any(), cutoff, nil, int32(1)).
@@ -470,7 +509,7 @@ func Test_purgeUsecase_PurgeDeleted(t *testing.T) {
 				Return([]uuid.UUID{id1}, nil)
 			inquiryRepo.EXPECT().FindUserIDsWithInquiries(gomock.Any(), []uuid.UUID{id2}).
 				Return([]uuid.UUID{id2}, nil)
-			userRepo.EXPECT().PurgeByIDs(gomock.Any(), []uuid.UUID{}).Return(int64(0), nil).Times(2)
+			purgeCmd.EXPECT().PurgeWithdrawnUsers(gomock.Any(), []uuid.UUID{}).Return(int64(0), nil).Times(2)
 
 			got, err := uc.PurgeDeleted(context.Background(), retention, 1, false)
 
@@ -498,6 +537,7 @@ func Test_purgeUsecase_purgeBatch(t *testing.T) {
 			// 購入と問い合わせの Repository に EXPECT を置かないため、空の候補で照会した時点で失敗する。
 			purchaseRepo := mock_purchase.NewMockRepository(ctrl)
 			inquiryRepo := mock_inquiry.NewMockRepository(ctrl)
+			purgeCmd := mock_command.NewMockCommandService(ctrl)
 			uc := &purgeUsecase{
 				tracer:       observability.NewMockUsecaseLayerTracer(t),
 				txm:          testkit.NewMockTransactionManager(t),
@@ -505,6 +545,7 @@ func Test_purgeUsecase_purgeBatch(t *testing.T) {
 				userRepo:     userRepo,
 				purchaseRepo: purchaseRepo,
 				inquiryRepo:  inquiryRepo,
+				purgeCmd:     purgeCmd,
 			}
 			userRepo.EXPECT().FindDeletedBefore(gomock.Any(), cutoff, nil, int32(2)).
 				Return(nil, nil)
@@ -522,6 +563,7 @@ func Test_purgeUsecase_purgeBatch(t *testing.T) {
 			userRepo := mock_user.NewMockRepository(ctrl)
 			purchaseRepo := mock_purchase.NewMockRepository(ctrl)
 			inquiryRepo := mock_inquiry.NewMockRepository(ctrl)
+			purgeCmd := mock_command.NewMockCommandService(ctrl)
 			uc := &purgeUsecase{
 				tracer:       observability.NewMockUsecaseLayerTracer(t),
 				txm:          testkit.NewMockTransactionManager(t),
@@ -529,6 +571,7 @@ func Test_purgeUsecase_purgeBatch(t *testing.T) {
 				userRepo:     userRepo,
 				purchaseRepo: purchaseRepo,
 				inquiryRepo:  inquiryRepo,
+				purgeCmd:     purgeCmd,
 			}
 			userRepo.EXPECT().FindDeletedBefore(gomock.Any(), cutoff, nil, int32(2)).
 				Return([]uuid.UUID{id1, id2}, nil)
@@ -536,7 +579,7 @@ func Test_purgeUsecase_purgeBatch(t *testing.T) {
 				Return([]uuid.UUID{id1}, nil)
 			inquiryRepo.EXPECT().FindUserIDsWithInquiries(gomock.Any(), []uuid.UUID{id1, id2}).
 				Return(nil, nil)
-			userRepo.EXPECT().PurgeByIDs(gomock.Any(), []uuid.UUID{id2}).Return(int64(1), nil)
+			purgeCmd.EXPECT().PurgeWithdrawnUsers(gomock.Any(), []uuid.UUID{id2}).Return(int64(1), nil)
 
 			got, err := uc.purgeBatch(context.Background(), cutoff, nil, 2, false)
 
@@ -556,6 +599,7 @@ func Test_purgeUsecase_purgeBatch(t *testing.T) {
 			userRepo := mock_user.NewMockRepository(ctrl)
 			purchaseRepo := mock_purchase.NewMockRepository(ctrl)
 			inquiryRepo := mock_inquiry.NewMockRepository(ctrl)
+			purgeCmd := mock_command.NewMockCommandService(ctrl)
 			txm := mock_tx.NewMockManager(ctrl)
 			txm.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(
 				func(ctx context.Context, fn func(ctx context.Context) error) error {
@@ -572,6 +616,7 @@ func Test_purgeUsecase_purgeBatch(t *testing.T) {
 				userRepo:     userRepo,
 				purchaseRepo: purchaseRepo,
 				inquiryRepo:  inquiryRepo,
+				purgeCmd:     purgeCmd,
 			}
 			userRepo.EXPECT().FindDeletedBefore(gomock.Any(), cutoff, nil, int32(2)).
 				Return([]uuid.UUID{id1}, nil)
@@ -579,7 +624,7 @@ func Test_purgeUsecase_purgeBatch(t *testing.T) {
 				Return(nil, nil)
 			inquiryRepo.EXPECT().FindUserIDsWithInquiries(gomock.Any(), []uuid.UUID{id1}).
 				Return(nil, nil)
-			userRepo.EXPECT().PurgeByIDs(gomock.Any(), []uuid.UUID{id1}).Return(int64(1), nil)
+			purgeCmd.EXPECT().PurgeWithdrawnUsers(gomock.Any(), []uuid.UUID{id1}).Return(int64(1), nil)
 
 			got, err := uc.purgeBatch(context.Background(), cutoff, nil, 2, false)
 

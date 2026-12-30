@@ -192,6 +192,29 @@ type ErrorResponse struct {
 	RequestId string `json:"requestId"`
 }
 
+// ErrorResponseWithDetails 詳細識別子付きエラーレスポンススキーマ。 この schema を error レスポンスに宣言したエンドポイントだけが details を返せる（opt-in）。 未宣言のエンドポイントでは errorhandler が details を fail-closed で落とす。
+type ErrorResponseWithDetails struct {
+	// Code 機械的に処理可能なエラーコード
+	//
+	// Example: EXAMPLE_ERROR
+	Code string `json:"code"`
+
+	// Details エラー詳細を示す公開可能な識別子(任意)。検証エラーでは不正なフィールド名が入る
+	//
+	// Example: ["firstName","email"]
+	Details *[]string `json:"details,omitempty"`
+
+	// Message 人間が読めるエラーメッセージ
+	//
+	// Example: 定義されたエラーメッセージ
+	Message string `json:"message"`
+
+	// RequestId リクエストID
+	//
+	// Example: abcdefghijklmnopqrstuvwxyz
+	RequestId string `json:"requestId"`
+}
+
 // InternalServerError500 エラーレスポンスの共通スキーマ（base）。 details は返さない。details を返すエンドポイントは ErrorResponseWithDetails を参照する。
 type InternalServerError500 = ErrorResponse
 
@@ -203,3 +226,6 @@ type ServiceUnavailable503 = ErrorResponse
 
 // Unauthorized401 エラーレスポンスの共通スキーマ（base）。 details は返さない。details を返すエンドポイントは ErrorResponseWithDetails を参照する。
 type Unauthorized401 = ErrorResponse
+
+// UnprocessableEntity422 詳細識別子付きエラーレスポンススキーマ。 この schema を error レスポンスに宣言したエンドポイントだけが details を返せる（opt-in）。 未宣言のエンドポイントでは errorhandler が details を fail-closed で落とす。
+type UnprocessableEntity422 = ErrorResponseWithDetails

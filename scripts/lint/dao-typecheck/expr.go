@@ -264,6 +264,7 @@ func spreads(t types.Type) bool {
 		return !ok || sig.Params().Len() != 0 || sig.Results().Len() != 2 ||
 			!isNamed(sig.Results().At(0).Type(), "database/sql/driver", "Value") ||
 			!types.Identical(sig.Results().At(1).Type(), types.Universe.Lookup("error").Type())
+	default:
 	}
 	return false
 }
