@@ -12,6 +12,7 @@ var (
 				"internal/usecase/user",
 				"internal/usecase/withdrawal",
 				"internal/infrastructure/rdb/repository/user",
+				"internal/infrastructure/rdb/command_service/user",
 				// 基盤の表のほかは、すべてサンプルの表の DAO。
 				"internal/infrastructure/rdb/dao/gen/app",
 				"internal/controller/handler/v1/users",

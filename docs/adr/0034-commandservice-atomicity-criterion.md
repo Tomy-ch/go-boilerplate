@@ -206,6 +206,18 @@ than left implicit:
   [ADR-0114](0114-predicate-defined-set-writes-on-commandservice.md); specified in
   `docs/spec/usecase/coupon.md`.
 
+- **Physical purge of withdrawn users — branch 3b, and not 3a although it deletes from several
+  aggregates.** The purge removes the user together with the coupons, claim records and carts that
+  reference it. If it stopped after those rows and before the user, nothing would be wrong: the user
+  has already withdrawn, cannot sign in and cannot return, and the next run finishes the work. No
+  atomicity across aggregates is therefore required, and 3a does not apply. What must not be split
+  is the identity link from the user row — a subject whose link is gone is reported as eligible
+  while the remaining row still holds the email — but both belong to the user aggregate. The
+  operation is a CommandService because a user can own any number of coupons and claim records and
+  only the owner fixes which rows go. The carts do not meet 3b on their own; they are in the same
+  method because the gates are asked of the operation, and splitting it would leave the caller to
+  keep the order the foreign keys require. Specified in `docs/spec/usecase/user.md`.
+
 - **Coupon redemption — branch 1, and the lock is on a row this transaction writes.** Applying one
   coupon at checkout writes both `purchases` and `coupons`, and a state where the purchase is
   confirmed at the discounted price while the coupon is still spendable must never be observable —

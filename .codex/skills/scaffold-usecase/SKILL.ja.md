@@ -38,7 +38,6 @@
 **`make` トリガ**:
 
 - `make gen-api` — `internal/usecase/<package>/mock/` 配下に Usecase mock 再生成
-- `make go-fix` + `make go-test` — 最終検証
 
 **触らない**:
 
@@ -152,12 +151,13 @@ make gen-api
 
 ## Step 6. 検証
 
-```sh
-make go-fix
-make go-test
+変更したパッケージを一度ビルドする。整形は /commit、lint・テスト・カバレッジは CI に委ねる。ビルドに失敗したら範囲内で直し、直せなければ編集を保って失敗を報告する。
+
+```bash
+go build ./path/to/pkg/...
 ```
 
-`internal/usecase/<package>` のカバレッジ行確認。プロジェクト規約で 100% 目標。低下時は未到達 error / branch を特定して追加推奨。
+生成コードとテストを照合し、未検証のエラー経路や分岐を補う。usecase のカバレッジ目標は100%。
 
 失敗時: TODO + FB summary、自動 rollback なし。
 
@@ -166,7 +166,8 @@ make go-test
 ## Step 7. クロージング
 
 ```text
-<Package> usecase 層を生成しました。<N> ファイル作成 + DI 登録、make go-test OK、coverage <X>%。
+<Package> usecase 層を生成しました。<N> ファイル作成 + DI 登録。
+コンパイルは確認しました。lint・テスト・カバレッジは CI で確認します。
 次は scaffold-controller で handler、または scaffold-endpoint で残層を続行できます。
 ```
 
@@ -215,6 +216,6 @@ commit しない。次の scaffold skill を起動しない。
 - [ ] テストファイル書き込み（gomock セット + subagent 観点）
 - [ ] `internal/di/module/usecase.go` に新 `fx.Provide` 追加。provider を足した場合は、フィールドの写しをテストで固定した
 - [ ] `make gen-api` 実行、mock ファイル存在確認
-- [ ] `make go-fix` + `make go-test` 実行、カバレッジ報告（または失敗時 TODO + FB）
+- [ ] 変更パッケージのビルド結果と、CI に委ねた項目を報告した。
 - [ ] commit / push なし
 - [ ] 最終サマリは日本語

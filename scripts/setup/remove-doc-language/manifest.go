@@ -212,10 +212,12 @@ func docReplacements() []replacement {
 				"summary for user review before writing.\n"),
 		),
 		forFile(".codex/skills/new-env/SKILL.md", anyLanguage,
-			envReadme,
+			drop(" Open the Japanese counterpart only while running `canonicalize-doc` on this pair."),
 			drop(" and `README.ja.md`"),
 			envReadmePath,
-			drop(" then `env/README.ja.md`"),
+			drop("\n"+
+				"Use `canonicalize-doc` on this pair to synchronize the approved Japanese description and notes.\n"),
+			drop(", then its Japanese counterpart through `canonicalize-doc`"),
 			drop(" and `env/README.ja.md`"),
 			drop("; the skill translates for the other"),
 			drop("\n"+
@@ -594,11 +596,15 @@ func docReplacements() []replacement {
 			drop(" / `SKILL.ja.md`"),
 		),
 		forFile(".codex/skills/new-env/SKILL.ja.md", anyLanguage,
-			envReadme,
+			drop("日本語対訳はこの対を `canonicalize-doc` で同期するときに開く。"),
 			drop("\n"+
 				"- 日本語のみ供与 → `env/README.ja.md` に日本語そのまま、`env/README.md` に英訳を記入"),
 			envReadmePath,
-			drop(" → `env/README.ja.md`"),
+			drop("`canonicalize-doc` で対訳を同期し、承認された日本語の説明と注記を反映する。"),
+			swap(
+				"`env/README.md` を更新し、`canonicalize-doc` で日本語対訳を同期する。",
+				"`env/README.md` を更新する。",
+			),
 		),
 		forFile(".codex/skills/portal-manifest-sync/SKILL.ja.md", anyLanguage,
 			rootReadme,
