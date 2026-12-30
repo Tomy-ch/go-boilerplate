@@ -1,7 +1,7 @@
 # go-boilerplate
 
-![Go Version](https://img.shields.io/github/go-mod/go-version/Tomy-ch/go-boilerplate)
-![License](https://img.shields.io/github/license/Tomy-ch/go-boilerplate)
+![Go Version](https://img.shields.io/github/go-mod/go-version/CompLever/go-boilerplate)
+![License](https://img.shields.io/github/license/CompLever/go-boilerplate)
 
 A backend base project built with **Golang × Echo × OpenAPI × PostgreSQL × Onion Architecture**.
 
@@ -80,7 +80,7 @@ Docker bind-mount performance all depend on POSIX shells and Linux paths).
 Starting from a clean machine (mise not yet installed):
 
 ```bash
-git clone https://github.com/Tomy-ch/go-boilerplate.git
+git clone https://github.com/CompLever/go-boilerplate.git
 cd go-boilerplate
 
 # 1. Install mise (https://mise.jdx.dev/getting-started.html), then activate it in your
