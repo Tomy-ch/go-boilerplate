@@ -21,7 +21,7 @@
   },
   "devDependencies": {
     "@vitest/coverage-v8": "5.1.2",
-    "@types/node": "24.19.2",
+    "@types/node": "26.6.12",
     "eslint": "10.17.0",
     "eslint-plugin-security": "4.2.1",
     "tsx": "4.23.16",
