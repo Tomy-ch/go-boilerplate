@@ -262,4 +262,17 @@ func Test_Service_finishStep(t *testing.T) {
 	_, err = service.finishStep(t.Context(), boundary.Step{Token: &boundary.Token{Value: "signed"}},
 		pendingChallenge{deadline: now})
 	require.ErrorIs(t, err, boundary.ErrExpired)
+
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err = service.finishStep(canceled, boundary.Step{Token: &boundary.Token{Value: "signed"}},
+		pendingChallenge{deadline: now.Add(time.Minute)})
+	require.ErrorIs(t, err, apperror.ErrCanceled)
+
+	overdue, cancelOverdue := context.WithTimeout(t.Context(), 0)
+	defer cancelOverdue()
+	_, err = service.finishStep(overdue, boundary.Step{Token: &boundary.Token{Value: "signed"}},
+		pendingChallenge{deadline: now.Add(time.Minute)})
+	require.ErrorIs(t, err, apperror.ErrUnavailable)
+	require.NotErrorIs(t, err, apperror.ErrCanceled)
 }

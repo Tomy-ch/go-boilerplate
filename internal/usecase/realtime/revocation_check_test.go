@@ -209,7 +209,7 @@ func Test_revocationChecker_Check(t *testing.T) {
 
 						<-ctx.Done()
 
-						return time.Time{}, false, apperror.ErrCanceled
+						return time.Time{}, false, apperror.ErrUnavailable
 					}).Times(1 + revocationCheckConcurrency)
 				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 				defer cancel()
@@ -217,7 +217,8 @@ func Test_revocationChecker_Check(t *testing.T) {
 				got, err := checkAll(ctx, c, numberedTargets(40))
 
 				require.ErrorIs(t, ctx.Err(), context.DeadlineExceeded, "渡した期限より前に打ち切らないこと")
-				require.ErrorIs(t, err, apperror.ErrCanceled)
+				require.ErrorIs(t, err, apperror.ErrUnavailable)
+				require.NotErrorIs(t, err, apperror.ErrCanceled)
 				assert.Equal(t, map[RevocationTarget]RevocationStatus{
 					{Subject: "0", Destination: "stream-1"}: {Revoked: true, Until: revokedAt},
 				}, got)
