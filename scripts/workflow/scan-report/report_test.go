@@ -79,6 +79,7 @@ const core = { setFailed: (message) => { failed = message; }, warning: (message)
 const byId = new Map((input.artifacts ?? []).map((artifact) => [String(artifact.id), artifact.files]));
 const idOf = (text) => /(\d+)(?:\.zip|\/zip)$/.exec(text)[1];
 const execFileSync = (command, args, options = {}) => {
+  if (command === "go") return require("node:child_process").execFileSync(command, args, options);
   const text = command === "gh" ? "zip" + idOf(args[1])
     : args[0] === "-Z1" ? Object.keys(byId.get(idOf(args[1]))).join("\n")
     : byId.get(idOf(args[1]))[args[2]];
@@ -177,6 +178,9 @@ func play(t *testing.T, rel string, input object, env ...string) outcome {
 	var stderr bytes.Buffer
 	cmd := exec.CommandContext(context.Background(), node, "-e", harness) //nolint:gosec // G204: 引数はテストの中で決めた値のみ
 	cmd.Dir = dir
+	if rel == scanReport {
+		cmd.Dir = root
+	}
 	cmd.Env = append(os.Environ(), env...)
 	cmd.Stdin = bytes.NewReader(encoded)
 	cmd.Stderr = &stderr

@@ -2,8 +2,7 @@ name: Scan Issue Report
 
 on:
   # zizmor: ignore[dangerous-triggers]
-  # This privileged run streams known report files only; it never checks out or executes
-  # content from the completed workflow.
+  # 完了したワークフローの成果物は報告データとしてのみ扱い、実行するコードは既定ブランチから取得する。
   workflow_run:
     workflows:
       - CodeQL Scan
@@ -65,6 +64,21 @@ jobs:
             release-assets.githubusercontent.com
             *.actions.githubusercontent.com
             *.blob.core.windows.net
+
+      - name: 報告処理を既定ブランチの固定 SHA から取得
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_COMMITTER_EMAIL: ci@example.invalid
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/workflow/scan-report/filter
+
+      - name: Go の準備
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+          cache: false
 
       - name: Create or update scan issues
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
@@ -157,53 +171,27 @@ jobs:
               return rule?.defaultConfiguration?.level ?? 'warning';
             };
 
-            const scorecardBranchWarnings = new Set(
-              ['v3.0.0', 'v2.3.0', 'v1.0.0', 'v0.32.1', 'v0.25.1'].flatMap(version => [
-                `Warn: branch 'release/${version}' does not require approvers`,
-                `Warn: 'last push approval' is disabled on branch 'release/${version}'`,
-                `Warn: 'up-to-date branches' is disabled on branch 'release/${version}'`,
-              ]),
-            );
-
-            const acceptsScorecard = (ruleId, text) => {
-              const lines = text.split('\n');
-              if (lines.pop() !== 'Click Remediation section below to solve this issue') return false;
-              const [summary, ...warnings] = lines;
-              switch (ruleId) {
-                case 'BranchProtectionID':
-                  return summary === 'score is 3: branch protection is not maximal on development and all release branches:'
-                    && warnings.length > 0 && warnings.every(line => scorecardBranchWarnings.has(line));
-                case 'CodeReviewID':
-                  return warnings.length === 0 && /^score is 0: Found 0\/[1-9][0-9]* approved changesets -- score normalized to 0$/.test(summary);
-                case 'CIIBestPracticesID':
-                  return warnings.length === 0 && summary === 'score is 0: no effort to earn an OpenSSF best practices badge detected';
-                default:
-                  return false;
-              }
-            };
-
-            const isAcceptedFinding = (target, tool, result) => {
-              if (owner !== 'Tomy-ch' || repo !== 'go-boilerplate' || result.locations?.length !== 1
-                  || typeof result.message?.text !== 'string') return false;
-              const uri = result.locations[0]?.physicalLocation?.artifactLocation?.uri;
-
-              if (target.name === 'OpenSSF Scorecard' && tool?.driver?.name === 'Scorecard'
-                  && uri === 'no file associated with this alert') {
-                return acceptsScorecard(result.ruleId, result.message.text);
-              }
-
-              return target.name === 'Bearer Scan' && tool?.driver?.name === 'Bearer'
-                && result.ruleId === 'go_gosec_leak_pprof_endpoint'
-                && uri === 'internal/cli/server/metrics.go'
-                && result.message.text === 'Usage of active debug code (pprof enabled)'
-                && result.partialFingerprints?.primaryLocationLineHash === '2df20a0401f6ba16da53038dd68118ad_0';
+            const filterDir = './scripts/workflow/scan-report/filter';
+            const policy = JSON.parse(fs.readFileSync(path.join(filterDir, 'accepted.json'), 'utf8'));
+            const reportable = (target, tool, results) => {
+              const scanPolicy = policy.scans[target.name];
+              if (policy.repository !== `${owner}/${repo}` || !scanPolicy || scanPolicy.driver !== tool?.driver?.name) return results;
+              const findings = results.map(result => ({
+                ruleId: result.ruleId,
+                uri: result.locations?.length === 1 ? result.locations[0]?.physicalLocation?.artifactLocation?.uri : undefined,
+                message: result.message?.text,
+                primaryLocationLineHash: result.partialFingerprints?.primaryLocationLineHash,
+              }));
+              const input = JSON.stringify({ findings, suffix: scanPolicy.suffix, rules: scanPolicy.rules });
+              const accepted = JSON.parse(execFileSync('go', ['run', filterDir], { input, maxBuffer, encoding: 'utf8' }));
+              return results.filter((_, index) => !accepted[index]);
             };
 
             const summarizeSarif = (sarif, target) => {
               if (!Array.isArray(sarif.runs) || sarif.runs.length === 0) throw new Error('the SARIF log has no run');
               const findings = sarif.runs.flatMap(({ tool, results }) => {
                 if (!Array.isArray(results)) throw new Error('a SARIF run has no results');
-                return results.filter(result => !isSuppressed(result) && !isAcceptedFinding(target, tool, result))
+                return reportable(target, tool, results).filter(result => !isSuppressed(result))
                   .map(result => ({ result, level: effectiveLevel(result, tool || {}) }));
               });
               if (findings.some(({ level }) => !['error', 'warning', 'note', 'none'].includes(level))) {
