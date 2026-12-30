@@ -13,7 +13,9 @@ import (
 	"io"
 	"log"
 	"os"
+	"os/signal"
 	"strconv"
+	"syscall"
 	"time"
 
 	"go-boilerplate/pkg/exec"
@@ -30,9 +32,11 @@ var (
 func main() {
 	log.SetFlags(0)
 
-	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
 	err := run(ctx, os.Args[1:], github{runner: exec.OS{}, sleep: sleep}, os.Stdout)
 	cancel()
+	stop()
 	if err != nil {
 		log.Fatalf("%v", err)
 	}
