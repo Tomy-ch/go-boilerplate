@@ -174,6 +174,7 @@ func (c *checker) models(f *ast.File) {
 			if (isType && n.Name != "DB" || isFunc && fn.Signature().Recv() == nil) && obj.Pkg() != nil && obj.Pkg().Path() == gormPath {
 				c.report(n.Pos(), ruleModel, "GORM の型か関数を使っている: "+n.Name)
 			}
+		default:
 		}
 		return true
 	})

@@ -58,7 +58,7 @@ func TestTracedDB_QueryMetricsInstrumentation(t *testing.T) {
 
 	db, err := driver.NewTracedDB(dbCfg, osCfg, dbConnCfg, tracer)
 	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
+	t.Cleanup(func() { _ = db.Close() })
 
 	ctx := driver.WithQueryName(context.Background(), "test.select_one")
 

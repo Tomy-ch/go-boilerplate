@@ -186,18 +186,6 @@ fields:
     afterID=nil は先頭から、それ以外は afterID より後ろを返す keyset ページネーション。
     削除できない候補（購入か問い合わせの履歴を持つユーザー）を挟んでも前進できるよう、境界を offset ではなく
     ID で受け取る。エンティティを再構築せず ID だけを返すのは、後続が物理削除のみを行うため。
-- name: PurgeByIDs
-  signature: PurgeByIDs(ctx context.Context, ids []uuid.UUID) (int64, error)
-  behavior: |
-    指定した ID のユーザーを従属データごと物理削除し、削除したユーザーの件数を返す。
-    従属データには発行済みのクーポンを含む。クーポンは利用者を参照し、かつ通常の運用で行が
-    消えないため、先に消さないと物理削除そのものが参照制約で止まり、以降のバッチが前進できなくなる。
-    カートも利用者を参照するため、明細ごと一緒に消す。
-    ids が空の場合は何も削除せず 0 を返す。トランザクション境界は usecase が持つ
-    （1 バッチ = 1 トランザクション）。
-    論理削除されていないユーザーは従属データを含めて削除対象から外れるため、返る件数が ids の
-    件数を下回ることがある。保持期間の判定は usecase の責務だが、「生きているユーザーを不可逆に
-    消さない」ことは呼び手を問わない不変条件なので、永続化側の最終防壁として持つ。
 # 悲観ロックを伴う取得（Repository とは別のインターフェース user.LockRepository のメソッド）
 - name: LockByID
   signature: LockByID(ctx context.Context, id uuid.UUID) (*User, error)

@@ -47,11 +47,6 @@ Do NOT use this skill for:
 
 - One test file alongside the subject, named `<subject>_test.go` (where `<subject>` is the source file basename without `.go`). If the file already exists, the skill appends new top-level `TestXxx` functions rather than rewriting it — and asks first.
 
-**Triggers (via `make`)**:
-
-- `make go-fix` — auto-format the generated test file.
-- `make go-test` — run the produced tests + verify the package's coverage did not regress.
-
 **Never touches**:
 
 - The subject source file (`<subject>.go`).
@@ -218,19 +213,13 @@ If the test file already exists, do not rewrite it — append the new `TestXxx` 
 
 ## Step 6. Verify
 
-Run, in order:
+Build the subject package once. Leave formatting to `/commit` and CI. CI compiles and runs the generated tests. Check that coverage does not drop and meets the threshold in `docs/testing-conventions.md`.
 
-1. `make go-fix` — formats the new test file. If any non-target file is reformatted, surface the diff to the user.
-2. `make go-test` — confirms the new tests pass and that the package's coverage stays at or above its prior level (and above the 90 % project threshold for new / modified packages, per `docs/testing-conventions.md`).
-3. **Mutation-check the regression-critical cases.** For any case written to lock in a specific behavior or guard a known / just-fixed bug (not generic coverage cases), prove the test actually catches the regression: temporarily inject the regression into the **subject** (flip the condition, drop the guard, swap the field / arg), re-run just that test, confirm it **FAILs**, then revert the mutation. A test that still passes under the mutation protects nothing — strengthen the assertion until it fails. This is the difference between a real regression test and a tautology; do it on the regression-critical cases, not every case.
+```bash
+go build ./path/to/pkg/...
+```
 
-If `make go-test` fails:
-
-- Leave the produced test file in place so the user can inspect it.
-- Surface the failing test name + assertion message.
-- Do NOT auto-rollback — the user decides whether to amend the test or the subject.
-
-If coverage regressed below 90 % despite tests passing, surface the gap and propose the missing viewpoint(s) for a follow-up invocation.
+Read the subject against the new tests. For each regression-critical case, name a change to the subject that would restore the regression and the assertion that would fail. Strengthen the assertion when you cannot identify one. If the user explicitly requests a local regression check, run only the affected test and report its result.
 
 ## Chainability
 
@@ -273,7 +262,7 @@ The strict 1:1 rule (no bundling; skip-test exemption only for an unverifiable s
 - ✅ Deterministic fixtures (fixed `baseTime`, `uuid.NewTestFromSalt(t, ...)`).
 - ✅ `t.Helper()` on helper functions in the produced test file.
 - ✅ Satisfy the section-10 semantic quality bar (each case asserts its branch's distinctive outcome; no anti-pattern emitted) — read from `docs/testing-conventions.md`, not restated here.
-- ✅ Mutation-check regression-critical cases (inject the regression into the subject, confirm the test FAILs, revert) — a case that stays green under the mutation is a tautology, not a guard.
+- ✅ Identify which assertion detects each critical regression.
 
 ## Checklist
 
@@ -289,4 +278,4 @@ Before reporting completion, confirm:
 - [ ] All error assertions use `require.*`, all terminal value checks use `assert.*`.
 - [ ] Mocks come from `<package>/mock/`; no custom mocks added.
 - [ ] The subject source file was not edited.
-- [ ] `make go-fix` + `make go-test` passed; coverage did not regress.
+- [ ] CI owns test execution and coverage.

@@ -136,9 +136,13 @@ OpenAPI 定義は **APIの唯一のソース（Single Source of Truth）** で�
 
 ### マイグレーションルール
 
-- 既存の migration ファイルを **変更してはいけません**
+- 既存の migration の、実行される SQL とバージョン識別子は変更できません
+- 既存の migration は、lint や formatter の指摘に応じて体裁を直せます。その場合は、文の順序、SQL の
+  トークン、実行に影響する空白が、前後で同じことを機械的に確かめます。up と down の両方の migration に
+  当てはまります。
 - migration は **append-only（追記のみ）** です
 - スキーマ変更は必ず **migration から開始**します
+- 表を足す migration は、アプリケーションのグループ役割に、その表で必要な操作の権限も与えます
 
 <!-- boilerplate-only:begin -->
 **上流の例外 — 指示があれば採番のし直しを許します。** このリポジトリが boilerplate の正本として

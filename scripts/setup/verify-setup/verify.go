@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 
+	"go-boilerplate/scripts/setup/lib/appmetadata"
+	"go-boilerplate/scripts/setup/lib/codeowners"
 	"go-boilerplate/scripts/setup/lib/space"
 	"go-boilerplate/scripts/setup/lib/textline"
 )
@@ -14,6 +16,7 @@ const upstreamModule = "go-" + "boilerplate"
 type identity struct {
 	module     string
 	repository string
+	metadata   appmetadata.Values
 	holder     string
 	year       string
 	owners     string
@@ -26,6 +29,13 @@ type tree struct {
 	readme     string
 	openapi    string
 	leftovers  []string
+	metadata   []metadataLine
+}
+
+type metadataLine struct {
+	field appmetadata.Field
+	got   string
+	found bool
 }
 
 func findFailures(got tree, want identity) []string {
@@ -35,6 +45,7 @@ func findFailures(got tree, want identity) []string {
 		licenseFailures(got.license, want),
 		codeownersFailures(got.codeowners, want.owners),
 		repositoryFailures(got, want.repository),
+		metadataFailures(got.metadata),
 	)
 }
 
@@ -74,53 +85,68 @@ func licenseFailures(license string, expected identity) []string {
 	return []string{`LICENSE に "` + want + `" の行がありません`}
 }
 
-func codeownersFailures(codeowners, owners string) []string {
-	var stale []string
+func codeownersFailures(content, owners string) []string {
+	var stale, unreadable []string
 
+	want := strings.FieldsFunc(owners, space.Is)
 	rules := 0
 
-	for raw := range strings.SplitSeq(codeowners, "\n") {
-		line := space.Trim(raw)
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
+	for raw := range strings.SplitSeq(content, "\n") {
+		line := strings.TrimSuffix(raw, "\r")
+		rule, kind := codeowners.Parse(line)
+
+		switch {
+		case kind == codeowners.Unreadable:
+			unreadable = append(unreadable, space.Trim(line))
+		case kind == codeowners.Owned && !slices.Equal(rule.Owners, want):
+			stale = append(stale, space.Trim(line))
 		}
 
-		rules++
-
-		if !isOwnedBy(line, strings.Fields(owners)) {
-			stale = append(stale, line)
+		if kind != codeowners.Unowned {
+			rules++
 		}
 	}
 
-	switch {
-	case rules == 0:
-		return []string{"CODEOWNERS にルールが 1 件もありません（検査が的を外しています）"}
-	case len(stale) > 0:
-		return []string{"CODEOWNERS に所有者が " + owners + " でないルールがあります: " + strings.Join(stale, " / ")}
-	default:
-		return nil
+	if rules == 0 {
+		return []string{"CODEOWNERS に所有者を持つルールが 1 件もありません（検査が的を外しています）"}
 	}
+
+	var failures []string
+
+	if len(stale) > 0 {
+		failures = append(failures, "CODEOWNERS に所有者が "+owners+" でないルールがあります: "+strings.Join(stale, " / "))
+	}
+
+	if len(unreadable) > 0 {
+		failures = append(failures, "CODEOWNERS に所有者を読み取れない行があります: "+strings.Join(unreadable, " / "))
+	}
+
+	return failures
 }
 
-// isOwnedBy は、ルールの行の所有者がちょうど owners かを返す。
-func isOwnedBy(rule string, owners []string) bool {
-	fields := strings.Fields(rule)
-	if comment := slices.IndexFunc(fields, func(field string) bool { return strings.HasPrefix(field, "#") }); comment >= 0 {
-		fields = fields[:comment]
+func metadataFailures(lines []metadataLine) []string {
+	var failures []string
+
+	named := false
+
+	for _, line := range lines {
+		named = named || line.field.Name == appmetadata.AppName
+
+		want := `"` + line.field.Line.Text + `"`
+
+		switch {
+		case !line.found:
+			failures = append(failures, line.field.File+" に "+line.field.Name+" の行がありません（期待する行: "+want+"）")
+		case line.got != line.field.Line.Text:
+			failures = append(failures, line.field.File+" の "+line.field.Name+" が違います（期待する行: "+want+"）")
+		}
 	}
 
-	pattern := len(fields) - len(owners)
-	if pattern < 1 || !slices.Equal(fields[pattern:], owners) {
-		return false
+	if !named {
+		failures = append(failures, appmetadata.AppName+" を書くファイルが 1 つもありません（検査が的を外しています）")
 	}
 
-	// 空白をエスケープしたパターンは複数の語に分かれる。エスケープで続いていない語は、余分な所有者。
-	return !slices.ContainsFunc(fields[:pattern-1], func(field string) bool { return !endsEscaping(field) })
-}
-
-// endsEscaping は、field の末尾が次の文字をエスケープしているかを返す。\\ は \ そのものを表す。
-func endsEscaping(field string) bool {
-	return strings.HasSuffix(strings.ReplaceAll(field, `\\`, ""), `\`)
+	return failures
 }
 
 func repositoryFailures(got tree, repository string) []string {

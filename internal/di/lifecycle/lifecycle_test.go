@@ -46,7 +46,7 @@ func Test_lifecycleRegistrar_RegisterStart(t *testing.T) {
 	)
 
 	require.NoError(t, app.Start(context.Background()))
-	defer func() { _ = app.Stop(context.Background()) }()
+	t.Cleanup(func() { require.NoError(t, app.Stop(context.Background())) })
 
 	assert.True(t, started)
 }

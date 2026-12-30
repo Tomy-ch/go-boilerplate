@@ -184,6 +184,7 @@ func newChecker(t *testing.T, exprs ...string) (*checker, []ast.Expr) {
 			call, ok := s.X.(*ast.CallExpr)
 			require.True(t, ok)
 			out = append(out, call.Args...)
+		default:
 		}
 	}
 	return c, out

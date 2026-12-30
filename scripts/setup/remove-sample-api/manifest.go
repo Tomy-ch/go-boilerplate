@@ -7,11 +7,17 @@ var (
 		{
 			name:        "user",
 			description: "サンプル User API（フルスタック）",
+			residues: []string{
+				"usercount", "userpurge", "withdrawalarchive",
+				"domain/user", "usecase/user", "usecase/withdrawal", "dao/gen/app", "repository/user", "service/user",
+				"handler/v1/users",
+			},
 			paths: []string{
 				"internal/domain/user",
 				"internal/usecase/user",
 				"internal/usecase/withdrawal",
 				"internal/infrastructure/rdb/repository/user",
+				"internal/infrastructure/rdb/command_service/user",
 				// 基盤の表のほかは、すべてサンプルの表の DAO。
 				"internal/infrastructure/rdb/dao/gen/app",
 				"internal/controller/handler/v1/users",
@@ -62,6 +68,7 @@ var (
 		{
 			name:        "userRole",
 			description: "サンプル 認可基盤（user_roles テーブル + user_roles ベース Authorizer）。user サンプルに同梱削除される",
+			residues:    []string{"userrole", "user_roles"},
 			paths: []string{
 				// 本番相当環境の Authorizer 実装（詳細は internal/infrastructure/authz/userrole/README.md 参照）
 				"internal/infrastructure/authz/userrole",
@@ -87,6 +94,7 @@ var (
 			description: "サンプル 認証アイデンティティ連携（user_identities テーブル + IdentityResolver / IdentityRegistrar の DB 実装）。" +
 				"user サンプルに同梱削除され、削除後は DI が passthrough resolver（core）へ差し替わる。passthrough は解決だけを担い、" +
 				"結び付ける先のユーザーストアを持たないため、結び付けを配線する DI モジュールごと消える",
+			residues: []string{"useridentity"},
 			paths: []string{
 				"internal/infrastructure/rdb/repository/useridentity",
 				"internal/di/module/identity.go",
@@ -100,6 +108,7 @@ var (
 		{
 			name:        "prefecture",
 			description: "サンプル 都道府県マスタ（user サンプルが住所で参照する依存ドメイン。日本固有データ。GET /v1/prefectures の一覧 API を含む）",
+			residues:    []string{"prefecture"},
 			paths: []string{
 				"internal/domain/prefecture",
 				"internal/usecase/prefecture",
@@ -126,6 +135,10 @@ var (
 				"商品カテゴリマスタ一覧 / GET /v1/products 公開商品一覧〈cursor + フィルタ + keyword + sort〉 / GET /v1/products/" +
 				"{productId} 公開商品詳細〈未存在・非公開は 404 秘匿〉 / PATCH /v1/products/{productId}/stock 在庫の増減〈admin・" +
 				"行ロックで直列化〉 / GET /v1/products/low-stock 在庫僅少一覧〈admin・閾値以下 top-N〉）",
+			residues: []string{
+				"productimagegc", "domain/product", "usecase/product", "repository/product", "handler/v1/products",
+				"service/product", "lexicon/money", "service/discontinuation",
+			},
 			paths: []string{
 				// ドメイン語彙の唯一の占有者。product と order の双方から使われるが撤去は一括なので、
 				// 最初の利用者である product 側に置けば足りる。非サンプルの import 元は存在しない。
@@ -250,6 +263,7 @@ var (
 			name: "order",
 			description: "サンプル 購入 API（POST /v1/purchases・集約を跨ぐ書き込みを usecase + Repository で分解する正例 / GET /v1/" +
 				"purchases/shippable・単一集約 Domain Service 正例 / GET /v1/purchases/statuses 購入ステータスマスタ一覧。フルスタック）",
+			residues: []string{"purchase", "usecase/checkout", "service/membership", "service/dispatch"},
 			paths: []string{
 				// DB スキーマ
 				"database/migrations/000012_create_purchase_statuses.up.sql",
@@ -334,6 +348,7 @@ var (
 		{
 			name:        "coupon",
 			description: "サンプル クーポン集約（廃番の代替として一括発行される。値引きと適用範囲を直交する 2 つの値オブジェクトで表す）",
+			residues:    []string{"coupon"},
 			paths: []string{
 				"database/migrations/000024_create_coupons.up.sql",
 				"database/migrations/000024_create_coupons.down.sql",
@@ -382,6 +397,7 @@ var (
 		{
 			name:        "campaign",
 			description: "サンプル キャンペーン集約（コードを配り、受け取った利用者へクーポンを 1 枚ずつ配る。クーポン集約を前提とする）",
+			residues:    []string{"campaign"},
 			paths: []string{
 				"database/migrations/000027_create_campaigns.up.sql",
 				"database/migrations/000027_create_campaigns.down.sql",
@@ -411,6 +427,7 @@ var (
 		{
 			name:        "cart",
 			description: "サンプル カート API（/v1/carts/me・ゲストカートの所有者確定 / 明細ごとの再評価 / 期限切れ掃除ジョブ）",
+			residues:    []string{"cart", "boundary/token", "infrastructure/token"},
 			paths: []string{
 				"database/migrations/000015_create_carts.up.sql",
 				"database/migrations/000015_create_carts.down.sql",
@@ -450,6 +467,7 @@ var (
 			name: "inquiry",
 			description: "サンプル 問い合わせ API（/v1/inquiries・Realtime Delivery の最初の consumer / append-only / 2 " +
 				"destination へ emit）",
+			residues: []string{"inquiry", "inquiries"},
 			paths: []string{
 				"database/migrations/000021_create_inquiries.up.sql",
 				"database/migrations/000021_create_inquiries.down.sql",
@@ -490,6 +508,7 @@ var (
 			name: "exchangeRate",
 			description: "サンプル 為替レート換算 API（GET /v1/exchange-rates。外部 gateway + TTL キャッシュ decorator + " +
 				"reference_amount + degrade）",
+			residues: []string{"exchangerate"},
 			paths: []string{
 				"internal/usecase/exchangerate",
 				"internal/usecase/boundary/exchangerate",
@@ -515,6 +534,7 @@ var (
 			name: "address",
 			description: "サンプル 郵便番号住所補完 API（GET /v1/addresses。外部 gateway 経由の zipcloud lookup + prefecture_id 変換 + " +
 				"degrade〈外部障害時 200 + 空候補〉）",
+			residues: []string{"usecase/address", "boundary/address", "webapi/address", "handler/v1/addresses"},
 			paths: []string{
 				"internal/usecase/address",
 				"internal/usecase/boundary/address",
@@ -533,6 +553,7 @@ var (
 		{
 			name:        "dashboard",
 			description: "サンプル admin ダッシュボード集計 API（GET /v1/dashboard/summary・backend 合成/1画面1API。購入と商品を横断する集計 read）",
+			residues:    []string{"dashboard"},
 			paths: []string{
 				// Go 各層
 				"internal/usecase/dashboard",
@@ -551,9 +572,18 @@ var (
 			description: "outbox を SQS 互換 broker へ向ける配線のみ削除する（engine / seam / SQS adapter 本体・ローカル broker・config は " +
 				"object storage と同様に core に残す）。詳細と ADR 根拠は internal/infrastructure/publisher/README.md と " +
 				"ADR-0053 (broker-sdk-isolation-measured-as-coupling) を参照。",
+			residues: []string{"newQueueConfig"},
 			paths: []string{
 				"internal/infrastructure/publisher/queue_config.go",
 				"internal/infrastructure/publisher/queue_config_test.go",
+			},
+		},
+		{
+			name:        "sampleTableGrants",
+			description: "サンプルの表に対する、アプリのグループ役割の権限（基盤の表の権限は別の Migration に在り、残す）",
+			paths: []string{
+				"database/migrations/000032_grant_app_readwrite_on_sample_tables.up.sql",
+				"database/migrations/000032_grant_app_readwrite_on_sample_tables.down.sql",
 			},
 		},
 		{

@@ -127,6 +127,7 @@ func finish(root string, hasBaseline bool, result removal, report *strings.Build
 
 	record := snapshot{
 		RegisteredPaths: append(registeredPaths(), shared...),
+		Residues:        residueWords(),
 		Renumbered:      result.renumbered,
 		BaseCommit:      result.before.Commit,
 		MissingBefore:   result.before.Missing,

@@ -33,12 +33,12 @@ jobs:
     permissions:
       contents: read
     env:
-      # Keep the three names different, so that a value taken from the wrong one shows.
+      # Keep the names and the titles different, so that a value taken from the wrong one shows.
       MODULE: example-module
       REPOSITORY: example-org/example-repo
       APP_NAME: example-app
       OPENAPI_TITLE: Example API
-      COPILOT_TITLE: Example API
+      COPILOT_TITLE: Example Copilot Instructions
       COPYRIGHT_HOLDER: Example Org
       COPYRIGHT_YEAR: "2026"
       CODE_OWNERS: "@example-org/tech-leads"
@@ -140,6 +140,30 @@ jobs:
           snapshot > /tmp/after-second-run.txt
           cmp /tmp/after-first-run.txt /tmp/after-second-run.txt
           echo "second run: no further changes"
+
+      # Git already lists this file as modified, so only a comparison of contents sees the change.
+      - name: The comparison notices a further change to a replaced file
+        run: |
+          set -euo pipefail
+          snapshot() { git add --intent-to-add . && git diff --binary HEAD; }
+          replaced=README.md
+          status=0
+          git diff --quiet HEAD -- "$replaced" || status=$?
+          if [ "$status" -ne 1 ]; then
+            echo "FAIL: expected $replaced to be changed by the first run (git diff exited with $status)"
+            exit 1
+          fi
+          cp "$replaced" "${RUNNER_TEMP}/replaced"
+          echo 'one more line' >> "$replaced"
+          snapshot > /tmp/after-extra-change.txt
+          cp "${RUNNER_TEMP}/replaced" "$replaced"
+          status=0
+          cmp /tmp/after-first-run.txt /tmp/after-extra-change.txt || status=$?
+          if [ "$status" -ne 1 ]; then
+            echo "FAIL: cmp exited with $status for a changed file"
+            exit 1
+          fi
+          echo "changed content: noticed"
 
       - name: Dry run of the verification keeps the tools
         run: |
