@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/system/query"
@@ -49,28 +50,39 @@ const (
 		GROUP BY c.oid, c.relname, c.relkind
 		HAVING c.relkind <> 'S' OR count(g.entry) > 0`
 
-	readRoleSQL = `SELECT oid, rolcanlogin OR rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls AS privileged,
+	readRoleSQL = `SELECT rolcanlogin OR rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls AS privileged,
 		EXISTS (SELECT FROM pg_auth_members m WHERE m.member = r.oid) AS inherits
 		FROM pg_roles r WHERE rolname = $1`
+
+	createProbeSQL          = "CREATE TABLE role_grants_probe (id INT)"
+	alterOutboxSQL          = "ALTER TABLE outbox ADD COLUMN role_grants_probe INT"
+	dropOutboxSQL           = "DROP TABLE outbox"
+	readMigrationHistorySQL = "SELECT version FROM schema_migrations"
+
+	createRoleBlock = "DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '" + appRole + "') THEN CREATE ROLE " + appRole + " NOLOGIN; END IF; " +
+		"EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END $$;"
+	existingRoleBlock = "DO $$ BEGIN IF EXISTS (SELECT FROM pg_roles WHERE rolname = '" + appRole + "') THEN END IF; END $$;"
 )
 
-var errNotDenied = xerrors.New("拒否されるはずの操作が通りました")
+var (
+	errNotDenied = xerrors.New("拒否されるはずの操作が通りました")
 
-type appRoleRow struct {
-	OID        uint32 `gorm:"column:oid"`
-	Privileged bool
-	Inherits   bool
-}
+	privilegeStatement = regexp.MustCompile(`(GRANT|REVOKE) ([A-Z, ]+) ON ([a-z_, \n]+) (?:TO|FROM) ` + appRole + `;`)
+)
 
-// appGrants は、public の表と、アプリが使う操作です。
+// appGrants は、public の表と、アプリが使う操作です。既に在った表に権限を与える Migration の表は、別の一覧に書きます。
 var appGrants = map[string]string{
 	"schema_migrations": "",
+}
 
+var systemGrants = map[string]string{
 	"idempotency_keys":          readWrite,
 	"outbox":                    readWrite,
 	"realtime_stream_sequences": readInsertUpdate,
+}
 
-	// sample-api:begin
+// sample-api:begin
+var sampleGrants = map[string]string{
 	"campaign_claims":    readInsertDelete,
 	"campaigns":          readInsertUpdate,
 	"cart_items":         readWrite,
@@ -90,7 +102,29 @@ var appGrants = map[string]string{
 	"user_identities":    readInsertDelete,
 	"user_roles":         readDelete,
 	"users":              readWrite,
+}
+
+// sample-api:end
+
+type appRoleRow struct {
+	Privileged bool
+	Inherits   bool
+}
+
+type grantStatements struct {
+	keyword string
+	grants  map[string]string
+	rest    string
+}
+
+func allGrants() map[string]string {
+	grants := maps.Clone(appGrants)
+	maps.Copy(grants, systemGrants)
+	// sample-api:begin
+	maps.Copy(grants, sampleGrants)
 	// sample-api:end
+
+	return grants
 }
 
 func readGrants(ctx context.Context, t *testing.T, db driver.DatabaseDriver) map[string]string {
@@ -100,7 +134,7 @@ func readGrants(ctx context.Context, t *testing.T, db driver.DatabaseDriver) map
 		Relation   string
 		Privileges string
 	}
-	require.NoError(t, driver.Gorm(ctx, db).Raw(listGrantsSQL, appRole).Scan(&rows).Error)
+	require.NoError(t, driver.Gorm(driver.WithQueryName(ctx, "rdb.test_list_grants"), db).Raw(listGrantsSQL, appRole).Scan(&rows).Error)
 
 	grants := make(map[string]string, len(rows))
 	for _, row := range rows {
@@ -114,48 +148,60 @@ func readAppRole(ctx context.Context, t *testing.T, db driver.DatabaseDriver) ap
 	t.Helper()
 
 	var role appRoleRow
-	require.NoError(t, driver.Gorm(ctx, db).Raw(readRoleSQL, appRole).Take(&role).Error)
-	require.NotZero(t, role.OID)
+	require.NoError(t, driver.Gorm(driver.WithQueryName(ctx, "rdb.test_read_role"), db).Raw(readRoleSQL, appRole).Take(&role).Error)
 
 	return role
 }
 
-// replaceNamed は、grants のうち sql に名前が出る表の操作だけを、privileges の値に替えて返します。
-func replaceNamed(grants map[string]string, sql string, privileges map[string]string) map[string]string {
-	replaced := maps.Clone(grants)
-	for table := range grants {
-		if regexp.MustCompile(`\b` + table + `\b`).MatchString(sql) {
-			replaced[table] = privileges[table]
-		}
-	}
-
-	return replaced
-}
-
-func grantMigrations(t *testing.T, direction string) []string {
+// assertGrantMigration は、名前が name で終わる Migration のファイルが、want の権限の文と、want.rest の文だけでできていることを確かめます。
+func assertGrantMigration(t *testing.T, name string, want grantStatements) {
 	t.Helper()
 
 	_, file, _, ok := runtime.Caller(0)
 	require.True(t, ok)
-	pattern := filepath.Join(filepath.Dir(file), "..", "..", "..", "database", "migrations", "*_grant_"+appRole+"_*."+direction+".sql")
-	files, err := filepath.Glob(pattern)
+	files, err := filepath.Glob(filepath.Join(filepath.Dir(file), "..", "..", "..", "database", "migrations", "*_"+name))
 	require.NoError(t, err)
-	require.NotEmpty(t, files)
+	require.Len(t, files, 1)
+	body, err := pkgfs.OS{}.ReadFile(files[0])
+	require.NoError(t, err)
 
-	statements := make([]string, 0, len(files))
-	for _, name := range files {
-		body, err := pkgfs.OS{}.ReadFile(name)
-		require.NoError(t, err)
-		statements = append(statements, string(body))
+	grants := map[string]string{}
+	for _, statement := range privilegeStatement.FindAllStringSubmatch(string(body), -1) {
+		assert.Equal(t, want.keyword, statement[1])
+		operations := strings.Split(statement[2], ", ")
+		slices.Sort(operations)
+		for table := range strings.SplitSeq(statement[3], ",") {
+			table = strings.TrimSpace(table)
+			require.NotContains(t, grants, table)
+			grants[table] = strings.Join(operations, ",")
+		}
 	}
 
-	return statements
+	rest := privilegeStatement.ReplaceAllString(string(body), "")
+	assert.Equal(t, want.grants, grants)
+	assert.Equal(t, want.rest, strings.Join(strings.Fields(rest), " "))
+}
+
+func requireDenied(t *testing.T, db driver.DatabaseDriver, run func(context.Context) error) {
+	t.Helper()
+
+	testkit.NewTestTransactionRunner(t).WithinTxE(func(ctx context.Context) error {
+		if err := testkit.SetLocal(ctx, db, testkit.LocalSetting{Name: "role", Value: appRole}); err != nil {
+			return err
+		}
+
+		err := run(ctx)
+		var pgErr *pgconn.PgError
+		if xerrors.As(err, &pgErr) && pgErr.Code == "42501" {
+			return nil
+		}
+
+		return cmp.Or(err, errNotDenied)
+	})
 }
 
 func TestAppRoleGrants(t *testing.T) {
 	t.Parallel()
-
-	db := testkit.NewTestDB(t)
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
@@ -163,40 +209,38 @@ func TestAppRoleGrants(t *testing.T) {
 		t.Run("public のすべての表で、宣言した操作だけが付いている", func(t *testing.T) {
 			t.Parallel()
 
+			db := testkit.NewTestDB(t)
 			testkit.NewTestTransactionRunner(t).WithinTx(func(ctx context.Context) {
-				assert.Equal(t, appGrants, readGrants(ctx, t, db),
+				assert.Equal(t, allGrants(), readGrants(ctx, t, db),
 					"表を足したら、Migration で "+appRole+" に要る操作を GRANT し、appGrants に同じ操作を書くこと。")
 			})
 		})
 
-		t.Run("権限の Migration は、1 つずつ戻しても進めても、書いた表の権限だけを変え、役割を残す", func(t *testing.T) {
+		t.Run("基盤の表の Migration は、役割が無いときだけ作り、宣言した操作を与える", func(t *testing.T) {
 			t.Parallel()
 
-			downs := grantMigrations(t, "down")
-			slices.Reverse(downs)
-			ups := grantMigrations(t, "up")
-
-			testkit.NewTestTransactionRunner(t).WithinTx(func(ctx context.Context) {
-				role := readAppRole(ctx, t, db)
-				want := appGrants
-				step := func(sql string, privileges map[string]string) {
-					next := replaceNamed(want, sql, privileges)
-					require.NotEqual(t, want, next, sql)
-					require.NoError(t, driver.Gorm(ctx, db).Exec(sql).Error)
-					require.Equal(t, next, readGrants(ctx, t, db), sql)
-					require.Equal(t, role, readAppRole(ctx, t, db), sql)
-					want = next
-				}
-
-				for _, down := range downs {
-					step(down, nil)
-				}
-				for _, up := range ups {
-					step(up, appGrants)
-				}
-				assert.Equal(t, appGrants, want)
-			})
+			assertGrantMigration(t, "grant_app_readwrite_on_system_tables.up.sql", grantStatements{keyword: "GRANT", grants: systemGrants, rest: createRoleBlock})
 		})
+
+		t.Run("基盤の表の Migration を戻すと、役割が在るときだけ、与えた操作を外し、役割は残す", func(t *testing.T) {
+			t.Parallel()
+
+			assertGrantMigration(t, "grant_app_readwrite_on_system_tables.down.sql", grantStatements{keyword: "REVOKE", grants: systemGrants, rest: existingRoleBlock})
+		})
+
+		// sample-api:begin
+		t.Run("サンプルの表の Migration は、宣言した操作だけを与える", func(t *testing.T) {
+			t.Parallel()
+
+			assertGrantMigration(t, "grant_app_readwrite_on_sample_tables.up.sql", grantStatements{keyword: "GRANT", grants: sampleGrants})
+		})
+
+		t.Run("サンプルの表の Migration を戻すと、与えた操作だけを外す", func(t *testing.T) {
+			t.Parallel()
+
+			assertGrantMigration(t, "grant_app_readwrite_on_sample_tables.down.sql", grantStatements{keyword: "REVOKE", grants: sampleGrants})
+		})
+		// sample-api:end
 	})
 }
 
@@ -223,7 +267,8 @@ func TestAppRole(t *testing.T) {
 			testkit.NewTestTransactionRunner(t).WithinTx(func(ctx context.Context) {
 				require.NoError(t, testkit.SetLocal(ctx, db, testkit.LocalSetting{Name: "role", Value: appRole}))
 
-				_, err := query.Use(driver.Gorm(ctx, db)).Outbox.WithContext(ctx).Count()
+				q := query.Use(driver.Gorm(ctx, db))
+				_, err := q.Outbox.WithContext(driver.WithQueryName(ctx, "rdb.test_count_outbox")).Count()
 
 				require.NoError(t, err)
 			})
@@ -233,35 +278,42 @@ func TestAppRole(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		exec := func(sql string) func(context.Context) error {
-			return func(ctx context.Context) error { return driver.Gorm(ctx, db).Exec(sql).Error }
-		}
-		denied := func(run func(context.Context) error) func(*testing.T) {
-			return func(t *testing.T) {
-				t.Parallel()
+		t.Run("表を空にできない", func(t *testing.T) {
+			t.Parallel()
 
-				testkit.NewTestTransactionRunner(t).WithinTxE(func(ctx context.Context) error {
-					if err := testkit.SetLocal(ctx, db, testkit.LocalSetting{Name: "role", Value: appRole}); err != nil {
-						return err
-					}
+			requireDenied(t, db, func(ctx context.Context) error {
+				return testkit.TruncateCascade(ctx, db, "outbox")
+			})
+		})
+		t.Run("表を作れない", func(t *testing.T) {
+			t.Parallel()
 
-					err := run(ctx)
-					var pgErr *pgconn.PgError
-					if xerrors.As(err, &pgErr) && pgErr.Code == "42501" {
-						return nil
-					}
+			requireDenied(t, db, func(ctx context.Context) error {
+				return driver.Gorm(driver.WithQueryName(ctx, "rdb.test_create_probe"), db).Exec(createProbeSQL).Error
+			})
+		})
+		t.Run("表の定義を変えられない", func(t *testing.T) {
+			t.Parallel()
 
-					return cmp.Or(err, errNotDenied)
-				})
-			}
-		}
+			requireDenied(t, db, func(ctx context.Context) error {
+				return driver.Gorm(driver.WithQueryName(ctx, "rdb.test_alter_outbox"), db).Exec(alterOutboxSQL).Error
+			})
+		})
+		t.Run("表を消せない", func(t *testing.T) {
+			t.Parallel()
 
-		t.Run("表を空にできない", denied(func(ctx context.Context) error {
-			return testkit.TruncateCascade(ctx, db, "outbox")
-		}))
-		t.Run("表を作れない", denied(exec("CREATE TABLE role_grants_probe (id INT)")))
-		t.Run("表の定義を変えられない", denied(exec("ALTER TABLE outbox ADD COLUMN role_grants_probe INT")))
-		t.Run("表を消せない", denied(exec("DROP TABLE outbox")))
-		t.Run("Migration の履歴を読めない", denied(exec("SELECT version FROM schema_migrations")))
+			requireDenied(t, db, func(ctx context.Context) error {
+				return driver.Gorm(driver.WithQueryName(ctx, "rdb.test_drop_outbox"), db).Exec(dropOutboxSQL).Error
+			})
+		})
+		t.Run("Migration の履歴を読めない", func(t *testing.T) {
+			t.Parallel()
+
+			requireDenied(t, db, func(ctx context.Context) error {
+				var version int64
+
+				return driver.Gorm(driver.WithQueryName(ctx, "rdb.test_read_migration_history"), db).Raw(readMigrationHistorySQL).Scan(&version).Error
+			})
+		})
 	})
 }
