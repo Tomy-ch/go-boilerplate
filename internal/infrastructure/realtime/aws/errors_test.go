@@ -29,7 +29,7 @@ func Test_normalize(t *testing.T) {
 		t.Run("期限切れは ErrUnavailable", func(t *testing.T) {
 			t.Parallel()
 
-			err := normalize(context.DeadlineExceeded, "op")
+			err := normalize(xerrors.Wrap(context.DeadlineExceeded, "call"), "op")
 			require.ErrorIs(t, err, apperror.ErrUnavailable)
 			require.NotErrorIs(t, err, apperror.ErrCanceled)
 		})

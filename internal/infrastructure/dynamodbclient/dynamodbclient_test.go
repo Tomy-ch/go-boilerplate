@@ -434,7 +434,10 @@ func Test_withCallTimeout(t *testing.T) {
 
 			require.ErrorIs(t, err, context.DeadlineExceeded)
 			require.NotErrorIs(t, err, errCallTimedOut)
-			require.ErrorIs(t, Normalize(err, "find"), apperror.ErrUnavailable)
+
+			normalized := Normalize(err, "find")
+			require.ErrorIs(t, normalized, apperror.ErrUnavailable)
+			require.NotErrorIs(t, normalized, apperror.ErrCanceled)
 		})
 
 		t.Run("呼び出し元の取り消しは ErrCanceled に分類される", func(t *testing.T) {
