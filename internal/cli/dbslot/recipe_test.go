@@ -679,6 +679,60 @@ func TestDatabaseRecipes_aliases(t *testing.T) {
 	})
 }
 
+// sample-api:begin
+func TestSetupRemoveSampleAPIRecipe(t *testing.T) {
+	t.Parallel()
+
+	const removal = "go[run][./scripts/setup/remove-sample-api]"
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("主 checkout の本実行は、local の所有を確かめてから撤去の道具を呼ぶ", func(t *testing.T) {
+			t.Parallel()
+
+			got := runRecipe(t, mainCheckoutWorld(), "setup-remove-sample-api")
+			assert.Equal(t, []string{"go[run][./cmd/][db-slot][hold-slot][--fd][9][--db][local][--role][local]", removal}, got.calls, got.output)
+		})
+
+		t.Run("スロットを持つ worktree の本実行は、自分の local の所有を確かめてから撤去の道具を呼ぶ", func(t *testing.T) {
+			t.Parallel()
+
+			got := runRecipe(t, slotWorld(GitLinkedWorktree), "setup-remove-sample-api")
+			assert.Equal(t, []string{"go[run][./cmd/][db-slot][hold-slot][--fd][9][--db][wt3_local][--role][local]", removal}, got.calls, got.output)
+		})
+
+		t.Run("スロットの無い worktree のプレビューは、所有を確かめずに撤去の道具を呼ぶ", func(t *testing.T) {
+			t.Parallel()
+
+			got := runRecipe(t, noSlotWorld(), "setup-remove-sample-api", "DRY_RUN=1")
+			assert.Equal(t, []string{removal + "[--dry-run]"}, got.calls, got.output)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("スロットの無い worktree の本実行は、撤去の道具を呼ぶ前に止まる", func(t *testing.T) {
+			t.Parallel()
+
+			got := runRecipe(t, noSlotWorld(), "setup-remove-sample-api")
+			requireStopped(t, got, "not owned: local")
+			assert.NotContains(t, got.calls, removal)
+		})
+
+		t.Run("先に並べたゴールがスロットを解放した本実行も、撤去の道具を呼ぶ前に止まる", func(t *testing.T) {
+			t.Parallel()
+
+			got := runRecipe(t, slotWorld(GitLinkedWorktree), "slot-free", "setup-remove-sample-api")
+			requireStoppedAfterRelease(t, got, foreignLocalMessage)
+			assert.NotContains(t, got.calls, removal)
+		})
+	})
+}
+
+// sample-api:end
+
 func TestSlotRecipes_ignoredErrors(t *testing.T) {
 	t.Parallel()
 
