@@ -32,6 +32,7 @@ gen-db-schema-locked: schema-gen-db-locked
 	@echo "✅ docs/db-schema/index.html に生成しました。"
 
 # --no-info: 生成日時を出力から外す。残すと、変更が無くてもズレの検査が落ちる。
+# タグを DB ごとに分ける: デーモンは全 checkout で 1 つで、同じタグだと、別の生成が build した image で図を描き得る。
 gen-db-schema-pages-ci:
 	@set -eu; \
 	: "$${SCHEMA_DOCS_DIR:?出力先を指定してください}"; \
@@ -40,10 +41,10 @@ gen-db-schema-pages-ci:
 	: "$${DB_USER:?データベースのユーザーを指定してください}"; \
 	: "$${DB_PASSWORD:?データベースのパスワードを指定してください}"; \
 	mkdir -p "$$SCHEMA_DOCS_DIR"; \
-	docker build --tag gobp-schema-docs docker/schemacrawler; \
+	docker build --tag "gobp-schema-docs:$$DB" docker/schemacrawler; \
 	docker run --rm --network "$$SCHEMA_DOCS_NETWORK" \
 		--env DB --env DB_USER --env DB_PASSWORD \
-		gobp-schema-docs \
+		"gobp-schema-docs:$$DB" \
 		sh -ec 'schemacrawler --server=postgresql --host=database --port=5432 \
 			--database="$$DB" --schemas=public --user="$$DB_USER" --password="$$DB_PASSWORD" \
 			--info-level=detailed --command=details --no-info --output-format=htmlx --output-file=/tmp/schema.html >&2; \

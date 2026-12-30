@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"go-boilerplate/internal/cli/stopgrace"
-	"go-boilerplate/internal/di/shutdowner"
 	"go-boilerplate/internal/usecase/boundary/job"
 
 	"github.com/stretchr/testify/assert"
@@ -19,7 +18,6 @@ func TestJobModule_GraphIsValid(t *testing.T) {
 	// 個々のジョブの振る舞いは controller/job 層のテストに任せ、
 	// ここではジョブ群・ランナー・フックが依存と正しく結線されることを確認する。
 	opts := append(commonDeps(),
-		shutdowner.Module(),
 		InfrastructureModule(), UsecaseModule(),
 		JobModule(stopgrace.New(time.Minute)),
 	)
@@ -61,7 +59,7 @@ func TestJobModule(t *testing.T) {
 	t.Parallel()
 
 	jobDeps := func() []fx.Option {
-		return append(commonDeps(), shutdowner.Module(), InfrastructureModule(), UsecaseModule())
+		return append(commonDeps(), InfrastructureModule(), UsecaseModule())
 	}
 
 	t.Run("正常系", func(t *testing.T) {

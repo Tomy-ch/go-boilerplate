@@ -217,18 +217,11 @@ Trap: `git restore docs/portal` to clean up root-owned files also **reverts hand
 ## 5. Wrong database after acquiring a slot, or after switching branches
 
 `make slot-acquire` writes `.gobp-db-slot` and make propagates `DB_NAME_LOCAL` / `DB_NAME_TEST`
-(`wt<N>_local` / `wt<N>_test`) from it. Two traps follow:
+(`wt<N>_local` / `wt<N>_test`) from it. Two points follow:
 
-- **`db-init` / `db-local-reinit` / `db-test-reinit` hardcode `DB=local` / `DB=test`.** After
-  acquiring a slot they rebuild the *shared* databases, not yours — destructive to whoever is using
-  them. Target your own explicitly:
-
-  ```bash
-  set -a; . ./.gobp-db-slot; set +a
-  make db-reinit DB="$DB_NAME_LOCAL"      # drop tables → migrate-up → seed
-  make db-reinit DB="$DB_NAME_TEST"
-  ```
-
+- **`db-init` / `db-local-reinit` / `db-test-reinit` rebuild the databases this checkout owns** —
+  the slot's while one is held, `local` / `test` in the main checkout — and the data they held is
+  lost. In a worktree without a slot they fail; run `make slot-acquire` first.
 - **A bare `go test ./...` does not see `DB_NAME_TEST`** — make exports it, your shell does not — so
   it silently connects to the shared `test` database, which another branch's migrations may own.
   Run `make go-test` (or export the variable yourself).
@@ -236,8 +229,8 @@ Trap: `git restore docs/portal` to clean up root-owned files also **reverts hand
 Integration tests (`internal/integration`, `internal/infrastructure/rdb/**`) do not migrate anything;
 they expect a migrated + seeded database. After switching to a branch with different migrations,
 rebuild first — `make slot-acquire` does it for slot databases, `make db-test-reinit` for the shared
-`test`. Prefer `db-reinit` over `db-init`: `db-init` runs `migrate-down` first and cannot recover a
-dirty schema whose `.down.sql` no longer exists.
+`test`. Prefer `db-local-reinit` / `db-test-reinit` over `db-init`: `db-init` runs `migrate-down`
+first and cannot recover a dirty schema whose `.down.sql` no longer exists.
 
 ## 6. pre-push `secret-scan` flags a secret you did not add
 

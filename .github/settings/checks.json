@@ -259,7 +259,9 @@
         "docker/schemacrawler/**",
         "docs/db-schema/**",
         "internal/infrastructure/rdb/dao/**",
+        "internal/infrastructure/rdb/driver/**",
         "scripts/app/dao-gen/**",
+        "scripts/workflow/gen-diff-report/**",
         "env/.env",
         "env/.env.ci"
       ]
@@ -297,7 +299,8 @@
         "docker-compose.yaml",
         "mise.toml",
         "mise.tool.toml",
-        "docs/openapi/index.html"
+        "docs/openapi/index.html",
+        "scripts/workflow/gen-diff-report/**"
       ]
     },
     {
@@ -598,7 +601,7 @@
     {
       "name": "scripts-check",
       "workflow": "scripts-check.yaml",
-      "pathsReason": "道具のテストが読むのは、主に道具のコード、docs、workflow、make の定義。SQL、OpenAPI、スキルの文書や README だけの変更で結果が変わり得るのは、主に、初期化が終わると消える道具の試験",
+      "pathsReason": "道具のテストが読むのは、主に道具のコード、docs、workflow、make の定義と、対訳の撤去の宣言が照らすスキルの文書。SQL、OpenAPI や README だけの変更で結果が変わり得るのは、主に、初期化が終わると消える道具の試験",
       "paths": [
         ".github/actions/setup-mise/**",
         "mise.toml",
@@ -626,6 +629,8 @@
         ".makefiles/node/**",
         ".makefiles/**.mk",
         ".makefiles/README*.md",
+        ".claude/skills/**",
+        ".codex/skills/**",
         ".codex/scripts/gh-pr-merge.sh",
         ".codex/scripts/make-ai.sh",
         ".agents/closed-loop/marks.sh",

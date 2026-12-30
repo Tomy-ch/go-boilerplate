@@ -171,9 +171,9 @@ jobs:
         env:
           MODULE: example-api
           REPOSITORY: example-org/example-api
-          APP_NAME: example-api
+          APP_NAME: example-app
           OPENAPI_TITLE: Example API
-          COPILOT_TITLE: Example API
+          COPILOT_TITLE: Example Copilot Instructions
           COPYRIGHT_HOLDER: Example Org
           COPYRIGHT_YEAR: "2026"
           CODE_OWNERS: "@example-org/tech-leads"

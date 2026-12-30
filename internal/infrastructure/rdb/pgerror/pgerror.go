@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"io"
 	"net"
 	"strings"
 
@@ -25,7 +26,7 @@ var sqlstateToAppError = map[string]error{
 	"22001": apperror.ErrInvalidArgument,
 	"22021": apperror.ErrInvalidArgument,
 	"22P02": apperror.ErrInvalidArgument,
-	"42501": apperror.ErrPermissionDenied,
+	"42501": apperror.ErrInternal,
 	"40001": apperror.ErrUnavailable,
 	"40P01": apperror.ErrUnavailable,
 	"55P03": apperror.ErrUnavailable,
@@ -92,7 +93,7 @@ func NormalizeExecResult(affected int64, err error) error {
 	return nil
 }
 
-// IsUnavailable は、DB が利用不可能な状態を示すエラーかを判定します。context.DeadlineExceeded・driver.ErrBadConn・net.Error・PostgreSQL 接続例外クラス(08xxx) を対象とします。
+// IsUnavailable は、DB が利用不可能な状態を示すエラーかを判定します。対象は README の Connection Failure Detection にあります。
 func IsUnavailable(err error) bool {
 	if err == nil {
 		return false
@@ -107,7 +108,12 @@ func IsUnavailable(err error) bool {
 		return true
 	}
 
-	return isPgConnectionError(err)
+	// 接続に失敗したときの err には、試した接続先すべての失敗が入る。切断のほかに SQLSTATE があれば、SQLSTATE で決める。
+	var pgErr *pgconn.PgError
+	if xerrors.As(err, &pgErr) {
+		return isPgConnectionError(pgErr)
+	}
+	return xerrors.Is(err, io.ErrUnexpectedEOF) || xerrors.Is(err, pgconn.ErrConnClosed)
 }
 
 // isPgConnectionError は、与えられたエラーがPostgreSQLの接続エラーであるかを判定します。
@@ -116,7 +122,12 @@ func isPgConnectionError(err error) bool {
 	if !xerrors.As(err, &pgErr) {
 		return false
 	}
-	return strings.HasPrefix(pgErr.Code, "08")
+	switch pgErr.Code {
+	case "57P01", "57P02", "57P03", "53300":
+		return true
+	default:
+		return strings.HasPrefix(pgErr.Code, "08")
+	}
 }
 
 // IsNoRows は、クエリが 1 行も返さなかったことを示すエラーかを判定します。

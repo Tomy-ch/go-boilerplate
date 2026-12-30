@@ -148,6 +148,8 @@ type ServiceUnavailable503JSONResponse ErrorResponse
 
 type Unauthorized401JSONResponse ErrorResponse
 
+type UnprocessableEntity422JSONResponse ErrorResponseWithDetails
+
 type DeleteCartsMeRequestObject struct {
 	Params DeleteCartsMeParams
 }
@@ -302,6 +304,22 @@ func (response GetCartsMe405JSONResponse) VisitGetCartsMeResponse(w http.Respons
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(405)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetCartsMe422JSONResponse struct {
+	UnprocessableEntity422JSONResponse
+}
+
+func (response GetCartsMe422JSONResponse) VisitGetCartsMeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnprocessableEntity422JSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(422)
 	_, err := buf.WriteTo(w)
 	return err
 }

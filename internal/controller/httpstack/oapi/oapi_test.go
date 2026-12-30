@@ -181,8 +181,8 @@ func TestMiddleware(t *testing.T) {
 			handler := mw(func(c *echo.Context) error {
 				// 後段が見る request の context にスロットがあり、仕込まれた直後は未設定で、書き込めること。
 				reached = true
-				_, ok := ctxhelper.GetStreamGrant(c.Request().Context())
-				assert.False(t, ok)
+				_, err := ctxhelper.RequireStreamGrant(c.Request().Context())
+				require.ErrorIs(t, err, ctxhelper.ErrStreamGrantMissing)
 				assert.True(t, ctxhelper.SetStreamGrant(c.Request().Context(), grant))
 				return nil
 			})
@@ -190,8 +190,8 @@ func TestMiddleware(t *testing.T) {
 			require.NoError(t, handler(c))
 			require.True(t, reached)
 
-			got, ok := ctxhelper.GetStreamGrant(c.Request().Context())
-			assert.True(t, ok)
+			got, err := ctxhelper.RequireStreamGrant(c.Request().Context())
+			require.NoError(t, err)
 			assert.Equal(t, grant, got)
 		})
 

@@ -2,7 +2,7 @@
 status: superseded
 date: 2026-07-04
 deciders: [maintainers]
-superseded-by: 0050
+superseded-by: 0053
 tags: [worker, async, dependencies]
 ---
 

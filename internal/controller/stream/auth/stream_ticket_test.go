@@ -109,8 +109,8 @@ func Test_streamTicket_Authenticate(t *testing.T) {
 			in := newInput(t, "/v1/streams/stream-1?ticket=raw-ticket&after=1", apiKeyScheme, true)
 			require.NoError(t, New(v).Authenticate(context.Background(), in))
 
-			got, ok := ctxhelper.GetStreamGrant(in.RequestValidationInput.Request.Context())
-			assert.True(t, ok)
+			got, err := ctxhelper.RequireStreamGrant(in.RequestValidationInput.Request.Context())
+			require.NoError(t, err)
 			assert.Equal(t, want, got)
 		})
 
@@ -162,8 +162,8 @@ func Test_streamTicket_Authenticate(t *testing.T) {
 			err := New(v).Authenticate(context.Background(), in)
 
 			require.ErrorIs(t, err, ucrealtime.ErrTicketInvalid)
-			_, ok := ctxhelper.GetStreamGrant(in.RequestValidationInput.Request.Context())
-			assert.False(t, ok)
+			_, err = ctxhelper.RequireStreamGrant(in.RequestValidationInput.Request.Context())
+			require.ErrorIs(t, err, ctxhelper.ErrStreamGrantMissing)
 		})
 
 		authenticateWithEcho := func(t *testing.T, cause error) *httptest.ResponseRecorder {

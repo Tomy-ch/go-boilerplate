@@ -525,7 +525,7 @@ func Test_service_FindFeedByUserID(t *testing.T) {
 			})
 		})
 
-		t.Run("空のステータス一覧は0件になりnilは絞り込まない", func(t *testing.T) {
+		t.Run("ステータス一覧が空でもnilでも絞り込まない", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
@@ -535,14 +535,17 @@ func Test_service_FindFeedByUserID(t *testing.T) {
 
 				first, err := svc.FindFeedByUserID(ctx, mustParse(owner), query.ListFeedParams{Limit: 10, StatusCodes: []int16{}})
 				require.NoError(t, err)
-				assert.Empty(t, first)
+				require.Len(t, first, 2)
+				assert.Equal(t, mustParse(tieHigh), first[0].ID)
+				assert.Equal(t, mustParse(mid), first[1].ID)
 
 				orderedAt, id := base, mustParse(tieHigh)
 				next, err := svc.FindFeedByUserID(ctx, mustParse(owner), query.ListFeedParams{
 					Limit: 10, StatusCodes: []int16{}, AfterOrderedAt: &orderedAt, AfterID: &id,
 				})
 				require.NoError(t, err)
-				assert.Empty(t, next)
+				require.Len(t, next, 1)
+				assert.Equal(t, mustParse(mid), next[0].ID)
 
 				unfiltered, err := svc.FindFeedByUserID(
 					ctx,
@@ -884,7 +887,7 @@ func Test_service_FindFeedAll(t *testing.T) {
 			})
 		})
 
-		t.Run("空のステータス一覧は0件になりnilは絞り込まない", func(t *testing.T) {
+		t.Run("ステータス一覧が空でもnilでも絞り込まない", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
@@ -894,14 +897,17 @@ func Test_service_FindFeedAll(t *testing.T) {
 
 				first, err := svc.FindFeedAll(ctx, query.ListFeedParams{Limit: 10, StatusCodes: []int16{}, Window: isolate(t)})
 				require.NoError(t, err)
-				assert.Empty(t, first)
+				require.Len(t, first, 2)
+				assert.Equal(t, mustParse(newer), first[0].ID)
+				assert.Equal(t, mustParse(older), first[1].ID)
 
 				orderedAt, id := base, mustParse(newer)
 				next, err := svc.FindFeedAll(ctx, query.ListFeedParams{
 					Limit: 10, StatusCodes: []int16{}, AfterOrderedAt: &orderedAt, AfterID: &id, Window: isolate(t),
 				})
 				require.NoError(t, err)
-				assert.Empty(t, next)
+				require.Len(t, next, 1)
+				assert.Equal(t, mustParse(older), next[0].ID)
 
 				unfiltered, err := svc.FindFeedAll(ctx, query.ListFeedParams{Limit: 10, AfterOrderedAt: &orderedAt, AfterID: &id, Window: isolate(t)})
 				require.NoError(t, err)
@@ -1333,10 +1339,10 @@ func Test_selected(t *testing.T) {
 			)
 		})
 
-		t.Run("空のステータスの並びなら1件も残さない", func(t *testing.T) {
+		t.Run("空のステータスの並びなら絞り込まない", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Empty(t, matched(t, nil, []int16{}, nil))
+			assert.Equal(t, []string{conditionLow, conditionHigh, conditionOld}, matched(t, nil, []int16{}, nil))
 		})
 
 		t.Run("商品の明細を持つ購入だけを、1件ずつ残す", func(t *testing.T) {

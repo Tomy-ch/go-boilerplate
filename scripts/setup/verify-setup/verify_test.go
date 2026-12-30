@@ -1,11 +1,26 @@
 package main
 
 import (
+	"strings"
 	"testing"
+
+	"go-boilerplate/scripts/setup/lib/appmetadata"
+	"go-boilerplate/scripts/setup/lib/textline"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func written(file, name, line string) metadataLine {
+	prefix := line[:strings.IndexAny(line, "=:#")+1]
+	if name != appmetadata.AppName {
+		prefix += " "
+	}
+
+	return metadataLine{
+		field: appmetadata.Field{File: file, Name: name, Line: textline.Line{Prefix: prefix, Text: line}}, got: line, found: true,
+	}
+}
 
 func localized() (tree, identity) {
 	return tree{
@@ -13,13 +28,21 @@ func localized() (tree, identity) {
 		license:    "MIT License\n\nCopyright (c) 2026 Example Org\n",
 		codeowners: "# 例: * @example-org/old\n* @example-org/tech-leads\n",
 		readme:     "# example-api\n\nhttps://github.com/example-org/example-api\n",
-		openapi:    "  termsOfService: https://github.com/example-org/example-api\n",
+		openapi:    "info:\n  title: Example API\n  termsOfService: https://github.com/example-org/example-api\n",
+		metadata: []metadataLine{
+			written("env/.env", appmetadata.AppName, "APP_NAME=example-app"),
+			written("openapi/openapi.yaml", "info.title", "  title: Example API"),
+			written(".github/copilot-instructions.md", "先頭の見出し", "# Example Copilot Instructions"),
+		},
 	}, identity{
 		module:     "example-api",
 		repository: "example-org/example-api",
-		holder:     "Example Org",
-		year:       "2026",
-		owners:     "@example-org/tech-leads",
+		metadata: appmetadata.Values{
+			AppName: "example-app", OpenAPITitle: "Example API", CopilotTitle: "Example Copilot Instructions",
+		},
+		holder: "Example Org",
+		year:   "2026",
+		owners: "@example-org/tech-leads",
 	}
 }
 
@@ -40,15 +63,15 @@ func Test_findFailures(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("5 種類の残りを全部まとめて返す", func(t *testing.T) {
+		t.Run("6 種類の残りを全部まとめて返す", func(t *testing.T) {
 			t.Parallel()
 
 			_, want := localized()
 
 			failures := findFailures(tree{leftovers: []string{"a.go"}}, want)
-			require.Len(t, failures, 6)
+			require.Len(t, failures, 7)
 
-			for i, part := range []string{"go.mod", "a.go", "LICENSE", "CODEOWNERS", "README", "openapi.yaml"} {
+			for i, part := range []string{"go.mod", "a.go", "LICENSE", "CODEOWNERS", "README", "openapi.yaml", "APP_NAME"} {
 				assert.Contains(t, failures[i], part)
 			}
 		})
@@ -162,6 +185,13 @@ func Test_codeownersFailures(t *testing.T) {
 
 			assert.Empty(t, codeownersFailures("# * @org/example\n\n* @org/team\n/docs @org/team\n", "@org/team"))
 		})
+
+		t.Run("所有者の無い行と、行末のコメントと、CRLF を許す", func(t *testing.T) {
+			t.Parallel()
+
+			content := "* @org/team # @org/old\r\n/docs # コメント\r\n/my\\ docs\r\n/my\\ web @org/team\r\n"
+			assert.Empty(t, codeownersFailures(content, " @org/team "))
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -174,82 +204,31 @@ func Test_codeownersFailures(t *testing.T) {
 				codeownersFailures("* @org/team\n/docs @org/old\n", "@org/team"))
 		})
 
-		t.Run("ルールが 1 つも無ければ返す", func(t *testing.T) {
+		t.Run("名前の一部だけが同じ所有者、コメントの中にだけ在る所有者、余分な所有者を拒む", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, []string{"CODEOWNERS にルールが 1 件もありません（検査が的を外しています）"},
-				codeownersFailures("# コメントだけ\n\n", "@org/team"))
-		})
-	})
-}
-
-func Test_endsEscaping(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("末尾のバックスラッシュが奇数個なら真になる", func(t *testing.T) {
-			t.Parallel()
-
-			assert.True(t, endsEscaping(`foo\`))
-			assert.True(t, endsEscaping(`foo\\\`))
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("無いか偶数個なら偽になる", func(t *testing.T) {
-			t.Parallel()
-
-			assert.False(t, endsEscaping("foo"))
-			assert.False(t, endsEscaping(`foo\\`))
-		})
-	})
-}
-
-func Test_isOwnedBy(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("行の後ろのコメントと、空白をエスケープしたパターンを所有者と読まない", func(t *testing.T) {
-			t.Parallel()
-
-			assert.True(t, isOwnedBy("* @org/a @org/b # @org/old", []string{"@org/a", "@org/b"}))
-			assert.True(t, isOwnedBy(`foo\ bar @org/a`, []string{"@org/a"}))
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("名前の一部だけが同じ所有者を拒む", func(t *testing.T) {
-			t.Parallel()
-
-			assert.False(t, isOwnedBy("* @org/team-old", []string{"@org/team"}))
+			for _, line := range []string{
+				"* @org/team-old", "* @org/team#old", "* @org/old # @org/team",
+				"* @org/old @org/team", "* former@example.org @org/team",
+			} {
+				assert.Equal(t, []string{"CODEOWNERS に所有者が @org/team でないルールがあります: " + line}, codeownersFailures(line+"\n", "@org/team"))
+			}
 		})
 
-		t.Run("コメントの中にだけ在る所有者を拒む", func(t *testing.T) {
+		t.Run("所有者を読み取れない行を、違う所有者と分けて挙げる", func(t *testing.T) {
 			t.Parallel()
 
-			assert.False(t, isOwnedBy("* @org/old # @org/team", []string{"@org/team"}))
+			assert.Equal(t, []string{
+				"CODEOWNERS に所有者が @org/team でないルールがあります: /docs @org/old",
+				"CODEOWNERS に所有者を読み取れない行があります: /web team / [My Team]",
+			}, codeownersFailures("* @org/team\n/docs @org/old\n/web team\n[My Team]\n", "@org/team"))
 		})
 
-		t.Run("余分な所有者を拒む", func(t *testing.T) {
+		t.Run("所有者を持つルールが 1 つも無ければ返す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.False(t, isOwnedBy("* @org/old @org/team", []string{"@org/team"}))
-			assert.False(t, isOwnedBy("* former@example.org @org/team", []string{"@org/team"}))
-			assert.False(t, isOwnedBy(`foo\\ @org/old @org/team`, []string{"@org/team"}))
-		})
-
-		t.Run("所有者の無い行を拒む", func(t *testing.T) {
-			t.Parallel()
-
-			assert.False(t, isOwnedBy("*", []string{"@org/team"}))
+			assert.Equal(t, []string{"CODEOWNERS に所有者を持つルールが 1 件もありません（検査が的を外しています）"},
+				codeownersFailures("# コメントだけ\n\n/docs\n/web # @org/team\n", "@org/team"))
 		})
 	})
 }
@@ -306,6 +285,46 @@ func Test_refersTo(t *testing.T) {
 			assert.False(t, refersTo("https://github.com/org/api.old\n", "org/api"))
 			assert.False(t, refersTo("https://github.com/org/api.git-old\n", "org/api"))
 			assert.False(t, refersTo("https://github.com/other-org/api\n", "org/api"))
+		})
+	})
+}
+
+func Test_metadataFailures(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("全部の行が期待と同じなら、何も返さない", func(t *testing.T) {
+			t.Parallel()
+
+			got, _ := localized()
+			assert.Empty(t, metadataFailures(got.metadata))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("違う行と無い行を、ファイルと欄と期待する行で示す", func(t *testing.T) {
+			t.Parallel()
+
+			got, _ := localized()
+			got.metadata[0].found = false
+			got.metadata[1].got = "  title: Old API"
+
+			assert.Equal(t, []string{
+				`env/.env に APP_NAME の行がありません（期待する行: "APP_NAME=example-app"）`,
+				`openapi/openapi.yaml の info.title が違います（期待する行: "  title: Example API"）`,
+			}, metadataFailures(got.metadata))
+		})
+
+		t.Run("アプリ名を書くファイルが 1 つも無ければ返す", func(t *testing.T) {
+			t.Parallel()
+
+			got, _ := localized()
+
+			assert.Equal(t, []string{"APP_NAME を書くファイルが 1 つもありません（検査が的を外しています）"}, metadataFailures(got.metadata[1:]))
 		})
 	})
 }

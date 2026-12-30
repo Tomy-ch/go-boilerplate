@@ -8,7 +8,6 @@ import (
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/di/job/hook"
 	"go-boilerplate/internal/di/module"
-	"go-boilerplate/internal/di/shutdowner"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/usecase/boundary/job"
 
@@ -22,7 +21,6 @@ type StartFunc func(ctx context.Context, name string, args []string) <-chan erro
 // grace は、プロセスの停止の猶予です（[hook.StopGrace]）。
 func NewJobCore(cfg config.Config, grace hook.StopGrace) fx.Option {
 	return fx.Options(
-		shutdowner.Module(),
 		fx.Options(commonOptions(cfg)...),
 		module.JobModule(grace),
 		// Realtime Delivery の機構 job。Realtime を落とす場合はこの 1 行を外す。

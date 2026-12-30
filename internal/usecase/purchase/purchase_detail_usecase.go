@@ -73,9 +73,10 @@ func toAppliedCouponViewFromReadModel(rm *query.AppliedCouponReadModel) *Applied
 	}
 
 	view := &AppliedCouponView{
-		ID:            rm.ID,
-		DiscountValue: rm.DiscountValue,
-		ScopeTargetID: rm.ScopeTargetID,
+		ID:                rm.ID,
+		DiscountValue:     rm.DiscountValue,
+		DiscountMaxAmount: rm.DiscountMaxAmount,
+		ScopeTargetID:     rm.ScopeTargetID,
 	}
 	if kind, err := coupon.NewDiscountKind(rm.DiscountKind); err == nil {
 		view.DiscountKind = kind.Name()

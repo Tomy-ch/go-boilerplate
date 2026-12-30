@@ -37,12 +37,14 @@ var excludedPaths = []string{
 type sampleDomain struct {
 	name        string
 	description string
+	residues    []string
 	paths       []string
 }
 
 // snapshot は、検証の道具へ渡す撤去の記録。
 type snapshot struct {
 	RegisteredPaths []string      `json:"registeredPaths"`
+	Residues        []string      `json:"residues"`
 	Renumbered      []renumbering `json:"renumbered,omitempty"`
 	BaseCommit      string        `json:"baseCommit"`
 	MissingBefore   []string      `json:"missingBefore,omitempty"` // 撤去を始める前から無かったパス
@@ -57,6 +59,16 @@ func registeredPaths() []string {
 	}
 
 	return paths
+}
+
+func residueWords() []string {
+	var words []string
+
+	for _, domain := range sampleDomains {
+		words = append(words, domain.residues...)
+	}
+
+	return words
 }
 
 func stripFiles(root string, dryRun bool) ([]markertree.File, error) {

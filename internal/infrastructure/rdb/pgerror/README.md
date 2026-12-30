@@ -74,11 +74,15 @@ The following PostgreSQL SQLSTATE values are converted into application errors.
 |22001|string too long|InvalidArgument|
 |22021|character not in repertoire (e.g. a NUL byte in a `text` parameter)|InvalidArgument|
 |22P02|invalid text representation|InvalidArgument|
-|42501|insufficient privilege|PermissionDenied|
+|42501|insufficient privilege of the role the application connects with|Internal|
 |40001|serialization failure|Unavailable|
 |40P01|deadlock detected|Unavailable|
 |55P03|lock not available (`lock_timeout` expiry)|Unavailable|
 |57014|query canceled|Unavailable|
+|57P01|admin shutdown|Unavailable|
+|57P02|crash shutdown|Unavailable|
+|57P03|cannot connect now (starting up or shutting down)|Unavailable|
+|53300|too many connections|Unavailable|
 
 PostgreSQL errors that do not match these cases are converted into `Internal` errors.
 
@@ -115,7 +119,8 @@ The following errors are treated as connectivity failures.
 - context.DeadlineExceeded
 - driver.ErrBadConn (`database/sql/driver`: the connection can no longer be used)
 - net.Error (timeout, connection refused, DNS failure, etc.)
-- PostgreSQL SQLSTATE 08XXX (connection exception)
+- io.ErrUnexpectedEOF / pgconn.ErrConnClosed (the connection was closed)
+- PostgreSQL SQLSTATE 08XXX (connection exception), 57P01, 57P02, 57P03 and 53300
 
 Note: context.Canceled (client cancellation / disconnect) is NOT a connectivity failure. It is classified as a client error (`apperror.ErrCanceled`, HTTP 499 Client Closed Request).
 

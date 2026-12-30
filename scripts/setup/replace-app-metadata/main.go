@@ -5,52 +5,34 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"go-boilerplate/pkg/xerrors"
+	"go-boilerplate/scripts/setup/lib/appmetadata"
 	"go-boilerplate/scripts/setup/lib/cliargs"
 	"go-boilerplate/scripts/setup/lib/files"
 	"go-boilerplate/scripts/setup/lib/textline"
 )
 
-const (
-	envDir      = "env"
-	openapiFile = "openapi/openapi.yaml"
-	copilotFile = ".github/copilot-instructions.md"
-)
-
 var errRequired = xerrors.New("--app-name、--openapi-title、--copilot-title をすべて指定してください")
-
-type metadata struct {
-	appName      string
-	openapiTitle string
-	copilotTitle string
-}
-
-type edit struct {
-	file   string
-	prefix string
-	line   string
-}
 
 func main() {
 	os.Exit(cliargs.Main(run, os.Args[1:], os.Stdout, os.Stderr))
 }
 
 func run(root string, args []string, stdout, stderr io.Writer) error {
-	var given metadata
+	var given appmetadata.Values
 
 	flags, dryRun := cliargs.New("replace-app-metadata", stderr)
-	flags.StringVar(&given.appName, "app-name", "", "アプリケーション名（env の APP_NAME に反映）")
-	flags.StringVar(&given.openapiTitle, "openapi-title", "", "OpenAPI 仕様の title")
-	flags.StringVar(&given.copilotTitle, "copilot-title", "", "Copilot 指示書の先頭見出し")
+	flags.StringVar(&given.AppName, "app-name", "", "アプリケーション名（env の APP_NAME に反映）")
+	flags.StringVar(&given.OpenAPITitle, "openapi-title", "", "OpenAPI 仕様の title")
+	flags.StringVar(&given.CopilotTitle, "copilot-title", "", "Copilot 指示書の先頭見出し")
 
 	if _, err := cliargs.Parse(flags, args, 0); err != nil {
 		return err
 	}
 
-	if given.appName == "" || given.openapiTitle == "" || given.copilotTitle == "" {
+	if given.AppName == "" || given.OpenAPITitle == "" || given.CopilotTitle == "" {
 		return errRequired
 	}
 
@@ -64,17 +46,17 @@ func run(root string, args []string, stdout, stderr io.Writer) error {
 	return xerrors.Wrap(err, "結果を書き出せません")
 }
 
-func replace(root string, given metadata, dryRun bool) (string, error) {
-	edits, err := plan(root, given)
+func replace(root string, given appmetadata.Values, dryRun bool) (string, error) {
+	fields, err := appmetadata.Fields(root, given)
 	if err != nil {
 		return "", err
 	}
 
 	var changed []string
 
-	for _, e := range edits {
-		updated, err := files.Update(root, e.file, func(content string) (string, error) {
-			replaced, _ := textline.Replace(content, textline.Line{Prefix: e.prefix, Text: e.line})
+	for _, field := range fields {
+		updated, err := files.Update(root, field.File, func(content string) (string, error) {
+			replaced, _ := textline.Replace(content, field.Line)
 
 			return replaced, nil
 		}, dryRun)
@@ -83,7 +65,7 @@ func replace(root string, given metadata, dryRun bool) (string, error) {
 		}
 
 		if updated {
-			changed = append(changed, e.file)
+			changed = append(changed, field.File)
 		}
 	}
 
@@ -98,24 +80,4 @@ func replace(root string, given metadata, dryRun bool) (string, error) {
 
 	return fmt.Sprintf("%s: %dファイル\n- %s\n\n注意: OpenAPI の生成物を更新するには make gen-api を実行してください。\n",
 		label, len(changed), strings.Join(changed, "\n- ")), nil
-}
-
-func plan(root string, given metadata) ([]edit, error) {
-	entries, err := os.ReadDir(filepath.Join(root, envDir))
-	if err != nil {
-		return nil, xerrors.Wrap(err, envDir+" を列挙できません")
-	}
-
-	var edits []edit
-
-	for _, entry := range entries {
-		if entry.Type().IsRegular() && strings.HasPrefix(entry.Name(), ".env") {
-			edits = append(edits, edit{file: envDir + "/" + entry.Name(), prefix: "APP_NAME=", line: "APP_NAME=" + given.appName})
-		}
-	}
-
-	return append(edits,
-		edit{file: openapiFile, prefix: "  title: ", line: "  title: " + given.openapiTitle},
-		edit{file: copilotFile, prefix: "# ", line: "# " + given.copilotTitle},
-	), nil
 }

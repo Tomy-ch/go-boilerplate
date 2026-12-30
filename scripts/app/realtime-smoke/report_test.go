@@ -255,7 +255,7 @@ func Test_cleanupContext(t *testing.T) {
 	cancel()
 
 	ctx, cleanup := cleanupContext(parent)
-	defer cleanup()
+	t.Cleanup(cleanup)
 
 	require.NoError(t, ctx.Err(), "親の cancel を引き継がない")
 

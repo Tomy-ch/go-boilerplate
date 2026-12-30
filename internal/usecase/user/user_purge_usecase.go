@@ -12,6 +12,7 @@ import (
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/boundary/clock"
 	"go-boilerplate/internal/usecase/boundary/tx"
+	"go-boilerplate/internal/usecase/user/command"
 	"go-boilerplate/pkg/uuid"
 )
 
@@ -52,6 +53,7 @@ type purgeUsecase struct {
 	userRepo     user.Repository
 	purchaseRepo purchase.Repository
 	inquiryRepo  inquiry.Repository
+	purgeCmd     command.CommandService
 }
 
 // purgeBatchResult は、1 バッチ分の物理削除の結果です。
@@ -78,6 +80,7 @@ func NewPurge(
 	userRepo user.Repository,
 	purchaseRepo purchase.Repository,
 	inquiryRepo inquiry.Repository,
+	purgeCmd command.CommandService,
 ) PurgeUsecase {
 	return &purgeUsecase{
 		tracer:       tf.Usecase(),
@@ -86,6 +89,7 @@ func NewPurge(
 		userRepo:     userRepo,
 		purchaseRepo: purchaseRepo,
 		inquiryRepo:  inquiryRepo,
+		purgeCmd:     purgeCmd,
 	}
 }
 
@@ -161,7 +165,7 @@ func (u *purgeUsecase) purgeBatch(
 			return batch, nil
 		}
 
-		purged, err := u.userRepo.PurgeByIDs(ctx, targets)
+		purged, err := u.purgeCmd.PurgeWithdrawnUsers(ctx, targets)
 		if err != nil {
 			return purgeBatchResult{}, err
 		}
