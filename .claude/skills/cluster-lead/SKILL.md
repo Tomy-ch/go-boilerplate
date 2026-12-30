@@ -162,6 +162,10 @@ waits on a permission prompt or on an answer. Agreed waits drop out of the summa
 - With the same hand that records a merge or promotion completion, check the ledger and signal the waits it satisfies.
 - At breaks (when a promotion finishes, after compaction), ask the idle windows for a three-line status (assignment
   and what remains, why it is stopped, what remains that can start right now), and rebuild the ledger.
+- At the same breaks, compare the open PRs (`make ci-queue`) with the ledger's assignments. Settle on the spot a PR
+  whose checks are green but which nobody reported, and one that was reported but is still not merged: ask the worker
+  about the first, and put the second in the queue once §4 holds. Then tell the owner, in one line each, what waits and
+  for whom, without being asked. Leave PRs that are not in the ledger alone.
 
 ## 7. Records and reports
 

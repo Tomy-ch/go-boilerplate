@@ -15,7 +15,8 @@ What `/cluster-worker` leaves to this repository. `local.md` is `.claude/skills/
 
 It does not go through `/impl-issue`, so what *AI Modification Scope* of `AGENTS.md` permits by default is its whole surface
 unless the owner approved more. The order is: a written plan if the first instruction asks for one, implementation,
-`/settle-comments`, `/commit`, the reviews, `/submit-pr`, runtime verification when an HTTP path changed, then `merge 可`.
+`/settle-comments`, `/commit`, the reviews, `/submit-pr`, runtime verification when an HTTP path changed, then `merge 可`. Clean up temporary
+databases and files as `/impl-issue` Step 9 says.
 
 ## 3. A second assignment in the same worktree
 
