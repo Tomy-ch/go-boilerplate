@@ -41,6 +41,8 @@ on:
       - '.makefiles/node/**'
       - '.makefiles/**.mk'
       - '.makefiles/README*.md'
+      - '.claude/skills/**'
+      - '.codex/skills/**'
       - '.codex/scripts/gh-pr-merge.sh'
       - '.codex/scripts/make-ai.sh'
       - '.agents/closed-loop/marks.sh'
