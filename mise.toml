@@ -30,7 +30,7 @@ lefthook = "2.3.3"
 # Rust ベース（標準レジストリで解決可）
 # エージェントの Bash 出力を圧縮するトークンプロキシ。make target が呼ぶのではなく
 # アシスタントのフックが host で直接呼ぶ点が、ここの他の宣言と違う。
-rtk = "0.51.0"
+rtk = "0.52.0"
 
 # Rust ベース（backend 明示）
 "aqua:zizmorcore/zizmor" = "1.33.1"
