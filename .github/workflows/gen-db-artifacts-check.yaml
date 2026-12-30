@@ -23,6 +23,8 @@ on:
       - 'internal/infrastructure/rdb/driver/**'
       - 'scripts/app/dao-gen/**'
       - 'scripts/workflow/gen-diff-report/**'
+      - 'pkg/exec/**'
+      - 'pkg/xerrors/**'
       - 'env/.env'
       - 'env/.env.ci'
   workflow_dispatch:

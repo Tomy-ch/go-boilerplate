@@ -19,7 +19,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -27,6 +26,7 @@ import (
 	"time"
 
 	"go-boilerplate/pkg/xerrors"
+	"go-boilerplate/scripts/lib/command"
 	"go-boilerplate/scripts/lib/ghfiles"
 	"go-boilerplate/scripts/lib/pinlock"
 	"go-boilerplate/scripts/lib/pinselection"
@@ -687,7 +687,7 @@ func resolveSHA(ctx context.Context, repo, tag string) (string, error) {
 	defer cancel()
 	url := "https://github.com/" + repo
 	// --end-of-options 以降を確実に ref 名として扱わせ、`-` 始まりの tag のオプション誤解釈を防ぐ。
-	out, err := exec.CommandContext(cctx, "git", "ls-remote", url, "--end-of-options", tag, tag+"^{}").Output() //nolint:gosec // 参照名は workflow 由来
+	out, err := command.New(cctx, "git", "ls-remote", url, "--end-of-options", tag, tag+"^{}").Output()
 	if err != nil {
 		return "", xerrors.Wrap(err, "git ls-remote")
 	}

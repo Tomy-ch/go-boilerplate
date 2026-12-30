@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"go-boilerplate/pkg/xerrors"
+	"go-boilerplate/scripts/lib/command"
 	"go-boilerplate/scripts/lib/ghtarget"
 )
 
@@ -654,7 +655,7 @@ func output(name string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
 
-	out, err := exec.CommandContext(ctx, name, args...).Output() //nolint:gosec // 引数は本ファイル内の固定値
+	out, err := command.New(ctx, name, args...).Output()
 	if err != nil {
 		return "", xerrors.Wrap(err, "failed: "+name+" "+strings.Join(args, " "))
 	}

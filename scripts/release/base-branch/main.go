@@ -28,13 +28,13 @@ import (
 	"io"
 	"log"
 	"os"
-	"os/exec"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
 	"go-boilerplate/pkg/xerrors"
+	"go-boilerplate/scripts/lib/command"
 )
 
 const (
@@ -113,7 +113,11 @@ func lsRemoteReleases() (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, "git", "ls-remote", "--heads", remoteName, refPrefix+releasePrefix+"*")
+	return lsRemoteHeads(ctx)
+}
+
+func lsRemoteHeads(ctx context.Context) (string, error) {
+	cmd := command.New(ctx, "git", "ls-remote", "--heads", remoteName, refPrefix+releasePrefix+"*")
 	// git の失敗理由（認証・名前解決）はそのまま利用者へ見せる。握り潰すと
 	// 「リリースラインが無い」との区別が付かなくなる。
 	cmd.Stderr = os.Stderr

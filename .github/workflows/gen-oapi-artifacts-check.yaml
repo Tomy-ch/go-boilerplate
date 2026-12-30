@@ -17,6 +17,9 @@ on:
       - 'mise.tool.toml'
       - 'docs/openapi/index.html'
       - 'scripts/workflow/gen-diff-report/**'
+      - 'pkg/exec/**'
+      - 'pkg/xerrors/**'
+      - 'go.mod'
   workflow_dispatch:
 
 permissions:
