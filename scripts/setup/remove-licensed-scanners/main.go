@@ -27,6 +27,10 @@ import (
 const (
 	pinFile           = ".github/actions-pin.toml"
 	docsCommitSubject = "Docs: 撤去したスキャナの記述を README から落とす"
+	setupDir          = "scripts/setup"
+	toolName          = "remove-licensed-scanners"
+	toolDir           = setupDir + "/" + toolName
+	sharedDir         = "lib"
 )
 
 type remover struct {
@@ -51,7 +55,7 @@ func main() {
 }
 
 func run(ctx context.Context, dir string, args []string, stdout, stderr io.Writer) error {
-	flags, dryRun := cliargs.New("remove-licensed-scanners", stderr)
+	flags, dryRun := cliargs.New(toolName, stderr)
 	if _, err := cliargs.Parse(flags, args, 0); xerrors.Is(err, flag.ErrHelp) {
 		return nil
 	} else if err != nil {
@@ -132,7 +136,10 @@ func (r *remover) remove(ctx context.Context, target scanner) (bool, error) {
 		return false, err
 	}
 
-	gone := target.allPaths()
+	gone, err := r.gonePaths(target)
+	if err != nil {
+		return false, err
+	}
 
 	baseline, err := r.prunedBaseline(gone)
 	if err != nil {
@@ -167,6 +174,28 @@ func (r *remover) remove(ctx context.Context, target scanner) (bool, error) {
 	}
 
 	return true, r.commit(ctx, touched, target.commitSubject)
+}
+
+// gonePaths は、target と一緒に消すパスを返す。この道具も消すときは、共有の部品を、使う道具がほかに残らない場合だけ含める。
+func (r *remover) gonePaths(target scanner) ([]string, error) {
+	paths := target.allPaths()
+	if !slices.Contains(paths, toolDir) {
+		return paths, nil
+	}
+
+	entries, err := os.ReadDir(filepath.Join(r.root, filepath.FromSlash(setupDir)))
+	if err != nil {
+		return nil, xerrors.Wrap(err, setupDir+" を読めません")
+	}
+
+	survives := slices.ContainsFunc(entries, func(entry fs.DirEntry) bool {
+		return entry.IsDir() && entry.Name() != sharedDir && entry.Name() != toolName
+	})
+	if survives {
+		return paths, nil
+	}
+
+	return append(paths, setupDir+"/"+sharedDir), nil
 }
 
 func (r *remover) countPresent(paths []string) (int, error) {
@@ -439,6 +468,10 @@ func (r *remover) checkTargets(targets []scanner) error {
 		}
 
 		if err := r.checkEdits(target, target.transformer(present)); err != nil {
+			return err
+		}
+
+		if _, err := r.gonePaths(target); err != nil {
 			return err
 		}
 

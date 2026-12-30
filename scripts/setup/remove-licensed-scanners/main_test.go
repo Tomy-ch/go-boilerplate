@@ -111,6 +111,35 @@ func products() []scanner {
 	}
 }
 
+const (
+	sharedFile    = "scripts/setup/lib/files/files.go"
+	setupToolFile = toolDir + "/main.go"
+	otherToolFile = "scripts/setup/other-tool/main.go"
+)
+
+// newSetupRepository は、newRepository に、この道具と共有の部品と、extra のファイルを足したリポジトリを作る。
+func newSetupRepository(t *testing.T, extra ...string) string {
+	t.Helper()
+
+	root := newRepository(t)
+	for _, rel := range append([]string{"scripts/setup/README.md", setupToolFile, sharedFile}, extra...) {
+		write(t, root, rel, "本文\n")
+	}
+
+	git(t, root, "add", "-A")
+	git(t, root, "commit", "--quiet", "-m", "Chore: 道具を足す")
+
+	return root
+}
+
+// setupProducts は、beta と一緒にこの道具を消す products を返す。
+func setupProducts() []scanner {
+	declared := products()
+	declared[1].toolPaths = []string{toolDir}
+
+	return declared
+}
+
 func newRemover(root string, dryRun bool) (*remover, *bytes.Buffer) {
 	var output bytes.Buffer
 
@@ -318,6 +347,49 @@ func Test_remover_removeAll(t *testing.T) {
 			require.NoError(t, second.removeAll(t.Context(), products()))
 			assert.Contains(t, output.String(), "▶ Alpha\n  - 撤去済みのため変更はありません\n")
 			assert.Equal(t, "CI: Beta を撤去する", subjects(t, root)[3])
+		})
+
+		t.Run("ほかの道具が残っていれば、共有の部品を消さない", func(t *testing.T) {
+			t.Parallel()
+
+			root := newSetupRepository(t, otherToolFile)
+			target, output := newRemover(root, false)
+
+			require.NoError(t, target.removeAll(t.Context(), setupProducts()))
+			assert.NoDirExists(t, filepath.Join(root, filepath.FromSlash(toolDir)))
+			assert.FileExists(t, filepath.Join(root, filepath.FromSlash(sharedFile)))
+			assert.NotContains(t, output.String(), "scripts/setup/lib")
+		})
+
+		t.Run("ほかの道具が先に消えていれば、共有の部品も道具と同じコミットで消す", func(t *testing.T) {
+			t.Parallel()
+
+			root := newSetupRepository(t, otherToolFile)
+			git(t, root, "rm", "--quiet", otherToolFile)
+			git(t, root, "commit", "--quiet", "-m", "Chore: ほかの道具を消す")
+
+			target, _ := newRemover(root, false)
+
+			require.NoError(t, target.removeAll(t.Context(), setupProducts()))
+			assert.NoDirExists(t, filepath.Join(root, "scripts/setup/lib"))
+			assert.FileExists(t, filepath.Join(root, "scripts/setup/README.md"))
+			assert.Empty(t, git(t, root, "status", "--porcelain"))
+
+			product := strings.Split(git(t, root, "show", "--format=%s", "--name-only", "HEAD~1"), "\n")
+			assert.Equal(t, "CI: Beta を撤去する", product[0])
+			assert.Subset(t, product, []string{setupToolFile, sharedFile})
+		})
+
+		t.Run("dry-run では、共有の部品を消す物に挙げて、消さない", func(t *testing.T) {
+			t.Parallel()
+
+			root := newSetupRepository(t)
+			target, output := newRemover(root, true)
+
+			require.NoError(t, target.removeAll(t.Context(), setupProducts()))
+			assert.Contains(t, output.String(), "  - "+toolDir+"\n  - scripts/setup/lib\n")
+			assert.FileExists(t, filepath.Join(root, filepath.FromSlash(sharedFile)))
+			assert.Empty(t, git(t, root, "status", "--porcelain"))
 		})
 	})
 
@@ -593,6 +665,65 @@ func Test_remover_remove(t *testing.T) {
 	})
 }
 
+func Test_remover_gonePaths(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("この道具を消さない製品では、共有の部品を含めない", func(t *testing.T) {
+			t.Parallel()
+
+			root := newSetupRepository(t)
+			target, _ := newRemover(root, false)
+
+			got, err := target.gonePaths(setupProducts()[0])
+
+			require.NoError(t, err)
+			assert.Equal(t, []string{alphaWorkflow, "alpha.properties"}, got)
+		})
+
+		t.Run("ほかの道具が残っていれば、共有の部品を含めない", func(t *testing.T) {
+			t.Parallel()
+
+			root := newSetupRepository(t, otherToolFile)
+			target, _ := newRemover(root, false)
+
+			got, err := target.gonePaths(setupProducts()[1])
+
+			require.NoError(t, err)
+			assert.Equal(t, []string{betaWorkflow, toolDir}, got)
+		})
+
+		t.Run("残るのがこの道具とファイルだけなら、共有の部品を含める", func(t *testing.T) {
+			t.Parallel()
+
+			root := newSetupRepository(t)
+			target, _ := newRemover(root, false)
+
+			got, err := target.gonePaths(setupProducts()[1])
+
+			require.NoError(t, err)
+			assert.Equal(t, []string{betaWorkflow, toolDir, "scripts/setup/lib"}, got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("道具の置き場を読めなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			target, _ := newRemover(t.TempDir(), false)
+
+			_, err := target.gonePaths(setupProducts()[1])
+
+			require.ErrorIs(t, err, os.ErrNotExist)
+			require.ErrorContains(t, err, "scripts/setup を読めません")
+		})
+	})
+}
+
 func Test_remover_countPresent(t *testing.T) {
 	t.Parallel()
 
@@ -805,6 +936,14 @@ func Test_remover_checkTargets(t *testing.T) {
 			target, _ := newRemover(newRepository(t), false)
 
 			require.ErrorContains(t, target.checkTargets([]scanner{{paths: []string{guide + "/child"}}}), "の有無を確かめられません")
+		})
+
+		t.Run("道具の置き場を読めなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			target, _ := newRemover(newRepository(t), false)
+
+			require.ErrorContains(t, target.checkTargets(setupProducts()), "scripts/setup を読めません")
 		})
 	})
 }
