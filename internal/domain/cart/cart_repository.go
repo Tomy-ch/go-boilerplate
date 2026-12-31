@@ -8,12 +8,6 @@ import (
 	"go-boilerplate/pkg/uuid"
 )
 
-// GuestCartRef は、ゲストカートの ID と有効期限です。
-type GuestCartRef struct {
-	id        uuid.UUID
-	expiresAt time.Time
-}
-
 // Repository は、カート集約の永続化を抽象化します。明細だけを対象とする書き込みは持ちません。
 type Repository interface {
 	// FindBySessionToken は、セッショントークンからカートを明細込みで取得します。
@@ -72,11 +66,3 @@ type Repository interface {
 	// 片方だけを変更してはなりません。
 	DeleteExpired(ctx context.Context, now time.Time, limit int32) (int, error)
 }
-
-// NewGuestCartRef は、保存された ID と有効期限からゲストカートの参照を作ります。
-func NewGuestCartRef(id uuid.UUID, expiresAt time.Time) GuestCartRef {
-	return GuestCartRef{id: id, expiresAt: expiresAt}
-}
-
-// ID は、ゲストカートの ID を返します。
-func (r GuestCartRef) ID() uuid.UUID { return r.id }

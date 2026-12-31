@@ -38,11 +38,16 @@ Repository は **Aggregate の永続化（CRUD）** を担います。検索・�
 |---|---|---|
 |目的|Aggregate の永続化|ユースケース固有の検索|
 |interface 配置|Domain 層|Usecase 層|
-|返却型|Domain Entity|DTO（表示用の射影）|
-|不変条件|Domain constructor で保証|関与しない|
+|典型的な返却型|Domain エンティティまたは Domain の参照値|DTO（表示用の射影）|
+|不変条件|集約の再構築時に Domain のコンストラクタで保証|関与しない|
 |トランザクション|Usecase が制御（`tx.Manager`）|原則 読み取り専用|
 
 この分離により、Repository は Aggregate の整合性に集中でき、検索パフォーマンスの最適化は QS に委ねることができます。
+
+呼び出し元が候補を特定する、または集約を取得するか判断するだけの場合、Repository は担当集約の Domain の参照値を返せます。
+参照値に持たせるのは、その判断に必要な識別子と状態だけです。型と振る舞いは集約の Domain パッケージに置き、
+生成モデルは Infrastructure 内で使います。集約の振る舞いを実行したり状態を変えたりする場合は、
+必要なトランザクションとロックのもとで集約全体を取得します。
 
 > **参照マスタの例外（返却型 / JOIN）。** Repository の読み取りは、*固定の参照マスタ*（独立した書き込み
 > ライフサイクルを持たない enum 相当の参照データで、必須かつ一意に定まる FK からたどれるもの）を JOIN し、
@@ -175,7 +180,7 @@ entity, err := <aggregate>.New(
 
 - 生成したモデルをそのまま上位層へ返さない
 - Domain constructor を利用する
-- Repository は Row / Model を Domain エンティティへ詰め替えて返す
+- 行を Repository の契約で定めた Domain エンティティまたは Domain の参照値に変換する
 - 変換がコンストラクタの直呼び以上になる場合、または複数のメソッドで再利用する場合は、非公開ヘルパーへ
   切り出し `rowToXxx`（単体）/ `rowsToXxx`（スライス）と命名する。名前を固定しておくことで、周囲にある
   取得系ヘルパーと変換処理を読み分けられる。
@@ -704,7 +709,7 @@ return <Aggregate>DTO{
 }
 ```
 
-Repository は **Domain エンティティのみ返却**します。
+Repository は、集約の読み取りでは Domain エンティティを、候補確認では Domain の参照値を返します。
 
 ```go
 return <aggregate>.New(...)

@@ -64,7 +64,7 @@ Repository is the layer that **implements the Domain Repository Interface**.
 Main responsibilities
 
 - DAO query execution
-- Row → Domain entity conversion
+- Convert rows to Domain entities or domain reference values
 - DB error normalization
 
 Important: **Repository does not contain business logic**

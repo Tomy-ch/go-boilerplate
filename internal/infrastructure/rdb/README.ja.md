@@ -63,7 +63,7 @@ Repository は **Domain の Repository Interface を実装する層**です。
 主な責務
 
 - DAO のクエリ実行
-- Row → Domain エンティティ変換
+- 行を Domain エンティティまたは Domain の参照値へ変換
 - DB エラー正規化
 
 重要: **Repository はビジネスロジックを持たない**
