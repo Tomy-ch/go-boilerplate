@@ -65,72 +65,13 @@ func Test_rowToPurchaseDetail(t *testing.T) {
 	})
 }
 
-func Test_groupPurchaseDetails(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("購入IDごとに明細を振り分け、取得順を保つ", func(t *testing.T) {
-			t.Parallel()
-
-			first := uuidtestkit.NewTestFromSalt(t, "grp_purchase_1")
-			second := uuidtestkit.NewTestFromSalt(t, "grp_purchase_2")
-			price := decimaltestkit.MustParse(t, "10")
-			rows := []*model.PurchaseDetail{
-				newDetailRow(t, "grp_d1", first, price),
-				newDetailRow(t, "grp_d2", second, price),
-				newDetailRow(t, "grp_d3", first, price),
-				newDetailRow(t, "grp_d4", first, price),
-			}
-
-			actual, err := groupPurchaseDetails(rows)
-			require.NoError(t, err)
-
-			require.Len(t, actual, 2)
-			require.Len(t, actual[first], 3)
-			assert.Equal(t, rows[0].ID, actual[first][0].ID())
-			assert.Equal(t, rows[2].ID, actual[first][1].ID())
-			assert.Equal(t, rows[3].ID, actual[first][2].ID())
-			assert.Equal(t, 3, cap(actual[first]))
-			require.Len(t, actual[second], 1)
-			assert.Equal(t, rows[1].ID, actual[second][0].ID())
-		})
-
-		t.Run("明細行が空の場合、空のマップを返す", func(t *testing.T) {
-			t.Parallel()
-
-			actual, err := groupPurchaseDetails(nil)
-			require.NoError(t, err)
-
-			assert.Empty(t, actual)
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("単価が価格として不正な明細が含まれる場合、再構築エラーを返す", func(t *testing.T) {
-			t.Parallel()
-
-			purchaseID := uuidtestkit.NewTestFromSalt(t, "grp_invalid_purchase")
-			rows := []*model.PurchaseDetail{
-				newDetailRow(t, "grp_invalid", purchaseID, decimaltestkit.MustParse(t, "-1")),
-			}
-
-			_, err := groupPurchaseDetails(rows)
-			require.ErrorIs(t, err, apperror.ErrInternal)
-		})
-	})
-}
-
 func Test_rowToPurchase(t *testing.T) {
 	t.Parallel()
 
 	at := time.Date(2026, time.June, 1, 0, 0, 0, 0, time.UTC)
-	newRow := func(t *testing.T) joinedPurchase {
+	newRow := func(t *testing.T) *model.Purchase {
 		t.Helper()
-		return joinedPurchase{
+		return &model.Purchase{
 			ID:             uuidtestkit.NewTestFromSalt(t, "row_purchase"),
 			Code:           "row-code",
 			UserID:         uuidtestkit.NewTestFromSalt(t, "row_user"),
@@ -143,7 +84,7 @@ func Test_rowToPurchase(t *testing.T) {
 			PaidAt:         new(at.Add(time.Hour)),
 			CreatedAt:      at.Add(5 * time.Hour),
 			UpdatedAt:      at.Add(6 * time.Hour),
-			StatusCode:     7,
+			Status:         &model.PurchaseStatus{Code: 7},
 		}
 	}
 	newWant := func(t *testing.T, detail storedDetail) purchaseSnapshot {
@@ -193,7 +134,7 @@ func Test_rowToPurchase(t *testing.T) {
 			detail := newDetail(t)
 			couponID := uuidtestkit.NewTestFromSalt(t, "row_coupon")
 			row, want := newRow(t), newWant(t, detail)
-			row.StatusCode, want.StatusCode = 9, 9
+			row.Status.Code, want.StatusCode = 9, 9
 			row.ShippedAt, want.ShippedAt = new(at.Add(3*time.Hour)), new(at.Add(3*time.Hour))
 			row.DeliveredAt, want.DeliveredAt = new(at.Add(4*time.Hour)), new(at.Add(4*time.Hour))
 			row.CouponID, want.CouponID = &couponID, &couponID
@@ -210,7 +151,7 @@ func Test_rowToPurchase(t *testing.T) {
 
 			detail := newDetail(t)
 			row, want := newRow(t), newWant(t, detail)
-			row.StatusCode, want.StatusCode = 6, 6
+			row.Status.Code, want.StatusCode = 6, 6
 			row.CanceledAt, want.CanceledAt = new(at.Add(2*time.Hour)), new(at.Add(2*time.Hour))
 
 			got, err := rowToPurchase(row, []purchase.PurchaseDetail{newDomainDetail(t, detail)})
@@ -222,6 +163,17 @@ func Test_rowToPurchase(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("状態の関連が無ければErrInternalを返す", func(t *testing.T) {
+			t.Parallel()
+
+			row := newRow(t)
+			row.Status = nil
+			got, err := rowToPurchase(row, []purchase.PurchaseDetail{newDomainDetail(t, newDetail(t))})
+
+			require.ErrorIs(t, err, apperror.ErrInternal)
+			assert.Nil(t, got)
+		})
 
 		t.Run("明細が無く再構築できない場合はErrInternalを返す", func(t *testing.T) {
 			t.Parallel()

@@ -56,10 +56,11 @@ const (
 		INNER JOIN pg_class AS c ON c.oid = l.relation
 		WHERE l.pid = pg_backend_pid() AND l.mode = 'RowShareLock' AND c.relkind = 'r'
 		ORDER BY c.relname`
-	readMasterTablesSQL = `SELECT COUNT(DISTINCT relation)
-		FROM pg_locks
-		WHERE pid = pg_backend_pid()
-			AND relation IN ('product_statuses'::regclass, 'product_categories'::regclass)`
+	readMasterTablesSQL = `SELECT DISTINCT c.relname::text
+		FROM pg_locks AS l
+		INNER JOIN pg_class AS c ON c.oid = l.relation
+		WHERE l.pid = pg_backend_pid()
+			AND l.relation IN ('product_statuses'::regclass, 'product_categories'::regclass)`
 	requiredMastersSQL = `SELECT COUNT(*)
 		FROM pg_attribute AS a
 		INNER JOIN pg_constraint AS c ON c.conrelid = a.attrelid AND c.conkey = ARRAY[a.attnum]
@@ -310,24 +311,25 @@ func assertOwnMastersAndImage(
 	assert.Equal(t, want.id+".png", actual.Images()[0].ImagePath())
 }
 
-// assertCountJoins は、count が、コードの条件があるときだけ、状態とカテゴリの表を読むことを検証します。
-// 読んだ表のロックは tx の終わりまで残るので、それを数えます。
-func assertCountJoins(
-	ctx context.Context, t *testing.T, db driver.DatabaseDriver,
-	count func(context.Context, domainproduct.SearchFilter) (int64, error),
-) {
+// assertCountMasterReads は、集計後にトランザクションに残るロックから、条件ごとに参照したマスタの表名を検証します。
+func assertCountMasterReads(t *testing.T, db driver.DatabaseDriver, count func(context.Context, domainproduct.SearchFilter) (int64, error)) {
 	t.Helper()
-	readMasters := func(filter domainproduct.SearchFilter) int {
-		_, err := count(ctx, filter)
-		require.NoError(t, err)
-		var tables int
-		require.NoError(t, driver.Gorm(driver.WithQueryName(ctx, "product.test_read_master_tables"), db).Raw(readMasterTablesSQL).Scan(&tables).Error)
+	txm := testkit.NewTestTransactionRunner(t)
+	readMasters := func(filter domainproduct.SearchFilter) []string {
+		var tables []string
+		txm.WithinTx(func(ctx context.Context) {
+			_, err := count(ctx, filter)
+			require.NoError(t, err)
+			require.NoError(t, driver.Gorm(driver.WithQueryName(ctx, "product.test_read_master_tables"), db).
+				Raw(readMasterTablesSQL).Scan(&tables).Error)
+		})
 		return tables
 	}
 
-	assert.Zero(t, readMasters(domainproduct.SearchFilter{}))
-	assert.Zero(t, readMasters(domainproduct.SearchFilter{CategoryCodes: []int16{}, StatusCodes: []int16{}}))
-	assert.Equal(t, 2, readMasters(domainproduct.SearchFilter{CategoryCodes: []int16{categoryCodeElectronics}}))
+	assert.Empty(t, readMasters(domainproduct.SearchFilter{}))
+	assert.Empty(t, readMasters(domainproduct.SearchFilter{CategoryCodes: []int16{}, StatusCodes: []int16{}}))
+	assert.Equal(t, []string{"product_categories"}, readMasters(domainproduct.SearchFilter{CategoryCodes: []int16{categoryCodeElectronics}}))
+	assert.Equal(t, []string{"product_statuses"}, readMasters(domainproduct.SearchFilter{StatusCodes: []int16{statusCodeInStock}}))
 }
 
 // assertSinglePages は、1 件ずつのページが wantIDs の順に並び、その後が空になることを検証します。
@@ -380,6 +382,11 @@ func Test_repository_FindPublishedList(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
+		assertProductImagesPreloaded(t, "product.find_published_list",
+			func(ctx context.Context, repo domainproduct.Repository, keyword string, _ []uuid.UUID) (domainproduct.Products, error) {
+				return repo.FindPublishedList(ctx, domainproduct.ListParams{Keyword: &keyword, Limit: 2})
+			})
+
 		t.Run("降順で先頭ページとafter境界がkeyset安定順に次ページを返し未公開行は除外される", func(t *testing.T) {
 			t.Parallel()
 
@@ -421,7 +428,6 @@ func Test_repository_FindPublishedList(t *testing.T) {
 				assert.Equal(t, mustParse(t, mid), secondPage[0].ID())
 				assert.Equal(t, mustParse(t, old), secondPage[1].ID())
 
-				// 未公開(NULL)行はどのページにも現れない。
 				all, err := repo.FindPublishedList(ctx, domainproduct.ListParams{
 					Keyword:   new(probeKeyword),
 					Limit:     100,
@@ -1135,9 +1141,7 @@ func Test_repository_CountPublished(t *testing.T) {
 		t.Run("コードの条件が無ければ、状態とカテゴリの表を読まずに数える", func(t *testing.T) {
 			t.Parallel()
 
-			txm.WithinTx(func(ctx context.Context) {
-				assertCountJoins(ctx, t, testDB, repo.CountPublished)
-			})
+			assertCountMasterReads(t, testDB, repo.CountPublished)
 		})
 	})
 
@@ -1341,7 +1345,9 @@ func Test_rowToProduct(t *testing.T) {
 					domainproduct.ImageAttributes{ImagePath: "products/earphone.png", DisplaySort: 1},
 				),
 			}
-			got, err := rowToProduct(productRow{Product: row, StatusName: "在庫あり", CategoryName: "電子機器"}, images)
+			row.Status = &model.ProductStatus{Name: "在庫あり"}
+			row.Category = &model.ProductCategory{Name: "電子機器"}
+			got, err := rowToProduct(&row, images)
 			require.NoError(t, err)
 			assert.Equal(t, id, got.ID())
 			assert.Equal(t, "商品", got.Name())
@@ -1378,7 +1384,9 @@ func Test_rowToProduct(t *testing.T) {
 				PublishedAt: new(publishedAt),
 				CreatedAt:   testCreatedAt,
 			}
-			got, err := rowToProduct(productRow{Product: row, StatusName: "在庫あり", CategoryName: "電子機器"}, nil)
+			row.Status = &model.ProductStatus{Name: "在庫あり"}
+			row.Category = &model.ProductCategory{Name: "電子機器"}
+			got, err := rowToProduct(&row, nil)
 			assert.Nil(t, got)
 			require.ErrorIs(t, err, apperror.ErrInternal)
 		})
@@ -1395,7 +1403,9 @@ func Test_rowToProduct(t *testing.T) {
 				PublishedAt: new(publishedAt),
 				CreatedAt:   testCreatedAt,
 			}
-			got, err := rowToProduct(productRow{Product: row, StatusName: "", CategoryName: "電子機器"}, nil)
+			row.Status = &model.ProductStatus{Name: ""}
+			row.Category = &model.ProductCategory{Name: "電子機器"}
+			got, err := rowToProduct(&row, nil)
 			assert.Nil(t, got)
 			require.ErrorIs(t, err, apperror.ErrInternal)
 		})
@@ -1412,7 +1422,9 @@ func Test_rowToProduct(t *testing.T) {
 				PublishedAt: new(publishedAt),
 				CreatedAt:   testCreatedAt,
 			}
-			got, err := rowToProduct(productRow{Product: row, StatusName: "在庫あり", CategoryName: ""}, nil)
+			row.Status = &model.ProductStatus{Name: "在庫あり"}
+			row.Category = &model.ProductCategory{Name: ""}
+			got, err := rowToProduct(&row, nil)
 			assert.Nil(t, got)
 			require.ErrorIs(t, err, apperror.ErrInternal)
 		})
@@ -1430,7 +1442,9 @@ func Test_rowToProduct(t *testing.T) {
 				LockVersion: 0,
 				CreatedAt:   testCreatedAt,
 			}
-			got, err := rowToProduct(productRow{Product: row, StatusName: "在庫あり", CategoryName: "電子機器"}, nil)
+			row.Status = &model.ProductStatus{Name: "在庫あり"}
+			row.Category = &model.ProductCategory{Name: "電子機器"}
+			got, err := rowToProduct(&row, nil)
 			assert.Nil(t, got)
 			require.ErrorIs(t, err, apperror.ErrInternal)
 			require.NotErrorIs(t, err, domainproduct.ErrInvalidVersion)
@@ -3051,7 +3065,12 @@ func Test_repository_FindByIDs(t *testing.T) {
 	assertBatchProductFetchContract(
 		t, testDB,
 		"cccccccc-0000-4000-8002-", "FINDS", []string{}, repo.FindByIDs,
-		assertProductImagesPreloaded,
+		func(t *testing.T) {
+			assertProductImagesPreloaded(t, "product.find_by_ids",
+				func(ctx context.Context, repo domainproduct.Repository, _ string, ids []uuid.UUID) (domainproduct.Products, error) {
+					return repo.FindByIDs(ctx, ids)
+				})
+		},
 	)
 }
 
@@ -3095,6 +3114,11 @@ func Test_repository_FindAllList(t *testing.T) {
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
+
+		assertProductImagesPreloaded(t, "product.find_all_list",
+			func(ctx context.Context, repo domainproduct.Repository, keyword string, _ []uuid.UUID) (domainproduct.Products, error) {
+				return repo.FindAllList(ctx, domainproduct.AllListParams{SearchFilter: domainproduct.SearchFilter{Keyword: &keyword}, Limit: 2})
+			})
 
 		t.Run("降順で先頭ページとafter境界がkeyset安定順に次ページを返し未公開行も含まれる", func(t *testing.T) {
 			t.Parallel()
@@ -3431,9 +3455,7 @@ func Test_repository_CountAll(t *testing.T) {
 		t.Run("コードの条件が無ければ、状態とカテゴリの表を読まずに数える", func(t *testing.T) {
 			t.Parallel()
 
-			txm.WithinTx(func(ctx context.Context) {
-				assertCountJoins(ctx, t, testDB, repo.CountAll)
-			})
+			assertCountMasterReads(t, testDB, repo.CountAll)
 		})
 	})
 

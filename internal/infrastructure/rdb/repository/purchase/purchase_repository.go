@@ -24,18 +24,10 @@ import (
 
 const purchaseNotFoundMessage = "purchase not found"
 
-type (
-	repository struct {
-		db     driver.DatabaseDriver
-		tracer observability.LayerTracer
-	}
-
-	joinedPurchase struct {
-		model.Purchase
-
-		StatusCode int16 `gorm:"column:status_code"`
-	}
-)
+type repository struct {
+	db     driver.DatabaseDriver
+	tracer observability.LayerTracer
+}
 
 // New は、purchase.Repository の RDB 実装を生成して返します。
 func New(
@@ -96,7 +88,7 @@ func (r *repository) FindByID(ctx context.Context, id uuid.UUID) (*purchase.Purc
 		return nil, err
 	}
 
-	return rowToPurchase(joinedPurchase{Purchase: *row, StatusCode: row.Status.Code}, details)
+	return rowToPurchase(row, details)
 }
 
 // LockByCode は、購入コードで引いた購入行のみ悲観ロックし、その後に読み直した内容を明細込みで再構築して返します。
@@ -238,65 +230,31 @@ func (r *repository) FindShippable(ctx context.Context, limit int32) (purchase.P
 	}
 
 	q := query.Use(driver.Gorm(ctx, r.db))
-	var rows []joinedPurchase
-	err = q.Purchase.WithContext(driver.WithQueryName(ctx, "purchase.find_shippable")).
-		Select(q.Purchase.ALL, q.PurchaseStatus.Code.As("status_code")).
-		Join(q.PurchaseStatus, q.Purchase.StatusID.EqCol(q.PurchaseStatus.ID)).
-		Where(q.PurchaseStatus.Code.Eq(statusCode)).
+	rows, err := q.Purchase.WithContext(driver.WithQueryName(ctx, "purchase.find_shippable")).
+		Joins(q.Purchase.Status).
+		Preload(q.Purchase.Details.Order(q.PurchaseDetail.PurchaseID, q.PurchaseDetail.ID)).
+		Where(gen.Exists(q.PurchaseStatus.WithContext(ctx).
+			Select(q.PurchaseStatus.ID).
+			Where(q.PurchaseStatus.ID.EqCol(q.Purchase.StatusID), q.PurchaseStatus.Code.Eq(statusCode)))).
 		Order(q.Purchase.OrderedAt, q.Purchase.ID).
 		Limit(int(limit)).
-		Scan(&rows)
-	if err != nil {
-		return nil, pgerror.NormalizeError(err)
-	}
-	if len(rows) == 0 {
-		return purchase.Purchases{}, nil
-	}
-
-	ids := make([]uuid.UUID, len(rows))
-	for i, row := range rows {
-		ids[i] = row.ID
-	}
-	detailRows, err := q.PurchaseDetail.WithContext(driver.WithQueryName(ctx, "purchase.find_details_by_ids")).
-		Where(q.PurchaseDetail.PurchaseID.In(ids...)).
-		Order(q.PurchaseDetail.PurchaseID, q.PurchaseDetail.ID).
 		Find()
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
-	detailsByPurchaseID, err := groupPurchaseDetails(detailRows)
-	if err != nil {
-		return nil, err
-	}
-
 	purchases := make(purchase.Purchases, len(rows))
 	for i, row := range rows {
-		entity, rerr := rowToPurchase(row, detailsByPurchaseID[row.ID])
+		details, err := rowsToPurchaseDetails(row.Details)
+		if err != nil {
+			return nil, err
+		}
+		entity, rerr := rowToPurchase(row, details)
 		if rerr != nil {
 			return nil, rerr
 		}
 		purchases[i] = entity
 	}
 	return purchases, nil
-}
-
-func groupPurchaseDetails(rows []*model.PurchaseDetail) (map[uuid.UUID][]purchase.PurchaseDetail, error) {
-	counts := make(map[uuid.UUID]int)
-	for _, row := range rows {
-		counts[row.PurchaseID]++
-	}
-	grouped := make(map[uuid.UUID][]purchase.PurchaseDetail, len(counts))
-	for id, count := range counts {
-		grouped[id] = make([]purchase.PurchaseDetail, 0, count)
-	}
-	for _, row := range rows {
-		detail, err := rowToPurchaseDetail(row)
-		if err != nil {
-			return nil, err
-		}
-		grouped[row.PurchaseID] = append(grouped[row.PurchaseID], detail)
-	}
-	return grouped, nil
 }
 
 // FindDetailByID は、ID から購入詳細を明細とステータス名付きで返します。存在しない場合は NotFound を返します。
@@ -364,7 +322,6 @@ func (r *repository) FindStatusesByUserID(ctx context.Context, userID uuid.UUID)
 
 	q := query.Use(driver.Gorm(ctx, r.db))
 	rows, err := q.PurchaseStatus.WithContext(driver.WithQueryName(ctx, "purchase.find_statuses_by_user_id")).
-		Select(q.PurchaseStatus.Code).
 		Where(gen.Exists(q.Purchase.WithContext(ctx).
 			Select(q.Purchase.ID).
 			Where(q.Purchase.StatusID.EqCol(q.PurchaseStatus.ID), q.Purchase.UserID.Eq(userID)))).
@@ -450,12 +407,15 @@ func (r *repository) loadPurchaseWithDetails(ctx context.Context, id uuid.UUID) 
 	return row, details, nil
 }
 
-func rowToPurchase(row joinedPurchase, details []purchase.PurchaseDetail) (*purchase.Purchase, error) {
+func rowToPurchase(row *model.Purchase, details []purchase.PurchaseDetail) (*purchase.Purchase, error) {
+	if row.Status == nil {
+		return nil, xerrors.Wrap(apperror.ErrInternal, "required purchase status is missing")
+	}
 	entity, err := purchase.Reconstruct(row.ID, purchase.Attributes{
 		Code:           row.Code,
 		UserID:         row.UserID,
 		StatusID:       row.StatusID,
-		StatusCode:     int(row.StatusCode),
+		StatusCode:     int(row.Status.Code),
 		SubtotalAmount: int(row.SubtotalAmount),
 		CouponID:       row.CouponID,
 		DiscountAmount: int(row.DiscountAmount),
