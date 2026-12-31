@@ -1232,9 +1232,14 @@ func Test_repository_FindPublishedByID(t *testing.T) {
 		t.Run("商品が見つかっても画像の取得に失敗すれば内部エラーを返す", func(t *testing.T) {
 			t.Parallel()
 
-			isolated := newIsolatedRepository(t, "products", "product_statuses", "product_categories")
+			var statuses []string
+			schema := testkit.NewIsolatedSchema(t, "products", "product_statuses", "product_categories")
+			db := schema.Open(t, logging.NewTestLogger(t), func(record testkit.StatementRecord) {
+				statuses = append(statuses, record.Status)
+			})
+			isolated := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: db}
 			ctx := t.Context()
-			q := query.Use(driver.Gorm(ctx, isolated.db))
+			q := query.Use(driver.Gorm(ctx, db))
 			require.NoError(t, q.ProductStatus.WithContext(driver.WithQueryName(ctx, "product.test_insert_status")).
 				Create(&model.ProductStatus{
 					ID: mustParse(t, statusInStock), Name: "在庫あり", Code: 1, SortKey: 1, CreatedAt: base, UpdatedAt: base,
@@ -1243,12 +1248,13 @@ func Test_repository_FindPublishedByID(t *testing.T) {
 				Create(&model.ProductCategory{
 					ID: mustParse(t, categoryElectronics), Name: "電子機器", Code: 1, SortKey: 1, CreatedAt: base, UpdatedAt: base,
 				}))
-			insertProduct(ctx, t, isolated.db, publishedID, probeKeyword+"-PUB", nil, 1999, statusInStock, categoryElectronics, &base)
+			insertProduct(ctx, t, db, publishedID, probeKeyword+"-PUB", nil, 1999, statusInStock, categoryElectronics, &base)
 
+			statuses = nil
 			got, err := isolated.FindPublishedByID(ctx, mustParse(t, publishedID))
 			assert.Nil(t, got)
 			requireUndefinedTable(t, err)
-			require.ErrorContains(t, err, "product_images")
+			assert.Equal(t, []string{"success", "error"}, statuses)
 		})
 
 		t.Run("キャンセル済みコンテキストでは、NotFoundではなくErrCanceledへ正規化される", func(t *testing.T) {
