@@ -31,7 +31,7 @@ type Coupon struct {
 	UsableFrom        *time.Time       `gorm:"column:usable_from;type:timestamp with time zone" json:"usable_from"`                                                  // 使えるようになる日時（発行時点から使えるときNULL）
 	CampaignClaims    []*CampaignClaim `gorm:"->;foreignKey:CouponID;references:ID" json:"-"`
 	Purchases         []*Purchase      `gorm:"->;foreignKey:CouponID;references:ID" json:"-"`
-	User              *User            `gorm:"->;foreignKey:UserID;references:ID" json:"-"`
+	User              *User            `gorm:"->;belongsTo;foreignKey:UserID;references:ID" json:"-"`
 }
 
 // TableName Coupon's table name

@@ -171,6 +171,14 @@ func Test_associationOf(t *testing.T) {
 		require.True(t, ok)
 		assert.False(t, one.many)
 		assert.Same(t, one.row, many.row)
+
+		t.Run("単数の参照に belongsTo が付いていても関連として読む", func(t *testing.T) {
+			t.Parallel()
+			one, ok := associationOf(row.Field(1), `gorm:"->;belongsTo;foreignKey:OwnerID;references:ID"`)
+			require.True(t, ok)
+			assert.False(t, one.many)
+			assert.Same(t, u.pkg.Scope().Lookup("Item").Type(), one.row)
+		})
 	})
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
@@ -180,6 +188,18 @@ func Test_associationOf(t *testing.T) {
 		assert.False(t, ok)
 		_, ok = associationOf(row.Field(0), `gorm:"->;foreignKey:OwnerID;<-:create"`)
 		assert.False(t, ok)
+
+		t.Run("複数の関連に belongsTo が付いていれば拒否する", func(t *testing.T) {
+			t.Parallel()
+			_, ok := associationOf(row.Field(0), `gorm:"->;belongsTo;foreignKey:OwnerID"`)
+			assert.False(t, ok)
+		})
+
+		t.Run("belongsTo に値が付いていれば拒否する", func(t *testing.T) {
+			t.Parallel()
+			_, ok := associationOf(row.Field(1), `gorm:"->;belongsTo:Item;foreignKey:OwnerID"`)
+			assert.False(t, ok)
+		})
 	})
 }
 

@@ -23,8 +23,8 @@ type CartItem struct {
 	AddedAt       time.Time        `gorm:"column:added_at;type:timestamp with time zone;not null" json:"added_at"`                                               // 追加日時
 	CreatedAt     time.Time        `gorm:"column:created_at;type:timestamp with time zone;not null;autoCreateTime:false" json:"created_at"`                      // 作成日時
 	UpdatedAt     time.Time        `gorm:"column:updated_at;type:timestamp with time zone;not null;autoCreateTime:false;autoUpdateTime:false" json:"updated_at"` // 更新日時
-	Cart          *Cart            `gorm:"->;foreignKey:CartID;references:ID" json:"-"`
-	Product       *Product         `gorm:"->;foreignKey:ProductID;references:ID" json:"-"`
+	Cart          *Cart            `gorm:"->;belongsTo;foreignKey:CartID;references:ID" json:"-"`
+	Product       *Product         `gorm:"->;belongsTo;foreignKey:ProductID;references:ID" json:"-"`
 }
 
 // TableName CartItem's table name

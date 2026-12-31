@@ -99,10 +99,10 @@ CREATE TABLE transfers (
 
 			got := outputs(t, dir)
 			for _, key := range []string{"SourceID", "DestinationID"} {
-				tags := `gorm:"->;foreignKey:TenantID,` + key + `;references:TenantID,ID"`
+				tags := `foreignKey:TenantID,` + key + `;references:TenantID,ID"`
 				name := "ByTenantIDAnd" + key
-				assert.Regexp(t, `Transfers`+name+`\s+\[\]\*Transfer\s+`+"`"+tags, got["model/accounts.gen.go"])
-				assert.Regexp(t, `Account`+name+`\s+\*Account\s+`+"`"+tags, got["model/transfers.gen.go"])
+				assert.Regexp(t, `Transfers`+name+`\s+\[\]\*Transfer\s+`+"`"+`gorm:"->;`+tags, got["model/accounts.gen.go"])
+				assert.Regexp(t, `Account`+name+`\s+\*Account\s+`+"`"+`gorm:"->;belongsTo;`+tags, got["model/transfers.gen.go"])
 			}
 		})
 

@@ -157,6 +157,10 @@ func associationOf(f *types.Var, tag string) (association, bool) {
 		case "foreignKey":
 			foreign = v != ""
 		case "references":
+		case "belongsTo":
+			if many || setting != "belongsTo" {
+				return association{}, false
+			}
 		default:
 			return association{}, false
 		}

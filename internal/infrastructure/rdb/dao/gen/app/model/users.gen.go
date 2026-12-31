@@ -33,7 +33,7 @@ type User struct {
 	Coupons         []*Coupon         `gorm:"->;foreignKey:UserID;references:ID" json:"-"`
 	Inquiry         *Inquiry          `gorm:"->;foreignKey:UserID;references:ID" json:"-"`
 	InquiryMessages []*InquiryMessage `gorm:"->;foreignKey:AuthorSubjectID;references:ID" json:"-"`
-	Prefecture      *Prefecture       `gorm:"->;foreignKey:PrefectureID;references:ID" json:"-"`
+	Prefecture      *Prefecture       `gorm:"->;belongsTo;foreignKey:PrefectureID;references:ID" json:"-"`
 	Purchases       []*Purchase       `gorm:"->;foreignKey:UserID;references:ID" json:"-"`
 	Identities      []*UserIdentity   `gorm:"->;foreignKey:UserID;references:ID" json:"-"`
 	Roles           []*UserRole       `gorm:"->;foreignKey:UserID;references:ID" json:"-"`

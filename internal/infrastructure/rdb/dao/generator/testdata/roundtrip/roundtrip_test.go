@@ -84,6 +84,39 @@ func caseContext(t *testing.T) context.Context {
 
 func (s samples) query(ctx context.Context) *query.Query { return query.Use(driver.Gorm(ctx, s.db)) }
 
+func TestBelongsToDirection(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		s := openSamples(t, newSchema(t))
+		_, err := s.db.Exec(caseContext(t), `INSERT INTO accounts (id, owner_id) VALUES (10, NULL), (20, 30);
+INSERT INTO transfers (id, owner_id) VALUES (30, 10)`)
+		require.NoError(t, err)
+
+		t.Run("同名の列が両方にあっても結合で外部キーの参照先を取得する", func(t *testing.T) {
+			t.Parallel()
+			ctx := caseContext(t)
+			q := s.query(ctx).Transfer
+			row, err := q.WithContext(ctx).Joins(q.Owner).Where(q.ID.Eq(30)).Take()
+			require.NoError(t, err)
+			require.NotNil(t, row.Owner)
+			assert.Equal(t, int64(10), row.Owner.ID)
+		})
+
+		t.Run("同名の列が両方にあっても関連の先読みで外部キーの参照先を取得する", func(t *testing.T) {
+			t.Parallel()
+			ctx := caseContext(t)
+			q := s.query(ctx).Transfer
+			row, err := q.WithContext(ctx).Preload(q.Owner).Where(q.ID.Eq(30)).Take()
+			require.NoError(t, err)
+			require.NotNil(t, row.Owner)
+			assert.Equal(t, int64(10), row.Owner.ID)
+		})
+	})
+}
+
 func (s samples) create(ctx context.Context, row *model.TypeSample, omit ...field.Expr) error {
 	q := s.query(ctx).TypeSample
 	return q.WithContext(ctx).Omit(append(omit, q.CreatedAt, q.UpdatedAt)...).Create(row)

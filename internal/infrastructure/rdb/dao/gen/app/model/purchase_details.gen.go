@@ -22,8 +22,8 @@ type PurchaseDetail struct {
 	UnitPrice  decimal.Decimal `gorm:"column:unit_price;type:numeric;not null" json:"unit_price"`                                                            // 単価
 	CreatedAt  time.Time       `gorm:"column:created_at;type:timestamp with time zone;not null;autoCreateTime:false" json:"created_at"`                      // 作成日時
 	UpdatedAt  time.Time       `gorm:"column:updated_at;type:timestamp with time zone;not null;autoCreateTime:false;autoUpdateTime:false" json:"updated_at"` // 更新日時
-	Product    *Product        `gorm:"->;foreignKey:ProductID;references:ID" json:"-"`
-	Purchase   *Purchase       `gorm:"->;foreignKey:PurchaseID;references:ID" json:"-"`
+	Product    *Product        `gorm:"->;belongsTo;foreignKey:ProductID;references:ID" json:"-"`
+	Purchase   *Purchase       `gorm:"->;belongsTo;foreignKey:PurchaseID;references:ID" json:"-"`
 }
 
 // TableName PurchaseDetail's table name

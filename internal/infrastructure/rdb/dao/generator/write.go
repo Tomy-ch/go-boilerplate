@@ -68,11 +68,15 @@ func Write(db *gorm.DB, outDir string, tables []string) error {
 		}
 		namesByOwner[table] = names
 		relationFields[table] = func(r relation) gen.Field {
+			tag := field.GormTag{}.Set("foreignKey", r.foreign).Set("references", r.reference).Set("->")
+			if r.kind == field.BelongsTo {
+				tag.Set("belongsTo")
+			}
 			return gen.FieldRelate(r.kind, r.name, meta, &field.RelateConfig{
 				RelatePointer:      r.kind != field.HasMany,
 				RelateSlicePointer: r.kind == field.HasMany,
 				JSONTag:            "-",
-				GORMTag:            field.GormTag{}.Set("foreignKey", r.foreign).Set("references", r.reference).Set("->"),
+				GORMTag:            tag,
 			})(nil)
 		}
 	}

@@ -19,7 +19,7 @@ type Inquiry struct {
 	CreatedAt time.Time         `gorm:"column:created_at;type:timestamp with time zone;not null;autoCreateTime:false" json:"created_at"`                      // 作成日時
 	UpdatedAt time.Time         `gorm:"column:updated_at;type:timestamp with time zone;not null;autoCreateTime:false;autoUpdateTime:false" json:"updated_at"` // 最後にメッセージが追加された日時
 	Messages  []*InquiryMessage `gorm:"->;foreignKey:InquiryID;references:ID" json:"-"`
-	User      *User             `gorm:"->;foreignKey:UserID;references:ID" json:"-"`
+	User      *User             `gorm:"->;belongsTo;foreignKey:UserID;references:ID" json:"-"`
 }
 
 // TableName Inquiry's table name

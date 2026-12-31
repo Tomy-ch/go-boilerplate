@@ -31,10 +31,10 @@ type Purchase struct {
 	UpdatedAt      time.Time         `gorm:"column:updated_at;type:timestamp with time zone;not null;autoCreateTime:false;autoUpdateTime:false" json:"updated_at"` // 更新日時
 	CouponID       *uuid.UUID        `gorm:"column:coupon_id;type:uuid" json:"coupon_id"`                                                                          // 適用したクーポンのID（未使用のときNULL）
 	DiscountAmount int64             `gorm:"column:discount_amount;type:bigint;not null" json:"discount_amount"`                                                   // 値引き額
-	Coupon         *Coupon           `gorm:"->;foreignKey:CouponID;references:ID" json:"-"`
+	Coupon         *Coupon           `gorm:"->;belongsTo;foreignKey:CouponID;references:ID" json:"-"`
 	Details        []*PurchaseDetail `gorm:"->;foreignKey:PurchaseID;references:ID" json:"-"`
-	Status         *PurchaseStatus   `gorm:"->;foreignKey:StatusID;references:ID" json:"-"`
-	User           *User             `gorm:"->;foreignKey:UserID;references:ID" json:"-"`
+	Status         *PurchaseStatus   `gorm:"->;belongsTo;foreignKey:StatusID;references:ID" json:"-"`
+	User           *User             `gorm:"->;belongsTo;foreignKey:UserID;references:ID" json:"-"`
 }
 
 // TableName Purchase's table name
