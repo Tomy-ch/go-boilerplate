@@ -3,6 +3,7 @@ package main
 import (
 	"go/ast"
 	"go/constant"
+	"go/token"
 	"go/types"
 	"slices"
 	"strings"
@@ -138,6 +139,7 @@ func (c *checker) followPath(e ast.Expr, t *table, join bool) *table {
 				break
 			}
 		}
+		c.checkJoinAlias(s.Sel.Pos(), path.String(), t, join)
 	}
 	key := path.String()
 	if t == nil || slices.Contains(c.op.paths, key) {
@@ -145,6 +147,19 @@ func (c *checker) followPath(e ast.Expr, t *table, join bool) *table {
 	}
 	c.op.paths = append(c.op.paths, key)
 	return t
+}
+
+func (c *checker) checkJoinAlias(at token.Pos, path string, t *table, join bool) {
+	if !join || t == nil {
+		return
+	}
+	alias := strings.ReplaceAll(strings.TrimPrefix(path, "."), ".", "__")
+	for column := range t.columns {
+		if len(alias)+len("__")+len(column) > maxName {
+			c.report(at, ruleAlias, "Joins の関連 "+alias+" は列の別名が 63 バイトを超えるため、Preload を使う")
+			return
+		}
+	}
 }
 
 // step は、操作の 1 つのメソッドの引数を調べます。許していないメソッドなら偽を返します。
