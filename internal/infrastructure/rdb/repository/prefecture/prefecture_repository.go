@@ -36,14 +36,13 @@ func (r *repository) FindByID(ctx context.Context, id uuid.UUID) (*prefecture.Pr
 
 	q := query.Use(driver.Gorm(ctx, r.db))
 	row, err := q.Prefecture.WithContext(driver.WithQueryName(ctx, "prefecture.find_by_id")).
-		Select(q.Prefecture.ID, q.Prefecture.Name, q.Prefecture.Code).
 		Where(q.Prefecture.ID.Eq(id)).
 		Take()
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
 
-	return rowToPrefecture(row.ID, row.Name, row.Code)
+	return rowToPrefecture(row)
 }
 
 // FindByIDs は、複数IDから都道府県エンティティ一覧を取得します。
@@ -53,7 +52,6 @@ func (r *repository) FindByIDs(ctx context.Context, ids []uuid.UUID) (prefecture
 
 	q := query.Use(driver.Gorm(ctx, r.db))
 	rows, err := q.Prefecture.WithContext(driver.WithQueryName(ctx, "prefecture.find_by_ids")).
-		Select(q.Prefecture.ID, q.Prefecture.Name, q.Prefecture.Code).
 		Where(q.Prefecture.ID.In(ids...)).
 		Order(q.Prefecture.SortKey).
 		Find()
@@ -71,14 +69,13 @@ func (r *repository) FindByName(ctx context.Context, name string) (*prefecture.P
 
 	q := query.Use(driver.Gorm(ctx, r.db))
 	row, err := q.Prefecture.WithContext(driver.WithQueryName(ctx, "prefecture.find_by_name")).
-		Select(q.Prefecture.ID, q.Prefecture.Name, q.Prefecture.Code).
 		Where(q.Prefecture.Name.Eq(name)).
 		Take()
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
 
-	return rowToPrefecture(row.ID, row.Name, row.Code)
+	return rowToPrefecture(row)
 }
 
 // FindAll は、全都道府県エンティティをマスタの表示順で取得します。
@@ -88,7 +85,6 @@ func (r *repository) FindAll(ctx context.Context) (prefecture.Prefectures, error
 
 	q := query.Use(driver.Gorm(ctx, r.db))
 	rows, err := q.Prefecture.WithContext(driver.WithQueryName(ctx, "prefecture.find_all")).
-		Select(q.Prefecture.ID, q.Prefecture.Name, q.Prefecture.Code).
 		Order(q.Prefecture.SortKey).
 		Find()
 	if err != nil {
@@ -101,7 +97,7 @@ func (r *repository) FindAll(ctx context.Context) (prefecture.Prefectures, error
 func rowsToPrefectures(rows []*model.Prefecture) (prefecture.Prefectures, error) {
 	prefectures := make(prefecture.Prefectures, len(rows))
 	for i, row := range rows {
-		prefectureEntity, err := rowToPrefecture(row.ID, row.Name, row.Code)
+		prefectureEntity, err := rowToPrefecture(row)
 		if err != nil {
 			return nil, err
 		}
@@ -112,8 +108,8 @@ func rowsToPrefectures(rows []*model.Prefecture) (prefecture.Prefectures, error)
 }
 
 // rowToPrefecture は、DB 行の値からドメインエンティティを再構築します。
-func rowToPrefecture(id uuid.UUID, name string, code int16) (*prefecture.Prefecture, error) {
-	entity, err := prefecture.New(id, name, int(code))
+func rowToPrefecture(row *model.Prefecture) (*prefecture.Prefecture, error) {
+	entity, err := prefecture.New(row.ID, row.Name, int(row.Code))
 	if err != nil {
 		return nil, pgerror.NormalizeReconstructError(err)
 	}
