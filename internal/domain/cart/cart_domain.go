@@ -320,11 +320,11 @@ func (c *Cart) MarkSeen(prices map[uuid.UUID]money.Price) {
 	}
 }
 
-// IsExpired は、有効期限を過ぎているかを返します。
-//
-// 「期限切れ」の定義はこのメソッドが持ちます。有効期限そのものの時点は期限切れではありません。
-// 掃除ジョブの削除条件はこの述語の実行形であって定義ではなく、片方だけを変更してはなりません。
-func (c *Cart) IsExpired(now time.Time) bool { return now.After(c.expiresAt) }
+// IsExpired は、カートの有効期限を過ぎているかを返します。
+func (c *Cart) IsExpired(now time.Time) bool { return IsExpired(c.expiresAt, now) }
+
+// IsExpired は、期限を過ぎているかを返します。有効期限と同時刻なら false です。
+func IsExpired(expiresAt, now time.Time) bool { return now.After(expiresAt) }
 
 // IsOwnedBy は、指定ユーザーが所有者かを返します。所有者が未確定のカートは常に false です。
 func (c *Cart) IsOwnedBy(userID uuid.UUID) bool {

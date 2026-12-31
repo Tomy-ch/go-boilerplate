@@ -56,6 +56,29 @@ func (r *repository) FindBySessionToken(ctx context.Context, token cart.SessionT
 	return rowToCart(row, row.Items)
 }
 
+// FindGuestCartRef は、トークンに対応するカートの ID と有効期限を取得します。
+func (r *repository) FindGuestCartRef(ctx context.Context, token cart.SessionToken) (cart.GuestCartRef, error) {
+	ctx, endSpan := r.tracer.Start(ctx)
+	defer endSpan()
+
+	q := query.Use(driver.Gorm(ctx, r.db))
+	var rows []struct {
+		ID        uuid.UUID `gorm:"column:id"`
+		ExpiresAt time.Time `gorm:"column:expires_at"`
+	}
+	err := q.Cart.WithContext(driver.WithQueryName(ctx, "cart.find_guest_cart_ref")).
+		Select(q.Cart.ID, q.Cart.ExpiresAt).
+		Where(q.Cart.SessionToken.Eq(token.Value())).
+		Scan(&rows)
+	if err != nil {
+		return cart.GuestCartRef{}, pgerror.NormalizeError(err)
+	}
+	if len(rows) == 0 {
+		return cart.GuestCartRef{}, pgerror.NormalizeError(gorm.ErrRecordNotFound)
+	}
+	return cart.GuestCartRef{ID: rows[0].ID, ExpiresAt: rows[0].ExpiresAt}, nil
+}
+
 // FindByOwnerID は、所有者からカートを明細込みで再構築して返します。
 // 存在しない場合は NotFound を返します。
 func (r *repository) FindByOwnerID(ctx context.Context, userID uuid.UUID) (*cart.Cart, error) {
@@ -127,6 +150,26 @@ func (r *repository) CreateOwnerIfAbsent(ctx context.Context, c *cart.Cart) (*ca
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
+	row, err := r.ensureOwnerCartRow(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	return r.reconstruct(ctx, row)
+}
+
+// EnsureOwnerCartID は、所有者のカートを確保し、確定した ID を返します。
+func (r *repository) EnsureOwnerCartID(ctx context.Context, c *cart.Cart) (uuid.UUID, error) {
+	ctx, endSpan := r.tracer.Start(ctx)
+	defer endSpan()
+
+	row, err := r.ensureOwnerCartRow(ctx, c)
+	if err != nil {
+		return uuid.UUID{}, err
+	}
+	return row.ID, nil
+}
+
+func (r *repository) ensureOwnerCartRow(ctx context.Context, c *cart.Cart) (*model.Cart, error) {
 	q := query.Use(driver.Gorm(ctx, r.db))
 	row := &model.Cart{ID: c.ID(), UserID: c.OwnerID(), ExpiresAt: c.ExpiresAt()}
 	err := q.Cart.WithContext(driver.WithQueryName(ctx, "cart.create_owner_if_absent")).
@@ -142,7 +185,7 @@ func (r *repository) CreateOwnerIfAbsent(ctx context.Context, c *cart.Cart) (*ca
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
-	return r.reconstruct(ctx, row)
+	return row, nil
 }
 
 // Create は、カートを明細込みで新規登録します。

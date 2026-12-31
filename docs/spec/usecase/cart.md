@@ -303,8 +303,8 @@ errors:
 ```yaml
 tx_required: true
 steps:
-  - SessionToken からゲストカートを引く。無い、または期限切れなら空の MergeCartResult を返して終了
-  - UserID の引き継ぎ先を CreateOwnerIfAbsent で確保し、返ったカートから id を得る
+  - SessionToken からゲストカートの ID と有効期限を引く。無い、または期限切れなら空の MergeCartResult を返して終了
+  - UserID の引き継ぎ先を EnsureOwnerCartID で確保し、確定した ID を得る
   - 2 件を LockByIDs でまとめてロックする（★所有権を評価する前にロックする）
   - ロック後にどちらかが消えていれば、何もせず空の MergeCartResult を返して終了
   - 引き継ぎ先が期限切れなら Clear で空にする（行は残す。期限ちょうどは期限切れではない）
@@ -313,7 +313,7 @@ steps:
     owner に残っていれば、その行が更新され、明細の ID も owner のものが残る。Update に失敗すれば Delete ごと巻き戻る）
   - Merge が報告した clamped / dropped を MergeCartResult として返す
 calls:
-  - cart_repository.FindBySessionToken / CreateOwnerIfAbsent / LockByIDs / Update / Delete
+  - cart_repository.FindGuestCartRef / EnsureOwnerCartID / LockByIDs / Update / Delete
   - clock.Now
 errors:
   - なし（引き継ぐものが無くても成功）
@@ -334,7 +334,7 @@ errors:
 **引き継ぎ元は行ごと消える。** ゲストカートを再所有するのではなく、明細を取り込んでから破棄する。
 元のセッショントークンでそのカートへ到達する経路は、状態として残らない。
 
-**引き継ぎ済みの再送は成功になる。** 引き継ぎ元は消えているので `FindBySessionToken` が引けず、空の
+**引き継ぎ済みの再送は成功になる。** 引き継ぎ元は消えているので `FindGuestCartRef` が引けず、空の
 `MergeCartResult` が返る。状態としても報告としても冪等だが、`clamped` / `dropped` は再送では失われるため、
 それを受け取りたい呼び出し側のために `Idempotency-Key` を受け付ける。カートの 5 operation でこれを採るのは
 ここだけで、他は、同じカートに対してなら明細の自然キーが冪等性を供給する。

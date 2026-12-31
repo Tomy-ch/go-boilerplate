@@ -8,19 +8,27 @@ import (
 	"go-boilerplate/pkg/uuid"
 )
 
-// Repository は、カート集約の永続化を抽象化します。書き込みは集約単位で Create と Update の
-// 2 つに閉じ、明細だけを対象とする操作は持ちません
-// （理由: docs/spec/domain/cart.md の Repository Methods の Update）。
+// GuestCartRef は、ゲストカートの ID と有効期限です。
+type GuestCartRef struct {
+	ID        uuid.UUID
+	ExpiresAt time.Time
+}
+
+// Repository は、カート集約の永続化を抽象化します。明細だけを対象とする書き込みは持ちません。
 type Repository interface {
 	// FindBySessionToken は、セッショントークンからカートを明細込みで取得します。
 	// 存在しない場合は NotFound を返します。所有者が確定したカートは引けません
 	// （理由: docs/spec/domain/cart.md の Repository Methods の FindBySessionToken）。
 	FindBySessionToken(ctx context.Context, token SessionToken) (*Cart, error)
 
+	// FindGuestCartRef は、期限切れを含め、トークンに対応するゲストカートの ID と有効期限を返します。
+	// 存在しない場合は NotFound を返します。
+	FindGuestCartRef(ctx context.Context, token SessionToken) (GuestCartRef, error)
+
 	// FindByOwnerID は、所有者からカートを明細込みで取得します。
 	// 存在しない場合は NotFound を返します。ユーザー 1 人につきカートは高々 1 件です。
 	//
-	// 期限切れのカートも返します。期限切れかどうかは Cart.IsExpired が定義するため、
+	// 期限切れのカートも返します。期限切れかどうかは IsExpired が定義するため、
 	// ここで取り除くと呼び出し側から判定の機会が失われます。
 	FindByOwnerID(ctx context.Context, userID uuid.UUID) (*Cart, error)
 
@@ -44,6 +52,9 @@ type Repository interface {
 	// 既にある場合は衝突として扱わず、既存のカートがそのまま返ります（そこが Create との違いです）。
 	// 並行して作成が競合した場合も、勝ったほうのカートが返ります。
 	CreateOwnerIfAbsent(ctx context.Context, c *Cart) (*Cart, error)
+
+	// EnsureOwnerCartID は、CreateOwnerIfAbsent と同じ方法でカートを確保し、確定した ID を返します。
+	EnsureOwnerCartID(ctx context.Context, c *Cart) (uuid.UUID, error)
 
 	// Update は、カートを明細込みで現在の状態へ一致させます（差分ではなく集約単位の書き込み）。
 	// 所有者・セッショントークン・有効期限と、明細の集合が対象です。
