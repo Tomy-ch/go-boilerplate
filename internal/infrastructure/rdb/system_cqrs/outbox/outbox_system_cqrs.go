@@ -264,12 +264,15 @@ func (s *store) OldestPendingCreatedAt(
 	defer endSpan()
 
 	q := query.Use(driver.Gorm(ctx, s.db))
-	rows, err := q.Outbox.WithContext(driver.WithQueryName(ctx, "OldestPendingOutbox")).
+	var rows []struct {
+		CreatedAt time.Time `gorm:"column:created_at"`
+	}
+	err := q.Outbox.WithContext(driver.WithQueryName(ctx, "OldestPendingOutbox")).
 		Select(q.Outbox.CreatedAt).
 		Where(daoexpr.EqConst(q.Outbox.Status, "pending"), q.Outbox.DeliveryChannel.Eq(channel.String())).
 		Order(q.Outbox.CreatedAt).
 		Limit(1).
-		Find()
+		Scan(&rows)
 	if err != nil {
 		return time.Time{}, false, pgerror.NormalizeError(err)
 	}

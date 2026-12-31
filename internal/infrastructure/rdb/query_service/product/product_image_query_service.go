@@ -37,10 +37,13 @@ func (s *service) FilterExistingImagePaths(ctx context.Context, paths []string) 
 	}
 
 	q := query.Use(driver.Gorm(ctx, s.db))
-	rows, err := q.ProductImage.WithContext(driver.WithQueryName(ctx, "product_image.filter_existing_paths")).
+	var rows []struct {
+		ImagePath string `gorm:"column:image_path"`
+	}
+	err := q.ProductImage.WithContext(driver.WithQueryName(ctx, "product_image.filter_existing_paths")).
 		Select(q.ProductImage.ImagePath).
 		Where(q.ProductImage.ImagePath.In(paths...), q.ProductImage.DeletedAt.IsNull()).
-		Find()
+		Scan(&rows)
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
