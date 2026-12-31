@@ -74,7 +74,7 @@ func (r *repository) FindGuestCartRef(ctx context.Context, token cart.SessionTok
 		return cart.GuestCartRef{}, pgerror.NormalizeError(err)
 	}
 	if len(rows) == 0 {
-		return cart.GuestCartRef{}, pgerror.NormalizeError(gorm.ErrRecordNotFound)
+		return cart.GuestCartRef{}, xerrors.Wrap(apperror.ErrNotFound, "cart not found")
 	}
 	return cart.GuestCartRef{ID: rows[0].ID, ExpiresAt: rows[0].ExpiresAt}, nil
 }
