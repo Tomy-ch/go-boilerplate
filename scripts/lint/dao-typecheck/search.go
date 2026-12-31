@@ -322,6 +322,12 @@ func (c *checker) isQuery(e ast.Expr) bool {
 
 // finish は、終わりのメソッドまで読んだ操作の、全体で決まる誤りを調べます。
 func (c *checker) finish(name *ast.Ident) {
+	if slices.Contains(c.op.steps, preloadMethod) && (name.Name != "Find" && name.Name != "Take" ||
+		slices.ContainsFunc(c.op.steps, func(step string) bool {
+			return !slices.Contains([]string{preloadMethod, "Where", "Order", "Clauses"}, step)
+		})) {
+		c.report(name.Pos(), ruleMethod, "Preload は親行をそのまま取得する Find と Take に限る")
+	}
 	if c.op.hasPart && !slices.Contains(partEnders, name.Name) {
 		c.report(name.Pos(), rulePart, "部品の関数を使う操作の終わりに使えないメソッド: "+name.Name)
 	}

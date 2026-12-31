@@ -7,6 +7,8 @@ import (
 	"slices"
 )
 
+const preloadMethod = "Preload"
+
 const timestamptz = "timestamp with time zone"
 
 var (
@@ -69,6 +71,38 @@ func (c *checker) walkAll(es []ast.Expr) {
 	}
 }
 
+func (c *checker) cartItems(call *ast.CallExpr, t *table) bool {
+	if t == nil || t.items == nil || c.op.outer != nil || len(c.op.steps) != 0 || len(call.Args) != 1 {
+		return false
+	}
+	order, ok := call.Args[0].(*ast.CallExpr)
+	if !ok || len(order.Args) != 2 {
+		return false
+	}
+	method, ok := order.Fun.(*ast.SelectorExpr)
+	if !ok || method.Sel.Name != "Order" {
+		return false
+	}
+	items, ok := method.X.(*ast.SelectorExpr)
+	if !ok || c.info.Uses[items.Sel] != t.items || c.tableRef(items.X) != t {
+		return false
+	}
+	for i, want := range []string{"added_at", "id"} {
+		s, ok := order.Args[i].(*ast.SelectorExpr)
+		if !ok {
+			return false
+		}
+		col := c.columns[c.info.Uses[s.Sel]]
+		if col == nil || col.table.db != "cart_items" || col.name != want || c.tableRef(s.X) != col.table {
+			return false
+		}
+		if _, direct := s.X.(*ast.SelectorExpr); !direct {
+			return false
+		}
+	}
+	return true
+}
+
 // step は、操作の 1 つのメソッドの引数を調べます。許していないメソッドなら偽を返します。
 func (c *checker) step(call *ast.CallExpr, name *ast.Ident, t *table) bool {
 	each := func(check func(ast.Expr)) {
@@ -89,6 +123,8 @@ func (c *checker) step(call *ast.CallExpr, name *ast.Ident, t *table) bool {
 		return true
 	}
 	switch name.Name {
+	case preloadMethod:
+		return c.cartItems(call, t)
 	case "Order":
 		c.notEmpty(call, name)
 		each(c.order)

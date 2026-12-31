@@ -47,12 +47,13 @@ func (r *repository) FindBySessionToken(ctx context.Context, token cart.SessionT
 
 	q := query.Use(driver.Gorm(ctx, r.db))
 	row, err := q.Cart.WithContext(driver.WithQueryName(ctx, "cart.find_by_session_token")).
+		Preload(q.Cart.Items.Order(q.CartItem.AddedAt, q.CartItem.ID)).
 		Where(q.Cart.SessionToken.Eq(token.Value())).
 		Take()
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
-	return r.reconstruct(ctx, row)
+	return rowToCart(row, row.Items)
 }
 
 // FindByOwnerID は、所有者からカートを明細込みで再構築して返します。
@@ -63,12 +64,13 @@ func (r *repository) FindByOwnerID(ctx context.Context, userID uuid.UUID) (*cart
 
 	q := query.Use(driver.Gorm(ctx, r.db))
 	row, err := q.Cart.WithContext(driver.WithQueryName(ctx, "cart.find_by_owner_id")).
+		Preload(q.Cart.Items.Order(q.CartItem.AddedAt, q.CartItem.ID)).
 		Where(q.Cart.UserID.Eq(userID)).
 		Take()
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
-	return r.reconstruct(ctx, row)
+	return rowToCart(row, row.Items)
 }
 
 // LockByID は、カート行を悲観ロック（FOR UPDATE）して明細込みで再構築して返します。
@@ -79,13 +81,14 @@ func (r *repository) LockByID(ctx context.Context, id uuid.UUID) (*cart.Cart, er
 
 	q := query.Use(driver.Gorm(ctx, r.db))
 	row, err := q.Cart.WithContext(driver.WithQueryName(ctx, "cart.lock_by_id")).
+		Preload(q.Cart.Items.Order(q.CartItem.AddedAt, q.CartItem.ID)).
 		Where(q.Cart.ID.Eq(id)).
 		Clauses(clause.Locking{Strength: "UPDATE"}).
 		Take()
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
-	return r.reconstruct(ctx, row)
+	return rowToCart(row, row.Items)
 }
 
 // LockByIDs は、カート行を ID 昇順にまとめて悲観ロック（FOR UPDATE）し、明細込みで再構築して返します。
@@ -96,6 +99,7 @@ func (r *repository) LockByIDs(ctx context.Context, ids []uuid.UUID) (cart.Carts
 
 	q := query.Use(driver.Gorm(ctx, r.db))
 	rows, err := q.Cart.WithContext(driver.WithQueryName(ctx, "cart.lock_by_ids")).
+		Preload(q.Cart.Items.Order(q.CartItem.AddedAt, q.CartItem.ID)).
 		Where(q.Cart.ID.In(ids...)).
 		Order(q.Cart.ID).
 		Clauses(clause.Locking{Strength: "UPDATE"}).
@@ -106,7 +110,7 @@ func (r *repository) LockByIDs(ctx context.Context, ids []uuid.UUID) (cart.Carts
 
 	carts := make(cart.Carts, 0, len(rows))
 	for _, row := range rows {
-		entity, rerr := r.reconstruct(ctx, row)
+		entity, rerr := rowToCart(row, row.Items)
 		if rerr != nil {
 			return nil, rerr
 		}
@@ -302,6 +306,10 @@ func (r *repository) reconstruct(ctx context.Context, row *model.Cart) (*cart.Ca
 		return nil, pgerror.NormalizeError(err)
 	}
 
+	return rowToCart(row, itemRows)
+}
+
+func rowToCart(row *model.Cart, itemRows []*model.CartItem) (*cart.Cart, error) {
 	items, err := toCartItems(itemRows)
 	if err != nil {
 		return nil, err

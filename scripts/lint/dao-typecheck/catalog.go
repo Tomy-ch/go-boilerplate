@@ -29,6 +29,7 @@ type (
 		row     *types.Named
 		model   *types.Struct
 		columns map[string]*column
+		items   *types.Var
 	}
 
 	// column は、table の 1 つの列です。name は DB の列名、field はモデルの項目の名前、db は、桁数などを除いた PostgreSQL の型の名前です。
@@ -98,6 +99,11 @@ func (c *catalog) add(query *types.Package, dao *types.Var) error {
 	delete(vars, allColumns)
 	for i := range t.model.NumFields() {
 		f := t.model.Field(i)
+		if t.db == "carts" && f.Name() == "Items" && t.model.Tag(i) == `gorm:"->;foreignKey:CartID" json:"items"` && vars[f.Name()] != nil {
+			t.items = vars[f.Name()]
+			delete(vars, f.Name())
+			continue
+		}
 		name, db := gormTag(t.model.Tag(i))
 		if name == "" || db == "" {
 			return xerrors.Wrap(errUntagged, t.name+"."+f.Name())

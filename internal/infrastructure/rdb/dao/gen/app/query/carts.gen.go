@@ -35,6 +35,11 @@ func newCart(db *gorm.DB, opts ...gen.DOOption) cart {
 	_cart.ExpiresAt = field.NewTime(tableName, "expires_at")
 	_cart.CreatedAt = field.NewTime(tableName, "created_at")
 	_cart.UpdatedAt = field.NewTime(tableName, "updated_at")
+	_cart.Items = cartHasManyItems{
+		db: db.Session(&gorm.Session{}),
+
+		RelationField: field.NewRelation("Items", "model.CartItem"),
+	}
 
 	_cart.fillFieldMap()
 
@@ -51,6 +56,7 @@ type cart struct {
 	ExpiresAt    field.Time                    // 有効期限
 	CreatedAt    field.Time                    // 作成日時
 	UpdatedAt    field.Time                    // 更新日時
+	Items        cartHasManyItems
 
 	fieldMap map[string]field.Expr
 }
@@ -97,23 +103,108 @@ func (c *cart) GetFieldByName(fieldName string) (field.OrderExpr, bool) {
 }
 
 func (c *cart) fillFieldMap() {
-	c.fieldMap = make(map[string]field.Expr, 6)
+	c.fieldMap = make(map[string]field.Expr, 7)
 	c.fieldMap["id"] = c.ID
 	c.fieldMap["user_id"] = c.UserID
 	c.fieldMap["session_token"] = c.SessionToken
 	c.fieldMap["expires_at"] = c.ExpiresAt
 	c.fieldMap["created_at"] = c.CreatedAt
 	c.fieldMap["updated_at"] = c.UpdatedAt
+
 }
 
 func (c cart) clone(db *gorm.DB) cart {
 	c.cartDo.ReplaceConnPool(db.Statement.ConnPool)
+	c.Items.db = db.Session(&gorm.Session{Initialized: true})
+	c.Items.db.Statement.ConnPool = db.Statement.ConnPool
 	return c
 }
 
 func (c cart) replaceDB(db *gorm.DB) cart {
 	c.cartDo.ReplaceDB(db)
+	c.Items.db = db.Session(&gorm.Session{})
 	return c
+}
+
+type cartHasManyItems struct {
+	db *gorm.DB
+
+	field.RelationField
+}
+
+func (a cartHasManyItems) Where(conds ...field.Expr) *cartHasManyItems {
+	if len(conds) == 0 {
+		return &a
+	}
+
+	exprs := make([]clause.Expression, 0, len(conds))
+	for _, cond := range conds {
+		exprs = append(exprs, cond.BeCond().(clause.Expression))
+	}
+	a.db = a.db.Clauses(clause.Where{Exprs: exprs})
+	return &a
+}
+
+func (a cartHasManyItems) WithContext(ctx context.Context) *cartHasManyItems {
+	a.db = a.db.WithContext(ctx)
+	return &a
+}
+
+func (a cartHasManyItems) Session(session *gorm.Session) *cartHasManyItems {
+	a.db = a.db.Session(session)
+	return &a
+}
+
+func (a cartHasManyItems) Model(m *model.Cart) *cartHasManyItemsTx {
+	return &cartHasManyItemsTx{a.db.Model(m).Association(a.Name())}
+}
+
+func (a cartHasManyItems) Unscoped() *cartHasManyItems {
+	a.db = a.db.Unscoped()
+	return &a
+}
+
+type cartHasManyItemsTx struct{ tx *gorm.Association }
+
+func (a cartHasManyItemsTx) Find() (result []*model.CartItem, err error) {
+	return result, a.tx.Find(&result)
+}
+
+func (a cartHasManyItemsTx) Append(values ...*model.CartItem) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Append(targetValues...)
+}
+
+func (a cartHasManyItemsTx) Replace(values ...*model.CartItem) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Replace(targetValues...)
+}
+
+func (a cartHasManyItemsTx) Delete(values ...*model.CartItem) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Delete(targetValues...)
+}
+
+func (a cartHasManyItemsTx) Clear() error {
+	return a.tx.Clear()
+}
+
+func (a cartHasManyItemsTx) Count() int64 {
+	return a.tx.Count()
+}
+
+func (a cartHasManyItemsTx) Unscoped() *cartHasManyItemsTx {
+	a.tx = a.tx.Unscoped()
+	return &a
 }
 
 type cartDo struct{ gen.DO }

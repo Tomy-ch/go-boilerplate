@@ -2,6 +2,7 @@ package generator
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"go-boilerplate/pkg/xerrors"
@@ -37,12 +38,23 @@ func Write(db *gorm.DB, outDir string, tables []string) error {
 	g := gen.NewGenerator(cfg)
 	g.UseDB(WithStableColumns(db))
 	models := make([]any, 0, len(tables))
-	for _, table := range tables {
+	var items gen.ModelOpt
+	for _, table := range slices.Sorted(slices.Values(tables)) {
 		opts := []gen.ModelOpt{gen.FieldModify(pgField)}
 		for _, column := range generated[table] {
 			opts = append(opts, gen.FieldGORMTag(column, readOnly))
 		}
-		models = append(models, g.GenerateModel(table, opts...))
+		if table == "carts" && items != nil {
+			opts = append(opts, items)
+		}
+		meta := g.GenerateModel(table, opts...)
+		if table == "cart_items" {
+			items = gen.FieldRelate(field.HasMany, "Items", meta, &field.RelateConfig{
+				RelateSlicePointer: true,
+				GORMTag:            field.GormTag{}.Set("foreignKey", "CartID").Set("->"),
+			})
+		}
+		models = append(models, meta)
 	}
 	g.ApplyBasic(models...)
 	g.Execute()

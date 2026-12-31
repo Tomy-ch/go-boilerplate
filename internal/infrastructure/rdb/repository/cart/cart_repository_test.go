@@ -711,21 +711,30 @@ func Test_repository_LockByIDs(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("複数のIDをまとめて明細込みで返す", func(t *testing.T) {
+		t.Run("複数のIDを親と明細の計2文で取得する", func(t *testing.T) {
 			t.Parallel()
 
-			txm.WithinTx(func(ctx context.Context) {
-				productID := insertProduct(ctx, t, testDB, "c4000000-0000-4000-8000-000000000011")
+			testkit.HoldSuiteSerialization(t, testDB)
+			var queries []testkit.ObservedQuery
+			observed := testkit.NewObservedTestDB(t, func(q testkit.ObservedQuery) { queries = append(queries, q) })
+			observedRepo := New(observed, observability.NewNoopTracerFactory(t))
+			err := newTxManager(t, observed).Do(t.Context(), func(ctx context.Context) error {
+				productID := insertProduct(ctx, t, observed, "c4000000-0000-4000-8000-000000000011")
 				a := newGuestCart(t, "lks1")
 				require.NoError(t, a.SetItem(domaincart.SetItemAttributes{ItemID: mustNewUUID(t), ProductID: productID, Quantity: 1}, baseTime))
-				require.NoError(t, repo.Create(ctx, a))
+				require.NoError(t, observedRepo.Create(ctx, a))
 				b := newGuestCart(t, "lks2")
-				require.NoError(t, repo.Create(ctx, b))
+				require.NoError(t, observedRepo.Create(ctx, b))
 
-				got, err := repo.LockByIDs(ctx, []uuid.UUID{a.ID(), b.ID()})
+				queries = nil
+				got, err := observedRepo.LockByIDs(ctx, []uuid.UUID{a.ID(), b.ID()})
 
 				require.NoError(t, err)
 				require.Len(t, got, 2)
+				assert.Equal(t, []testkit.ObservedQuery{
+					{Name: "cart.lock_by_ids", Status: "success"},
+					{Name: "cart.lock_by_ids", Status: "success"},
+				}, queries)
 				byID := map[uuid.UUID]int{}
 				for i, c := range got {
 					byID[c.ID()] = i
@@ -733,7 +742,10 @@ func Test_repository_LockByIDs(t *testing.T) {
 				require.Contains(t, byID, a.ID())
 				require.Contains(t, byID, b.ID())
 				assert.Len(t, got[byID[a.ID()]].Items(), 1)
+				assert.Empty(t, got[byID[b.ID()]].Items())
+				return errRollbackRaceTx
 			})
+			require.ErrorIs(t, err, errRollbackRaceTx)
 		})
 
 		t.Run("作成順がid順と逆でもid昇順で返す", func(t *testing.T) {
