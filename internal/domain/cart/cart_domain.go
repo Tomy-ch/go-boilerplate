@@ -321,10 +321,12 @@ func (c *Cart) MarkSeen(prices map[uuid.UUID]money.Price) {
 }
 
 // IsExpired は、カートの有効期限を過ぎているかを返します。
-func (c *Cart) IsExpired(now time.Time) bool { return IsExpired(c.expiresAt, now) }
+func (c *Cart) IsExpired(now time.Time) bool { return isExpired(c.expiresAt, now) }
 
-// IsExpired は、期限を過ぎているかを返します。有効期限と同時刻なら false です。
-func IsExpired(expiresAt, now time.Time) bool { return now.After(expiresAt) }
+// IsExpired は、ゲストカートの有効期限を過ぎているかを返します。有効期限と同時刻なら false です。
+func (r GuestCartRef) IsExpired(now time.Time) bool { return isExpired(r.ExpiresAt, now) }
+
+func isExpired(expiresAt, now time.Time) bool { return now.After(expiresAt) }
 
 // IsOwnedBy は、指定ユーザーが所有者かを返します。所有者が未確定のカートは常に false です。
 func (c *Cart) IsOwnedBy(userID uuid.UUID) bool {

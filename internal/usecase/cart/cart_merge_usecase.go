@@ -68,7 +68,7 @@ func (u *usecase) findGuestCartID(
 		}
 		return uuid.UUID{}, false, ferr
 	}
-	if cart.IsExpired(guest.ExpiresAt, now) {
+	if guest.IsExpired(now) {
 		return uuid.UUID{}, false, nil
 	}
 	return guest.ID, true, nil

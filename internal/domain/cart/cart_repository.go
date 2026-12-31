@@ -28,8 +28,7 @@ type Repository interface {
 	// FindByOwnerID は、所有者からカートを明細込みで取得します。
 	// 存在しない場合は NotFound を返します。ユーザー 1 人につきカートは高々 1 件です。
 	//
-	// 期限切れのカートも返します。期限切れかどうかは IsExpired が定義するため、
-	// ここで取り除くと呼び出し側から判定の機会が失われます。
+	// 期限切れのカートも返します。
 	FindByOwnerID(ctx context.Context, userID uuid.UUID) (*Cart, error)
 
 	// LockByID は、更新のためにカートを悲観ロックして明細込みで取得します。

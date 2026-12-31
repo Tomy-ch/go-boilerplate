@@ -161,25 +161,6 @@ func (r *repository) EnsureOwnerCartID(ctx context.Context, c *cart.Cart) (uuid.
 	return row.ID, nil
 }
 
-func (r *repository) ensureOwnerCartRow(ctx context.Context, c *cart.Cart) (*model.Cart, error) {
-	q := query.Use(driver.Gorm(ctx, r.db))
-	row := &model.Cart{ID: c.ID(), UserID: c.OwnerID(), ExpiresAt: c.ExpiresAt()}
-	err := q.Cart.WithContext(driver.WithQueryName(ctx, "cart.create_owner_if_absent")).
-		Omit(q.Cart.CreatedAt, q.Cart.UpdatedAt).
-		Clauses(
-			clause.OnConflict{
-				OnConstraint: "carts_user_id_unique",
-				DoUpdates:    clause.Assignments(map[string]any{"user_id": clause.Column{Table: "excluded", Name: "user_id"}}),
-			},
-			clause.Returning{},
-		).
-		Create(row)
-	if err != nil {
-		return nil, pgerror.NormalizeError(err)
-	}
-	return row, nil
-}
-
 // Create は、カートを明細込みで新規登録します。
 // user_id / session_token の一意制約違反は Conflict へ正規化されます。
 func (r *repository) Create(ctx context.Context, c *cart.Cart) error {
@@ -328,6 +309,25 @@ func checkLimit(ctx context.Context, limit int32) error {
 		return pgerror.NormalizeError(err)
 	}
 	return xerrors.Wrap(apperror.ErrInternal, "limit must not be negative")
+}
+
+func (r *repository) ensureOwnerCartRow(ctx context.Context, c *cart.Cart) (*model.Cart, error) {
+	q := query.Use(driver.Gorm(ctx, r.db))
+	row := &model.Cart{ID: c.ID(), UserID: c.OwnerID(), ExpiresAt: c.ExpiresAt()}
+	err := q.Cart.WithContext(driver.WithQueryName(ctx, "cart.create_owner_if_absent")).
+		Omit(q.Cart.CreatedAt, q.Cart.UpdatedAt).
+		Clauses(
+			clause.OnConflict{
+				OnConstraint: "carts_user_id_unique",
+				DoUpdates:    clause.Assignments(map[string]any{"user_id": clause.Column{Table: "excluded", Name: "user_id"}}),
+			},
+			clause.Returning{},
+		).
+		Create(row)
+	if err != nil {
+		return nil, pgerror.NormalizeError(err)
+	}
+	return row, nil
 }
 
 // reconstruct は、カート行と明細行から集約を再構築します。

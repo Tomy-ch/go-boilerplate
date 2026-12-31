@@ -396,7 +396,7 @@ func Test_repository_FindGuestCartRef(t *testing.T) {
 				require.NoError(t, findErr)
 				assert.Equal(t, c.ID(), got.ID)
 				assert.True(t, c.ExpiresAt().Equal(got.ExpiresAt))
-				assert.True(t, domaincart.IsExpired(got.ExpiresAt, baseTime))
+				assert.True(t, got.IsExpired(baseTime))
 			})
 		})
 	})
