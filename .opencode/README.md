@@ -21,6 +21,8 @@ because duplicate IDs would replace the already-discovered definitions.
   Routine Git and GitHub inspection, explicit staging and commit, supported
   push and PR creation forms, and CI reruns are preapproved at the tool level.
   Keep the separate workflow approvals in `commit` and `submit-pr`.
+  Use `sh .codex/scripts/gh-read.sh api-get <path>` for preapproved REST reads.
+  The wrapper fixes the method to `GET` and excludes sensitive endpoints.
 - The [repository plugin](plugins/repository/index.js) reports branch, checkout
   type, vendor, and DB-slot status to the model on prompts. It reuses the
   read-only [environment check](../.claude/scripts/session-start-env.sh).

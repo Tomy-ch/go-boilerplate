@@ -33,6 +33,8 @@ for (const [command, expected] of [
   ["git diff --cached --raw --no-abbrev", "allow"],
   ["git diff --check", "allow"],
   ["gh pr view 2660 --json state", "allow"],
+  ["sh .codex/scripts/gh-read.sh api-get 'repos/CompBaseline/go-boilerplate/code-scanning/alerts?ref=refs/pull/2660/merge&state=open'", "allow"],
+  ["gh api --method DELETE repos/CompBaseline/go-boilerplate", "ask"],
   ["gh pr checks 2660", "allow"],
   ["gh run view 123 --log-failed", "allow"],
   ["gh pr create --draft", "allow"],

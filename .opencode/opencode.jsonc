@@ -34,6 +34,7 @@
     { "action": "shell", "resource": "sh -n .agents/closed-loop/marks.sh", "effect": "allow" },
     { "action": "shell", "resource": "node .opencode/check.mjs", "effect": "allow" },
     { "action": "shell", "resource": "gh auth status", "effect": "allow" },
+    { "action": "shell", "resource": "sh .codex/scripts/gh-read.sh api-get *", "effect": "allow" },
     { "action": "shell", "resource": "gh pr view *", "effect": "allow" },
     { "action": "shell", "resource": "gh pr list *", "effect": "allow" },
     { "action": "shell", "resource": "gh pr checks *", "effect": "allow" },
