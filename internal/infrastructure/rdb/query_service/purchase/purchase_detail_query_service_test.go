@@ -415,13 +415,13 @@ func Test_toPurchaseDetailItems(t *testing.T) {
 
 			rows := []purchaseDetailItemRow{
 				{
-					PurchaseDetail: model.PurchaseDetail{
+					PurchaseDetail: {
 						ProductID: uuidtestkit.NewTestFromSalt(t, "ti_p1"), Quantity: 2, UnitPrice: decimaltestkit.MustParse(t, "800"),
 					},
 					ProductName: "商品A",
 				},
 				{
-					PurchaseDetail: model.PurchaseDetail{
+					PurchaseDetail: {
 						ProductID: uuidtestkit.NewTestFromSalt(t, "ti_p2"), Quantity: 1, UnitPrice: decimaltestkit.MustParse(t, "1500"),
 					},
 					ProductName: "商品B",
@@ -448,7 +448,7 @@ func Test_toPurchaseDetailItems(t *testing.T) {
 
 			rows := []purchaseDetailItemRow{
 				{
-					PurchaseDetail: model.PurchaseDetail{
+					PurchaseDetail: {
 						ProductID: uuidtestkit.NewTestFromSalt(t, "ti_neg"), Quantity: 1, UnitPrice: decimaltestkit.MustParse(t, "-1"),
 					},
 					ProductName: "商品N",
