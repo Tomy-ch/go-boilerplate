@@ -160,6 +160,9 @@ or the DAO, which golangci-lint checks. On top of the forms the tool allows, cod
   condition in the parent query's `WHERE`, or use the wrong alias for a nested column.
   Use `Preload` for other association filters.
   The checker verifies that the tables connect. It cannot determine aggregate ownership.
+  For `Joins`, GORM joins the association names and each selected column name with `__` to form
+  a result column alias. If any alias along the path would exceed PostgreSQL's 63-byte limit,
+  use `Preload`.
 - **Use the generated model for a row or association the caller needs as a whole.** If a caller uses
   only a few fields of an inexpensive row, read the generated row and map the fields the caller
   uses at the boundary. Load only the associations the operation needs.
