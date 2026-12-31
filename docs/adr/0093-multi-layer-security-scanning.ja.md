@@ -165,7 +165,7 @@ post ステップはすべての接続を判定付きでジョブサマリに書
 provenance が無く、あるのはそのチェックサムだけである。このステップは、フィルタが立ち上がる前に
 `nftables` と `libnetfilter-queue-dev` を pin なしで `sudo apt-get install` する。ワイルドカードや
 CDN の共有 IP は、意図した 1 ホストより多くを通す。
-[ホステッドランナーでの実測](https://github.com/Tomy-ch/go-boilerplate/actions/runs/47613461010)では、
+[ホステッドランナーでの実測](https://github.com/CompBaseline/go-boilerplate/actions/runs/47613461010)では、
 ランナーホストから `1.1.1.1:443` への接続は拒否された一方、フィルタが有効な状態で独自 Docker
 bridge 上のコンテナは同じ IP へ接続できた。そのため、ドメインと IP の許可リストをこの種の bridge
 上のプロセスの egress 境界とはみなせない。この実測だけでは、すべての Docker ネットワークや将来の

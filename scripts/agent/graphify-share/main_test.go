@@ -454,9 +454,9 @@ func Test_buildProvenance(t *testing.T) {
 		testShareFile(t, source, "graphify.txt", "graphifyy==0.9.130 \\\n    --hash=sha256:00\n")
 		values := map[string]string{
 			"GITHUB_RUN_ID": "15", "GITHUB_RUN_ATTEMPT": "2",
-			"GITHUB_REPOSITORY": "Tomy-ch/go-boilerplate", "GITHUB_REF_NAME": "release/v2.3.0",
+			"GITHUB_REPOSITORY": "CompBaseline/go-boilerplate", "GITHUB_REF_NAME": "release/v2.3.0",
 			"GITHUB_SHA":          strings.Repeat("a", 40),
-			"GITHUB_WORKFLOW_REF": "Tomy-ch/go-boilerplate/.github/workflows/graphify-sync.yaml@refs/heads/release/v2.3.0",
+			"GITHUB_WORKFLOW_REF": "CompBaseline/go-boilerplate/.github/workflows/graphify-sync.yaml@refs/heads/release/v2.3.0",
 		}
 		return bundleSource{
 			graphDir: source, seedDir: seed, now: generated,
@@ -517,7 +517,7 @@ func Test_buildProvenance(t *testing.T) {
 			extract := func(key string) string {
 				switch key {
 				case "GITHUB_WORKFLOW_REF":
-					return "Tomy-ch/go-boilerplate/.github/workflows/graphify-extract.yaml@refs/heads/release/v2.3.0"
+					return "CompBaseline/go-boilerplate/.github/workflows/graphify-extract.yaml@refs/heads/release/v2.3.0"
 				case "GRAPHIFY_SEMANTIC_UPDATED":
 					return "true"
 				default:
@@ -561,7 +561,7 @@ func Test_buildProvenance(t *testing.T) {
 			source, env := setup(t)
 			other := func(key string) string {
 				if key == "GITHUB_WORKFLOW_REF" {
-					return "Tomy-ch/go-boilerplate/.github/workflows/other.yaml@refs/heads/release/v2.3.0"
+					return "CompBaseline/go-boilerplate/.github/workflows/other.yaml@refs/heads/release/v2.3.0"
 				}
 				return env(key)
 			}

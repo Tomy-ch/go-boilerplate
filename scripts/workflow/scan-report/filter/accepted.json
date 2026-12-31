@@ -1,5 +1,5 @@
 {
-  "repository": "Tomy-ch/go-boilerplate",
+  "repository": "CompBaseline/go-boilerplate",
   "scans": {
     "OpenSSF Scorecard": {
       "driver": "Scorecard",
