@@ -2,6 +2,7 @@ package main
 
 import (
 	"go/ast"
+	"go/token"
 	"go/types"
 	"strings"
 	"testing"
@@ -101,17 +102,24 @@ func Test_checker_walkAll(t *testing.T) {
 	})
 }
 
-func associationCase(expr string, valid bool) func(*testing.T) {
+func associationCase(expr string, valid bool, wantRules ...string) func(*testing.T) {
 	const source = `package query
 import . "go-boilerplate/internal/infrastructure/rdb/driver"
 import "gorm.io/gen/field"
 import "go-boilerplate/internal/infrastructure/rdb/daoexpr"
 var _ = daoexpr.RelationPath
-type Cart struct { ID int "gorm:\"column:id;type:int\""; Items []*CartItem "gorm:\"->;foreignKey:CartID\" json:\"items\"" }
+type Cart struct {
+	ID int "gorm:\"column:id;type:int\""
+	ParentID int "gorm:\"column:parent_id;type:int\""
+	ColumnAtLimit int "gorm:\"column:xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx;type:int\""
+	Items []*CartItem "gorm:\"->;foreignKey:CartID\" json:\"items\""
+	LatestItem *CartItem "gorm:\"->;foreignKey:CartID\""
+	Parent *Cart "gorm:\"->;foreignKey:ParentID;references:ID\""
+}
 type CartItem struct { Cart *Cart "gorm:\"->;foreignKey:CartID;references:ID\""; ID int "gorm:\"column:id;type:int\""; AddedAt int "gorm:\"column:added_at;type:int\"" }
 const TableNameCart = "carts"
 const TableNameCartItem = "cart_items"
-type cart struct { ID field.Int; Items field.RelationField }
+type cart struct { ID, ParentID, ColumnAtLimit field.Int; Items, LatestItem, Parent field.RelationField }
 type cartItem struct { ID, AddedAt field.Int; Cart field.RelationField }
 type cartDo struct{}
 type cartItemDo struct{}
@@ -150,6 +158,9 @@ func run(q Query) { q.Cart.WithContext(WithQueryName(nil,"cart")).`
 		require.True(t, ok)
 		c.operation(callOf(t, stmt.X))
 		assert.Equal(t, valid, len(c.violations) == 0, "%v", c.violations)
+		if len(wantRules) > 0 {
+			assert.Equal(t, wantRules, c.rules())
+		}
 	}
 }
 
@@ -180,16 +191,63 @@ func Test_checker_followPath(t *testing.T) {
 	t.Parallel()
 
 	const preload = "Preload(q.Cart.Items)."
+	const nested = "daoexpr.RelationPath(q.CartItem.Cart, q.Cart.Parent)"
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 		t.Run("多段の取得", associationCase("Preload(daoexpr.RelationPath(q.Cart.Items, q.CartItem.Cart)).Find()", true))
-		t.Run("単数の結合", associationCase("item:Joins(q.CartItem.Cart).Find()", true))
+		t.Run("列の別名が63バイトに収まる単数の結合", associationCase("item:Joins(q.CartItem.Cart).Find()", true))
+		t.Run("結合で別名が長すぎる経路を先読みする", associationCase("item:Preload("+nested+").Find()", true))
 	})
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 		t.Run("途中に複数行の結合", associationCase("Joins(daoexpr.RelationPath(q.Cart.Items, q.CartItem.Cart)).Find()", false))
+		t.Run("多段の結合で列の別名が長すぎる", associationCase("item:Joins("+nested+").Find()", false, ruleAlias))
+		t.Run("最終表の列が短くても途中の結合で列の別名が長すぎる",
+			associationCase("Joins(daoexpr.RelationPath(q.Cart.Parent, q.Cart.LatestItem)).Find()", false, ruleAlias))
 		t.Run("接続しない経路", associationCase("Preload(daoexpr.RelationPath(q.Cart.Items, q.Cart.Items)).Find()", false))
 		t.Run("重複", associationCase(preload+preload+"Find()", false))
+	})
+}
+
+func Test_checker_checkJoinAlias(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("多バイト文字の列を含む別名が63バイトに収まる", func(t *testing.T) {
+			t.Parallel()
+			c, _ := newChecker(t)
+			target := &table{columns: map[string]*column{strings.Repeat("列", 18): {}}}
+			c.checkJoinAlias(token.NoPos, ".A.Bbbb", target, true)
+			assert.Empty(t, c.rules())
+		})
+		t.Run("先読みの経路では列の別名を検査しない", func(t *testing.T) {
+			t.Parallel()
+			c, _ := newChecker(t)
+			target := &table{columns: map[string]*column{strings.Repeat("列", 19): {}}}
+			c.checkJoinAlias(token.NoPos, ".A.Bbbb", target, false)
+			assert.Empty(t, c.rules())
+		})
+		t.Run("関連先が決まらなければ別名の違反は出さない", func(t *testing.T) {
+			t.Parallel()
+			c, _ := newChecker(t)
+			c.checkJoinAlias(token.NoPos, ".A.Bbbb", nil, true)
+			assert.Empty(t, c.rules())
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("多バイト文字の列を含む別名が64バイトなら違反にする", func(t *testing.T) {
+			t.Parallel()
+			c, _ := newChecker(t)
+			target := &table{columns: map[string]*column{strings.Repeat("列", 18) + "x": {}}}
+			c.checkJoinAlias(token.NoPos, ".A.Bbbb", target, true)
+			require.Len(t, c.violations, 1)
+			assert.Equal(t, ruleAlias, c.violations[0].Rule)
+			assert.Contains(t, c.violations[0].Message, "A__Bbbb")
+			assert.Contains(t, c.violations[0].Message, "Preload を使う")
+		})
 	})
 }
 
