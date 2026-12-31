@@ -33,6 +33,17 @@ func newInquiry(db *gorm.DB, opts ...gen.DOOption) inquiry {
 	_inquiry.UserID = field.NewValuerNumber[uuid.UUID](tableName, "user_id")
 	_inquiry.CreatedAt = field.NewTime(tableName, "created_at")
 	_inquiry.UpdatedAt = field.NewTime(tableName, "updated_at")
+	_inquiry.Messages = inquiryHasManyMessages{
+		db: db.Session(&gorm.Session{}),
+
+		RelationField: field.NewRelation("Messages", "model.InquiryMessage"),
+	}
+
+	_inquiry.User = inquiryBelongsToUser{
+		db: db.Session(&gorm.Session{}),
+
+		RelationField: field.NewRelation("User", "model.User"),
+	}
 
 	_inquiry.fillFieldMap()
 
@@ -47,6 +58,9 @@ type inquiry struct {
 	UserID    field.ValuerNumber[uuid.UUID] // 問い合わせを開始した利用者のユーザーID
 	CreatedAt field.Time                    // 作成日時
 	UpdatedAt field.Time                    // 最後にメッセージが追加された日時
+	Messages  inquiryHasManyMessages
+
+	User inquiryBelongsToUser
 
 	fieldMap map[string]field.Expr
 }
@@ -91,21 +105,190 @@ func (i *inquiry) GetFieldByName(fieldName string) (field.OrderExpr, bool) {
 }
 
 func (i *inquiry) fillFieldMap() {
-	i.fieldMap = make(map[string]field.Expr, 4)
+	i.fieldMap = make(map[string]field.Expr, 6)
 	i.fieldMap["id"] = i.ID
 	i.fieldMap["user_id"] = i.UserID
 	i.fieldMap["created_at"] = i.CreatedAt
 	i.fieldMap["updated_at"] = i.UpdatedAt
+
 }
 
 func (i inquiry) clone(db *gorm.DB) inquiry {
 	i.inquiryDo.ReplaceConnPool(db.Statement.ConnPool)
+	i.Messages.db = db.Session(&gorm.Session{Initialized: true})
+	i.Messages.db.Statement.ConnPool = db.Statement.ConnPool
+	i.User.db = db.Session(&gorm.Session{Initialized: true})
+	i.User.db.Statement.ConnPool = db.Statement.ConnPool
 	return i
 }
 
 func (i inquiry) replaceDB(db *gorm.DB) inquiry {
 	i.inquiryDo.ReplaceDB(db)
+	i.Messages.db = db.Session(&gorm.Session{})
+	i.User.db = db.Session(&gorm.Session{})
 	return i
+}
+
+type inquiryHasManyMessages struct {
+	db *gorm.DB
+
+	field.RelationField
+}
+
+func (a inquiryHasManyMessages) Where(conds ...field.Expr) *inquiryHasManyMessages {
+	if len(conds) == 0 {
+		return &a
+	}
+
+	exprs := make([]clause.Expression, 0, len(conds))
+	for _, cond := range conds {
+		exprs = append(exprs, cond.BeCond().(clause.Expression))
+	}
+	a.db = a.db.Clauses(clause.Where{Exprs: exprs})
+	return &a
+}
+
+func (a inquiryHasManyMessages) WithContext(ctx context.Context) *inquiryHasManyMessages {
+	a.db = a.db.WithContext(ctx)
+	return &a
+}
+
+func (a inquiryHasManyMessages) Session(session *gorm.Session) *inquiryHasManyMessages {
+	a.db = a.db.Session(session)
+	return &a
+}
+
+func (a inquiryHasManyMessages) Model(m *model.Inquiry) *inquiryHasManyMessagesTx {
+	return &inquiryHasManyMessagesTx{a.db.Model(m).Association(a.Name())}
+}
+
+func (a inquiryHasManyMessages) Unscoped() *inquiryHasManyMessages {
+	a.db = a.db.Unscoped()
+	return &a
+}
+
+type inquiryHasManyMessagesTx struct{ tx *gorm.Association }
+
+func (a inquiryHasManyMessagesTx) Find() (result []*model.InquiryMessage, err error) {
+	return result, a.tx.Find(&result)
+}
+
+func (a inquiryHasManyMessagesTx) Append(values ...*model.InquiryMessage) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Append(targetValues...)
+}
+
+func (a inquiryHasManyMessagesTx) Replace(values ...*model.InquiryMessage) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Replace(targetValues...)
+}
+
+func (a inquiryHasManyMessagesTx) Delete(values ...*model.InquiryMessage) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Delete(targetValues...)
+}
+
+func (a inquiryHasManyMessagesTx) Clear() error {
+	return a.tx.Clear()
+}
+
+func (a inquiryHasManyMessagesTx) Count() int64 {
+	return a.tx.Count()
+}
+
+func (a inquiryHasManyMessagesTx) Unscoped() *inquiryHasManyMessagesTx {
+	a.tx = a.tx.Unscoped()
+	return &a
+}
+
+type inquiryBelongsToUser struct {
+	db *gorm.DB
+
+	field.RelationField
+}
+
+func (a inquiryBelongsToUser) Where(conds ...field.Expr) *inquiryBelongsToUser {
+	if len(conds) == 0 {
+		return &a
+	}
+
+	exprs := make([]clause.Expression, 0, len(conds))
+	for _, cond := range conds {
+		exprs = append(exprs, cond.BeCond().(clause.Expression))
+	}
+	a.db = a.db.Clauses(clause.Where{Exprs: exprs})
+	return &a
+}
+
+func (a inquiryBelongsToUser) WithContext(ctx context.Context) *inquiryBelongsToUser {
+	a.db = a.db.WithContext(ctx)
+	return &a
+}
+
+func (a inquiryBelongsToUser) Session(session *gorm.Session) *inquiryBelongsToUser {
+	a.db = a.db.Session(session)
+	return &a
+}
+
+func (a inquiryBelongsToUser) Model(m *model.Inquiry) *inquiryBelongsToUserTx {
+	return &inquiryBelongsToUserTx{a.db.Model(m).Association(a.Name())}
+}
+
+func (a inquiryBelongsToUser) Unscoped() *inquiryBelongsToUser {
+	a.db = a.db.Unscoped()
+	return &a
+}
+
+type inquiryBelongsToUserTx struct{ tx *gorm.Association }
+
+func (a inquiryBelongsToUserTx) Find() (result *model.User, err error) {
+	return result, a.tx.Find(&result)
+}
+
+func (a inquiryBelongsToUserTx) Append(values ...*model.User) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Append(targetValues...)
+}
+
+func (a inquiryBelongsToUserTx) Replace(values ...*model.User) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Replace(targetValues...)
+}
+
+func (a inquiryBelongsToUserTx) Delete(values ...*model.User) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Delete(targetValues...)
+}
+
+func (a inquiryBelongsToUserTx) Clear() error {
+	return a.tx.Clear()
+}
+
+func (a inquiryBelongsToUserTx) Count() int64 {
+	return a.tx.Count()
+}
+
+func (a inquiryBelongsToUserTx) Unscoped() *inquiryBelongsToUserTx {
+	a.tx = a.tx.Unscoped()
+	return &a
 }
 
 type inquiryDo struct{ gen.DO }

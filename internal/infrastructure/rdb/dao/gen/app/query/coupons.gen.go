@@ -44,6 +44,23 @@ func newCoupon(db *gorm.DB, opts ...gen.DOOption) coupon {
 	_coupon.MinPurchaseAmount = field.NewInt64(tableName, "min_purchase_amount")
 	_coupon.DiscountMaxAmount = field.NewInt64(tableName, "discount_max_amount")
 	_coupon.UsableFrom = field.NewTime(tableName, "usable_from")
+	_coupon.CampaignClaims = couponHasManyCampaignClaims{
+		db: db.Session(&gorm.Session{}),
+
+		RelationField: field.NewRelation("CampaignClaims", "model.CampaignClaim"),
+	}
+
+	_coupon.Purchases = couponHasManyPurchases{
+		db: db.Session(&gorm.Session{}),
+
+		RelationField: field.NewRelation("Purchases", "model.Purchase"),
+	}
+
+	_coupon.User = couponBelongsToUser{
+		db: db.Session(&gorm.Session{}),
+
+		RelationField: field.NewRelation("User", "model.User"),
+	}
 
 	_coupon.fillFieldMap()
 
@@ -68,6 +85,11 @@ type coupon struct {
 	MinPurchaseAmount field.Int64                         // 使うために必要な購入額の下限（条件なしのときNULL）
 	DiscountMaxAmount field.Int64                         // 定率の値引きが1回に引ける額の上限（上限なしまたは定額のときNULL）
 	UsableFrom        field.Time                          // 使えるようになる日時（発行時点から使えるときNULL）
+	CampaignClaims    couponHasManyCampaignClaims
+
+	Purchases couponHasManyPurchases
+
+	User couponBelongsToUser
 
 	fieldMap map[string]field.Expr
 }
@@ -122,7 +144,7 @@ func (c *coupon) GetFieldByName(fieldName string) (field.OrderExpr, bool) {
 }
 
 func (c *coupon) fillFieldMap() {
-	c.fieldMap = make(map[string]field.Expr, 14)
+	c.fieldMap = make(map[string]field.Expr, 17)
 	c.fieldMap["id"] = c.ID
 	c.fieldMap["user_id"] = c.UserID
 	c.fieldMap["discount_kind"] = c.DiscountKind
@@ -137,16 +159,269 @@ func (c *coupon) fillFieldMap() {
 	c.fieldMap["min_purchase_amount"] = c.MinPurchaseAmount
 	c.fieldMap["discount_max_amount"] = c.DiscountMaxAmount
 	c.fieldMap["usable_from"] = c.UsableFrom
+
 }
 
 func (c coupon) clone(db *gorm.DB) coupon {
 	c.couponDo.ReplaceConnPool(db.Statement.ConnPool)
+	c.CampaignClaims.db = db.Session(&gorm.Session{Initialized: true})
+	c.CampaignClaims.db.Statement.ConnPool = db.Statement.ConnPool
+	c.Purchases.db = db.Session(&gorm.Session{Initialized: true})
+	c.Purchases.db.Statement.ConnPool = db.Statement.ConnPool
+	c.User.db = db.Session(&gorm.Session{Initialized: true})
+	c.User.db.Statement.ConnPool = db.Statement.ConnPool
 	return c
 }
 
 func (c coupon) replaceDB(db *gorm.DB) coupon {
 	c.couponDo.ReplaceDB(db)
+	c.CampaignClaims.db = db.Session(&gorm.Session{})
+	c.Purchases.db = db.Session(&gorm.Session{})
+	c.User.db = db.Session(&gorm.Session{})
 	return c
+}
+
+type couponHasManyCampaignClaims struct {
+	db *gorm.DB
+
+	field.RelationField
+}
+
+func (a couponHasManyCampaignClaims) Where(conds ...field.Expr) *couponHasManyCampaignClaims {
+	if len(conds) == 0 {
+		return &a
+	}
+
+	exprs := make([]clause.Expression, 0, len(conds))
+	for _, cond := range conds {
+		exprs = append(exprs, cond.BeCond().(clause.Expression))
+	}
+	a.db = a.db.Clauses(clause.Where{Exprs: exprs})
+	return &a
+}
+
+func (a couponHasManyCampaignClaims) WithContext(ctx context.Context) *couponHasManyCampaignClaims {
+	a.db = a.db.WithContext(ctx)
+	return &a
+}
+
+func (a couponHasManyCampaignClaims) Session(session *gorm.Session) *couponHasManyCampaignClaims {
+	a.db = a.db.Session(session)
+	return &a
+}
+
+func (a couponHasManyCampaignClaims) Model(m *model.Coupon) *couponHasManyCampaignClaimsTx {
+	return &couponHasManyCampaignClaimsTx{a.db.Model(m).Association(a.Name())}
+}
+
+func (a couponHasManyCampaignClaims) Unscoped() *couponHasManyCampaignClaims {
+	a.db = a.db.Unscoped()
+	return &a
+}
+
+type couponHasManyCampaignClaimsTx struct{ tx *gorm.Association }
+
+func (a couponHasManyCampaignClaimsTx) Find() (result []*model.CampaignClaim, err error) {
+	return result, a.tx.Find(&result)
+}
+
+func (a couponHasManyCampaignClaimsTx) Append(values ...*model.CampaignClaim) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Append(targetValues...)
+}
+
+func (a couponHasManyCampaignClaimsTx) Replace(values ...*model.CampaignClaim) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Replace(targetValues...)
+}
+
+func (a couponHasManyCampaignClaimsTx) Delete(values ...*model.CampaignClaim) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Delete(targetValues...)
+}
+
+func (a couponHasManyCampaignClaimsTx) Clear() error {
+	return a.tx.Clear()
+}
+
+func (a couponHasManyCampaignClaimsTx) Count() int64 {
+	return a.tx.Count()
+}
+
+func (a couponHasManyCampaignClaimsTx) Unscoped() *couponHasManyCampaignClaimsTx {
+	a.tx = a.tx.Unscoped()
+	return &a
+}
+
+type couponHasManyPurchases struct {
+	db *gorm.DB
+
+	field.RelationField
+}
+
+func (a couponHasManyPurchases) Where(conds ...field.Expr) *couponHasManyPurchases {
+	if len(conds) == 0 {
+		return &a
+	}
+
+	exprs := make([]clause.Expression, 0, len(conds))
+	for _, cond := range conds {
+		exprs = append(exprs, cond.BeCond().(clause.Expression))
+	}
+	a.db = a.db.Clauses(clause.Where{Exprs: exprs})
+	return &a
+}
+
+func (a couponHasManyPurchases) WithContext(ctx context.Context) *couponHasManyPurchases {
+	a.db = a.db.WithContext(ctx)
+	return &a
+}
+
+func (a couponHasManyPurchases) Session(session *gorm.Session) *couponHasManyPurchases {
+	a.db = a.db.Session(session)
+	return &a
+}
+
+func (a couponHasManyPurchases) Model(m *model.Coupon) *couponHasManyPurchasesTx {
+	return &couponHasManyPurchasesTx{a.db.Model(m).Association(a.Name())}
+}
+
+func (a couponHasManyPurchases) Unscoped() *couponHasManyPurchases {
+	a.db = a.db.Unscoped()
+	return &a
+}
+
+type couponHasManyPurchasesTx struct{ tx *gorm.Association }
+
+func (a couponHasManyPurchasesTx) Find() (result []*model.Purchase, err error) {
+	return result, a.tx.Find(&result)
+}
+
+func (a couponHasManyPurchasesTx) Append(values ...*model.Purchase) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Append(targetValues...)
+}
+
+func (a couponHasManyPurchasesTx) Replace(values ...*model.Purchase) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Replace(targetValues...)
+}
+
+func (a couponHasManyPurchasesTx) Delete(values ...*model.Purchase) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Delete(targetValues...)
+}
+
+func (a couponHasManyPurchasesTx) Clear() error {
+	return a.tx.Clear()
+}
+
+func (a couponHasManyPurchasesTx) Count() int64 {
+	return a.tx.Count()
+}
+
+func (a couponHasManyPurchasesTx) Unscoped() *couponHasManyPurchasesTx {
+	a.tx = a.tx.Unscoped()
+	return &a
+}
+
+type couponBelongsToUser struct {
+	db *gorm.DB
+
+	field.RelationField
+}
+
+func (a couponBelongsToUser) Where(conds ...field.Expr) *couponBelongsToUser {
+	if len(conds) == 0 {
+		return &a
+	}
+
+	exprs := make([]clause.Expression, 0, len(conds))
+	for _, cond := range conds {
+		exprs = append(exprs, cond.BeCond().(clause.Expression))
+	}
+	a.db = a.db.Clauses(clause.Where{Exprs: exprs})
+	return &a
+}
+
+func (a couponBelongsToUser) WithContext(ctx context.Context) *couponBelongsToUser {
+	a.db = a.db.WithContext(ctx)
+	return &a
+}
+
+func (a couponBelongsToUser) Session(session *gorm.Session) *couponBelongsToUser {
+	a.db = a.db.Session(session)
+	return &a
+}
+
+func (a couponBelongsToUser) Model(m *model.Coupon) *couponBelongsToUserTx {
+	return &couponBelongsToUserTx{a.db.Model(m).Association(a.Name())}
+}
+
+func (a couponBelongsToUser) Unscoped() *couponBelongsToUser {
+	a.db = a.db.Unscoped()
+	return &a
+}
+
+type couponBelongsToUserTx struct{ tx *gorm.Association }
+
+func (a couponBelongsToUserTx) Find() (result *model.User, err error) {
+	return result, a.tx.Find(&result)
+}
+
+func (a couponBelongsToUserTx) Append(values ...*model.User) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Append(targetValues...)
+}
+
+func (a couponBelongsToUserTx) Replace(values ...*model.User) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Replace(targetValues...)
+}
+
+func (a couponBelongsToUserTx) Delete(values ...*model.User) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Delete(targetValues...)
+}
+
+func (a couponBelongsToUserTx) Clear() error {
+	return a.tx.Clear()
+}
+
+func (a couponBelongsToUserTx) Count() int64 {
+	return a.tx.Count()
+}
+
+func (a couponBelongsToUserTx) Unscoped() *couponBelongsToUserTx {
+	a.tx = a.tx.Unscoped()
+	return &a
 }
 
 type couponDo struct{ gen.DO }

@@ -43,6 +43,35 @@ func newProduct(db *gorm.DB, opts ...gen.DOOption) product {
 	_product.CreatedAt = field.NewTime(tableName, "created_at")
 	_product.UpdatedAt = field.NewTime(tableName, "updated_at")
 	_product.DiscontinuedAt = field.NewTime(tableName, "discontinued_at")
+	_product.CartItems = productHasManyCartItems{
+		db: db.Session(&gorm.Session{}),
+
+		RelationField: field.NewRelation("CartItems", "model.CartItem"),
+	}
+
+	_product.Category = productBelongsToCategory{
+		db: db.Session(&gorm.Session{}),
+
+		RelationField: field.NewRelation("Category", "model.ProductCategory"),
+	}
+
+	_product.Images = productHasManyImages{
+		db: db.Session(&gorm.Session{}),
+
+		RelationField: field.NewRelation("Images", "model.ProductImage"),
+	}
+
+	_product.Status = productBelongsToStatus{
+		db: db.Session(&gorm.Session{}),
+
+		RelationField: field.NewRelation("Status", "model.ProductStatus"),
+	}
+
+	_product.PurchaseDetails = productHasManyPurchaseDetails{
+		db: db.Session(&gorm.Session{}),
+
+		RelationField: field.NewRelation("PurchaseDetails", "model.PurchaseDetail"),
+	}
 
 	_product.fillFieldMap()
 
@@ -66,6 +95,15 @@ type product struct {
 	CreatedAt             field.Time                          // 作成日時
 	UpdatedAt             field.Time                          // 更新日時
 	DiscontinuedAt        field.Time                          // 廃番日時
+	CartItems             productHasManyCartItems
+
+	Category productBelongsToCategory
+
+	Images productHasManyImages
+
+	Status productBelongsToStatus
+
+	PurchaseDetails productHasManyPurchaseDetails
 
 	fieldMap map[string]field.Expr
 }
@@ -119,7 +157,7 @@ func (p *product) GetFieldByName(fieldName string) (field.OrderExpr, bool) {
 }
 
 func (p *product) fillFieldMap() {
-	p.fieldMap = make(map[string]field.Expr, 13)
+	p.fieldMap = make(map[string]field.Expr, 18)
 	p.fieldMap["id"] = p.ID
 	p.fieldMap["name"] = p.Name
 	p.fieldMap["description"] = p.Description
@@ -133,16 +171,437 @@ func (p *product) fillFieldMap() {
 	p.fieldMap["created_at"] = p.CreatedAt
 	p.fieldMap["updated_at"] = p.UpdatedAt
 	p.fieldMap["discontinued_at"] = p.DiscontinuedAt
+
 }
 
 func (p product) clone(db *gorm.DB) product {
 	p.productDo.ReplaceConnPool(db.Statement.ConnPool)
+	p.CartItems.db = db.Session(&gorm.Session{Initialized: true})
+	p.CartItems.db.Statement.ConnPool = db.Statement.ConnPool
+	p.Category.db = db.Session(&gorm.Session{Initialized: true})
+	p.Category.db.Statement.ConnPool = db.Statement.ConnPool
+	p.Images.db = db.Session(&gorm.Session{Initialized: true})
+	p.Images.db.Statement.ConnPool = db.Statement.ConnPool
+	p.Status.db = db.Session(&gorm.Session{Initialized: true})
+	p.Status.db.Statement.ConnPool = db.Statement.ConnPool
+	p.PurchaseDetails.db = db.Session(&gorm.Session{Initialized: true})
+	p.PurchaseDetails.db.Statement.ConnPool = db.Statement.ConnPool
 	return p
 }
 
 func (p product) replaceDB(db *gorm.DB) product {
 	p.productDo.ReplaceDB(db)
+	p.CartItems.db = db.Session(&gorm.Session{})
+	p.Category.db = db.Session(&gorm.Session{})
+	p.Images.db = db.Session(&gorm.Session{})
+	p.Status.db = db.Session(&gorm.Session{})
+	p.PurchaseDetails.db = db.Session(&gorm.Session{})
 	return p
+}
+
+type productHasManyCartItems struct {
+	db *gorm.DB
+
+	field.RelationField
+}
+
+func (a productHasManyCartItems) Where(conds ...field.Expr) *productHasManyCartItems {
+	if len(conds) == 0 {
+		return &a
+	}
+
+	exprs := make([]clause.Expression, 0, len(conds))
+	for _, cond := range conds {
+		exprs = append(exprs, cond.BeCond().(clause.Expression))
+	}
+	a.db = a.db.Clauses(clause.Where{Exprs: exprs})
+	return &a
+}
+
+func (a productHasManyCartItems) WithContext(ctx context.Context) *productHasManyCartItems {
+	a.db = a.db.WithContext(ctx)
+	return &a
+}
+
+func (a productHasManyCartItems) Session(session *gorm.Session) *productHasManyCartItems {
+	a.db = a.db.Session(session)
+	return &a
+}
+
+func (a productHasManyCartItems) Model(m *model.Product) *productHasManyCartItemsTx {
+	return &productHasManyCartItemsTx{a.db.Model(m).Association(a.Name())}
+}
+
+func (a productHasManyCartItems) Unscoped() *productHasManyCartItems {
+	a.db = a.db.Unscoped()
+	return &a
+}
+
+type productHasManyCartItemsTx struct{ tx *gorm.Association }
+
+func (a productHasManyCartItemsTx) Find() (result []*model.CartItem, err error) {
+	return result, a.tx.Find(&result)
+}
+
+func (a productHasManyCartItemsTx) Append(values ...*model.CartItem) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Append(targetValues...)
+}
+
+func (a productHasManyCartItemsTx) Replace(values ...*model.CartItem) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Replace(targetValues...)
+}
+
+func (a productHasManyCartItemsTx) Delete(values ...*model.CartItem) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Delete(targetValues...)
+}
+
+func (a productHasManyCartItemsTx) Clear() error {
+	return a.tx.Clear()
+}
+
+func (a productHasManyCartItemsTx) Count() int64 {
+	return a.tx.Count()
+}
+
+func (a productHasManyCartItemsTx) Unscoped() *productHasManyCartItemsTx {
+	a.tx = a.tx.Unscoped()
+	return &a
+}
+
+type productBelongsToCategory struct {
+	db *gorm.DB
+
+	field.RelationField
+}
+
+func (a productBelongsToCategory) Where(conds ...field.Expr) *productBelongsToCategory {
+	if len(conds) == 0 {
+		return &a
+	}
+
+	exprs := make([]clause.Expression, 0, len(conds))
+	for _, cond := range conds {
+		exprs = append(exprs, cond.BeCond().(clause.Expression))
+	}
+	a.db = a.db.Clauses(clause.Where{Exprs: exprs})
+	return &a
+}
+
+func (a productBelongsToCategory) WithContext(ctx context.Context) *productBelongsToCategory {
+	a.db = a.db.WithContext(ctx)
+	return &a
+}
+
+func (a productBelongsToCategory) Session(session *gorm.Session) *productBelongsToCategory {
+	a.db = a.db.Session(session)
+	return &a
+}
+
+func (a productBelongsToCategory) Model(m *model.Product) *productBelongsToCategoryTx {
+	return &productBelongsToCategoryTx{a.db.Model(m).Association(a.Name())}
+}
+
+func (a productBelongsToCategory) Unscoped() *productBelongsToCategory {
+	a.db = a.db.Unscoped()
+	return &a
+}
+
+type productBelongsToCategoryTx struct{ tx *gorm.Association }
+
+func (a productBelongsToCategoryTx) Find() (result *model.ProductCategory, err error) {
+	return result, a.tx.Find(&result)
+}
+
+func (a productBelongsToCategoryTx) Append(values ...*model.ProductCategory) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Append(targetValues...)
+}
+
+func (a productBelongsToCategoryTx) Replace(values ...*model.ProductCategory) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Replace(targetValues...)
+}
+
+func (a productBelongsToCategoryTx) Delete(values ...*model.ProductCategory) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Delete(targetValues...)
+}
+
+func (a productBelongsToCategoryTx) Clear() error {
+	return a.tx.Clear()
+}
+
+func (a productBelongsToCategoryTx) Count() int64 {
+	return a.tx.Count()
+}
+
+func (a productBelongsToCategoryTx) Unscoped() *productBelongsToCategoryTx {
+	a.tx = a.tx.Unscoped()
+	return &a
+}
+
+type productHasManyImages struct {
+	db *gorm.DB
+
+	field.RelationField
+}
+
+func (a productHasManyImages) Where(conds ...field.Expr) *productHasManyImages {
+	if len(conds) == 0 {
+		return &a
+	}
+
+	exprs := make([]clause.Expression, 0, len(conds))
+	for _, cond := range conds {
+		exprs = append(exprs, cond.BeCond().(clause.Expression))
+	}
+	a.db = a.db.Clauses(clause.Where{Exprs: exprs})
+	return &a
+}
+
+func (a productHasManyImages) WithContext(ctx context.Context) *productHasManyImages {
+	a.db = a.db.WithContext(ctx)
+	return &a
+}
+
+func (a productHasManyImages) Session(session *gorm.Session) *productHasManyImages {
+	a.db = a.db.Session(session)
+	return &a
+}
+
+func (a productHasManyImages) Model(m *model.Product) *productHasManyImagesTx {
+	return &productHasManyImagesTx{a.db.Model(m).Association(a.Name())}
+}
+
+func (a productHasManyImages) Unscoped() *productHasManyImages {
+	a.db = a.db.Unscoped()
+	return &a
+}
+
+type productHasManyImagesTx struct{ tx *gorm.Association }
+
+func (a productHasManyImagesTx) Find() (result []*model.ProductImage, err error) {
+	return result, a.tx.Find(&result)
+}
+
+func (a productHasManyImagesTx) Append(values ...*model.ProductImage) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Append(targetValues...)
+}
+
+func (a productHasManyImagesTx) Replace(values ...*model.ProductImage) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Replace(targetValues...)
+}
+
+func (a productHasManyImagesTx) Delete(values ...*model.ProductImage) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Delete(targetValues...)
+}
+
+func (a productHasManyImagesTx) Clear() error {
+	return a.tx.Clear()
+}
+
+func (a productHasManyImagesTx) Count() int64 {
+	return a.tx.Count()
+}
+
+func (a productHasManyImagesTx) Unscoped() *productHasManyImagesTx {
+	a.tx = a.tx.Unscoped()
+	return &a
+}
+
+type productBelongsToStatus struct {
+	db *gorm.DB
+
+	field.RelationField
+}
+
+func (a productBelongsToStatus) Where(conds ...field.Expr) *productBelongsToStatus {
+	if len(conds) == 0 {
+		return &a
+	}
+
+	exprs := make([]clause.Expression, 0, len(conds))
+	for _, cond := range conds {
+		exprs = append(exprs, cond.BeCond().(clause.Expression))
+	}
+	a.db = a.db.Clauses(clause.Where{Exprs: exprs})
+	return &a
+}
+
+func (a productBelongsToStatus) WithContext(ctx context.Context) *productBelongsToStatus {
+	a.db = a.db.WithContext(ctx)
+	return &a
+}
+
+func (a productBelongsToStatus) Session(session *gorm.Session) *productBelongsToStatus {
+	a.db = a.db.Session(session)
+	return &a
+}
+
+func (a productBelongsToStatus) Model(m *model.Product) *productBelongsToStatusTx {
+	return &productBelongsToStatusTx{a.db.Model(m).Association(a.Name())}
+}
+
+func (a productBelongsToStatus) Unscoped() *productBelongsToStatus {
+	a.db = a.db.Unscoped()
+	return &a
+}
+
+type productBelongsToStatusTx struct{ tx *gorm.Association }
+
+func (a productBelongsToStatusTx) Find() (result *model.ProductStatus, err error) {
+	return result, a.tx.Find(&result)
+}
+
+func (a productBelongsToStatusTx) Append(values ...*model.ProductStatus) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Append(targetValues...)
+}
+
+func (a productBelongsToStatusTx) Replace(values ...*model.ProductStatus) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Replace(targetValues...)
+}
+
+func (a productBelongsToStatusTx) Delete(values ...*model.ProductStatus) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Delete(targetValues...)
+}
+
+func (a productBelongsToStatusTx) Clear() error {
+	return a.tx.Clear()
+}
+
+func (a productBelongsToStatusTx) Count() int64 {
+	return a.tx.Count()
+}
+
+func (a productBelongsToStatusTx) Unscoped() *productBelongsToStatusTx {
+	a.tx = a.tx.Unscoped()
+	return &a
+}
+
+type productHasManyPurchaseDetails struct {
+	db *gorm.DB
+
+	field.RelationField
+}
+
+func (a productHasManyPurchaseDetails) Where(conds ...field.Expr) *productHasManyPurchaseDetails {
+	if len(conds) == 0 {
+		return &a
+	}
+
+	exprs := make([]clause.Expression, 0, len(conds))
+	for _, cond := range conds {
+		exprs = append(exprs, cond.BeCond().(clause.Expression))
+	}
+	a.db = a.db.Clauses(clause.Where{Exprs: exprs})
+	return &a
+}
+
+func (a productHasManyPurchaseDetails) WithContext(ctx context.Context) *productHasManyPurchaseDetails {
+	a.db = a.db.WithContext(ctx)
+	return &a
+}
+
+func (a productHasManyPurchaseDetails) Session(session *gorm.Session) *productHasManyPurchaseDetails {
+	a.db = a.db.Session(session)
+	return &a
+}
+
+func (a productHasManyPurchaseDetails) Model(m *model.Product) *productHasManyPurchaseDetailsTx {
+	return &productHasManyPurchaseDetailsTx{a.db.Model(m).Association(a.Name())}
+}
+
+func (a productHasManyPurchaseDetails) Unscoped() *productHasManyPurchaseDetails {
+	a.db = a.db.Unscoped()
+	return &a
+}
+
+type productHasManyPurchaseDetailsTx struct{ tx *gorm.Association }
+
+func (a productHasManyPurchaseDetailsTx) Find() (result []*model.PurchaseDetail, err error) {
+	return result, a.tx.Find(&result)
+}
+
+func (a productHasManyPurchaseDetailsTx) Append(values ...*model.PurchaseDetail) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Append(targetValues...)
+}
+
+func (a productHasManyPurchaseDetailsTx) Replace(values ...*model.PurchaseDetail) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Replace(targetValues...)
+}
+
+func (a productHasManyPurchaseDetailsTx) Delete(values ...*model.PurchaseDetail) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Delete(targetValues...)
+}
+
+func (a productHasManyPurchaseDetailsTx) Clear() error {
+	return a.tx.Clear()
+}
+
+func (a productHasManyPurchaseDetailsTx) Count() int64 {
+	return a.tx.Count()
+}
+
+func (a productHasManyPurchaseDetailsTx) Unscoped() *productHasManyPurchaseDetailsTx {
+	a.tx = a.tx.Unscoped()
+	return &a
 }
 
 type productDo struct{ gen.DO }

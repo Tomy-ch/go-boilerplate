@@ -20,6 +20,7 @@ type Prefecture struct {
 	SortKey   int16     `gorm:"column:sort_key;type:smallint;not null" json:"sort_key"`                                                               // 順序
 	CreatedAt time.Time `gorm:"column:created_at;type:timestamp with time zone;not null;autoCreateTime:false" json:"created_at"`                      // 作成日時
 	UpdatedAt time.Time `gorm:"column:updated_at;type:timestamp with time zone;not null;autoCreateTime:false;autoUpdateTime:false" json:"updated_at"` // 更新日時
+	Users     []*User   `gorm:"->;foreignKey:PrefectureID;references:ID" json:"-"`
 }
 
 // TableName Prefecture's table name

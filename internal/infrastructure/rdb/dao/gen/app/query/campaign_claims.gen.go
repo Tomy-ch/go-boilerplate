@@ -36,6 +36,23 @@ func newCampaignClaim(db *gorm.DB, opts ...gen.DOOption) campaignClaim {
 	_campaignClaim.ClaimedAt = field.NewTime(tableName, "claimed_at")
 	_campaignClaim.CreatedAt = field.NewTime(tableName, "created_at")
 	_campaignClaim.UpdatedAt = field.NewTime(tableName, "updated_at")
+	_campaignClaim.Campaign = campaignClaimBelongsToCampaign{
+		db: db.Session(&gorm.Session{}),
+
+		RelationField: field.NewRelation("Campaign", "model.Campaign"),
+	}
+
+	_campaignClaim.Coupon = campaignClaimBelongsToCoupon{
+		db: db.Session(&gorm.Session{}),
+
+		RelationField: field.NewRelation("Coupon", "model.Coupon"),
+	}
+
+	_campaignClaim.User = campaignClaimBelongsToUser{
+		db: db.Session(&gorm.Session{}),
+
+		RelationField: field.NewRelation("User", "model.User"),
+	}
 
 	_campaignClaim.fillFieldMap()
 
@@ -53,6 +70,11 @@ type campaignClaim struct {
 	ClaimedAt  field.Time                    // 受け取り日時
 	CreatedAt  field.Time                    // 作成日時
 	UpdatedAt  field.Time                    // 更新日時
+	Campaign   campaignClaimBelongsToCampaign
+
+	Coupon campaignClaimBelongsToCoupon
+
+	User campaignClaimBelongsToUser
 
 	fieldMap map[string]field.Expr
 }
@@ -104,7 +126,7 @@ func (c *campaignClaim) GetFieldByName(fieldName string) (field.OrderExpr, bool)
 }
 
 func (c *campaignClaim) fillFieldMap() {
-	c.fieldMap = make(map[string]field.Expr, 7)
+	c.fieldMap = make(map[string]field.Expr, 10)
 	c.fieldMap["id"] = c.ID
 	c.fieldMap["campaign_id"] = c.CampaignID
 	c.fieldMap["user_id"] = c.UserID
@@ -112,16 +134,269 @@ func (c *campaignClaim) fillFieldMap() {
 	c.fieldMap["claimed_at"] = c.ClaimedAt
 	c.fieldMap["created_at"] = c.CreatedAt
 	c.fieldMap["updated_at"] = c.UpdatedAt
+
 }
 
 func (c campaignClaim) clone(db *gorm.DB) campaignClaim {
 	c.campaignClaimDo.ReplaceConnPool(db.Statement.ConnPool)
+	c.Campaign.db = db.Session(&gorm.Session{Initialized: true})
+	c.Campaign.db.Statement.ConnPool = db.Statement.ConnPool
+	c.Coupon.db = db.Session(&gorm.Session{Initialized: true})
+	c.Coupon.db.Statement.ConnPool = db.Statement.ConnPool
+	c.User.db = db.Session(&gorm.Session{Initialized: true})
+	c.User.db.Statement.ConnPool = db.Statement.ConnPool
 	return c
 }
 
 func (c campaignClaim) replaceDB(db *gorm.DB) campaignClaim {
 	c.campaignClaimDo.ReplaceDB(db)
+	c.Campaign.db = db.Session(&gorm.Session{})
+	c.Coupon.db = db.Session(&gorm.Session{})
+	c.User.db = db.Session(&gorm.Session{})
 	return c
+}
+
+type campaignClaimBelongsToCampaign struct {
+	db *gorm.DB
+
+	field.RelationField
+}
+
+func (a campaignClaimBelongsToCampaign) Where(conds ...field.Expr) *campaignClaimBelongsToCampaign {
+	if len(conds) == 0 {
+		return &a
+	}
+
+	exprs := make([]clause.Expression, 0, len(conds))
+	for _, cond := range conds {
+		exprs = append(exprs, cond.BeCond().(clause.Expression))
+	}
+	a.db = a.db.Clauses(clause.Where{Exprs: exprs})
+	return &a
+}
+
+func (a campaignClaimBelongsToCampaign) WithContext(ctx context.Context) *campaignClaimBelongsToCampaign {
+	a.db = a.db.WithContext(ctx)
+	return &a
+}
+
+func (a campaignClaimBelongsToCampaign) Session(session *gorm.Session) *campaignClaimBelongsToCampaign {
+	a.db = a.db.Session(session)
+	return &a
+}
+
+func (a campaignClaimBelongsToCampaign) Model(m *model.CampaignClaim) *campaignClaimBelongsToCampaignTx {
+	return &campaignClaimBelongsToCampaignTx{a.db.Model(m).Association(a.Name())}
+}
+
+func (a campaignClaimBelongsToCampaign) Unscoped() *campaignClaimBelongsToCampaign {
+	a.db = a.db.Unscoped()
+	return &a
+}
+
+type campaignClaimBelongsToCampaignTx struct{ tx *gorm.Association }
+
+func (a campaignClaimBelongsToCampaignTx) Find() (result *model.Campaign, err error) {
+	return result, a.tx.Find(&result)
+}
+
+func (a campaignClaimBelongsToCampaignTx) Append(values ...*model.Campaign) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Append(targetValues...)
+}
+
+func (a campaignClaimBelongsToCampaignTx) Replace(values ...*model.Campaign) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Replace(targetValues...)
+}
+
+func (a campaignClaimBelongsToCampaignTx) Delete(values ...*model.Campaign) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Delete(targetValues...)
+}
+
+func (a campaignClaimBelongsToCampaignTx) Clear() error {
+	return a.tx.Clear()
+}
+
+func (a campaignClaimBelongsToCampaignTx) Count() int64 {
+	return a.tx.Count()
+}
+
+func (a campaignClaimBelongsToCampaignTx) Unscoped() *campaignClaimBelongsToCampaignTx {
+	a.tx = a.tx.Unscoped()
+	return &a
+}
+
+type campaignClaimBelongsToCoupon struct {
+	db *gorm.DB
+
+	field.RelationField
+}
+
+func (a campaignClaimBelongsToCoupon) Where(conds ...field.Expr) *campaignClaimBelongsToCoupon {
+	if len(conds) == 0 {
+		return &a
+	}
+
+	exprs := make([]clause.Expression, 0, len(conds))
+	for _, cond := range conds {
+		exprs = append(exprs, cond.BeCond().(clause.Expression))
+	}
+	a.db = a.db.Clauses(clause.Where{Exprs: exprs})
+	return &a
+}
+
+func (a campaignClaimBelongsToCoupon) WithContext(ctx context.Context) *campaignClaimBelongsToCoupon {
+	a.db = a.db.WithContext(ctx)
+	return &a
+}
+
+func (a campaignClaimBelongsToCoupon) Session(session *gorm.Session) *campaignClaimBelongsToCoupon {
+	a.db = a.db.Session(session)
+	return &a
+}
+
+func (a campaignClaimBelongsToCoupon) Model(m *model.CampaignClaim) *campaignClaimBelongsToCouponTx {
+	return &campaignClaimBelongsToCouponTx{a.db.Model(m).Association(a.Name())}
+}
+
+func (a campaignClaimBelongsToCoupon) Unscoped() *campaignClaimBelongsToCoupon {
+	a.db = a.db.Unscoped()
+	return &a
+}
+
+type campaignClaimBelongsToCouponTx struct{ tx *gorm.Association }
+
+func (a campaignClaimBelongsToCouponTx) Find() (result *model.Coupon, err error) {
+	return result, a.tx.Find(&result)
+}
+
+func (a campaignClaimBelongsToCouponTx) Append(values ...*model.Coupon) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Append(targetValues...)
+}
+
+func (a campaignClaimBelongsToCouponTx) Replace(values ...*model.Coupon) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Replace(targetValues...)
+}
+
+func (a campaignClaimBelongsToCouponTx) Delete(values ...*model.Coupon) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Delete(targetValues...)
+}
+
+func (a campaignClaimBelongsToCouponTx) Clear() error {
+	return a.tx.Clear()
+}
+
+func (a campaignClaimBelongsToCouponTx) Count() int64 {
+	return a.tx.Count()
+}
+
+func (a campaignClaimBelongsToCouponTx) Unscoped() *campaignClaimBelongsToCouponTx {
+	a.tx = a.tx.Unscoped()
+	return &a
+}
+
+type campaignClaimBelongsToUser struct {
+	db *gorm.DB
+
+	field.RelationField
+}
+
+func (a campaignClaimBelongsToUser) Where(conds ...field.Expr) *campaignClaimBelongsToUser {
+	if len(conds) == 0 {
+		return &a
+	}
+
+	exprs := make([]clause.Expression, 0, len(conds))
+	for _, cond := range conds {
+		exprs = append(exprs, cond.BeCond().(clause.Expression))
+	}
+	a.db = a.db.Clauses(clause.Where{Exprs: exprs})
+	return &a
+}
+
+func (a campaignClaimBelongsToUser) WithContext(ctx context.Context) *campaignClaimBelongsToUser {
+	a.db = a.db.WithContext(ctx)
+	return &a
+}
+
+func (a campaignClaimBelongsToUser) Session(session *gorm.Session) *campaignClaimBelongsToUser {
+	a.db = a.db.Session(session)
+	return &a
+}
+
+func (a campaignClaimBelongsToUser) Model(m *model.CampaignClaim) *campaignClaimBelongsToUserTx {
+	return &campaignClaimBelongsToUserTx{a.db.Model(m).Association(a.Name())}
+}
+
+func (a campaignClaimBelongsToUser) Unscoped() *campaignClaimBelongsToUser {
+	a.db = a.db.Unscoped()
+	return &a
+}
+
+type campaignClaimBelongsToUserTx struct{ tx *gorm.Association }
+
+func (a campaignClaimBelongsToUserTx) Find() (result *model.User, err error) {
+	return result, a.tx.Find(&result)
+}
+
+func (a campaignClaimBelongsToUserTx) Append(values ...*model.User) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Append(targetValues...)
+}
+
+func (a campaignClaimBelongsToUserTx) Replace(values ...*model.User) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Replace(targetValues...)
+}
+
+func (a campaignClaimBelongsToUserTx) Delete(values ...*model.User) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Delete(targetValues...)
+}
+
+func (a campaignClaimBelongsToUserTx) Clear() error {
+	return a.tx.Clear()
+}
+
+func (a campaignClaimBelongsToUserTx) Count() int64 {
+	return a.tx.Count()
+}
+
+func (a campaignClaimBelongsToUserTx) Unscoped() *campaignClaimBelongsToUserTx {
+	a.tx = a.tx.Unscoped()
+	return &a
 }
 
 type campaignClaimDo struct{ gen.DO }

@@ -36,6 +36,11 @@ func newProductImage(db *gorm.DB, opts ...gen.DOOption) productImage {
 	_productImage.DeletedAt = field.NewTime(tableName, "deleted_at")
 	_productImage.CreatedAt = field.NewTime(tableName, "created_at")
 	_productImage.UpdatedAt = field.NewTime(tableName, "updated_at")
+	_productImage.Product = productImageBelongsToProduct{
+		db: db.Session(&gorm.Session{}),
+
+		RelationField: field.NewRelation("Product", "model.Product"),
+	}
 
 	_productImage.fillFieldMap()
 
@@ -53,6 +58,7 @@ type productImage struct {
 	DeletedAt   field.Time                    // 削除日時
 	CreatedAt   field.Time                    // 作成日時
 	UpdatedAt   field.Time                    // 更新日時
+	Product     productImageBelongsToProduct
 
 	fieldMap map[string]field.Expr
 }
@@ -104,7 +110,7 @@ func (p *productImage) GetFieldByName(fieldName string) (field.OrderExpr, bool) 
 }
 
 func (p *productImage) fillFieldMap() {
-	p.fieldMap = make(map[string]field.Expr, 7)
+	p.fieldMap = make(map[string]field.Expr, 8)
 	p.fieldMap["id"] = p.ID
 	p.fieldMap["product_id"] = p.ProductID
 	p.fieldMap["image_path"] = p.ImagePath
@@ -112,16 +118,101 @@ func (p *productImage) fillFieldMap() {
 	p.fieldMap["deleted_at"] = p.DeletedAt
 	p.fieldMap["created_at"] = p.CreatedAt
 	p.fieldMap["updated_at"] = p.UpdatedAt
+
 }
 
 func (p productImage) clone(db *gorm.DB) productImage {
 	p.productImageDo.ReplaceConnPool(db.Statement.ConnPool)
+	p.Product.db = db.Session(&gorm.Session{Initialized: true})
+	p.Product.db.Statement.ConnPool = db.Statement.ConnPool
 	return p
 }
 
 func (p productImage) replaceDB(db *gorm.DB) productImage {
 	p.productImageDo.ReplaceDB(db)
+	p.Product.db = db.Session(&gorm.Session{})
 	return p
+}
+
+type productImageBelongsToProduct struct {
+	db *gorm.DB
+
+	field.RelationField
+}
+
+func (a productImageBelongsToProduct) Where(conds ...field.Expr) *productImageBelongsToProduct {
+	if len(conds) == 0 {
+		return &a
+	}
+
+	exprs := make([]clause.Expression, 0, len(conds))
+	for _, cond := range conds {
+		exprs = append(exprs, cond.BeCond().(clause.Expression))
+	}
+	a.db = a.db.Clauses(clause.Where{Exprs: exprs})
+	return &a
+}
+
+func (a productImageBelongsToProduct) WithContext(ctx context.Context) *productImageBelongsToProduct {
+	a.db = a.db.WithContext(ctx)
+	return &a
+}
+
+func (a productImageBelongsToProduct) Session(session *gorm.Session) *productImageBelongsToProduct {
+	a.db = a.db.Session(session)
+	return &a
+}
+
+func (a productImageBelongsToProduct) Model(m *model.ProductImage) *productImageBelongsToProductTx {
+	return &productImageBelongsToProductTx{a.db.Model(m).Association(a.Name())}
+}
+
+func (a productImageBelongsToProduct) Unscoped() *productImageBelongsToProduct {
+	a.db = a.db.Unscoped()
+	return &a
+}
+
+type productImageBelongsToProductTx struct{ tx *gorm.Association }
+
+func (a productImageBelongsToProductTx) Find() (result *model.Product, err error) {
+	return result, a.tx.Find(&result)
+}
+
+func (a productImageBelongsToProductTx) Append(values ...*model.Product) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Append(targetValues...)
+}
+
+func (a productImageBelongsToProductTx) Replace(values ...*model.Product) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Replace(targetValues...)
+}
+
+func (a productImageBelongsToProductTx) Delete(values ...*model.Product) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Delete(targetValues...)
+}
+
+func (a productImageBelongsToProductTx) Clear() error {
+	return a.tx.Clear()
+}
+
+func (a productImageBelongsToProductTx) Count() int64 {
+	return a.tx.Count()
+}
+
+func (a productImageBelongsToProductTx) Unscoped() *productImageBelongsToProductTx {
+	a.tx = a.tx.Unscoped()
+	return &a
 }
 
 type productImageDo struct{ gen.DO }

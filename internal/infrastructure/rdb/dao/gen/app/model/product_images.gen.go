@@ -21,6 +21,7 @@ type ProductImage struct {
 	DeletedAt   *time.Time `gorm:"column:deleted_at;type:timestamp with time zone" json:"deleted_at"`                                                    // 削除日時
 	CreatedAt   time.Time  `gorm:"column:created_at;type:timestamp with time zone;not null;autoCreateTime:false" json:"created_at"`                      // 作成日時
 	UpdatedAt   time.Time  `gorm:"column:updated_at;type:timestamp with time zone;not null;autoCreateTime:false;autoUpdateTime:false" json:"updated_at"` // 更新日時
+	Product     *Product   `gorm:"->;foreignKey:ProductID;references:ID" json:"-"`
 }
 
 // TableName ProductImage's table name

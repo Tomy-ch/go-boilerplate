@@ -38,6 +38,17 @@ func newCartItem(db *gorm.DB, opts ...gen.DOOption) cartItem {
 	_cartItem.AddedAt = field.NewTime(tableName, "added_at")
 	_cartItem.CreatedAt = field.NewTime(tableName, "created_at")
 	_cartItem.UpdatedAt = field.NewTime(tableName, "updated_at")
+	_cartItem.Cart = cartItemBelongsToCart{
+		db: db.Session(&gorm.Session{}),
+
+		RelationField: field.NewRelation("Cart", "model.Cart"),
+	}
+
+	_cartItem.Product = cartItemBelongsToProduct{
+		db: db.Session(&gorm.Session{}),
+
+		RelationField: field.NewRelation("Product", "model.Product"),
+	}
 
 	_cartItem.fillFieldMap()
 
@@ -56,6 +67,9 @@ type cartItem struct {
 	AddedAt       field.Time                          // 追加日時
 	CreatedAt     field.Time                          // 作成日時
 	UpdatedAt     field.Time                          // 更新日時
+	Cart          cartItemBelongsToCart
+
+	Product cartItemBelongsToProduct
 
 	fieldMap map[string]field.Expr
 }
@@ -104,7 +118,7 @@ func (c *cartItem) GetFieldByName(fieldName string) (field.OrderExpr, bool) {
 }
 
 func (c *cartItem) fillFieldMap() {
-	c.fieldMap = make(map[string]field.Expr, 8)
+	c.fieldMap = make(map[string]field.Expr, 10)
 	c.fieldMap["id"] = c.ID
 	c.fieldMap["cart_id"] = c.CartID
 	c.fieldMap["product_id"] = c.ProductID
@@ -113,16 +127,185 @@ func (c *cartItem) fillFieldMap() {
 	c.fieldMap["added_at"] = c.AddedAt
 	c.fieldMap["created_at"] = c.CreatedAt
 	c.fieldMap["updated_at"] = c.UpdatedAt
+
 }
 
 func (c cartItem) clone(db *gorm.DB) cartItem {
 	c.cartItemDo.ReplaceConnPool(db.Statement.ConnPool)
+	c.Cart.db = db.Session(&gorm.Session{Initialized: true})
+	c.Cart.db.Statement.ConnPool = db.Statement.ConnPool
+	c.Product.db = db.Session(&gorm.Session{Initialized: true})
+	c.Product.db.Statement.ConnPool = db.Statement.ConnPool
 	return c
 }
 
 func (c cartItem) replaceDB(db *gorm.DB) cartItem {
 	c.cartItemDo.ReplaceDB(db)
+	c.Cart.db = db.Session(&gorm.Session{})
+	c.Product.db = db.Session(&gorm.Session{})
 	return c
+}
+
+type cartItemBelongsToCart struct {
+	db *gorm.DB
+
+	field.RelationField
+}
+
+func (a cartItemBelongsToCart) Where(conds ...field.Expr) *cartItemBelongsToCart {
+	if len(conds) == 0 {
+		return &a
+	}
+
+	exprs := make([]clause.Expression, 0, len(conds))
+	for _, cond := range conds {
+		exprs = append(exprs, cond.BeCond().(clause.Expression))
+	}
+	a.db = a.db.Clauses(clause.Where{Exprs: exprs})
+	return &a
+}
+
+func (a cartItemBelongsToCart) WithContext(ctx context.Context) *cartItemBelongsToCart {
+	a.db = a.db.WithContext(ctx)
+	return &a
+}
+
+func (a cartItemBelongsToCart) Session(session *gorm.Session) *cartItemBelongsToCart {
+	a.db = a.db.Session(session)
+	return &a
+}
+
+func (a cartItemBelongsToCart) Model(m *model.CartItem) *cartItemBelongsToCartTx {
+	return &cartItemBelongsToCartTx{a.db.Model(m).Association(a.Name())}
+}
+
+func (a cartItemBelongsToCart) Unscoped() *cartItemBelongsToCart {
+	a.db = a.db.Unscoped()
+	return &a
+}
+
+type cartItemBelongsToCartTx struct{ tx *gorm.Association }
+
+func (a cartItemBelongsToCartTx) Find() (result *model.Cart, err error) {
+	return result, a.tx.Find(&result)
+}
+
+func (a cartItemBelongsToCartTx) Append(values ...*model.Cart) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Append(targetValues...)
+}
+
+func (a cartItemBelongsToCartTx) Replace(values ...*model.Cart) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Replace(targetValues...)
+}
+
+func (a cartItemBelongsToCartTx) Delete(values ...*model.Cart) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Delete(targetValues...)
+}
+
+func (a cartItemBelongsToCartTx) Clear() error {
+	return a.tx.Clear()
+}
+
+func (a cartItemBelongsToCartTx) Count() int64 {
+	return a.tx.Count()
+}
+
+func (a cartItemBelongsToCartTx) Unscoped() *cartItemBelongsToCartTx {
+	a.tx = a.tx.Unscoped()
+	return &a
+}
+
+type cartItemBelongsToProduct struct {
+	db *gorm.DB
+
+	field.RelationField
+}
+
+func (a cartItemBelongsToProduct) Where(conds ...field.Expr) *cartItemBelongsToProduct {
+	if len(conds) == 0 {
+		return &a
+	}
+
+	exprs := make([]clause.Expression, 0, len(conds))
+	for _, cond := range conds {
+		exprs = append(exprs, cond.BeCond().(clause.Expression))
+	}
+	a.db = a.db.Clauses(clause.Where{Exprs: exprs})
+	return &a
+}
+
+func (a cartItemBelongsToProduct) WithContext(ctx context.Context) *cartItemBelongsToProduct {
+	a.db = a.db.WithContext(ctx)
+	return &a
+}
+
+func (a cartItemBelongsToProduct) Session(session *gorm.Session) *cartItemBelongsToProduct {
+	a.db = a.db.Session(session)
+	return &a
+}
+
+func (a cartItemBelongsToProduct) Model(m *model.CartItem) *cartItemBelongsToProductTx {
+	return &cartItemBelongsToProductTx{a.db.Model(m).Association(a.Name())}
+}
+
+func (a cartItemBelongsToProduct) Unscoped() *cartItemBelongsToProduct {
+	a.db = a.db.Unscoped()
+	return &a
+}
+
+type cartItemBelongsToProductTx struct{ tx *gorm.Association }
+
+func (a cartItemBelongsToProductTx) Find() (result *model.Product, err error) {
+	return result, a.tx.Find(&result)
+}
+
+func (a cartItemBelongsToProductTx) Append(values ...*model.Product) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Append(targetValues...)
+}
+
+func (a cartItemBelongsToProductTx) Replace(values ...*model.Product) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Replace(targetValues...)
+}
+
+func (a cartItemBelongsToProductTx) Delete(values ...*model.Product) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Delete(targetValues...)
+}
+
+func (a cartItemBelongsToProductTx) Clear() error {
+	return a.tx.Clear()
+}
+
+func (a cartItemBelongsToProductTx) Count() int64 {
+	return a.tx.Count()
+}
+
+func (a cartItemBelongsToProductTx) Unscoped() *cartItemBelongsToProductTx {
+	a.tx = a.tx.Unscoped()
+	return &a
 }
 
 type cartItemDo struct{ gen.DO }

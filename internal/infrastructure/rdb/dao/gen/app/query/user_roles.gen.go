@@ -33,6 +33,17 @@ func newUserRole(db *gorm.DB, opts ...gen.DOOption) userRole {
 	_userRole.RoleID = field.NewValuerNumber[uuid.UUID](tableName, "role_id")
 	_userRole.CreatedAt = field.NewTime(tableName, "created_at")
 	_userRole.UpdatedAt = field.NewTime(tableName, "updated_at")
+	_userRole.Role = userRoleBelongsToRole{
+		db: db.Session(&gorm.Session{}),
+
+		RelationField: field.NewRelation("Role", "model.Role"),
+	}
+
+	_userRole.User = userRoleBelongsToUser{
+		db: db.Session(&gorm.Session{}),
+
+		RelationField: field.NewRelation("User", "model.User"),
+	}
 
 	_userRole.fillFieldMap()
 
@@ -47,6 +58,9 @@ type userRole struct {
 	RoleID    field.ValuerNumber[uuid.UUID] // ロールID
 	CreatedAt field.Time                    // 作成日時
 	UpdatedAt field.Time                    // 更新日時
+	Role      userRoleBelongsToRole
+
+	User userRoleBelongsToUser
 
 	fieldMap map[string]field.Expr
 }
@@ -91,21 +105,190 @@ func (u *userRole) GetFieldByName(fieldName string) (field.OrderExpr, bool) {
 }
 
 func (u *userRole) fillFieldMap() {
-	u.fieldMap = make(map[string]field.Expr, 4)
+	u.fieldMap = make(map[string]field.Expr, 6)
 	u.fieldMap["user_id"] = u.UserID
 	u.fieldMap["role_id"] = u.RoleID
 	u.fieldMap["created_at"] = u.CreatedAt
 	u.fieldMap["updated_at"] = u.UpdatedAt
+
 }
 
 func (u userRole) clone(db *gorm.DB) userRole {
 	u.userRoleDo.ReplaceConnPool(db.Statement.ConnPool)
+	u.Role.db = db.Session(&gorm.Session{Initialized: true})
+	u.Role.db.Statement.ConnPool = db.Statement.ConnPool
+	u.User.db = db.Session(&gorm.Session{Initialized: true})
+	u.User.db.Statement.ConnPool = db.Statement.ConnPool
 	return u
 }
 
 func (u userRole) replaceDB(db *gorm.DB) userRole {
 	u.userRoleDo.ReplaceDB(db)
+	u.Role.db = db.Session(&gorm.Session{})
+	u.User.db = db.Session(&gorm.Session{})
 	return u
+}
+
+type userRoleBelongsToRole struct {
+	db *gorm.DB
+
+	field.RelationField
+}
+
+func (a userRoleBelongsToRole) Where(conds ...field.Expr) *userRoleBelongsToRole {
+	if len(conds) == 0 {
+		return &a
+	}
+
+	exprs := make([]clause.Expression, 0, len(conds))
+	for _, cond := range conds {
+		exprs = append(exprs, cond.BeCond().(clause.Expression))
+	}
+	a.db = a.db.Clauses(clause.Where{Exprs: exprs})
+	return &a
+}
+
+func (a userRoleBelongsToRole) WithContext(ctx context.Context) *userRoleBelongsToRole {
+	a.db = a.db.WithContext(ctx)
+	return &a
+}
+
+func (a userRoleBelongsToRole) Session(session *gorm.Session) *userRoleBelongsToRole {
+	a.db = a.db.Session(session)
+	return &a
+}
+
+func (a userRoleBelongsToRole) Model(m *model.UserRole) *userRoleBelongsToRoleTx {
+	return &userRoleBelongsToRoleTx{a.db.Model(m).Association(a.Name())}
+}
+
+func (a userRoleBelongsToRole) Unscoped() *userRoleBelongsToRole {
+	a.db = a.db.Unscoped()
+	return &a
+}
+
+type userRoleBelongsToRoleTx struct{ tx *gorm.Association }
+
+func (a userRoleBelongsToRoleTx) Find() (result *model.Role, err error) {
+	return result, a.tx.Find(&result)
+}
+
+func (a userRoleBelongsToRoleTx) Append(values ...*model.Role) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Append(targetValues...)
+}
+
+func (a userRoleBelongsToRoleTx) Replace(values ...*model.Role) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Replace(targetValues...)
+}
+
+func (a userRoleBelongsToRoleTx) Delete(values ...*model.Role) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Delete(targetValues...)
+}
+
+func (a userRoleBelongsToRoleTx) Clear() error {
+	return a.tx.Clear()
+}
+
+func (a userRoleBelongsToRoleTx) Count() int64 {
+	return a.tx.Count()
+}
+
+func (a userRoleBelongsToRoleTx) Unscoped() *userRoleBelongsToRoleTx {
+	a.tx = a.tx.Unscoped()
+	return &a
+}
+
+type userRoleBelongsToUser struct {
+	db *gorm.DB
+
+	field.RelationField
+}
+
+func (a userRoleBelongsToUser) Where(conds ...field.Expr) *userRoleBelongsToUser {
+	if len(conds) == 0 {
+		return &a
+	}
+
+	exprs := make([]clause.Expression, 0, len(conds))
+	for _, cond := range conds {
+		exprs = append(exprs, cond.BeCond().(clause.Expression))
+	}
+	a.db = a.db.Clauses(clause.Where{Exprs: exprs})
+	return &a
+}
+
+func (a userRoleBelongsToUser) WithContext(ctx context.Context) *userRoleBelongsToUser {
+	a.db = a.db.WithContext(ctx)
+	return &a
+}
+
+func (a userRoleBelongsToUser) Session(session *gorm.Session) *userRoleBelongsToUser {
+	a.db = a.db.Session(session)
+	return &a
+}
+
+func (a userRoleBelongsToUser) Model(m *model.UserRole) *userRoleBelongsToUserTx {
+	return &userRoleBelongsToUserTx{a.db.Model(m).Association(a.Name())}
+}
+
+func (a userRoleBelongsToUser) Unscoped() *userRoleBelongsToUser {
+	a.db = a.db.Unscoped()
+	return &a
+}
+
+type userRoleBelongsToUserTx struct{ tx *gorm.Association }
+
+func (a userRoleBelongsToUserTx) Find() (result *model.User, err error) {
+	return result, a.tx.Find(&result)
+}
+
+func (a userRoleBelongsToUserTx) Append(values ...*model.User) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Append(targetValues...)
+}
+
+func (a userRoleBelongsToUserTx) Replace(values ...*model.User) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Replace(targetValues...)
+}
+
+func (a userRoleBelongsToUserTx) Delete(values ...*model.User) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Delete(targetValues...)
+}
+
+func (a userRoleBelongsToUserTx) Clear() error {
+	return a.tx.Clear()
+}
+
+func (a userRoleBelongsToUserTx) Count() int64 {
+	return a.tx.Count()
+}
+
+func (a userRoleBelongsToUserTx) Unscoped() *userRoleBelongsToUserTx {
+	a.tx = a.tx.Unscoped()
+	return &a
 }
 
 type userRoleDo struct{ gen.DO }

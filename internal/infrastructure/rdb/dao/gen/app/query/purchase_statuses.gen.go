@@ -35,6 +35,11 @@ func newPurchaseStatus(db *gorm.DB, opts ...gen.DOOption) purchaseStatus {
 	_purchaseStatus.SortKey = field.NewInt16(tableName, "sort_key")
 	_purchaseStatus.CreatedAt = field.NewTime(tableName, "created_at")
 	_purchaseStatus.UpdatedAt = field.NewTime(tableName, "updated_at")
+	_purchaseStatus.Purchases = purchaseStatusHasManyPurchases{
+		db: db.Session(&gorm.Session{}),
+
+		RelationField: field.NewRelation("Purchases", "model.Purchase"),
+	}
 
 	_purchaseStatus.fillFieldMap()
 
@@ -51,6 +56,7 @@ type purchaseStatus struct {
 	SortKey   field.Int16                   // 順序
 	CreatedAt field.Time                    // 作成日時
 	UpdatedAt field.Time                    // 更新日時
+	Purchases purchaseStatusHasManyPurchases
 
 	fieldMap map[string]field.Expr
 }
@@ -101,23 +107,108 @@ func (p *purchaseStatus) GetFieldByName(fieldName string) (field.OrderExpr, bool
 }
 
 func (p *purchaseStatus) fillFieldMap() {
-	p.fieldMap = make(map[string]field.Expr, 6)
+	p.fieldMap = make(map[string]field.Expr, 7)
 	p.fieldMap["id"] = p.ID
 	p.fieldMap["name"] = p.Name
 	p.fieldMap["code"] = p.Code
 	p.fieldMap["sort_key"] = p.SortKey
 	p.fieldMap["created_at"] = p.CreatedAt
 	p.fieldMap["updated_at"] = p.UpdatedAt
+
 }
 
 func (p purchaseStatus) clone(db *gorm.DB) purchaseStatus {
 	p.purchaseStatusDo.ReplaceConnPool(db.Statement.ConnPool)
+	p.Purchases.db = db.Session(&gorm.Session{Initialized: true})
+	p.Purchases.db.Statement.ConnPool = db.Statement.ConnPool
 	return p
 }
 
 func (p purchaseStatus) replaceDB(db *gorm.DB) purchaseStatus {
 	p.purchaseStatusDo.ReplaceDB(db)
+	p.Purchases.db = db.Session(&gorm.Session{})
 	return p
+}
+
+type purchaseStatusHasManyPurchases struct {
+	db *gorm.DB
+
+	field.RelationField
+}
+
+func (a purchaseStatusHasManyPurchases) Where(conds ...field.Expr) *purchaseStatusHasManyPurchases {
+	if len(conds) == 0 {
+		return &a
+	}
+
+	exprs := make([]clause.Expression, 0, len(conds))
+	for _, cond := range conds {
+		exprs = append(exprs, cond.BeCond().(clause.Expression))
+	}
+	a.db = a.db.Clauses(clause.Where{Exprs: exprs})
+	return &a
+}
+
+func (a purchaseStatusHasManyPurchases) WithContext(ctx context.Context) *purchaseStatusHasManyPurchases {
+	a.db = a.db.WithContext(ctx)
+	return &a
+}
+
+func (a purchaseStatusHasManyPurchases) Session(session *gorm.Session) *purchaseStatusHasManyPurchases {
+	a.db = a.db.Session(session)
+	return &a
+}
+
+func (a purchaseStatusHasManyPurchases) Model(m *model.PurchaseStatus) *purchaseStatusHasManyPurchasesTx {
+	return &purchaseStatusHasManyPurchasesTx{a.db.Model(m).Association(a.Name())}
+}
+
+func (a purchaseStatusHasManyPurchases) Unscoped() *purchaseStatusHasManyPurchases {
+	a.db = a.db.Unscoped()
+	return &a
+}
+
+type purchaseStatusHasManyPurchasesTx struct{ tx *gorm.Association }
+
+func (a purchaseStatusHasManyPurchasesTx) Find() (result []*model.Purchase, err error) {
+	return result, a.tx.Find(&result)
+}
+
+func (a purchaseStatusHasManyPurchasesTx) Append(values ...*model.Purchase) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Append(targetValues...)
+}
+
+func (a purchaseStatusHasManyPurchasesTx) Replace(values ...*model.Purchase) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Replace(targetValues...)
+}
+
+func (a purchaseStatusHasManyPurchasesTx) Delete(values ...*model.Purchase) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Delete(targetValues...)
+}
+
+func (a purchaseStatusHasManyPurchasesTx) Clear() error {
+	return a.tx.Clear()
+}
+
+func (a purchaseStatusHasManyPurchasesTx) Count() int64 {
+	return a.tx.Count()
+}
+
+func (a purchaseStatusHasManyPurchasesTx) Unscoped() *purchaseStatusHasManyPurchasesTx {
+	a.tx = a.tx.Unscoped()
+	return &a
 }
 
 type purchaseStatusDo struct{ gen.DO }

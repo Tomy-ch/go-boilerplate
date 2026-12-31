@@ -35,6 +35,11 @@ func newRole(db *gorm.DB, opts ...gen.DOOption) role {
 	_role.SortKey = field.NewInt16(tableName, "sort_key")
 	_role.CreatedAt = field.NewTime(tableName, "created_at")
 	_role.UpdatedAt = field.NewTime(tableName, "updated_at")
+	_role.UserRoles = roleHasManyUserRoles{
+		db: db.Session(&gorm.Session{}),
+
+		RelationField: field.NewRelation("UserRoles", "model.UserRole"),
+	}
 
 	_role.fillFieldMap()
 
@@ -51,6 +56,7 @@ type role struct {
 	SortKey   field.Int16                   // 順序
 	CreatedAt field.Time                    // 作成日時
 	UpdatedAt field.Time                    // 更新日時
+	UserRoles roleHasManyUserRoles
 
 	fieldMap map[string]field.Expr
 }
@@ -97,23 +103,108 @@ func (r *role) GetFieldByName(fieldName string) (field.OrderExpr, bool) {
 }
 
 func (r *role) fillFieldMap() {
-	r.fieldMap = make(map[string]field.Expr, 6)
+	r.fieldMap = make(map[string]field.Expr, 7)
 	r.fieldMap["id"] = r.ID
 	r.fieldMap["name"] = r.Name
 	r.fieldMap["code"] = r.Code
 	r.fieldMap["sort_key"] = r.SortKey
 	r.fieldMap["created_at"] = r.CreatedAt
 	r.fieldMap["updated_at"] = r.UpdatedAt
+
 }
 
 func (r role) clone(db *gorm.DB) role {
 	r.roleDo.ReplaceConnPool(db.Statement.ConnPool)
+	r.UserRoles.db = db.Session(&gorm.Session{Initialized: true})
+	r.UserRoles.db.Statement.ConnPool = db.Statement.ConnPool
 	return r
 }
 
 func (r role) replaceDB(db *gorm.DB) role {
 	r.roleDo.ReplaceDB(db)
+	r.UserRoles.db = db.Session(&gorm.Session{})
 	return r
+}
+
+type roleHasManyUserRoles struct {
+	db *gorm.DB
+
+	field.RelationField
+}
+
+func (a roleHasManyUserRoles) Where(conds ...field.Expr) *roleHasManyUserRoles {
+	if len(conds) == 0 {
+		return &a
+	}
+
+	exprs := make([]clause.Expression, 0, len(conds))
+	for _, cond := range conds {
+		exprs = append(exprs, cond.BeCond().(clause.Expression))
+	}
+	a.db = a.db.Clauses(clause.Where{Exprs: exprs})
+	return &a
+}
+
+func (a roleHasManyUserRoles) WithContext(ctx context.Context) *roleHasManyUserRoles {
+	a.db = a.db.WithContext(ctx)
+	return &a
+}
+
+func (a roleHasManyUserRoles) Session(session *gorm.Session) *roleHasManyUserRoles {
+	a.db = a.db.Session(session)
+	return &a
+}
+
+func (a roleHasManyUserRoles) Model(m *model.Role) *roleHasManyUserRolesTx {
+	return &roleHasManyUserRolesTx{a.db.Model(m).Association(a.Name())}
+}
+
+func (a roleHasManyUserRoles) Unscoped() *roleHasManyUserRoles {
+	a.db = a.db.Unscoped()
+	return &a
+}
+
+type roleHasManyUserRolesTx struct{ tx *gorm.Association }
+
+func (a roleHasManyUserRolesTx) Find() (result []*model.UserRole, err error) {
+	return result, a.tx.Find(&result)
+}
+
+func (a roleHasManyUserRolesTx) Append(values ...*model.UserRole) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Append(targetValues...)
+}
+
+func (a roleHasManyUserRolesTx) Replace(values ...*model.UserRole) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Replace(targetValues...)
+}
+
+func (a roleHasManyUserRolesTx) Delete(values ...*model.UserRole) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Delete(targetValues...)
+}
+
+func (a roleHasManyUserRolesTx) Clear() error {
+	return a.tx.Clear()
+}
+
+func (a roleHasManyUserRolesTx) Count() int64 {
+	return a.tx.Count()
+}
+
+func (a roleHasManyUserRolesTx) Unscoped() *roleHasManyUserRolesTx {
+	a.tx = a.tx.Unscoped()
+	return &a
 }
 
 type roleDo struct{ gen.DO }

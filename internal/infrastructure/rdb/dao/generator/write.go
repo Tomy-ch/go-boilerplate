@@ -10,6 +10,7 @@ import (
 	"gorm.io/gen"
 	"gorm.io/gen/field"
 	"gorm.io/gorm"
+	"gorm.io/gorm/schema"
 )
 
 const (
@@ -38,31 +39,98 @@ func Write(db *gorm.DB, outDir string, tables []string) error {
 	g := gen.NewGenerator(cfg)
 	g.UseDB(WithStableColumns(db))
 	models := make([]any, 0, len(tables))
-	var items gen.ModelOpt // sample-api:line
+	relations, err := foreignKeys(db)
+	if err != nil {
+		return err
+	}
+	fields := make(map[string]*[]gen.Field, len(tables))
+	pending := make(map[string][]gen.Field)
 	for _, table := range slices.Sorted(slices.Values(tables)) {
 		opts := []gen.ModelOpt{gen.FieldModify(pgField)}
 		for _, column := range generated[table] {
 			opts = append(opts, gen.FieldGORMTag(column, readOnly))
 		}
-		// sample-api:begin
-		if table == "carts" && items != nil {
-			opts = append(opts, items)
-		}
-		// sample-api:end
 		meta := g.GenerateModel(table, opts...)
-		// sample-api:begin
-		if table == "cart_items" {
-			items = gen.FieldRelate(field.HasMany, "Items", meta, &field.RelateConfig{
-				RelateSlicePointer: true,
-				GORMTag:            field.GormTag{}.Set("foreignKey", "CartID").Set("->"),
-			})
-		}
-		// sample-api:end
 		models = append(models, meta)
+		fields[table] = &meta.Fields
+		for _, r := range relations[table] {
+			assoc := gen.FieldRelate(r.kind, r.name, meta, &field.RelateConfig{
+				RelatePointer:      r.kind != field.HasMany,
+				RelateSlicePointer: r.kind == field.HasMany,
+				JSONTag:            "-",
+				GORMTag:            field.GormTag{}.Set("foreignKey", r.foreign).Set("references", r.reference).Set("->"),
+			})
+			pending[r.owner] = append(pending[r.owner], assoc(nil))
+		}
+	}
+	for table, extra := range pending {
+		if dst := fields[table]; dst != nil {
+			*dst = append(*dst, extra...)
+		}
 	}
 	g.ApplyBasic(models...)
 	g.Execute()
 	return nil
+}
+
+type relation struct {
+	owner, name, foreign, reference string
+	kind                            field.RelationshipType
+}
+
+func foreignKeys(db *gorm.DB) (map[string][]relation, error) {
+	var rows []struct {
+		Child, Parent, ForeignColumns, ReferenceColumns string
+		IsUnique                                        bool
+	}
+	if err := db.Raw(`SELECT child.relname AS child, parent.relname AS parent,
+    string_agg(src.attname, ',' ORDER BY k.ord) AS foreign_columns,
+    string_agg(dst.attname, ',' ORDER BY k.ord) AS reference_columns,
+    EXISTS (
+        SELECT 1 FROM pg_index i
+        WHERE i.indrelid = fk.conrelid AND i.indisunique AND i.indisvalid
+          AND i.indpred IS NULL AND i.indexprs IS NULL
+          AND i.indkey[0:i.indnkeyatts-1] <@ fk.conkey
+    ) AS is_unique
+FROM pg_constraint fk
+JOIN pg_class child ON child.oid = fk.conrelid
+JOIN pg_class parent ON parent.oid = fk.confrelid
+CROSS JOIN LATERAL unnest(fk.conkey, fk.confkey) WITH ORDINALITY AS k(src, dst, ord)
+JOIN pg_attribute src ON src.attrelid = child.oid AND src.attnum = k.src
+JOIN pg_attribute dst ON dst.attrelid = parent.oid AND dst.attnum = k.dst
+WHERE fk.contype = 'f' AND child.relnamespace = current_schema()::regnamespace
+  AND parent.relnamespace = child.relnamespace
+GROUP BY child.relname, parent.relname, fk.conname, fk.conrelid, fk.conkey
+ORDER BY child.relname, parent.relname, fk.conname`).Scan(&rows).Error; err != nil {
+		return nil, xerrors.Wrap(err, "failed to read foreign keys")
+	}
+	names := schema.NamingStrategy{SingularTable: true}
+	columns := func(raw string) string {
+		parts := strings.Split(raw, ",")
+		for i, col := range parts {
+			parts[i] = names.SchemaName(col)
+		}
+		return strings.Join(parts, ",")
+	}
+	byTarget := map[string][]relation{}
+	for _, row := range rows {
+		fk, ref := columns(row.ForeignColumns), columns(row.ReferenceColumns)
+		parent := db.NamingStrategy.SchemaName(row.Parent)
+		name := strings.TrimSuffix(fk, "ID")
+		if name == "" || name == fk || strings.Contains(name, ",") {
+			name = parent
+		}
+		byTarget[row.Parent] = append(byTarget[row.Parent], relation{row.Child, name, fk, ref, field.BelongsTo})
+		inverse, kind := names.SchemaName(row.Child), field.HasMany
+		if row.IsUnique {
+			inverse, kind = db.NamingStrategy.SchemaName(row.Child), field.HasOne
+		}
+		if suffix := strings.TrimPrefix(inverse, parent); suffix != "" {
+			inverse = suffix
+		}
+		byTarget[row.Child] = append(byTarget[row.Child], relation{row.Parent, inverse, fk, ref, kind})
+	}
+	return byTarget, nil
 }
 
 func generatedColumns(db *gorm.DB) (map[string][]string, error) {

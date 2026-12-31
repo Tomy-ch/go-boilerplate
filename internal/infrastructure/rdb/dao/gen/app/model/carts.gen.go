@@ -20,7 +20,8 @@ type Cart struct {
 	ExpiresAt    time.Time   `gorm:"column:expires_at;type:timestamp with time zone;not null" json:"expires_at"`                                           // 有効期限
 	CreatedAt    time.Time   `gorm:"column:created_at;type:timestamp with time zone;not null;autoCreateTime:false" json:"created_at"`                      // 作成日時
 	UpdatedAt    time.Time   `gorm:"column:updated_at;type:timestamp with time zone;not null;autoCreateTime:false;autoUpdateTime:false" json:"updated_at"` // 更新日時
-	Items        []*CartItem `gorm:"->;foreignKey:CartID" json:"items"`
+	Items        []*CartItem `gorm:"->;foreignKey:CartID;references:ID" json:"-"`
+	User         *User       `gorm:"->;foreignKey:UserID;references:ID" json:"-"`
 }
 
 // TableName Cart's table name

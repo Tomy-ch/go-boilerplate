@@ -19,18 +19,23 @@ func TestWrite(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		// sample-api:begin
-		t.Run("カートの明細を読み取り専用の関連として生成する", func(t *testing.T) {
+		t.Run("対象の表の間だけに読み取り専用の関連を双方向に生成する", func(t *testing.T) {
 			t.Parallel()
-			db := newSchema(t, "CREATE TABLE carts (id uuid PRIMARY KEY); CREATE TABLE cart_items (id uuid PRIMARY KEY, cart_id uuid NOT NULL)")
+			db := newSchema(t, `CREATE TABLE authors (id uuid PRIMARY KEY);
+CREATE TABLE author_books (id uuid PRIMARY KEY, author_id uuid REFERENCES authors);
+CREATE TABLE profiles (author_id uuid PRIMARY KEY REFERENCES authors);
+CREATE TABLE drafts (author_id uuid REFERENCES authors)`)
 			dir := newOutputModule(t)
-			require.NoError(t, Write(db, dir, []string{"carts", "cart_items"}))
+			require.NoError(t, Write(db, dir, []string{"authors", "author_books", "profiles"}))
 
 			got := outputs(t, dir)
-			assert.Contains(t, got["model/carts.gen.go"], `gorm:"->;foreignKey:CartID"`)
-			assert.Contains(t, got["query/carts.gen.go"], `field.NewRelation("Items", "model.CartItem")`)
+			assert.Contains(t, got["model/authors.gen.go"], `[]*AuthorBook`)
+			assert.Contains(t, got["model/authors.gen.go"], `gorm:"->;foreignKey:AuthorID;references:ID" json:"-"`)
+			assert.NotContains(t, got["model/authors.gen.go"], "Draft")
+			assert.Contains(t, got["query/authors.gen.go"], `field.NewRelation("Books", "model.AuthorBook")`)
+			assert.Contains(t, got["query/authors.gen.go"], "authorHasOneProfile")
+			assert.Contains(t, got["query/author_books.gen.go"], "authorBookBelongsToAuthor")
 		})
-		// sample-api:end
 
 		t.Run("指定した表だけを生成し、ほかのファイルは残す", func(t *testing.T) {
 			t.Parallel()
@@ -125,6 +130,39 @@ func TestWrite(t *testing.T) {
 			db := newSchema(t, "")
 			closeDB(db)
 			require.ErrorContains(t, Write(db, newOutputModule(t), nil), "failed to read generated columns")
+		})
+	})
+}
+
+func Test_foreignKeys(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("外部キーだけで全行が一意になる場合だけ単数にする", func(t *testing.T) {
+			t.Parallel()
+			db := newSchema(t, `CREATE TABLE authors (id uuid PRIMARY KEY);
+CREATE TABLE books (author_id uuid REFERENCES authors, seq int, UNIQUE(author_id, seq));
+CREATE UNIQUE INDEX first_book ON books(author_id) WHERE seq = 1;
+CREATE TABLE profiles (author_id uuid REFERENCES authors, bio text);
+CREATE UNIQUE INDEX profile_owner ON profiles(author_id) INCLUDE (bio)`)
+			got, err := foreignKeys(db)
+			require.NoError(t, err)
+			assert.Equal(t, []relation{{"authors", "Books", "AuthorID", "ID", field.HasMany}}, got["books"])
+			assert.Equal(t, []relation{{"authors", "Profile", "AuthorID", "ID", field.HasOne}}, got["profiles"])
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("DB が読み取りを取り消した場合は原因を返す", func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			_, err := foreignKeys(newSchema(t, "").WithContext(ctx))
+			require.ErrorIs(t, err, context.Canceled)
 		})
 	})
 }

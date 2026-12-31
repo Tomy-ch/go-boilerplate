@@ -43,6 +43,59 @@ func newUser(db *gorm.DB, opts ...gen.DOOption) user {
 	_user.CreatedAt = field.NewTime(tableName, "created_at")
 	_user.UpdatedAt = field.NewTime(tableName, "updated_at")
 	_user.SearchText = field.NewString(tableName, "search_text")
+	_user.CampaignClaims = userHasManyCampaignClaims{
+		db: db.Session(&gorm.Session{}),
+
+		RelationField: field.NewRelation("CampaignClaims", "model.CampaignClaim"),
+	}
+
+	_user.Cart = userHasOneCart{
+		db: db.Session(&gorm.Session{}),
+
+		RelationField: field.NewRelation("Cart", "model.Cart"),
+	}
+
+	_user.Coupons = userHasManyCoupons{
+		db: db.Session(&gorm.Session{}),
+
+		RelationField: field.NewRelation("Coupons", "model.Coupon"),
+	}
+
+	_user.Inquiry = userHasOneInquiry{
+		db: db.Session(&gorm.Session{}),
+
+		RelationField: field.NewRelation("Inquiry", "model.Inquiry"),
+	}
+
+	_user.InquiryMessages = userHasManyInquiryMessages{
+		db: db.Session(&gorm.Session{}),
+
+		RelationField: field.NewRelation("InquiryMessages", "model.InquiryMessage"),
+	}
+
+	_user.Prefecture = userBelongsToPrefecture{
+		db: db.Session(&gorm.Session{}),
+
+		RelationField: field.NewRelation("Prefecture", "model.Prefecture"),
+	}
+
+	_user.Purchases = userHasManyPurchases{
+		db: db.Session(&gorm.Session{}),
+
+		RelationField: field.NewRelation("Purchases", "model.Purchase"),
+	}
+
+	_user.Identities = userHasManyIdentities{
+		db: db.Session(&gorm.Session{}),
+
+		RelationField: field.NewRelation("Identities", "model.UserIdentity"),
+	}
+
+	_user.Roles = userHasManyRoles{
+		db: db.Session(&gorm.Session{}),
+
+		RelationField: field.NewRelation("Roles", "model.UserRole"),
+	}
 
 	_user.fillFieldMap()
 
@@ -52,21 +105,38 @@ func newUser(db *gorm.DB, opts ...gen.DOOption) user {
 type user struct {
 	userDo userDo
 
-	ALL          field.Asterisk
-	ID           field.ValuerNumber[uuid.UUID] // ID
-	FirstName    field.String                  // 名前
-	LastName     field.String                  // 苗字
-	Email        field.String                  // メールアドレス
-	Phone        field.String                  // 電話番号
-	PrefectureID field.ValuerNumber[uuid.UUID] // 都道府県ID
-	City         field.String                  // 市区町村
-	Street       field.String                  // 番地
-	Building     field.String                  // 建物名
-	PostalCode   field.String                  // 郵便番号
-	DeletedAt    field.Time                    // 削除日時
-	CreatedAt    field.Time                    // 作成日時
-	UpdatedAt    field.Time                    // 更新日時
-	SearchText   field.String                  // 全文検索用テキスト
+	ALL            field.Asterisk
+	ID             field.ValuerNumber[uuid.UUID] // ID
+	FirstName      field.String                  // 名前
+	LastName       field.String                  // 苗字
+	Email          field.String                  // メールアドレス
+	Phone          field.String                  // 電話番号
+	PrefectureID   field.ValuerNumber[uuid.UUID] // 都道府県ID
+	City           field.String                  // 市区町村
+	Street         field.String                  // 番地
+	Building       field.String                  // 建物名
+	PostalCode     field.String                  // 郵便番号
+	DeletedAt      field.Time                    // 削除日時
+	CreatedAt      field.Time                    // 作成日時
+	UpdatedAt      field.Time                    // 更新日時
+	SearchText     field.String                  // 全文検索用テキスト
+	CampaignClaims userHasManyCampaignClaims
+
+	Cart userHasOneCart
+
+	Coupons userHasManyCoupons
+
+	Inquiry userHasOneInquiry
+
+	InquiryMessages userHasManyInquiryMessages
+
+	Prefecture userBelongsToPrefecture
+
+	Purchases userHasManyPurchases
+
+	Identities userHasManyIdentities
+
+	Roles userHasManyRoles
 
 	fieldMap map[string]field.Expr
 }
@@ -121,7 +191,7 @@ func (u *user) GetFieldByName(fieldName string) (field.OrderExpr, bool) {
 }
 
 func (u *user) fillFieldMap() {
-	u.fieldMap = make(map[string]field.Expr, 14)
+	u.fieldMap = make(map[string]field.Expr, 23)
 	u.fieldMap["id"] = u.ID
 	u.fieldMap["first_name"] = u.FirstName
 	u.fieldMap["last_name"] = u.LastName
@@ -136,16 +206,773 @@ func (u *user) fillFieldMap() {
 	u.fieldMap["created_at"] = u.CreatedAt
 	u.fieldMap["updated_at"] = u.UpdatedAt
 	u.fieldMap["search_text"] = u.SearchText
+
 }
 
 func (u user) clone(db *gorm.DB) user {
 	u.userDo.ReplaceConnPool(db.Statement.ConnPool)
+	u.CampaignClaims.db = db.Session(&gorm.Session{Initialized: true})
+	u.CampaignClaims.db.Statement.ConnPool = db.Statement.ConnPool
+	u.Cart.db = db.Session(&gorm.Session{Initialized: true})
+	u.Cart.db.Statement.ConnPool = db.Statement.ConnPool
+	u.Coupons.db = db.Session(&gorm.Session{Initialized: true})
+	u.Coupons.db.Statement.ConnPool = db.Statement.ConnPool
+	u.Inquiry.db = db.Session(&gorm.Session{Initialized: true})
+	u.Inquiry.db.Statement.ConnPool = db.Statement.ConnPool
+	u.InquiryMessages.db = db.Session(&gorm.Session{Initialized: true})
+	u.InquiryMessages.db.Statement.ConnPool = db.Statement.ConnPool
+	u.Prefecture.db = db.Session(&gorm.Session{Initialized: true})
+	u.Prefecture.db.Statement.ConnPool = db.Statement.ConnPool
+	u.Purchases.db = db.Session(&gorm.Session{Initialized: true})
+	u.Purchases.db.Statement.ConnPool = db.Statement.ConnPool
+	u.Identities.db = db.Session(&gorm.Session{Initialized: true})
+	u.Identities.db.Statement.ConnPool = db.Statement.ConnPool
+	u.Roles.db = db.Session(&gorm.Session{Initialized: true})
+	u.Roles.db.Statement.ConnPool = db.Statement.ConnPool
 	return u
 }
 
 func (u user) replaceDB(db *gorm.DB) user {
 	u.userDo.ReplaceDB(db)
+	u.CampaignClaims.db = db.Session(&gorm.Session{})
+	u.Cart.db = db.Session(&gorm.Session{})
+	u.Coupons.db = db.Session(&gorm.Session{})
+	u.Inquiry.db = db.Session(&gorm.Session{})
+	u.InquiryMessages.db = db.Session(&gorm.Session{})
+	u.Prefecture.db = db.Session(&gorm.Session{})
+	u.Purchases.db = db.Session(&gorm.Session{})
+	u.Identities.db = db.Session(&gorm.Session{})
+	u.Roles.db = db.Session(&gorm.Session{})
 	return u
+}
+
+type userHasManyCampaignClaims struct {
+	db *gorm.DB
+
+	field.RelationField
+}
+
+func (a userHasManyCampaignClaims) Where(conds ...field.Expr) *userHasManyCampaignClaims {
+	if len(conds) == 0 {
+		return &a
+	}
+
+	exprs := make([]clause.Expression, 0, len(conds))
+	for _, cond := range conds {
+		exprs = append(exprs, cond.BeCond().(clause.Expression))
+	}
+	a.db = a.db.Clauses(clause.Where{Exprs: exprs})
+	return &a
+}
+
+func (a userHasManyCampaignClaims) WithContext(ctx context.Context) *userHasManyCampaignClaims {
+	a.db = a.db.WithContext(ctx)
+	return &a
+}
+
+func (a userHasManyCampaignClaims) Session(session *gorm.Session) *userHasManyCampaignClaims {
+	a.db = a.db.Session(session)
+	return &a
+}
+
+func (a userHasManyCampaignClaims) Model(m *model.User) *userHasManyCampaignClaimsTx {
+	return &userHasManyCampaignClaimsTx{a.db.Model(m).Association(a.Name())}
+}
+
+func (a userHasManyCampaignClaims) Unscoped() *userHasManyCampaignClaims {
+	a.db = a.db.Unscoped()
+	return &a
+}
+
+type userHasManyCampaignClaimsTx struct{ tx *gorm.Association }
+
+func (a userHasManyCampaignClaimsTx) Find() (result []*model.CampaignClaim, err error) {
+	return result, a.tx.Find(&result)
+}
+
+func (a userHasManyCampaignClaimsTx) Append(values ...*model.CampaignClaim) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Append(targetValues...)
+}
+
+func (a userHasManyCampaignClaimsTx) Replace(values ...*model.CampaignClaim) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Replace(targetValues...)
+}
+
+func (a userHasManyCampaignClaimsTx) Delete(values ...*model.CampaignClaim) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Delete(targetValues...)
+}
+
+func (a userHasManyCampaignClaimsTx) Clear() error {
+	return a.tx.Clear()
+}
+
+func (a userHasManyCampaignClaimsTx) Count() int64 {
+	return a.tx.Count()
+}
+
+func (a userHasManyCampaignClaimsTx) Unscoped() *userHasManyCampaignClaimsTx {
+	a.tx = a.tx.Unscoped()
+	return &a
+}
+
+type userHasOneCart struct {
+	db *gorm.DB
+
+	field.RelationField
+}
+
+func (a userHasOneCart) Where(conds ...field.Expr) *userHasOneCart {
+	if len(conds) == 0 {
+		return &a
+	}
+
+	exprs := make([]clause.Expression, 0, len(conds))
+	for _, cond := range conds {
+		exprs = append(exprs, cond.BeCond().(clause.Expression))
+	}
+	a.db = a.db.Clauses(clause.Where{Exprs: exprs})
+	return &a
+}
+
+func (a userHasOneCart) WithContext(ctx context.Context) *userHasOneCart {
+	a.db = a.db.WithContext(ctx)
+	return &a
+}
+
+func (a userHasOneCart) Session(session *gorm.Session) *userHasOneCart {
+	a.db = a.db.Session(session)
+	return &a
+}
+
+func (a userHasOneCart) Model(m *model.User) *userHasOneCartTx {
+	return &userHasOneCartTx{a.db.Model(m).Association(a.Name())}
+}
+
+func (a userHasOneCart) Unscoped() *userHasOneCart {
+	a.db = a.db.Unscoped()
+	return &a
+}
+
+type userHasOneCartTx struct{ tx *gorm.Association }
+
+func (a userHasOneCartTx) Find() (result *model.Cart, err error) {
+	return result, a.tx.Find(&result)
+}
+
+func (a userHasOneCartTx) Append(values ...*model.Cart) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Append(targetValues...)
+}
+
+func (a userHasOneCartTx) Replace(values ...*model.Cart) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Replace(targetValues...)
+}
+
+func (a userHasOneCartTx) Delete(values ...*model.Cart) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Delete(targetValues...)
+}
+
+func (a userHasOneCartTx) Clear() error {
+	return a.tx.Clear()
+}
+
+func (a userHasOneCartTx) Count() int64 {
+	return a.tx.Count()
+}
+
+func (a userHasOneCartTx) Unscoped() *userHasOneCartTx {
+	a.tx = a.tx.Unscoped()
+	return &a
+}
+
+type userHasManyCoupons struct {
+	db *gorm.DB
+
+	field.RelationField
+}
+
+func (a userHasManyCoupons) Where(conds ...field.Expr) *userHasManyCoupons {
+	if len(conds) == 0 {
+		return &a
+	}
+
+	exprs := make([]clause.Expression, 0, len(conds))
+	for _, cond := range conds {
+		exprs = append(exprs, cond.BeCond().(clause.Expression))
+	}
+	a.db = a.db.Clauses(clause.Where{Exprs: exprs})
+	return &a
+}
+
+func (a userHasManyCoupons) WithContext(ctx context.Context) *userHasManyCoupons {
+	a.db = a.db.WithContext(ctx)
+	return &a
+}
+
+func (a userHasManyCoupons) Session(session *gorm.Session) *userHasManyCoupons {
+	a.db = a.db.Session(session)
+	return &a
+}
+
+func (a userHasManyCoupons) Model(m *model.User) *userHasManyCouponsTx {
+	return &userHasManyCouponsTx{a.db.Model(m).Association(a.Name())}
+}
+
+func (a userHasManyCoupons) Unscoped() *userHasManyCoupons {
+	a.db = a.db.Unscoped()
+	return &a
+}
+
+type userHasManyCouponsTx struct{ tx *gorm.Association }
+
+func (a userHasManyCouponsTx) Find() (result []*model.Coupon, err error) {
+	return result, a.tx.Find(&result)
+}
+
+func (a userHasManyCouponsTx) Append(values ...*model.Coupon) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Append(targetValues...)
+}
+
+func (a userHasManyCouponsTx) Replace(values ...*model.Coupon) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Replace(targetValues...)
+}
+
+func (a userHasManyCouponsTx) Delete(values ...*model.Coupon) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Delete(targetValues...)
+}
+
+func (a userHasManyCouponsTx) Clear() error {
+	return a.tx.Clear()
+}
+
+func (a userHasManyCouponsTx) Count() int64 {
+	return a.tx.Count()
+}
+
+func (a userHasManyCouponsTx) Unscoped() *userHasManyCouponsTx {
+	a.tx = a.tx.Unscoped()
+	return &a
+}
+
+type userHasOneInquiry struct {
+	db *gorm.DB
+
+	field.RelationField
+}
+
+func (a userHasOneInquiry) Where(conds ...field.Expr) *userHasOneInquiry {
+	if len(conds) == 0 {
+		return &a
+	}
+
+	exprs := make([]clause.Expression, 0, len(conds))
+	for _, cond := range conds {
+		exprs = append(exprs, cond.BeCond().(clause.Expression))
+	}
+	a.db = a.db.Clauses(clause.Where{Exprs: exprs})
+	return &a
+}
+
+func (a userHasOneInquiry) WithContext(ctx context.Context) *userHasOneInquiry {
+	a.db = a.db.WithContext(ctx)
+	return &a
+}
+
+func (a userHasOneInquiry) Session(session *gorm.Session) *userHasOneInquiry {
+	a.db = a.db.Session(session)
+	return &a
+}
+
+func (a userHasOneInquiry) Model(m *model.User) *userHasOneInquiryTx {
+	return &userHasOneInquiryTx{a.db.Model(m).Association(a.Name())}
+}
+
+func (a userHasOneInquiry) Unscoped() *userHasOneInquiry {
+	a.db = a.db.Unscoped()
+	return &a
+}
+
+type userHasOneInquiryTx struct{ tx *gorm.Association }
+
+func (a userHasOneInquiryTx) Find() (result *model.Inquiry, err error) {
+	return result, a.tx.Find(&result)
+}
+
+func (a userHasOneInquiryTx) Append(values ...*model.Inquiry) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Append(targetValues...)
+}
+
+func (a userHasOneInquiryTx) Replace(values ...*model.Inquiry) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Replace(targetValues...)
+}
+
+func (a userHasOneInquiryTx) Delete(values ...*model.Inquiry) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Delete(targetValues...)
+}
+
+func (a userHasOneInquiryTx) Clear() error {
+	return a.tx.Clear()
+}
+
+func (a userHasOneInquiryTx) Count() int64 {
+	return a.tx.Count()
+}
+
+func (a userHasOneInquiryTx) Unscoped() *userHasOneInquiryTx {
+	a.tx = a.tx.Unscoped()
+	return &a
+}
+
+type userHasManyInquiryMessages struct {
+	db *gorm.DB
+
+	field.RelationField
+}
+
+func (a userHasManyInquiryMessages) Where(conds ...field.Expr) *userHasManyInquiryMessages {
+	if len(conds) == 0 {
+		return &a
+	}
+
+	exprs := make([]clause.Expression, 0, len(conds))
+	for _, cond := range conds {
+		exprs = append(exprs, cond.BeCond().(clause.Expression))
+	}
+	a.db = a.db.Clauses(clause.Where{Exprs: exprs})
+	return &a
+}
+
+func (a userHasManyInquiryMessages) WithContext(ctx context.Context) *userHasManyInquiryMessages {
+	a.db = a.db.WithContext(ctx)
+	return &a
+}
+
+func (a userHasManyInquiryMessages) Session(session *gorm.Session) *userHasManyInquiryMessages {
+	a.db = a.db.Session(session)
+	return &a
+}
+
+func (a userHasManyInquiryMessages) Model(m *model.User) *userHasManyInquiryMessagesTx {
+	return &userHasManyInquiryMessagesTx{a.db.Model(m).Association(a.Name())}
+}
+
+func (a userHasManyInquiryMessages) Unscoped() *userHasManyInquiryMessages {
+	a.db = a.db.Unscoped()
+	return &a
+}
+
+type userHasManyInquiryMessagesTx struct{ tx *gorm.Association }
+
+func (a userHasManyInquiryMessagesTx) Find() (result []*model.InquiryMessage, err error) {
+	return result, a.tx.Find(&result)
+}
+
+func (a userHasManyInquiryMessagesTx) Append(values ...*model.InquiryMessage) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Append(targetValues...)
+}
+
+func (a userHasManyInquiryMessagesTx) Replace(values ...*model.InquiryMessage) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Replace(targetValues...)
+}
+
+func (a userHasManyInquiryMessagesTx) Delete(values ...*model.InquiryMessage) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Delete(targetValues...)
+}
+
+func (a userHasManyInquiryMessagesTx) Clear() error {
+	return a.tx.Clear()
+}
+
+func (a userHasManyInquiryMessagesTx) Count() int64 {
+	return a.tx.Count()
+}
+
+func (a userHasManyInquiryMessagesTx) Unscoped() *userHasManyInquiryMessagesTx {
+	a.tx = a.tx.Unscoped()
+	return &a
+}
+
+type userBelongsToPrefecture struct {
+	db *gorm.DB
+
+	field.RelationField
+}
+
+func (a userBelongsToPrefecture) Where(conds ...field.Expr) *userBelongsToPrefecture {
+	if len(conds) == 0 {
+		return &a
+	}
+
+	exprs := make([]clause.Expression, 0, len(conds))
+	for _, cond := range conds {
+		exprs = append(exprs, cond.BeCond().(clause.Expression))
+	}
+	a.db = a.db.Clauses(clause.Where{Exprs: exprs})
+	return &a
+}
+
+func (a userBelongsToPrefecture) WithContext(ctx context.Context) *userBelongsToPrefecture {
+	a.db = a.db.WithContext(ctx)
+	return &a
+}
+
+func (a userBelongsToPrefecture) Session(session *gorm.Session) *userBelongsToPrefecture {
+	a.db = a.db.Session(session)
+	return &a
+}
+
+func (a userBelongsToPrefecture) Model(m *model.User) *userBelongsToPrefectureTx {
+	return &userBelongsToPrefectureTx{a.db.Model(m).Association(a.Name())}
+}
+
+func (a userBelongsToPrefecture) Unscoped() *userBelongsToPrefecture {
+	a.db = a.db.Unscoped()
+	return &a
+}
+
+type userBelongsToPrefectureTx struct{ tx *gorm.Association }
+
+func (a userBelongsToPrefectureTx) Find() (result *model.Prefecture, err error) {
+	return result, a.tx.Find(&result)
+}
+
+func (a userBelongsToPrefectureTx) Append(values ...*model.Prefecture) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Append(targetValues...)
+}
+
+func (a userBelongsToPrefectureTx) Replace(values ...*model.Prefecture) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Replace(targetValues...)
+}
+
+func (a userBelongsToPrefectureTx) Delete(values ...*model.Prefecture) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Delete(targetValues...)
+}
+
+func (a userBelongsToPrefectureTx) Clear() error {
+	return a.tx.Clear()
+}
+
+func (a userBelongsToPrefectureTx) Count() int64 {
+	return a.tx.Count()
+}
+
+func (a userBelongsToPrefectureTx) Unscoped() *userBelongsToPrefectureTx {
+	a.tx = a.tx.Unscoped()
+	return &a
+}
+
+type userHasManyPurchases struct {
+	db *gorm.DB
+
+	field.RelationField
+}
+
+func (a userHasManyPurchases) Where(conds ...field.Expr) *userHasManyPurchases {
+	if len(conds) == 0 {
+		return &a
+	}
+
+	exprs := make([]clause.Expression, 0, len(conds))
+	for _, cond := range conds {
+		exprs = append(exprs, cond.BeCond().(clause.Expression))
+	}
+	a.db = a.db.Clauses(clause.Where{Exprs: exprs})
+	return &a
+}
+
+func (a userHasManyPurchases) WithContext(ctx context.Context) *userHasManyPurchases {
+	a.db = a.db.WithContext(ctx)
+	return &a
+}
+
+func (a userHasManyPurchases) Session(session *gorm.Session) *userHasManyPurchases {
+	a.db = a.db.Session(session)
+	return &a
+}
+
+func (a userHasManyPurchases) Model(m *model.User) *userHasManyPurchasesTx {
+	return &userHasManyPurchasesTx{a.db.Model(m).Association(a.Name())}
+}
+
+func (a userHasManyPurchases) Unscoped() *userHasManyPurchases {
+	a.db = a.db.Unscoped()
+	return &a
+}
+
+type userHasManyPurchasesTx struct{ tx *gorm.Association }
+
+func (a userHasManyPurchasesTx) Find() (result []*model.Purchase, err error) {
+	return result, a.tx.Find(&result)
+}
+
+func (a userHasManyPurchasesTx) Append(values ...*model.Purchase) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Append(targetValues...)
+}
+
+func (a userHasManyPurchasesTx) Replace(values ...*model.Purchase) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Replace(targetValues...)
+}
+
+func (a userHasManyPurchasesTx) Delete(values ...*model.Purchase) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Delete(targetValues...)
+}
+
+func (a userHasManyPurchasesTx) Clear() error {
+	return a.tx.Clear()
+}
+
+func (a userHasManyPurchasesTx) Count() int64 {
+	return a.tx.Count()
+}
+
+func (a userHasManyPurchasesTx) Unscoped() *userHasManyPurchasesTx {
+	a.tx = a.tx.Unscoped()
+	return &a
+}
+
+type userHasManyIdentities struct {
+	db *gorm.DB
+
+	field.RelationField
+}
+
+func (a userHasManyIdentities) Where(conds ...field.Expr) *userHasManyIdentities {
+	if len(conds) == 0 {
+		return &a
+	}
+
+	exprs := make([]clause.Expression, 0, len(conds))
+	for _, cond := range conds {
+		exprs = append(exprs, cond.BeCond().(clause.Expression))
+	}
+	a.db = a.db.Clauses(clause.Where{Exprs: exprs})
+	return &a
+}
+
+func (a userHasManyIdentities) WithContext(ctx context.Context) *userHasManyIdentities {
+	a.db = a.db.WithContext(ctx)
+	return &a
+}
+
+func (a userHasManyIdentities) Session(session *gorm.Session) *userHasManyIdentities {
+	a.db = a.db.Session(session)
+	return &a
+}
+
+func (a userHasManyIdentities) Model(m *model.User) *userHasManyIdentitiesTx {
+	return &userHasManyIdentitiesTx{a.db.Model(m).Association(a.Name())}
+}
+
+func (a userHasManyIdentities) Unscoped() *userHasManyIdentities {
+	a.db = a.db.Unscoped()
+	return &a
+}
+
+type userHasManyIdentitiesTx struct{ tx *gorm.Association }
+
+func (a userHasManyIdentitiesTx) Find() (result []*model.UserIdentity, err error) {
+	return result, a.tx.Find(&result)
+}
+
+func (a userHasManyIdentitiesTx) Append(values ...*model.UserIdentity) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Append(targetValues...)
+}
+
+func (a userHasManyIdentitiesTx) Replace(values ...*model.UserIdentity) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Replace(targetValues...)
+}
+
+func (a userHasManyIdentitiesTx) Delete(values ...*model.UserIdentity) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Delete(targetValues...)
+}
+
+func (a userHasManyIdentitiesTx) Clear() error {
+	return a.tx.Clear()
+}
+
+func (a userHasManyIdentitiesTx) Count() int64 {
+	return a.tx.Count()
+}
+
+func (a userHasManyIdentitiesTx) Unscoped() *userHasManyIdentitiesTx {
+	a.tx = a.tx.Unscoped()
+	return &a
+}
+
+type userHasManyRoles struct {
+	db *gorm.DB
+
+	field.RelationField
+}
+
+func (a userHasManyRoles) Where(conds ...field.Expr) *userHasManyRoles {
+	if len(conds) == 0 {
+		return &a
+	}
+
+	exprs := make([]clause.Expression, 0, len(conds))
+	for _, cond := range conds {
+		exprs = append(exprs, cond.BeCond().(clause.Expression))
+	}
+	a.db = a.db.Clauses(clause.Where{Exprs: exprs})
+	return &a
+}
+
+func (a userHasManyRoles) WithContext(ctx context.Context) *userHasManyRoles {
+	a.db = a.db.WithContext(ctx)
+	return &a
+}
+
+func (a userHasManyRoles) Session(session *gorm.Session) *userHasManyRoles {
+	a.db = a.db.Session(session)
+	return &a
+}
+
+func (a userHasManyRoles) Model(m *model.User) *userHasManyRolesTx {
+	return &userHasManyRolesTx{a.db.Model(m).Association(a.Name())}
+}
+
+func (a userHasManyRoles) Unscoped() *userHasManyRoles {
+	a.db = a.db.Unscoped()
+	return &a
+}
+
+type userHasManyRolesTx struct{ tx *gorm.Association }
+
+func (a userHasManyRolesTx) Find() (result []*model.UserRole, err error) {
+	return result, a.tx.Find(&result)
+}
+
+func (a userHasManyRolesTx) Append(values ...*model.UserRole) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Append(targetValues...)
+}
+
+func (a userHasManyRolesTx) Replace(values ...*model.UserRole) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Replace(targetValues...)
+}
+
+func (a userHasManyRolesTx) Delete(values ...*model.UserRole) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Delete(targetValues...)
+}
+
+func (a userHasManyRolesTx) Clear() error {
+	return a.tx.Clear()
+}
+
+func (a userHasManyRolesTx) Count() int64 {
+	return a.tx.Count()
+}
+
+func (a userHasManyRolesTx) Unscoped() *userHasManyRolesTx {
+	a.tx = a.tx.Unscoped()
+	return &a
 }
 
 type userDo struct{ gen.DO }
