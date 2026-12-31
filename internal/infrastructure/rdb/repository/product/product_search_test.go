@@ -367,13 +367,22 @@ func Test_categoryCodeConditions(t *testing.T) {
 					ID: mustParse(t, probeIDs[0]), Code: unsortedCode, Name: "コードと表示順が違う", SortKey: unsortedSortKey,
 				}))
 
-			rows, err := q.ProductCategory.WithContext(driver.WithQueryName(ctx, "product.test_category_codes")).
-				Where(categoryCodeConditions(q, codes)...).
+			electronics := newSearchProbe(probeIDs[0], "電子機器の商品")
+			books := newSearchProbe(probeIDs[1], "書籍の商品")
+			books.categoryID = categoryBooks
+			unsorted := newSearchProbe(probeIDs[2], "表示順がコードと異なる商品")
+			unsorted.categoryID = probeIDs[0]
+			insertSearchProbes(ctx, t, testDB, electronics, books, unsorted)
+
+			rows, err := q.Product.WithContext(driver.WithQueryName(ctx, "product.test_category_codes")).
+				Joins(q.Product.Category).
+				Where(q.Product.ID.In(allProbeIDs(t)...)).
+				Where(categoryCodeConditions(q, ctx, codes)...).
 				Find()
 			require.NoError(t, err)
 			actual = make([]int16, len(rows))
 			for i, row := range rows {
-				actual[i] = row.Code
+				actual[i] = row.Category.Code
 			}
 		})
 		return actual
@@ -406,9 +415,9 @@ func Test_categoryCodeConditions(t *testing.T) {
 		t.Run("空の一覧は、nilと同じく絞り込まない", func(t *testing.T) {
 			t.Parallel()
 
-			all := matched(t, nil)
-			assert.Subset(t, all, []int16{categoryCodeElectronics, categoryCodeBooks})
-			assert.ElementsMatch(t, all, matched(t, []int16{}))
+			want := []int16{categoryCodeElectronics, categoryCodeBooks, unsortedCode}
+			assert.ElementsMatch(t, want, matched(t, nil))
+			assert.ElementsMatch(t, want, matched(t, []int16{}))
 		})
 	})
 }
@@ -423,13 +432,20 @@ func Test_statusCodeConditions(t *testing.T) {
 		var actual []int16
 		txm.WithinTx(func(ctx context.Context) {
 			q := query.Use(driver.Gorm(ctx, testDB))
-			rows, err := q.ProductStatus.WithContext(driver.WithQueryName(ctx, "product.test_status_codes")).
-				Where(statusCodeConditions(q, codes)...).
+			inStock := newSearchProbe(probeIDs[0], "在庫のある商品")
+			outOfStock := newSearchProbe(probeIDs[1], "在庫のない商品")
+			outOfStock.statusID, outOfStock.quantity = statusOutOfStock, 0
+			insertSearchProbes(ctx, t, testDB, inStock, outOfStock)
+
+			rows, err := q.Product.WithContext(driver.WithQueryName(ctx, "product.test_status_codes")).
+				Joins(q.Product.Status).
+				Where(q.Product.ID.In(allProbeIDs(t)...)).
+				Where(statusCodeConditions(q, ctx, codes)...).
 				Find()
 			require.NoError(t, err)
 			actual = make([]int16, len(rows))
 			for i, row := range rows {
-				actual[i] = row.Code
+				actual[i] = row.Status.Code
 			}
 		})
 		return actual
@@ -455,9 +471,9 @@ func Test_statusCodeConditions(t *testing.T) {
 		t.Run("空の一覧は、nilと同じく絞り込まない", func(t *testing.T) {
 			t.Parallel()
 
-			all := matched(t, nil)
-			assert.Subset(t, all, []int16{statusCodeInStock, statusCodeOutOfStock})
-			assert.ElementsMatch(t, all, matched(t, []int16{}))
+			want := []int16{statusCodeInStock, statusCodeOutOfStock}
+			assert.ElementsMatch(t, want, matched(t, nil))
+			assert.ElementsMatch(t, want, matched(t, []int16{}))
 		})
 	})
 }

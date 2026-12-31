@@ -30,14 +30,6 @@ type (
 		tracer observability.LayerTracer
 	}
 
-	// productRow は、商品行と固定参照マスタ JOIN で解決したステータス名・カテゴリ名をまとめた変換元です。
-	productRow struct {
-		model.Product
-
-		StatusName   string `gorm:"column:status_name"`
-		CategoryName string `gorm:"column:category_name"`
-	}
-
 	productCounts struct {
 		TotalCount     int64 `gorm:"column:total_count"`
 		PublishedCount int64 `gorm:"column:published_count"`
@@ -65,24 +57,22 @@ func (r *repository) FindPublishedList(ctx context.Context, params product.ListP
 
 	q := query.Use(driver.Gorm(ctx, r.db))
 	page := searchPage{ascending: params.Ascending, afterAt: params.AfterPublishedAt, afterID: params.AfterID}
-	var rows []productRow
-	err := q.Product.WithContext(driver.WithQueryName(ctx, "product.find_published_list")).
-		Select(q.Product.ALL, q.ProductStatus.Name.As("status_name"), q.ProductCategory.Name.As("category_name")).
-		Join(q.ProductStatus, q.Product.StatusID.EqCol(q.ProductStatus.ID)).
-		Join(q.ProductCategory, q.Product.CategoryID.EqCol(q.ProductCategory.ID)).
+	rows, err := q.Product.WithContext(driver.WithQueryName(ctx, "product.find_published_list")).
+		Joins(q.Product.Status, q.Product.Category).
+		Preload(q.Product.Images.On(q.ProductImage.DeletedAt.IsNull()).Order(q.ProductImage.ProductID, q.ProductImage.DisplaySort)).
 		Where(q.Product.PublishedAt.IsNotNull()).
 		Where(productConditions(q, params.SearchFilter)...).
-		Where(categoryCodeConditions(q, params.CategoryCodes)...).
-		Where(statusCodeConditions(q, params.StatusCodes)...).
+		Where(categoryCodeConditions(q, ctx, params.CategoryCodes)...).
+		Where(statusCodeConditions(q, ctx, params.StatusCodes)...).
 		Where(afterPublished(q, page)...).
 		Order(publishedOrder(q, page.ascending)...).
 		Limit(int(params.Limit)).
-		Scan(&rows)
+		Find()
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
 
-	return r.buildProducts(ctx, rows)
+	return relatedRowsToProducts(rows)
 }
 
 func (r *repository) CountPublished(ctx context.Context, filter product.SearchFilter) (int64, error) {
@@ -90,24 +80,11 @@ func (r *repository) CountPublished(ctx context.Context, filter product.SearchFi
 	defer endSpan()
 
 	q := query.Use(driver.Gorm(ctx, r.db))
-	if len(filter.CategoryCodes) == 0 && len(filter.StatusCodes) == 0 {
-		count, err := q.Product.WithContext(driver.WithQueryName(ctx, "product.count_published")).
-			Where(q.Product.PublishedAt.IsNotNull()).
-			Where(productConditions(q, filter)...).
-			Count()
-		if err != nil {
-			return 0, pgerror.NormalizeError(err)
-		}
-		return count, nil
-	}
-
 	count, err := q.Product.WithContext(driver.WithQueryName(ctx, "product.count_published")).
-		Join(q.ProductStatus, q.Product.StatusID.EqCol(q.ProductStatus.ID)).
-		Join(q.ProductCategory, q.Product.CategoryID.EqCol(q.ProductCategory.ID)).
 		Where(q.Product.PublishedAt.IsNotNull()).
 		Where(productConditions(q, filter)...).
-		Where(categoryCodeConditions(q, filter.CategoryCodes)...).
-		Where(statusCodeConditions(q, filter.StatusCodes)...).
+		Where(categoryCodeConditions(q, ctx, filter.CategoryCodes)...).
+		Where(statusCodeConditions(q, ctx, filter.StatusCodes)...).
 		Count()
 	if err != nil {
 		return 0, pgerror.NormalizeError(err)
@@ -125,23 +102,21 @@ func (r *repository) FindAllList(ctx context.Context, params product.AllListPara
 
 	q := query.Use(driver.Gorm(ctx, r.db))
 	page := searchPage{ascending: params.Ascending, afterAt: params.AfterCreatedAt, afterID: params.AfterID}
-	var rows []productRow
-	err := q.Product.WithContext(driver.WithQueryName(ctx, "product.find_all_list")).
-		Select(q.Product.ALL, q.ProductStatus.Name.As("status_name"), q.ProductCategory.Name.As("category_name")).
-		Join(q.ProductStatus, q.Product.StatusID.EqCol(q.ProductStatus.ID)).
-		Join(q.ProductCategory, q.Product.CategoryID.EqCol(q.ProductCategory.ID)).
+	rows, err := q.Product.WithContext(driver.WithQueryName(ctx, "product.find_all_list")).
+		Joins(q.Product.Status, q.Product.Category).
+		Preload(q.Product.Images.On(q.ProductImage.DeletedAt.IsNull()).Order(q.ProductImage.ProductID, q.ProductImage.DisplaySort)).
 		Where(productConditions(q, params.SearchFilter)...).
-		Where(categoryCodeConditions(q, params.CategoryCodes)...).
-		Where(statusCodeConditions(q, params.StatusCodes)...).
+		Where(categoryCodeConditions(q, ctx, params.CategoryCodes)...).
+		Where(statusCodeConditions(q, ctx, params.StatusCodes)...).
 		Where(afterCreated(q, page)...).
 		Order(createdOrder(q, page.ascending)...).
 		Limit(int(params.Limit)).
-		Scan(&rows)
+		Find()
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
 
-	return r.buildProducts(ctx, rows)
+	return relatedRowsToProducts(rows)
 }
 
 func (r *repository) CountAll(ctx context.Context, filter product.SearchFilter) (int64, error) {
@@ -149,22 +124,10 @@ func (r *repository) CountAll(ctx context.Context, filter product.SearchFilter) 
 	defer endSpan()
 
 	q := query.Use(driver.Gorm(ctx, r.db))
-	if len(filter.CategoryCodes) == 0 && len(filter.StatusCodes) == 0 {
-		count, err := q.Product.WithContext(driver.WithQueryName(ctx, "product.count_all")).
-			Where(productConditions(q, filter)...).
-			Count()
-		if err != nil {
-			return 0, pgerror.NormalizeError(err)
-		}
-		return count, nil
-	}
-
 	count, err := q.Product.WithContext(driver.WithQueryName(ctx, "product.count_all")).
-		Join(q.ProductStatus, q.Product.StatusID.EqCol(q.ProductStatus.ID)).
-		Join(q.ProductCategory, q.Product.CategoryID.EqCol(q.ProductCategory.ID)).
 		Where(productConditions(q, filter)...).
-		Where(categoryCodeConditions(q, filter.CategoryCodes)...).
-		Where(statusCodeConditions(q, filter.StatusCodes)...).
+		Where(categoryCodeConditions(q, ctx, filter.CategoryCodes)...).
+		Where(statusCodeConditions(q, ctx, filter.StatusCodes)...).
 		Count()
 	if err != nil {
 		return 0, pgerror.NormalizeError(err)
@@ -499,67 +462,6 @@ func toImageRows(p *product.Product) ([]*model.ProductImage, error) {
 	return rows, nil
 }
 
-// findImagesByProductIDs は、商品 ID ごとの画像を表示順の昇順で返します。
-// 置き換えで論理削除された画像は含みません。
-func (r *repository) findImagesByProductIDs(
-	ctx context.Context, ids []uuid.UUID,
-) (map[uuid.UUID][]product.Image, error) {
-	images := make(map[uuid.UUID][]product.Image, len(ids))
-	if len(ids) == 0 {
-		return images, nil
-	}
-
-	q := query.Use(driver.Gorm(ctx, r.db))
-	rows, err := q.ProductImage.WithContext(driver.WithQueryName(ctx, "product.find_images")).
-		Where(q.ProductImage.ProductID.In(ids...), q.ProductImage.DeletedAt.IsNull()).
-		Order(q.ProductImage.ProductID, q.ProductImage.DisplaySort).
-		Find()
-	if err != nil {
-		return nil, pgerror.NormalizeError(err)
-	}
-
-	// 商品 ID を第1ソートキーにして、同じ商品の画像を1つの連続した区間にまとめます。
-	for start := 0; start < len(rows); {
-		productID := rows[start].ProductID
-		end := start + 1
-		for end < len(rows) && rows[end].ProductID == productID {
-			end++
-		}
-		productImages := make([]product.Image, end-start)
-		for i, img := range rows[start:end] {
-			productImages[i] = rowToProductImage(img)
-		}
-		images[productID] = productImages
-		start = end
-	}
-
-	return images, nil
-}
-
-// buildProducts は、商品行の集合を画像込みのドメインエンティティ列へ変換します。
-// 画像は行数によらず 1 度の問い合わせでまとめて取得します。
-func (r *repository) buildProducts(ctx context.Context, rows []productRow) (product.Products, error) {
-	ids := make([]uuid.UUID, len(rows))
-	for i, row := range rows {
-		ids[i] = row.ID
-	}
-	imagesByProductID, err := r.findImagesByProductIDs(ctx, ids)
-	if err != nil {
-		return nil, err
-	}
-
-	products := make(product.Products, len(rows))
-	for i, row := range rows {
-		p, perr := rowToProduct(row, imagesByProductID[row.ID])
-		if perr != nil {
-			return nil, perr
-		}
-		products[i] = p
-	}
-
-	return products, nil
-}
-
 func relatedRowsToProducts(rows []*model.Product) (product.Products, error) {
 	products := make(product.Products, len(rows))
 	for i, row := range rows {
@@ -580,9 +482,7 @@ func relatedRowToProduct(row *model.Product) (*product.Product, error) {
 	for i, img := range row.Images {
 		images[i] = rowToProductImage(img)
 	}
-	return rowToProduct(productRow{
-		Product: *row, StatusName: row.Status.Name, CategoryName: row.Category.Name,
-	}, images)
+	return rowToProduct(row, images)
 }
 
 func rowToProductImage(img *model.ProductImage) product.Image {
@@ -591,17 +491,17 @@ func rowToProductImage(img *model.ProductImage) product.Image {
 	})
 }
 
-// rowToProduct は、商品行（マスタ JOIN 込み）と画像をドメインエンティティへ変換します。
-func rowToProduct(row productRow, images []product.Image) (*product.Product, error) {
+// rowToProduct は、参照マスタ付きの商品行と画像から商品を再構築します。
+func rowToProduct(row *model.Product, images []product.Image) (*product.Product, error) {
 	price, err := money.NewPrice(row.Price)
 	if err != nil {
 		return nil, pgerror.NormalizeReconstructError(err)
 	}
-	status, err := product.NewStatusRef(row.StatusID, row.StatusName)
+	status, err := product.NewStatusRef(row.StatusID, row.Status.Name)
 	if err != nil {
 		return nil, pgerror.NormalizeReconstructError(err)
 	}
-	category, err := product.NewCategoryRef(row.CategoryID, row.CategoryName)
+	category, err := product.NewCategoryRef(row.CategoryID, row.Category.Name)
 	if err != nil {
 		return nil, pgerror.NormalizeReconstructError(err)
 	}
