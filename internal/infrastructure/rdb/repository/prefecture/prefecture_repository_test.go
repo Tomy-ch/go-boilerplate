@@ -514,7 +514,7 @@ func Test_rowToPrefecture(t *testing.T) {
 			id, err := uuid.New()
 			require.NoError(t, err)
 
-			entity, err := rowToPrefecture(id, "東京都", int16(13))
+			entity, err := rowToPrefecture(&model.Prefecture{ID: id, Name: "東京都", Code: 13})
 			require.NoError(t, err)
 			require.NotNil(t, entity)
 			assert.Equal(t, id, entity.ID())
@@ -533,7 +533,7 @@ func Test_rowToPrefecture(t *testing.T) {
 			require.NoError(t, err)
 
 			// code=0 は JIS 範囲(1〜47)外のため domain 構築が失敗する。
-			entity, err := rowToPrefecture(id, "東京都", int16(0))
+			entity, err := rowToPrefecture(&model.Prefecture{ID: id, Name: "東京都"})
 			require.Error(t, err)
 			require.Nil(t, entity)
 			require.ErrorIs(t, err, apperror.ErrInternal)

@@ -20,7 +20,6 @@ func (r *repository) FindStatusesByProductID(ctx context.Context, productID uuid
 
 	q := query.Use(driver.Gorm(ctx, r.db))
 	rows, err := q.PurchaseStatus.WithContext(driver.WithQueryName(ctx, "purchase.find_statuses_by_product_id")).
-		Select(q.PurchaseStatus.Code).
 		Where(gen.Exists(q.Purchase.WithContext(ctx).
 			Select(q.Purchase.ID).
 			Join(q.PurchaseDetail, q.Purchase.ID.EqCol(q.PurchaseDetail.PurchaseID)).
