@@ -1,7 +1,7 @@
 # go-boilerplate
 
-![Go Version](https://img.shields.io/github/go-mod/go-version/CompLever/go-boilerplate)
-![License](https://img.shields.io/github/license/CompLever/go-boilerplate)
+![Go Version](https://img.shields.io/github/go-mod/go-version/CompBaseline/go-boilerplate)
+![License](https://img.shields.io/github/license/CompBaseline/go-boilerplate)
 
 **Golang × Echo × OpenAPI × PostgreSQL × オニオンアーキテクチャ** で構築したバックエンド基盤プロジェクトです。
 
@@ -77,7 +77,7 @@ bind-mount 性能はいずれも POSIX シェルと Linux パスに依存しま�
 まっさらな環境（mise 未導入）からの手順です。
 
 ```bash
-git clone https://github.com/CompLever/go-boilerplate.git
+git clone https://github.com/CompBaseline/go-boilerplate.git
 cd go-boilerplate
 
 # 1. mise を導入し（https://mise.jdx.dev/getting-started.html）、シェルで有効化する。

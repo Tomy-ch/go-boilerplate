@@ -182,7 +182,7 @@ it is a small project maintained by a single company; its agent has no SLSA prov
 that checksum; the step runs `sudo apt-get install` of `nftables` and
 `libnetfilter-queue-dev` unpinned, before the filter is up; a wildcard and a CDN's shared IPs
 let through more than the one host that was meant; in a
-[hosted-runner probe](https://github.com/CompLever/go-boilerplate/actions/runs/47613461010),
+[hosted-runner probe](https://github.com/CompBaseline/go-boilerplate/actions/runs/47613461010),
 the runner host was denied a connection to `1.1.1.1:443` while a container on a custom Docker
 bridge reached the same IP with the filter active. The domain and IP allowlists therefore
 cannot be treated as an egress boundary for processes on such bridges. This probe does not
