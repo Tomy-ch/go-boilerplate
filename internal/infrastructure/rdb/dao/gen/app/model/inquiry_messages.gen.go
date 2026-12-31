@@ -21,8 +21,8 @@ type InquiryMessage struct {
 	Body            string    `gorm:"column:body;type:text;not null" json:"body"`                                                      // 本文
 	StreamSequence  int64     `gorm:"column:stream_sequence;type:bigint;not null" json:"stream_sequence"`                              // 問い合わせ内の位置（1 起算）
 	CreatedAt       time.Time `gorm:"column:created_at;type:timestamp with time zone;not null;autoCreateTime:false" json:"created_at"` // 作成日時
-	Inquiry         *Inquiry  `gorm:"->;foreignKey:InquiryID;references:ID" json:"-"`
-	AuthorSubject   *User     `gorm:"->;foreignKey:AuthorSubjectID;references:ID" json:"-"`
+	Inquiry         *Inquiry  `gorm:"->;belongsTo;foreignKey:InquiryID;references:ID" json:"-"`
+	AuthorSubject   *User     `gorm:"->;belongsTo;foreignKey:AuthorSubjectID;references:ID" json:"-"`
 }
 
 // TableName InquiryMessage's table name

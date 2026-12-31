@@ -29,9 +29,9 @@ type Product struct {
 	UpdatedAt             time.Time         `gorm:"column:updated_at;type:timestamp with time zone;not null;autoCreateTime:false;autoUpdateTime:false" json:"updated_at"` // 更新日時
 	DiscontinuedAt        *time.Time        `gorm:"column:discontinued_at;type:timestamp with time zone" json:"discontinued_at"`                                          // 廃番日時
 	CartItems             []*CartItem       `gorm:"->;foreignKey:ProductID;references:ID" json:"-"`
-	Category              *ProductCategory  `gorm:"->;foreignKey:CategoryID;references:ID" json:"-"`
+	Category              *ProductCategory  `gorm:"->;belongsTo;foreignKey:CategoryID;references:ID" json:"-"`
 	Images                []*ProductImage   `gorm:"->;foreignKey:ProductID;references:ID" json:"-"`
-	Status                *ProductStatus    `gorm:"->;foreignKey:StatusID;references:ID" json:"-"`
+	Status                *ProductStatus    `gorm:"->;belongsTo;foreignKey:StatusID;references:ID" json:"-"`
 	PurchaseDetails       []*PurchaseDetail `gorm:"->;foreignKey:ProductID;references:ID" json:"-"`
 }
 

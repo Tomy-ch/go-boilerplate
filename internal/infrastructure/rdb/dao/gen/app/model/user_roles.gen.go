@@ -18,8 +18,8 @@ type UserRole struct {
 	RoleID    uuid.UUID `gorm:"column:role_id;type:uuid;primaryKey" json:"role_id"`                                                                   // ロールID
 	CreatedAt time.Time `gorm:"column:created_at;type:timestamp with time zone;not null;autoCreateTime:false" json:"created_at"`                      // 作成日時
 	UpdatedAt time.Time `gorm:"column:updated_at;type:timestamp with time zone;not null;autoCreateTime:false;autoUpdateTime:false" json:"updated_at"` // 更新日時
-	Role      *Role     `gorm:"->;foreignKey:RoleID;references:ID" json:"-"`
-	User      *User     `gorm:"->;foreignKey:UserID;references:ID" json:"-"`
+	Role      *Role     `gorm:"->;belongsTo;foreignKey:RoleID;references:ID" json:"-"`
+	User      *User     `gorm:"->;belongsTo;foreignKey:UserID;references:ID" json:"-"`
 }
 
 // TableName UserRole's table name

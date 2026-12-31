@@ -55,7 +55,7 @@ func generateRoundTrip(t *testing.T, ddl string, calls map[string]string) string
 	t.Helper()
 	dir := t.TempDir()
 	require.NoError(t, pkgfs.OS{}.WriteFile(filepath.Join(dir, "go.mod"), []byte("module "+roundTripPackage+"\n\ngo 1.27\n"), 0o600))
-	require.NoError(t, Write(newSchema(t, ddl), dir, []string{"type_samples", "nullable_time_samples"}))
+	require.NoError(t, Write(newSchema(t, ddl), dir, []string{"type_samples", "nullable_time_samples", "accounts", "transfers"}))
 	for name, call := range calls {
 		require.NoError(t, pkgfs.OS{}.MkdirAll(filepath.Join(dir, name), 0o700))
 		require.NoError(t, pkgfs.OS{}.WriteFile(filepath.Join(dir, name, "call.go"), fmt.Appendf(nil, callSource, call), 0o600))
@@ -67,7 +67,7 @@ func generateRoundTrip(t *testing.T, ddl string, calls map[string]string) string
 	for name := range outputs(t, dir) {
 		files[filepath.Join(root, name)] = filepath.Join(dir, name)
 	}
-	require.Len(t, files, 5+len(calls))
+	require.Len(t, files, 9+len(calls))
 	b, err := json.Marshal(map[string]any{"Replace": files})
 	require.NoError(t, err)
 	overlay := filepath.Join(dir, "overlay.json")
@@ -125,7 +125,9 @@ func TestGeneratedDAO(t *testing.T) {
 				"./"+roundTripDir,
 			)
 			require.Regexp(t, `(?m)^ok\s[^\n]*\nexit=0\n\z`, out)
-			for _, name := range []string{"TestTypes", "TestArrays", "TestDefaults", "TestDBTime", "TestGeneratedColumn", "TestTypeTag"} {
+			for _, name := range []string{
+				"TestTypes", "TestArrays", "TestDefaults", "TestDBTime", "TestGeneratedColumn", "TestTypeTag", "TestBelongsToDirection",
+			} {
 				assert.Contains(t, out, "--- PASS: "+name+" ")
 			}
 		})

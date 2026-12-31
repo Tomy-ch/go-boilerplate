@@ -30,3 +30,13 @@ CREATE TABLE nullable_time_samples (
     updated_at timestamptz DEFAULT now(),
     CONSTRAINT nullable_time_samples_id_primary PRIMARY KEY (id)
 );
+
+CREATE TABLE accounts (
+    id bigint PRIMARY KEY,
+    owner_id bigint
+);
+
+CREATE TABLE transfers (
+    id bigint PRIMARY KEY,
+    owner_id bigint NOT NULL REFERENCES accounts (id)
+);
