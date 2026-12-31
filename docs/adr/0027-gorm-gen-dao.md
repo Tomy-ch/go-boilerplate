@@ -37,6 +37,16 @@ These rules carry the decision:
   ([ADR-0035](0035-transaction-retry-idempotent-callers.md)). The driver turns off the
   transactions GORM opens by itself and its nested savepoints. Explicit transaction calls
   still exist in GORM; the checker rejects them in the code it checks.
+- **A Repository must never cross its aggregate boundary.** This applies even to deliberate
+  joins and association loads. Only CommandService, QueryService and `system_cqrs` may cross
+  aggregate boundaries, and only within their respective
+  [data access responsibilities](../design/data-access-pattern.md).
+- **Generate only associations explicitly approved for reads.** A foreign key alone does
+  not establish ownership or grant permission to follow an association.
+  Allow typed `Preload` and Join Preload (`Joins` for a single related row) only when the checker
+  can verify that the caller may follow every step of the path.
+  Reject loading all associations at once. Never let GORM
+  insert or update associated rows automatically.
 - **Only column types that have been checked are generated.** `numeric` and `uuid` columns
   are mapped to this repository's types, and the generator fails on a PostgreSQL type that is
   not on its list.
@@ -100,7 +110,7 @@ instrumentation between two upstreams.
 - The checker is this repository's own code to maintain, about 10,400 lines with its tests,
   not counting the sample code the tests check. A form it does not know is rejected until someone teaches it.
 - Someone who knows GORM still has to learn which part of it is allowed. `First`, `Save`,
-  `Preload`, string conditions, and queries built up in a variable are not.
+  string conditions, and queries built up in a variable are not.
 - Fixed SQL is checked later than DAO code. A table or a column that does not exist, types that
   do not fit together inside the statement, and returned columns that
   do not match what receives them are found when the database tests prepare it, not when the code is compiled. Preparing
@@ -115,6 +125,14 @@ instrumentation between two upstreams.
   update of any of them has to be checked as a combination.
 
 ## Alternatives Considered
+
+### Reject all association loading
+
+The original ban on `Preload` prevented a Repository from following a chain of associations
+into another aggregate, whether deliberately or by accident. When fetching children in a separate query, callers
+had to collect parent IDs and group the children by hand even within one aggregate. Checking each
+association preserves the boundary while letting GORM assemble the result. Ordinary
+`Preload` still issues a separate query for the children.
 
 ### sqlc
 
