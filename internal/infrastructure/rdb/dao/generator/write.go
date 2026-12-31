@@ -1,8 +1,10 @@
 package generator
 
 import (
+	"maps"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"go-boilerplate/pkg/xerrors"
@@ -131,7 +133,39 @@ ORDER BY child.relname, parent.relname, fk.conname`).Scan(&rows).Error; err != n
 		}
 		byTarget[row.Child] = append(byTarget[row.Child], relation{row.Parent, inverse, fk, ref, kind})
 	}
+	disambiguateRelationNames(byTarget)
 	return byTarget, nil
+}
+
+func disambiguateRelationNames(byTarget map[string][]relation) {
+	namesByOwner := make(map[string]map[string]int, len(byTarget))
+	for _, relations := range byTarget {
+		for _, r := range relations {
+			names := namesByOwner[r.owner]
+			if names == nil {
+				names = make(map[string]int)
+				namesByOwner[r.owner] = names
+			}
+			names[r.name]++
+		}
+	}
+
+	for _, target := range slices.Sorted(maps.Keys(byTarget)) {
+		relations := byTarget[target]
+		for i, r := range relations {
+			names := namesByOwner[r.owner]
+			if names[r.name] == 1 {
+				continue
+			}
+			base := r.name + "By" + strings.ReplaceAll(r.foreign, ",", "And")
+			name := base
+			for suffix := 2; names[name] != 0; suffix++ {
+				name = base + strconv.Itoa(suffix)
+			}
+			relations[i].name = name
+			names[name] = 1
+		}
+	}
 }
 
 func generatedColumns(db *gorm.DB) (map[string][]string, error) {

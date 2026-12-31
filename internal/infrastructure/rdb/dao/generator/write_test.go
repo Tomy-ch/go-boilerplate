@@ -2,6 +2,9 @@ package generator
 
 import (
 	"context"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"maps"
 	"slices"
 	"strings"
@@ -35,6 +38,56 @@ CREATE TABLE drafts (author_id uuid REFERENCES authors)`)
 			assert.Contains(t, got["query/authors.gen.go"], `field.NewRelation("Books", "model.AuthorBook")`)
 			assert.Contains(t, got["query/authors.gen.go"], "authorHasOneProfile")
 			assert.Contains(t, got["query/author_books.gen.go"], "authorBookBelongsToAuthor")
+		})
+
+		t.Run("同じ二表間の外部キーが二本あっても逆関連を別々の名前で生成する", func(t *testing.T) {
+			t.Parallel()
+			db := newSchema(t, `CREATE TABLE accounts (id bigint PRIMARY KEY);
+CREATE TABLE transfers (
+    id bigint PRIMARY KEY,
+    source_account_id bigint NOT NULL REFERENCES accounts,
+    destination_account_id bigint NOT NULL REFERENCES accounts
+)`)
+			dir := newOutputModule(t)
+			require.NoError(t, Write(db, dir, []string{"accounts", "transfers"}))
+
+			got := outputs(t, dir)
+			const modelPath = "model/accounts.gen.go"
+			parsed, err := parser.ParseFile(token.NewFileSet(), modelPath, got[modelPath], parser.SkipObjectResolution)
+			require.NoError(t, err)
+
+			inverseFields := make(map[string]string, 2)
+			for node := range ast.Preorder(parsed) {
+				association, ok := node.(*ast.Field)
+				if !ok || association.Tag == nil || !strings.Contains(association.Tag.Value, "foreignKey:") {
+					continue
+				}
+				require.Len(t, association.Names, 1)
+				inverseFields[association.Names[0].Name] = strings.Trim(association.Tag.Value, "`")
+			}
+			assert.Equal(t, map[string]string{
+				"TransfersBySourceAccountID":      `gorm:"->;foreignKey:SourceAccountID;references:ID" json:"-"`,
+				"TransfersByDestinationAccountID": `gorm:"->;foreignKey:DestinationAccountID;references:ID" json:"-"`,
+			}, inverseFields)
+			dao := got["query/accounts.gen.go"]
+			assert.Contains(t, dao, `field.NewRelation("TransfersBySourceAccountID", "model.Transfer")`)
+			assert.Contains(t, dao, `field.NewRelation("TransfersByDestinationAccountID", "model.Transfer")`)
+		})
+
+		t.Run("二本とも一意の外部キーは別々の単数の逆関連になる", func(t *testing.T) {
+			t.Parallel()
+			db := newSchema(t, `CREATE TABLE accounts (id bigint PRIMARY KEY);
+CREATE TABLE profiles (
+    id bigint PRIMARY KEY,
+    primary_account_id bigint NOT NULL UNIQUE REFERENCES accounts,
+    secondary_account_id bigint NOT NULL UNIQUE REFERENCES accounts
+)`)
+			dir := newOutputModule(t)
+			require.NoError(t, Write(db, dir, []string{"accounts", "profiles"}))
+
+			source := outputs(t, dir)["model/accounts.gen.go"]
+			assert.Regexp(t, `ProfileByPrimaryAccountID\s+\*Profile\s+`+"`"+`gorm:"->;foreignKey:PrimaryAccountID;references:ID"`, source)
+			assert.Regexp(t, `ProfileBySecondaryAccountID\s+\*Profile\s+`+"`"+`gorm:"->;foreignKey:SecondaryAccountID;references:ID"`, source)
 		})
 
 		t.Run("指定した表だけを生成し、ほかのファイルは残す", func(t *testing.T) {
@@ -163,6 +216,46 @@ CREATE UNIQUE INDEX profile_owner ON profiles(author_id) INCLUDE (bio)`)
 			cancel()
 			_, err := foreignKeys(newSchema(t, "").WithContext(ctx))
 			require.ErrorIs(t, err, context.Canceled)
+		})
+	})
+}
+
+func Test_disambiguateRelationNames(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("同じ所有側で衝突した名前だけに複合外部キーの列名を足す", func(t *testing.T) {
+			t.Parallel()
+			relations := map[string][]relation{
+				"transfers": {
+					{owner: "accounts", name: "Transfers", foreign: "TenantID,SourceAccountID"},
+					{owner: "accounts", name: "Transfers", foreign: "TenantID,DestinationAccountID"},
+					{owner: "users", name: "Transfers", foreign: "UserID"},
+				},
+			}
+
+			disambiguateRelationNames(relations)
+
+			assert.Equal(t, "TransfersByTenantIDAndSourceAccountID", relations["transfers"][0].name)
+			assert.Equal(t, "TransfersByTenantIDAndDestinationAccountID", relations["transfers"][1].name)
+			assert.Equal(t, "Transfers", relations["transfers"][2].name)
+		})
+
+		t.Run("外部キーを付けても競合する場合は既存名を残して識別する", func(t *testing.T) {
+			t.Parallel()
+			relations := map[string][]relation{
+				"accounts":   {{owner: "transfers", name: "Account", foreign: "AccountID"}},
+				"clients":    {{owner: "transfers", name: "Account", foreign: "AccountID"}},
+				"references": {{owner: "transfers", name: "AccountByAccountID", foreign: "ReferenceID"}},
+			}
+
+			disambiguateRelationNames(relations)
+
+			assert.Equal(t, "AccountByAccountID2", relations["accounts"][0].name)
+			assert.Equal(t, "AccountByAccountID3", relations["clients"][0].name)
+			assert.Equal(t, "AccountByAccountID", relations["references"][0].name)
 		})
 	})
 }
