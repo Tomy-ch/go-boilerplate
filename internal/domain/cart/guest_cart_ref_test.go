@@ -17,7 +17,9 @@ func TestNewGuestCartRef(t *testing.T) {
 			t.Parallel()
 			id := uuidtestkit.NewTestFromSalt(t, "guest-ref")
 			ref := NewGuestCartRef(id, defaultExpiry)
-			assert.Equal(t, GuestCartRef{id: id, expiresAt: defaultExpiry}, ref)
+			assert.Equal(t, id, ref.ID())
+			assert.False(t, ref.IsExpired(defaultExpiry))
+			assert.True(t, ref.IsExpired(defaultExpiry.Add(time.Nanosecond)))
 		})
 	})
 }
@@ -38,13 +40,18 @@ func TestGuestCartRef_IsExpired(t *testing.T) {
 	t.Parallel()
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
-		t.Run("集約と同じ期限の境界を使う", func(t *testing.T) {
+		ref := NewGuestCartRef(uuidtestkit.NewTestFromSalt(t, "expiry-ref"), defaultExpiry)
+		t.Run("有効期限の直前は期限内と判定する", func(t *testing.T) {
 			t.Parallel()
-			c := newTestGuestCart(t)
-			ref := NewGuestCartRef(c.ID(), c.ExpiresAt())
-			for _, now := range []time.Time{defaultExpiry.Add(-time.Nanosecond), defaultExpiry, defaultExpiry.Add(time.Nanosecond)} {
-				assert.Equal(t, c.IsExpired(now), ref.IsExpired(now))
-			}
+			assert.False(t, ref.IsExpired(defaultExpiry.Add(-time.Nanosecond)))
+		})
+		t.Run("有効期限と同時刻は期限内と判定する", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, ref.IsExpired(defaultExpiry))
+		})
+		t.Run("有効期限の直後は期限切れと判定する", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, ref.IsExpired(defaultExpiry.Add(time.Nanosecond)))
 		})
 	})
 }
@@ -53,9 +60,12 @@ func Test_isExpired(t *testing.T) {
 	t.Parallel()
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
-		t.Run("有効期限の直後から期限切れになる", func(t *testing.T) {
+		t.Run("有効期限と同時刻は期限内と判定する", func(t *testing.T) {
 			t.Parallel()
 			assert.False(t, isExpired(defaultExpiry, defaultExpiry))
+		})
+		t.Run("有効期限の直後から期限切れになる", func(t *testing.T) {
+			t.Parallel()
 			assert.True(t, isExpired(defaultExpiry, defaultExpiry.Add(time.Nanosecond)))
 		})
 	})
