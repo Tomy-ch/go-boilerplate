@@ -181,20 +181,18 @@ func (r *repository) FindAllLowStock(ctx context.Context, limit int32) (product.
 	}
 
 	q := query.Use(driver.Gorm(ctx, r.db))
-	var rows []productRow
-	err := q.Product.WithContext(driver.WithQueryName(ctx, "product.find_all_low_stock")).
-		Select(q.Product.ALL, q.ProductStatus.Name.As("status_name"), q.ProductCategory.Name.As("category_name")).
-		Join(q.ProductStatus, q.Product.StatusID.EqCol(q.ProductStatus.ID)).
-		Join(q.ProductCategory, q.Product.CategoryID.EqCol(q.ProductCategory.ID)).
+	rows, err := q.Product.WithContext(driver.WithQueryName(ctx, "product.find_all_low_stock")).
+		Joins(q.Product.Status, q.Product.Category).
+		Preload(q.Product.Images.On(q.ProductImage.DeletedAt.IsNull()).Order(q.ProductImage.DisplaySort)).
 		Where(q.Product.StockWarningThreshold.IsNotNull(), q.Product.Quantity.LteCol(q.Product.StockWarningThreshold)).
 		Order(q.Product.Quantity, q.Product.ID).
 		Limit(int(limit)).
-		Scan(&rows)
+		Find()
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
 
-	return r.buildProducts(ctx, rows)
+	return relatedRowsToProducts(rows)
 }
 
 func (r *repository) FindPublishedByID(ctx context.Context, id uuid.UUID) (*product.Product, error) {
@@ -202,18 +200,16 @@ func (r *repository) FindPublishedByID(ctx context.Context, id uuid.UUID) (*prod
 	defer endSpan()
 
 	q := query.Use(driver.Gorm(ctx, r.db))
-	var rows []productRow
-	err := q.Product.WithContext(driver.WithQueryName(ctx, "product.find_published_by_id")).
-		Select(q.Product.ALL, q.ProductStatus.Name.As("status_name"), q.ProductCategory.Name.As("category_name")).
-		Join(q.ProductStatus, q.Product.StatusID.EqCol(q.ProductStatus.ID)).
-		Join(q.ProductCategory, q.Product.CategoryID.EqCol(q.ProductCategory.ID)).
+	row, err := q.Product.WithContext(driver.WithQueryName(ctx, "product.find_published_by_id")).
+		Joins(q.Product.Status, q.Product.Category).
+		Preload(q.Product.Images.On(q.ProductImage.DeletedAt.IsNull()).Order(q.ProductImage.DisplaySort)).
 		Where(q.Product.ID.Eq(id), q.Product.PublishedAt.IsNotNull()).
-		Scan(&rows)
+		Take()
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
 
-	return r.buildSingle(ctx, rows)
+	return relatedRowToProduct(row)
 }
 
 func (r *repository) FindByID(ctx context.Context, id uuid.UUID) (*product.Product, error) {
@@ -221,18 +217,16 @@ func (r *repository) FindByID(ctx context.Context, id uuid.UUID) (*product.Produ
 	defer endSpan()
 
 	q := query.Use(driver.Gorm(ctx, r.db))
-	var rows []productRow
-	err := q.Product.WithContext(driver.WithQueryName(ctx, "product.find_by_id")).
-		Select(q.Product.ALL, q.ProductStatus.Name.As("status_name"), q.ProductCategory.Name.As("category_name")).
-		Join(q.ProductStatus, q.Product.StatusID.EqCol(q.ProductStatus.ID)).
-		Join(q.ProductCategory, q.Product.CategoryID.EqCol(q.ProductCategory.ID)).
+	row, err := q.Product.WithContext(driver.WithQueryName(ctx, "product.find_by_id")).
+		Joins(q.Product.Status, q.Product.Category).
+		Preload(q.Product.Images.On(q.ProductImage.DeletedAt.IsNull()).Order(q.ProductImage.DisplaySort)).
 		Where(q.Product.ID.Eq(id)).
-		Scan(&rows)
+		Take()
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
 
-	return r.buildSingle(ctx, rows)
+	return relatedRowToProduct(row)
 }
 
 func (r *repository) FindByIDs(ctx context.Context, ids []uuid.UUID) (product.Products, error) {
@@ -240,19 +234,17 @@ func (r *repository) FindByIDs(ctx context.Context, ids []uuid.UUID) (product.Pr
 	defer endSpan()
 
 	q := query.Use(driver.Gorm(ctx, r.db))
-	var rows []productRow
-	err := q.Product.WithContext(driver.WithQueryName(ctx, "product.find_by_ids")).
-		Select(q.Product.ALL, q.ProductStatus.Name.As("status_name"), q.ProductCategory.Name.As("category_name")).
-		Join(q.ProductStatus, q.Product.StatusID.EqCol(q.ProductStatus.ID)).
-		Join(q.ProductCategory, q.Product.CategoryID.EqCol(q.ProductCategory.ID)).
+	rows, err := q.Product.WithContext(driver.WithQueryName(ctx, "product.find_by_ids")).
+		Joins(q.Product.Status, q.Product.Category).
+		Preload(q.Product.Images.On(q.ProductImage.DeletedAt.IsNull()).Order(q.ProductImage.DisplaySort)).
 		Where(daoexpr.EqAny(q.Product.ID, ids)).
 		Order(q.Product.ID).
-		Scan(&rows)
+		Find()
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
 
-	return r.buildProducts(ctx, rows)
+	return relatedRowsToProducts(rows)
 }
 
 func (r *repository) LockByID(ctx context.Context, id uuid.UUID) (*product.Product, error) {
@@ -527,10 +519,7 @@ func (r *repository) findImagesByProductIDs(
 	}
 
 	for _, img := range rows {
-		images[img.ProductID] = append(images[img.ProductID], product.NewImage(img.ID, product.ImageAttributes{
-			ImagePath:   img.ImagePath,
-			DisplaySort: int(img.DisplaySort),
-		}))
+		images[img.ProductID] = append(images[img.ProductID], rowToProductImage(img))
 	}
 
 	return images, nil
@@ -560,16 +549,35 @@ func (r *repository) buildProducts(ctx context.Context, rows []productRow) (prod
 	return products, nil
 }
 
-func (r *repository) buildSingle(ctx context.Context, rows []productRow) (*product.Product, error) {
-	if len(rows) == 0 {
-		return nil, xerrors.Wrap(apperror.ErrNotFound, productNotFoundMessage)
+func relatedRowsToProducts(rows []*model.Product) (product.Products, error) {
+	products := make(product.Products, len(rows))
+	for i, row := range rows {
+		p, err := relatedRowToProduct(row)
+		if err != nil {
+			return nil, err
+		}
+		products[i] = p
 	}
-	products, err := r.buildProducts(ctx, rows)
-	if err != nil {
-		return nil, err
-	}
+	return products, nil
+}
 
-	return products[0], nil
+func relatedRowToProduct(row *model.Product) (*product.Product, error) {
+	if row.Status == nil || row.Category == nil {
+		return nil, xerrors.Wrap(apperror.ErrInternal, "required product reference master is missing")
+	}
+	images := make([]product.Image, len(row.Images))
+	for i, img := range row.Images {
+		images[i] = rowToProductImage(img)
+	}
+	return rowToProduct(productRow{
+		Product: *row, StatusName: row.Status.Name, CategoryName: row.Category.Name,
+	}, images)
+}
+
+func rowToProductImage(img *model.ProductImage) product.Image {
+	return product.NewImage(img.ID, product.ImageAttributes{
+		ImagePath: img.ImagePath, DisplaySort: int(img.DisplaySort),
+	})
 }
 
 // rowToProduct は、商品行（マスタ JOIN 込み）と画像をドメインエンティティへ変換します。
