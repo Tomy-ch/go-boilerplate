@@ -518,8 +518,19 @@ func (r *repository) findImagesByProductIDs(
 		return nil, pgerror.NormalizeError(err)
 	}
 
-	for _, img := range rows {
-		images[img.ProductID] = append(images[img.ProductID], rowToProductImage(img))
+	// 商品 ID を第1ソートキーにして、同じ商品の画像を1つの連続した区間にまとめます。
+	for start := 0; start < len(rows); {
+		productID := rows[start].ProductID
+		end := start + 1
+		for end < len(rows) && rows[end].ProductID == productID {
+			end++
+		}
+		productImages := make([]product.Image, end-start)
+		for i, img := range rows[start:end] {
+			productImages[i] = rowToProductImage(img)
+		}
+		images[productID] = productImages
+		start = end
 	}
 
 	return images, nil

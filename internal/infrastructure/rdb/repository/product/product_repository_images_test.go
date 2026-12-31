@@ -198,6 +198,8 @@ func Test_repository_findImagesByProductIDs(t *testing.T) {
 				require.Len(t, got, 2)
 				assert.Equal(t, []int{1, 2, 3}, displaySorts(got[idA]))
 				assert.Equal(t, []int{1, 2, 3}, displaySorts(got[idB]))
+				assert.Equal(t, 3, cap(got[idA]))
+				assert.Equal(t, 3, cap(got[idB]))
 			})
 		})
 

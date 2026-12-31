@@ -294,7 +294,14 @@ func (r *repository) FindShippable(ctx context.Context, limit int32) (purchase.P
 }
 
 func groupPurchaseDetails(rows []*model.PurchaseDetail) (map[uuid.UUID][]purchase.PurchaseDetail, error) {
-	grouped := make(map[uuid.UUID][]purchase.PurchaseDetail)
+	counts := make(map[uuid.UUID]int)
+	for _, row := range rows {
+		counts[row.PurchaseID]++
+	}
+	grouped := make(map[uuid.UUID][]purchase.PurchaseDetail, len(counts))
+	for id, count := range counts {
+		grouped[id] = make([]purchase.PurchaseDetail, 0, count)
+	}
 	for _, row := range rows {
 		detail, err := rowToPurchaseDetail(row)
 		if err != nil {
