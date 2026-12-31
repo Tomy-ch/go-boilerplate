@@ -3066,6 +3066,7 @@ func Test_repository_FindByIDs(t *testing.T) {
 		t, testDB,
 		"cccccccc-0000-4000-8002-", "FINDS", []string{}, repo.FindByIDs,
 		func(t *testing.T) {
+			t.Helper()
 			assertProductImagesPreloaded(t, "product.find_by_ids",
 				func(ctx context.Context, repo domainproduct.Repository, _ string, ids []uuid.UUID) (domainproduct.Products, error) {
 					return repo.FindByIDs(ctx, ids)
@@ -3117,7 +3118,7 @@ func Test_repository_FindAllList(t *testing.T) {
 
 		assertProductImagesPreloaded(t, "product.find_all_list",
 			func(ctx context.Context, repo domainproduct.Repository, keyword string, _ []uuid.UUID) (domainproduct.Products, error) {
-				return repo.FindAllList(ctx, domainproduct.AllListParams{SearchFilter: domainproduct.SearchFilter{Keyword: &keyword}, Limit: 2})
+				return repo.FindAllList(ctx, domainproduct.AllListParams{Keyword: &keyword, Limit: 2})
 			})
 
 		t.Run("降順で先頭ページとafter境界がkeyset安定順に次ページを返し未公開行も含まれる", func(t *testing.T) {
