@@ -152,8 +152,13 @@ or the DAO, which golangci-lint checks. On top of the forms the tool allows, cod
   [respective responsibilities](../../../docs/design/data-access-pattern.md).
   [ADR-0027](../../../docs/adr/0027-gorm-gen-dao.md) separates schema relationships from ownership.
 - Use generated read-only associations with `Preload` or, for a path of single rows, `Joins`.
-  Pass successive fields to `daoexpr.RelationPath` for a longer path. Apply `On` and, for `Preload`,
-  `Order` to the resulting path using the final table's columns. Finish with `Find` or `Take`.
+  Pass successive fields to `daoexpr.RelationPath` for a longer path. For `Preload`, apply `On`
+  and `Order` to the resulting path using the final table's columns. Finish with `Find` or `Take`.
+  For a filtered `Joins`, call it immediately after `WithContext` and apply `On` to the first
+  relation in the call. Use a direct relation and compare its columns with values using
+  `Eq`, `Neq`, `Lt`, `Lte`, `Gt`, or `Gte`. GORM Gen can drop other predicates, put a join
+  condition in the parent query's `WHERE`, or use the wrong alias for a nested column.
+  Use `Preload` for other association filters.
   The checker verifies that the tables connect. It cannot determine aggregate ownership.
 - **Use the generated model for a row or association the caller needs as a whole.** If a caller uses
   only a few fields of an inexpensive row, read the generated row and map the fields the caller

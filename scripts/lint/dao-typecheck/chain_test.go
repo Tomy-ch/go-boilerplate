@@ -101,18 +101,24 @@ func Test_checker_walkAll(t *testing.T) {
 	})
 }
 
-func associationCase(expr string, valid bool) func(*testing.T) {
+func associationCase(expr string, valid bool, want ...violation) func(*testing.T) {
 	const source = `package query
 import . "go-boilerplate/internal/infrastructure/rdb/driver"
 import "gorm.io/gen/field"
 import "go-boilerplate/internal/infrastructure/rdb/daoexpr"
 var _ = daoexpr.RelationPath
 type Cart struct { ID int "gorm:\"column:id;type:int\""; Items []*CartItem "gorm:\"->;foreignKey:CartID\" json:\"items\"" }
-type CartItem struct { Cart *Cart "gorm:\"->;foreignKey:CartID;references:ID\""; ID int "gorm:\"column:id;type:int\""; AddedAt int "gorm:\"column:added_at;type:int\"" }
+type CartItem struct {
+	Cart *Cart "gorm:\"->;foreignKey:CartID;references:ID\""
+	Next *CartItem "gorm:\"->;foreignKey:NextID;references:ID\""
+	ID int "gorm:\"column:id;type:int\""
+	AddedAt int "gorm:\"column:added_at;type:int\""
+	NextID int "gorm:\"column:next_id;type:int\""
+}
 const TableNameCart = "carts"
 const TableNameCartItem = "cart_items"
 type cart struct { ID field.Int; Items field.RelationField }
-type cartItem struct { ID, AddedAt field.Int; Cart field.RelationField }
+type cartItem struct { ID, AddedAt, NextID field.Int; Cart, Next field.RelationField }
 type cartDo struct{}
 type cartItemDo struct{}
 func (cartDo) Create(...*Cart) {}
@@ -121,6 +127,7 @@ func (cart) WithContext(any) cartDo { return cartDo{} }
 func (cartDo) Joins(...field.RelationField) cartDo { return cartDo{} }
 func (cartDo) Preload(...field.RelationField) cartDo { return cartDo{} }
 func (cartDo) Select(field.Int) cartDo { return cartDo{} }
+func (cartDo) Where(...field.Expr) cartDo { return cartDo{} }
 func (cartDo) Find() {}
 func (cartDo) Take() {}
 func (cartDo) Delete() {}
@@ -150,6 +157,13 @@ func run(q Query) { q.Cart.WithContext(WithQueryName(nil,"cart")).`
 		require.True(t, ok)
 		c.operation(callOf(t, stmt.X))
 		assert.Equal(t, valid, len(c.violations) == 0, "%v", c.violations)
+		if len(want) > 0 {
+			require.Len(t, c.violations, len(want))
+			for i, v := range want {
+				assert.Equal(t, v.Rule, c.violations[i].Rule)
+				assert.Contains(t, c.violations[i].Message, v.Message)
+			}
+		}
 	}
 }
 
@@ -173,6 +187,40 @@ func Test_checker_association(t *testing.T) {
 		t.Run("親の列を絞る", associationCase(preload+"Select(q.Cart.ID).Find()", false))
 		t.Run("削除", associationCase(preload+"Delete()", false))
 		t.Run("関連を読み込まない Scan", associationCase(preload+"Scan(nil)", false))
+	})
+}
+
+func Test_checker_checkJoinOn(t *testing.T) {
+	t.Parallel()
+
+	const direct = "q.CartItem.Cart.On(q.Cart.ID.Gte(1), q.Cart.ID.Lt(10), q.Cart.ID.Neq(5), q.Cart.ID.Gt(0), q.Cart.ID.Lte(9), q.Cart.ID.Eq(2))"
+	const nested = "daoexpr.RelationPath(q.CartItem.Next, q.CartItem.Cart)"
+	badPredicate := violation{Rule: ruleJoinOn, Message: "ほかの条件は Preload を使う"}
+	badPosition := violation{Rule: ruleJoinOn, Message: "WithContext の直後の最初の関連"}
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("結合条件の後で親を絞り込む形を許可する",
+			associationCase("item:Joins("+direct+", q.CartItem.Next).Where(q.CartItem.ID.Eq(2)).Find()", true))
+		t.Run("先読みでは多段経路の末端にNULL検査と集合による絞り込みを付けられる",
+			associationCase("item:Preload("+nested+".On(q.Cart.ID.IsNull(), q.Cart.ID.In(1, 2))).Find()", true))
+		t.Run("条件がない多段の結合は許可する",
+			associationCase("item:Joins("+nested+").Find()", true))
+	})
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("値との比較にNULL検査を足した条件を拒否する",
+			associationCase("item:Joins(q.CartItem.Cart.On(q.Cart.ID.Eq(1), q.Cart.ID.IsNull())).Find()", false, badPredicate))
+		t.Run("内側のOnにだけ未対応の条件があっても拒否する",
+			associationCase("item:Joins(q.CartItem.Cart.On(q.Cart.ID.In(1, 2)).On(q.Cart.ID.Eq(1))).Find()", false, badPredicate))
+		t.Run("値比較として変換できない条件部品を拒否する",
+			associationCase("item:Joins(q.CartItem.Cart.On(daoexpr.EqAny(q.Cart.ID, []int{1}))).Find()", false, badPredicate))
+		t.Run("多段の結合に値の比較を付けた条件を拒否する",
+			associationCase("item:Joins("+nested+".On(q.Cart.ID.Eq(1))).Find()", false,
+				violation{Rule: ruleJoinOn, Message: "条件付きの関連は Preload を使う"}))
+		t.Run("親の絞り込みの後に書いた結合条件を拒否する",
+			associationCase("item:Where(q.CartItem.ID.Eq(2)).Joins("+direct+").Find()", false, badPosition))
+		t.Run("最初の呼び出しでも二番目の関連に付けた結合条件を拒否する",
+			associationCase("item:Joins(q.CartItem.Next, "+direct+").Find()", false, badPosition))
 	})
 }
 
