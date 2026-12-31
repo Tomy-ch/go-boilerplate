@@ -1235,12 +1235,14 @@ func Test_repository_FindPublishedByID(t *testing.T) {
 			isolated := newIsolatedRepository(t, "products", "product_statuses", "product_categories")
 			ctx := t.Context()
 			q := query.Use(driver.Gorm(ctx, isolated.db))
-			require.NoError(t, q.ProductStatus.WithContext(ctx).Create(&model.ProductStatus{
-				ID: mustParse(t, statusInStock), Name: "在庫あり", Code: 1, SortKey: 1, CreatedAt: base, UpdatedAt: base,
-			}))
-			require.NoError(t, q.ProductCategory.WithContext(ctx).Create(&model.ProductCategory{
-				ID: mustParse(t, categoryElectronics), Name: "電子機器", Code: 1, SortKey: 1, CreatedAt: base, UpdatedAt: base,
-			}))
+			require.NoError(t, q.ProductStatus.WithContext(driver.WithQueryName(ctx, "product.test_insert_status")).
+				Create(&model.ProductStatus{
+					ID: mustParse(t, statusInStock), Name: "在庫あり", Code: 1, SortKey: 1, CreatedAt: base, UpdatedAt: base,
+				}))
+			require.NoError(t, q.ProductCategory.WithContext(driver.WithQueryName(ctx, "product.test_insert_category")).
+				Create(&model.ProductCategory{
+					ID: mustParse(t, categoryElectronics), Name: "電子機器", Code: 1, SortKey: 1, CreatedAt: base, UpdatedAt: base,
+				}))
 			insertProduct(ctx, t, isolated.db, publishedID, probeKeyword+"-PUB", nil, 1999, statusInStock, categoryElectronics, &base)
 
 			got, err := isolated.FindPublishedByID(ctx, mustParse(t, publishedID))

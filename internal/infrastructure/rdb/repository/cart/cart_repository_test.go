@@ -966,7 +966,8 @@ func Test_repository_EnsureOwnerCartID(t *testing.T) {
 				assert.Equal(t, []testkit.ObservedQuery{{Name: "cart.create_owner_if_absent", Status: "success"}}, queries)
 
 				productID := insertProduct(ctx, t, db, "c4000000-0000-4000-8000-000000000013")
-				require.NoError(t, candidate.SetItem(domaincart.SetItemAttributes{ItemID: mustNewUUID(t), ProductID: productID, Quantity: 1}, baseTime))
+				attrs := domaincart.SetItemAttributes{ItemID: mustNewUUID(t), ProductID: productID, Quantity: 1}
+				require.NoError(t, candidate.SetItem(attrs, baseTime))
 				require.NoError(t, observedRepo.Update(ctx, candidate))
 
 				queries = nil

@@ -112,12 +112,19 @@ func requireSameImageRow(t *testing.T, before, after map[uuid.UUID]model.Product
 	assert.Equal(t, before[id], after[id])
 }
 
-func displaySorts(images []domainproduct.Image) []int {
-	out := make([]int, len(images))
-	for i, img := range images {
-		out[i] = img.DisplaySort()
+func insertImagesOutOfOrder(ctx context.Context, t *testing.T, db driver.DatabaseDriver, productID uuid.UUID, path string) []domainproduct.Image {
+	t.Helper()
+	images := make([]domainproduct.Image, 3)
+	q := query.Use(driver.Gorm(ctx, db))
+	for _, displaySort := range []int16{3, 1, 2} {
+		imageID, err := uuid.New()
+		require.NoError(t, err)
+		require.NoError(t, q.ProductImage.WithContext(driver.WithQueryName(ctx, "product.test_insert_image")).
+			Omit(q.ProductImage.CreatedAt, q.ProductImage.UpdatedAt).
+			Create(&model.ProductImage{ID: imageID, ProductID: productID, ImagePath: path, DisplaySort: displaySort}))
+		images[displaySort-1] = domainproduct.NewImage(imageID, domainproduct.ImageAttributes{ImagePath: path, DisplaySort: int(displaySort)})
 	}
-	return out
+	return images
 }
 
 func Test_repository_findImagesByProductIDs(t *testing.T) {
@@ -178,38 +185,17 @@ func Test_repository_findImagesByProductIDs(t *testing.T) {
 			txm.WithinTx(func(ctx context.Context) {
 				idA := uuidtestkit.NewTestFromSalt(t, "find_images_order_a")
 				idB := uuidtestkit.NewTestFromSalt(t, "find_images_order_b")
-				q := query.Use(driver.Gorm(ctx, testDB))
-				for _, id := range []uuid.UUID{idA, idB} {
-					require.NoError(t, repo.Create(ctx, newProductWithImages(t, id, nil)))
-				}
-				for _, displaySort := range []int16{3, 1, 2} {
-					for _, id := range []uuid.UUID{idA, idB} {
-						path := "products/a.png"
-						if id == idB {
-							path = "products/b.png"
-						}
-						imageID, err := uuid.New()
-						require.NoError(t, err)
-						require.NoError(t, q.ProductImage.WithContext(driver.WithQueryName(ctx, "product.test_insert_image")).
-							Omit(q.ProductImage.CreatedAt, q.ProductImage.UpdatedAt).
-							Create(&model.ProductImage{ID: imageID, ProductID: id, ImagePath: path, DisplaySort: displaySort}))
-					}
-				}
+				require.NoError(t, repo.Create(ctx, newProductWithImages(t, idA, nil)))
+				require.NoError(t, repo.Create(ctx, newProductWithImages(t, idB, nil)))
+				wantA := insertImagesOutOfOrder(ctx, t, testDB, idA, "products/a.png")
+				wantB := insertImagesOutOfOrder(ctx, t, testDB, idB, "products/b.png")
 
 				got, err := repo.findImagesByProductIDs(ctx, []uuid.UUID{idB, idA})
 
 				require.NoError(t, err)
-				require.Len(t, got, 2)
-				assert.Equal(t, []int{1, 2, 3}, displaySorts(got[idA]))
-				assert.Equal(t, []int{1, 2, 3}, displaySorts(got[idB]))
+				assert.Equal(t, map[uuid.UUID][]domainproduct.Image{idA: wantA, idB: wantB}, got)
 				assert.Equal(t, 3, cap(got[idA]))
 				assert.Equal(t, 3, cap(got[idB]))
-				for _, img := range got[idA] {
-					assert.Equal(t, "products/a.png", img.ImagePath())
-				}
-				for _, img := range got[idB] {
-					assert.Equal(t, "products/b.png", img.ImagePath())
-				}
 			})
 		})
 
