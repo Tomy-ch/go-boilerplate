@@ -47,6 +47,9 @@ func Preview(windows []window.Window, windowID, sessionID string, observer Obser
 
 // ownedBy は、窓がセッション sessionID だけのものかどうかを返します。
 func ownedBy(w window.Window, sessionID string) bool {
+	if w.Client() == event.OpenCode {
+		return false
+	}
 	is := func(id *string) bool { return id != nil && *id == sessionID }
 
 	if w.Client() == event.Claude {

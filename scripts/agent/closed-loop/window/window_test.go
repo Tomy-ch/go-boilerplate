@@ -332,6 +332,11 @@ func TestWindow_Client(t *testing.T) {
 			assert.Equal(t, event.Claude, Window{ClaudeSessionID: new("s1")}.Client())
 		})
 
+		t.Run("OpenCodeの識別子があればOpenCodeの窓とする", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, event.OpenCode, Window{OpenCodeSessionID: new("ses_fixture")}.Client())
+		})
+
 		t.Run("記録のパスだけでもCodexの窓とする", func(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, event.Codex, Window{CodexTranscript: new("/tmp/rollout.jsonl")}.Client())

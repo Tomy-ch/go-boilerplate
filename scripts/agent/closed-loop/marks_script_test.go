@@ -37,6 +37,7 @@ type clone struct {
 // session は、スクリプトを呼ぶセッションです。payload はフックの標準入力です。
 type session struct {
 	codex, claude, payload string
+	openCode, compaction   string
 }
 
 // stamps は、窓の打刻です。無い打刻は空です。
@@ -49,6 +50,32 @@ func Test_marksScript(t *testing.T) {
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("OpenCode の手動圧縮でだけ窓を切り替える", func(t *testing.T) {
+			t.Parallel()
+
+			c := newClone(t)
+			s := session{openCode: "ses_fixture"}
+			c.marks(c.dir, s, "--hook", "session-start", "opencode")
+			first := c.marks(c.dir, s, "--window")
+			c.marks(c.dir, s, "implStartedAt")
+			c.marks(c.dir, s, "--hook", "session-start", "opencode")
+			s.compaction = "auto"
+			c.marks(c.dir, s, "--hook", "pre-compact", "opencode")
+			require.Equal(t, first, c.marks(c.dir, s, "--window"))
+			assert.Equal(t, "ses_fixture\n", c.read(first, "opencodeSessionId"))
+			assert.Regexp(t, `^\d+\n$`, c.read(first, "implStartedAt"))
+			assert.Empty(t, c.read(first, "closedAt"))
+
+			s.compaction = "manual"
+			c.marks(c.dir, s, "--hook", "pre-compact", "opencode")
+			second := c.marks(c.dir, s, "--window")
+			require.NotEqual(t, first, second)
+			assert.Regexp(t, `^\d+\n$`, c.read(first, "closedAt"))
+			assert.Empty(t, c.read(second, "closedAt"))
+			c.marks(c.dir, s, "--hook", "session-end", "opencode")
+			assert.Regexp(t, `^\d+\n$`, c.read(second, "closedAt"))
+		})
 
 		t.Run("作業前の切替を数えず、作業中の枝の切替を、開いているどの窓にも記録する", func(t *testing.T) {
 			t.Parallel()
@@ -476,7 +503,8 @@ func (c *clone) marks(cwd string, s session, args ...string) string {
 	cmd := external(c.t.Context(), "sh", append([]string{filepath.Join(cwd, marksScript)}, args...)...)
 	cmd.Dir, cmd.Stdin = cwd, strings.NewReader(s.payload)
 	cmd.Env = append(gitEnvironment(),
-		"CODEX_SESSION_ID="+s.codex, "CODEX_THREAD_ID=", "GBP_CLAUDE_SESSION_ID="+s.claude, "CLAUDE_ENV_FILE=")
+		"CODEX_SESSION_ID="+s.codex, "CODEX_THREAD_ID=", "GBP_CLAUDE_SESSION_ID="+s.claude, "CLAUDE_ENV_FILE=",
+		"OPENCODE_SESSION_ID="+s.openCode, "GBP_OPENCODE_SESSION_ID="+s.openCode, "GBP_OPENCODE_COMPACTION_REASON="+s.compaction)
 
 	out, err := cmd.Output()
 	require.NoError(c.t, err)

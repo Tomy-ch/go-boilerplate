@@ -29,6 +29,7 @@ const (
 // windowJSON は、--json に出す 1 つの窓です。
 type windowJSON struct {
 	ID               string           `json:"id"`
+	Client           event.Client     `json:"client,omitempty"`
 	Phases           []window.Phase   `json:"phases"`
 	TotalDurationSec *int64           `json:"totalDurationSec"`
 	Anomalies        []window.Anomaly `json:"anomalies"`
@@ -97,6 +98,9 @@ func writeJSON(out io.Writer, sessions report.Sessions, windows []window.Window)
 		body.Windows = append(body.Windows, windowJSON{
 			ID: w.ID, Phases: w.Phases(), TotalDurationSec: w.TotalSec(), Anomalies: w.Anomalies(),
 		})
+		if w.Client() == event.OpenCode {
+			body.Windows[len(body.Windows)-1].Client = event.OpenCode
+		}
 	}
 
 	enc := json.NewEncoder(out)
@@ -233,6 +237,9 @@ func windowsText(windows []window.Window) string {
 
 	for _, w := range windows {
 		b.WriteString("  " + w.ID)
+		if w.Client() == event.OpenCode {
+			fmt.Fprintf(&b, " [%s]", event.OpenCode)
+		}
 
 		if total := w.TotalSec(); total != nil {
 			fmt.Fprintf(&b, "  合計 %ds", *total)
