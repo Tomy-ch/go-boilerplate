@@ -320,7 +320,7 @@ func Test_scanIssueReport_acceptedScorecardFindings(t *testing.T) {
 		input := scanInput(scan, success, artifact(1, "scorecard", map[string]string{
 			"scorecard.sarif": sarifWithDriver(t, "Scorecard", results...),
 		}))
-		input["repository"] = object{"owner": "CompLever", "repo": "go-boilerplate"}
+		input["repository"] = object{"owner": "CompBaseline", "repo": "go-boilerplate"}
 		input["issues"] = []object{report(2344, titleHead+scan, scanMarker)}
 
 		return input
@@ -389,7 +389,7 @@ func Test_scanIssueReport_acceptedBearerFinding(t *testing.T) {
 			input := scanInput(scan, success, artifact(1, "bearer", map[string]string{
 				"bearer.sarif": sarifWithDriver(t, "Bearer", result),
 			}))
-			input["repository"] = object{"owner": "CompLever", "repo": "go-boilerplate"}
+			input["repository"] = object{"owner": "CompBaseline", "repo": "go-boilerplate"}
 			input["issues"] = []object{report(2376, titleHead+scan, scanMarker)}
 			assert.Equal(t, tc.want, play(t, scanReport, input).ops())
 		})
