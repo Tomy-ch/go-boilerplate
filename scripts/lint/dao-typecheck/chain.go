@@ -7,7 +7,11 @@ import (
 	"slices"
 )
 
-const preloadMethod = "Preload"
+const (
+	preloadMethod = "Preload"
+	joinsMethod   = "Joins"
+	relationPath  = "RelationPath"
+)
 
 const timestamptz = "timestamp with time zone"
 
@@ -71,35 +75,65 @@ func (c *checker) walkAll(es []ast.Expr) {
 	}
 }
 
-func (c *checker) cartItems(call *ast.CallExpr, t *table) bool {
-	if t == nil || t.items == nil || c.op.outer != nil || len(c.op.steps) != 0 || len(call.Args) != 1 {
-		return false
-	}
-	order, ok := call.Args[0].(*ast.CallExpr)
-	if !ok || len(order.Args) != 2 {
-		return false
-	}
-	method, ok := order.Fun.(*ast.SelectorExpr)
-	if !ok || method.Sel.Name != "Order" {
-		return false
-	}
-	items, ok := method.X.(*ast.SelectorExpr)
-	if !ok || c.info.Uses[items.Sel] != t.items || c.tableRef(items.X) != t {
-		return false
-	}
-	for i, want := range []string{"added_at", "id"} {
-		s, ok := order.Args[i].(*ast.SelectorExpr)
-		if !ok {
+func (c *checker) association(e ast.Expr, t *table, join bool) bool {
+	var options []*ast.CallExpr
+	for {
+		call, ok := ast.Unparen(e).(*ast.CallExpr)
+		if !ok || c.exprPart(e, relationPath) != nil {
+			break
+		}
+		s, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok || c.function(call) == nil || len(call.Args) == 0 || call.Ellipsis.IsValid() ||
+			(s.Sel.Name != "On" && (s.Sel.Name != "Order" || join)) {
 			return false
 		}
-		col := c.columns[c.info.Uses[s.Sel]]
-		if col == nil || col.table.db != "cart_items" || col.name != want || c.tableRef(s.X) != col.table {
+		options = append(options, call)
+		e = s.X
+	}
+	steps := []ast.Expr{e}
+	if path := c.exprPart(e, relationPath); path != nil {
+		if path.Ellipsis.IsValid() || len(path.Args) < 2 {
 			return false
 		}
-		if _, direct := s.X.(*ast.SelectorExpr); !direct {
+		steps = path.Args
+	}
+	var key string
+	for _, step := range steps {
+		s, ok := ast.Unparen(step).(*ast.SelectorExpr)
+		if !ok || t == nil || c.tableRef(s.X) != t {
 			return false
+		}
+		a, ok := t.relations[c.info.Uses[s.Sel]]
+		if !ok || join && a.many {
+			return false
+		}
+		key += "." + s.Sel.Name
+		t = nil
+		for _, target := range c.tables {
+			if target.row == a.row {
+				t = target
+				break
+			}
 		}
 	}
+	if t == nil || slices.Contains(c.op.paths, key) {
+		return false
+	}
+	c.op.paths = append(c.op.paths, key)
+	outer := c.op
+	c.op = &operation{}
+	c.joined(e, t)
+	for _, option := range options {
+		for _, arg := range option.Args {
+			if c.function(option).Name() == "Order" {
+				c.order(arg)
+			} else {
+				c.condition(arg)
+			}
+		}
+	}
+	c.closeOperation()
+	c.op = outer
 	return true
 }
 
@@ -123,8 +157,15 @@ func (c *checker) step(call *ast.CallExpr, name *ast.Ident, t *table) bool {
 		return true
 	}
 	switch name.Name {
-	case preloadMethod:
-		return c.cartItems(call, t)
+	case preloadMethod, joinsMethod:
+		if c.op.outer != nil || len(call.Args) == 0 || call.Ellipsis.IsValid() {
+			return false
+		}
+		for _, arg := range call.Args {
+			if !c.association(arg, t, name.Name == joinsMethod) {
+				return false
+			}
+		}
 	case "Order":
 		c.notEmpty(call, name)
 		each(c.order)

@@ -16,6 +16,19 @@ import (
 	"gorm.io/gorm/clause"
 )
 
+func TestPath(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("渡した関連のパスを返す", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, "Children", Path(Children))
+		})
+	})
+}
+
 func TestRow_TableName(t *testing.T) {
 	t.Parallel()
 

@@ -103,14 +103,13 @@ func resultOf(sig *types.Signature) types.Type {
 	return sig.Results().At(0).Type()
 }
 
-// exprDecl は、fn が daoexpr の、式を返す関数なら真を返し、中身を調べます。ValueOrNull の中身は調べません。
-// ほかの関数の中身は、固定の SQL（直接書く値を 1 つはさめる）と、引数の列と値だけを渡す field.NewUnsafeFieldRaw を返す 1 文だけです。
+// exprDecl は、fn が daoexpr の式を返す関数なら真を返し、検査対象の関数では SQL と引数の形を調べます。
 func (c *checker) exprDecl(fn *ast.FuncDecl) bool {
 	def, ok := c.info.Defs[fn.Name].(*types.Func)
 	if !ok || !c.isExpr(c.pkg) || !c.belongs(def.Signature().Results(), valuePaths) {
 		return false
 	}
-	if def.Name() == nullSetter {
+	if def.Name() == nullSetter || def.Name() == relationPath {
 		return true
 	}
 	sig := def.Signature()

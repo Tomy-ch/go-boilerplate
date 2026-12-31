@@ -22,14 +22,19 @@ var (
 )
 
 type (
+	association struct {
+		row  *types.Named
+		many bool
+	}
+
 	// table は、生成された 1 つの DAO です。db は DB の表の名前で、columns の鍵は DB の列名です。
 	table struct {
-		name    string
-		db      string
-		row     *types.Named
-		model   *types.Struct
-		columns map[string]*column
-		items   *types.Var
+		name      string
+		db        string
+		row       *types.Named
+		model     *types.Struct
+		columns   map[string]*column
+		relations map[types.Object]association
 	}
 
 	// column は、table の 1 つの列です。name は DB の列名、field はモデルの項目の名前、db は、桁数などを除いた PostgreSQL の型の名前です。
@@ -99,8 +104,11 @@ func (c *catalog) add(query *types.Package, dao *types.Var) error {
 	delete(vars, allColumns)
 	for i := range t.model.NumFields() {
 		f := t.model.Field(i)
-		if vars[f.Name()] != nil && t.isCartItems(f, t.model.Tag(i)) {
-			t.items = vars[f.Name()]
+		if a, ok := associationOf(f, t.model.Tag(i)); ok && vars[f.Name()] != nil {
+			if t.relations == nil {
+				t.relations = map[types.Object]association{}
+			}
+			t.relations[vars[f.Name()]] = a
 			delete(vars, f.Name())
 			continue
 		}
@@ -127,17 +135,36 @@ func (c *catalog) add(query *types.Package, dao *types.Var) error {
 	return nil
 }
 
-func (t *table) isCartItems(f *types.Var, tag string) bool {
-	if t.db != "carts" || f.Name() != "Items" {
-		return false
+func associationOf(f *types.Var, tag string) (association, bool) {
+	t := f.Type()
+	list, many := t.(*types.Slice)
+	if many {
+		t = list.Elem()
 	}
-	child := t.row.Obj().Pkg().Scope().Lookup("CartItem")
-	if child == nil || !types.Identical(f.Type(), types.NewSlice(types.NewPointer(child.Type()))) {
-		return false
+	ptr, ok := t.(*types.Pointer)
+	if !ok {
+		return association{}, false
+	}
+	row, ok := ptr.Elem().(*types.Named)
+	if !ok {
+		return association{}, false
 	}
 	_, value, _ := strings.Cut(" "+tag, ` gorm:"`)
-	value, _, ok := strings.Cut(value, `"`)
-	return ok && (value == "->;foreignKey:CartID" || value == "foreignKey:CartID;->")
+	value, _, closed := strings.Cut(value, `"`)
+	var readOnly, foreign bool
+	for setting := range strings.SplitSeq(value, ";") {
+		key, v, _ := strings.Cut(setting, ":")
+		switch key {
+		case "->":
+			readOnly = setting == "->"
+		case "foreignKey":
+			foreign = v != ""
+		case "references":
+		default:
+			return association{}, false
+		}
+	}
+	return association{row, many}, closed && readOnly && foreign
 }
 
 // modelOf は、生成された Create の引数から、dao のモデルと、DB の表の名前を求めます。

@@ -34,7 +34,17 @@ const (
 ) ON COMMIT DROP`
 )
 
+// Path は、関連 r のパスを返します。
+func Path(r field.RelationField) string {
+	return r.Path()
+}
+
 var (
+	// Parent は、親を指す見本の関連です。
+	Parent = field.NewRelation("Parent", "Parent")
+	// Children は、子の集合を指す見本の関連です。
+	Children = field.NewRelation("Children", "Child")
+
 	// ErrClause は、FailsOnAdd と FailsOnBuild の句が足すエラーです。
 	ErrClause = xerrors.New("clause failed")
 

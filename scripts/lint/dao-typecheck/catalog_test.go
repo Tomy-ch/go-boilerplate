@@ -157,29 +157,29 @@ func Test_catalog_add(t *testing.T) {
 	})
 }
 
-func Test_table_isCartItems(t *testing.T) {
+func Test_associationOf(t *testing.T) {
 	t.Parallel()
 
-	u := snippetUnit(t, "package model; type CartItem struct{}; type Cart struct{ Items []*CartItem; Item *CartItem }")
-	row, ok := u.pkg.Scope().Lookup("Cart").Type().(*types.Named)
-	require.True(t, ok)
-	parent := &table{db: "carts", row: row}
-	items := structOf(row.Obj()).Field(0)
-
+	u := snippetUnit(t, "package model; type Item struct{}; type M struct{ Items []*Item; Item *Item; ID int }")
+	row := structOf(u.pkg.Scope().Lookup("M"))
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
-
-		assert.True(t, parent.isCartItems(items, `json:"lines" gorm:"foreignKey:CartID;->"`))
-		assert.True(t, parent.isCartItems(items, `gorm:"->;foreignKey:CartID"`))
+		many, ok := associationOf(row.Field(0), `json:"-" gorm:"foreignKey:OwnerID;->"`)
+		require.True(t, ok)
+		assert.True(t, many.many)
+		one, ok := associationOf(row.Field(1), `gorm:"->;foreignKey:OwnerID;references:ID"`)
+		require.True(t, ok)
+		assert.False(t, one.many)
+		assert.Same(t, one.row, many.row)
 	})
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
-
-		single := types.NewField(items.Pos(), u.pkg, "Items", structOf(row.Obj()).Field(1).Type(), false)
-		assert.False(t, parent.isCartItems(single, `gorm:"->;foreignKey:CartID"`))
-		assert.False(t, parent.isCartItems(items, `gorm:"foreignKey:CartID"`))
-		assert.False(t, parent.isCartItems(items, `gorm:"->;foreignKey:ProductID"`))
-		assert.False(t, parent.isCartItems(items, `gorm:"->;foreignKey:CartID;<-:create"`))
+		_, ok := associationOf(row.Field(2), `gorm:"->;foreignKey:OwnerID"`)
+		assert.False(t, ok)
+		_, ok = associationOf(row.Field(0), `gorm:"foreignKey:OwnerID"`)
+		assert.False(t, ok)
+		_, ok = associationOf(row.Field(0), `gorm:"->;foreignKey:OwnerID;<-:create"`)
+		assert.False(t, ok)
 	})
 }
 
