@@ -72,6 +72,12 @@ work inside this clone, because their summary is published in this repository's 
 totals exclude the opening and closing seconds because the marks record whole seconds. A missing or
 unverified session leaves transcript metrics unavailable. Recorded phase marks remain usable.
 
+OpenCode records phase marks without importing transcripts. The first top-level prompt opens a
+window, manual compaction rotates it, and session archiving or deletion closes it. An idle turn,
+client disconnect, or automatic compaction does not close a window. Local reports identify these
+windows as `opencode`. The OpenCode plugin does not call the GitHub sender; a marks-only OpenCode
+window does not become a feedback issue when the sender runs separately.
+
 ### Branch and pull request attribution
 
 The first work stamp starts branch attribution. Later stamps and the checkout hook record which

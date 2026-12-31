@@ -49,6 +49,10 @@ if [ -z "${session_id}" ] && [ -n "${GBP_CLAUDE_SESSION_ID:-}" ]; then
   client="claude"
   session_id=${GBP_CLAUDE_SESSION_ID}
 fi
+if [ -z "${session_id}" ] && [ -n "${OPENCODE_SESSION_ID:-}" ]; then
+  client="opencode"
+  session_id=${OPENCODE_SESSION_ID}
+fi
 transcript=""
 staged_branch=""
 
@@ -527,6 +531,7 @@ collect_all() {
     case "${staged_key}" in
       .codex.*) session_id=${staged_key#.codex.} ;;
       .claude.*) client=claude session_id=${staged_key#.claude.} ;;
+      .opencode.*) client=opencode session_id=${staged_key#.opencode.} ;;
       *) ;;
     esac
     case "${session_id}" in *[!a-zA-Z0-9_-]*) continue ;; *) ;; esac
@@ -649,7 +654,7 @@ case "${1:-}" in
     ;;
   --hook)
     client=${3:-claude}
-    case "${client}" in claude | codex) ;; *) exit 0 ;; esac
+    case "${client}" in claude | codex | opencode) ;; *) exit 0 ;; esac
     session_id=""
     field=""
     case "${2:-}" in
@@ -661,17 +666,24 @@ case "${1:-}" in
 
     value=""
     payload=""
-    if command -v jq >/dev/null 2>&1; then
+    if [ "${client}" = opencode ]; then
+      session_id=${GBP_OPENCODE_SESSION_ID:-}
+      case "${session_id}" in
+        ses_*) ;;
+        *) exit 0 ;;
+      esac
+      [ "${2}" != pre-compact ] || value=${GBP_OPENCODE_COMPACTION_REASON:-}
+    elif command -v jq >/dev/null 2>&1; then
       payload=$(cat 2>/dev/null) || payload=""
       if [ -n "${payload}" ] && [ -n "${field}" ]; then
         value=$(printf '%s' "${payload}" | jq -r "${field} // empty" 2>/dev/null || printf '')
       fi
     fi
-    [ -n "${payload}" ] || exit 0
+    [ "${client}" = opencode ] || [ -n "${payload}" ] || exit 0
     if [ "${client}" = "codex" ]; then
       session_id=$(printf '%s' "${payload}" | jq -r 'select(.subagent == null) | .session_id | strings' 2>/dev/null || printf '')
       transcript=$(printf '%s' "${payload}" | jq -r '.transcript_path | strings' 2>/dev/null || printf '')
-    else
+    elif [ "${client}" = "claude" ]; then
       session_id=$(printf '%s' "${payload}" | jq -r '.session_id | strings' 2>/dev/null || printf '')
     fi
     select_current_file
@@ -701,6 +713,22 @@ case "${1:-}" in
       exit 0
     fi
 
+    if [ "${client}" = opencode ] && [ "${2}" = "${SESSION_START}" ]; then
+      if [ "${can_write}" -eq 1 ]; then
+        if acquire_lock; then
+          id=$(current_window_unsafe) || id=""
+          if [ -z "${id}" ] || is_window_closed "${id}"; then
+            open_window_locked "$(date +%s)"
+          fi
+          release_lock
+        fi
+      elif [ "$(last_staged_name)" = closedAt ] ||
+          { [ ! -f "${CURRENT_FILE}" ] && [ -z "$(last_staged_name)" ]; }; then
+        stage_mark openedAt
+      fi
+      exit 0
+    fi
+
     rotate=0
     case "${2}" in
       "${SESSION_START}")
@@ -712,7 +740,11 @@ case "${1:-}" in
         fi
         ;;
       pre-compact)
-        [ "${value}" = "manual" ] && rotate=1
+        if [ "${value}" = "manual" ]; then
+          if [ "${client}" != opencode ] || [ -n "${id}" ] || [ -n "$(last_staged_name)" ]; then
+            rotate=1
+          fi
+        fi
         ;;
       *)
         # 知らないフックからは窓を回さない。開くべきかどうかを判断できない以上、

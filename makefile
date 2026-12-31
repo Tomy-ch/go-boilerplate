@@ -62,6 +62,7 @@ include .makefiles/markdown/lint.mk
 include .makefiles/node/scripts.mk
 # AI 開発フィードバック（Closed Loop）関連
 include .makefiles/agents/closed-loop.mk
+include .makefiles/agents/opencode.mk
 # エージェント向けの静音実行
 include .makefiles/agents/quiet.mk
 # Python関連

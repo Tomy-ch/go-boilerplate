@@ -474,6 +474,7 @@ the transcripts are under the user's home directory, and `gh` needs the user's c
 | Command | Description | Notes |
 | --- | --- | --- |
 | `make closed-loop-report` | Reports the phase spans and the anomalies of the marked development windows. | Runs `scripts/agent/closed-loop` on the host. |
+| `make opencode-check` | Checks OpenCode permissions, references, and hooks, plus shell syntax and diff whitespace. | Runs with Node and shell on the host; does not run Go tests. |
 | `make closed-loop-send` | Sends the windows that have closed but have not been sent yet to the Feedback Issue. | Runs `.agents/closed-loop/send.sh` on the host. |
 | `make closed-loop-send-dry` | Prints what would be sent without sending it. | `send.sh --dry-run`. |
 | `make closed-loop-weekly` | Aggregates the Feedback Issues in a period and lists the questions they raise. Covers the latest completed Monday-to-Sunday week in JST by default; `FROM=` / `TO=` set the period. | Runs on the host: it calls `gh` with the user's credentials. |

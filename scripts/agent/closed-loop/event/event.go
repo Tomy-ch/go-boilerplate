@@ -14,6 +14,8 @@ const (
 	Claude Client = "claude"
 	// Codex は、Codex の記録です。
 	Codex Client = "codex"
+	// OpenCode は、OpenCode の記録です。
+	OpenCode Client = "opencode"
 )
 
 const (

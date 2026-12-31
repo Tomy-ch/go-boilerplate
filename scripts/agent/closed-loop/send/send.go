@@ -217,7 +217,7 @@ func (s Sender) plan(only string) (plan, error) {
 	}
 
 	for _, w := range windows {
-		if !w.Worker && w.Client() == event.Codex && w.FeedbackNote == "" {
+		if w.FeedbackNote == "" && (w.Client() == event.OpenCode || (!w.Worker && w.Client() == event.Codex)) {
 			continue
 		}
 		if _, closed := w.At(window.Closed); closed && !w.FeedbackFiltered && needsSend(p.store.find(w.ID)) {

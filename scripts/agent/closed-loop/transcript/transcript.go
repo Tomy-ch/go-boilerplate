@@ -50,9 +50,14 @@ func (s Source) Read(w window.Window) *Activity {
 		return nil
 	}
 
-	read := s.readCodex
-	if w.Client() == event.Claude {
+	var read func(window.Window, *membership, report.Period) (Activity, error)
+	switch w.Client() {
+	case event.Claude:
 		read = s.readClaude
+	case event.Codex:
+		read = s.readCodex
+	default:
+		return nil
 	}
 
 	activity, err := read(w, newMembership(s.Git, s.CommonDir), period)
