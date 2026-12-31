@@ -1,3 +1,4 @@
+// Package dao は、生成 DAO と関連ツールが使う識別子の処理を提供します。
 package dao
 
 import "gorm.io/gorm/schema"

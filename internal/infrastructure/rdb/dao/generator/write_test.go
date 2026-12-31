@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"gorm.io/gen"
 	"gorm.io/gen/field"
+	"gorm.io/gorm/schema"
 )
 
 func TestWrite(t *testing.T) {
@@ -212,6 +213,30 @@ CREATE TABLE transfers (
 			db := newSchema(t, "")
 			closeDB(db)
 			require.ErrorContains(t, Write(db, newOutputModule(t), nil), "failed to read generated columns")
+		})
+	})
+}
+
+func Test_checkQueryNames(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("生成済みQueryの名前と重ならない複数の表を受け付ける", func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, checkQueryNames(schema.NamingStrategy{}, []string{"accounts", "transaction_rows"}))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("Query内の型と重なる表の名前を報告する", func(t *testing.T) {
+			t.Parallel()
+			err := checkQueryNames(schema.NamingStrategy{}, []string{"accounts", "query_ctx"})
+			require.ErrorIs(t, err, ErrNameConflict)
+			require.ErrorContains(t, err, `table "query_ctx" generates QueryCtx`)
 		})
 	})
 }

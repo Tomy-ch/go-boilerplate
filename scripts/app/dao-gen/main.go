@@ -24,11 +24,12 @@ const (
 	filePerm = 0o600
 )
 
-// 原因には設定の値が入り得るため、含めません。
-var errConfig = xerrors.New("failed to load database config")
-
-var errBuild = xerrors.New("failed to build the generated DAO")
-var errEmptyOutput = xerrors.New("no generated DAO files")
+var (
+	// 原因には設定の値が入り得るため、含めません。
+	errConfig      = xerrors.New("failed to load database config")
+	errBuild       = xerrors.New("failed to build the generated DAO")
+	errEmptyOutput = xerrors.New("no generated DAO files")
+)
 
 func main() {
 	os.Exit(run(os.Stderr, outDir, config.SetUpConfig, generator.Run))

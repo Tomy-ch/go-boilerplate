@@ -39,11 +39,8 @@ type relation struct {
 // tables の表が無いか、ファイルを書けなければ panic します。
 func Write(db *gorm.DB, outDir string, tables []string) error {
 	orderedTables := slices.Sorted(slices.Values(tables))
-	for _, table := range orderedTables {
-		name := db.NamingStrategy.SchemaName(table)
-		if slices.Contains(reservedQueryNames[:], name) {
-			return xerrors.Wrap(ErrNameConflict, fmt.Sprintf("table %q generates %s, a name reserved by the query package", table, name))
-		}
+	if err := checkQueryNames(db.NamingStrategy, orderedTables); err != nil {
+		return err
 	}
 	generated, err := generatedColumns(db)
 	if err != nil {
@@ -117,6 +114,16 @@ func Write(db *gorm.DB, outDir string, tables []string) error {
 	return nil
 }
 
+func checkQueryNames(namer schema.Namer, tables []string) error {
+	for _, table := range tables {
+		name := namer.SchemaName(table)
+		if slices.Contains(reservedQueryNames[:], name) {
+			return xerrors.Wrap(ErrNameConflict, fmt.Sprintf("table %q generates %s, a name reserved by the query package", table, name))
+		}
+	}
+	return nil
+}
+
 func foreignKeys(db *gorm.DB) (map[string][]relation, error) {
 	var rows []struct {
 		Child, Parent, ForeignColumns, ReferenceColumns string
@@ -184,12 +191,14 @@ func disambiguateRelationNames(byTarget map[string][]relation, namesByOwner map[
 	typeNames := map[queryType]int{}
 	for target := range namesByOwner {
 		for _, r := range byTarget[target] {
-			if names := namesByOwner[r.owner]; names != nil {
-				names[r.name]++
-				for _, key := range queryTypes(r, r.name) {
-					typeNames[key]++
-				}
+			names := namesByOwner[r.owner]
+			if names == nil {
+				continue
 			}
+			names[r.name]++
+			keys := queryTypes(r, r.name)
+			typeNames[keys[0]]++
+			typeNames[keys[1]]++
 		}
 	}
 
@@ -210,9 +219,7 @@ func disambiguateRelationNames(byTarget map[string][]relation, namesByOwner map[
 			}
 			relations[i].name = name
 			names[name] = 1
-			for _, key := range keys {
-				typeNames[key] = 1
-			}
+			typeNames[keys[0]], typeNames[keys[1]] = 1, 1
 		}
 	}
 }
