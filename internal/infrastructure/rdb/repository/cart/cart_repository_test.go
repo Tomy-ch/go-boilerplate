@@ -909,6 +909,21 @@ func Test_repository_LockByIDs(t *testing.T) {
 	})
 }
 
+func Test_repository_ensureOwnerCartRow(t *testing.T) {
+	t.Parallel()
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("キャンセルされた確保はエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			repo := &repository{db: testkit.NewTestDB(t)}
+			c := newOwnerCart(t, mustParse(t, seedUserID))
+			row, err := repo.ensureOwnerCartRow(canceledContext(t), c)
+			require.ErrorIs(t, err, apperror.ErrCanceled)
+			assert.Nil(t, row)
+		})
+	})
+}
+
 func Test_repository_EnsureOwnerCartID(t *testing.T) {
 	t.Parallel()
 

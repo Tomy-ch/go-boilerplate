@@ -9,6 +9,8 @@ import (
 )
 
 // Repository は、カート集約の永続化を抽象化します。明細だけを対象とする書き込みは持ちません。
+//
+//nolint:interfacebloat // 引き継ぎの候補確認と確保も同じカート集約を扱うため、永続化契約を 1 本に保つ
 type Repository interface {
 	// FindBySessionToken は、セッショントークンからカートを明細込みで取得します。
 	// 存在しない場合は NotFound を返します。所有者が確定したカートは引けません
