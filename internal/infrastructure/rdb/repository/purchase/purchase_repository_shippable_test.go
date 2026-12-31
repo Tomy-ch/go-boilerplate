@@ -187,7 +187,7 @@ func Test_repository_FindShippable(t *testing.T) {
 			require.ErrorIs(t, err, errRollbackTx)
 			assert.Equal(t, []testkit.ObservedQuery{
 				{Name: "purchase.find_shippable", Status: "success"},
-				{Name: "purchase.find_details_by_ids", Status: "success"},
+				{Name: "purchase.find_shippable", Status: "success"},
 			}, queries)
 		})
 

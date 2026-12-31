@@ -67,18 +67,20 @@ func productConditions(q *query.Query, f product.SearchFilter) []gen.Condition {
 	return out
 }
 
-func categoryCodeConditions(q *query.Query, codes []int16) []gen.Condition {
+func categoryCodeConditions(q *query.Query, ctx context.Context, codes []int16) []gen.Condition {
 	var out []gen.Condition
 	if len(codes) > 0 {
-		out = append(out, q.ProductCategory.Code.In(codes...))
+		out = append(out, gen.Exists(q.ProductCategory.WithContext(ctx).
+			Where(q.ProductCategory.ID.EqCol(q.Product.CategoryID), q.ProductCategory.Code.In(codes...))))
 	}
 	return out
 }
 
-func statusCodeConditions(q *query.Query, codes []int16) []gen.Condition {
+func statusCodeConditions(q *query.Query, ctx context.Context, codes []int16) []gen.Condition {
 	var out []gen.Condition
 	if len(codes) > 0 {
-		out = append(out, q.ProductStatus.Code.In(codes...))
+		out = append(out, gen.Exists(q.ProductStatus.WithContext(ctx).
+			Where(q.ProductStatus.ID.EqCol(q.Product.StatusID), q.ProductStatus.Code.In(codes...))))
 	}
 	return out
 }
