@@ -37,6 +37,17 @@ func newPurchaseDetail(db *gorm.DB, opts ...gen.DOOption) purchaseDetail {
 	_purchaseDetail.UnitPrice = field.NewValuerNumber[decimal.Decimal](tableName, "unit_price")
 	_purchaseDetail.CreatedAt = field.NewTime(tableName, "created_at")
 	_purchaseDetail.UpdatedAt = field.NewTime(tableName, "updated_at")
+	_purchaseDetail.Product = purchaseDetailBelongsToProduct{
+		db: db.Session(&gorm.Session{}),
+
+		RelationField: field.NewRelation("Product", "model.Product"),
+	}
+
+	_purchaseDetail.Purchase = purchaseDetailBelongsToPurchase{
+		db: db.Session(&gorm.Session{}),
+
+		RelationField: field.NewRelation("Purchase", "model.Purchase"),
+	}
 
 	_purchaseDetail.fillFieldMap()
 
@@ -54,6 +65,9 @@ type purchaseDetail struct {
 	UnitPrice  field.ValuerNumber[decimal.Decimal] // 単価
 	CreatedAt  field.Time                          // 作成日時
 	UpdatedAt  field.Time                          // 更新日時
+	Product    purchaseDetailBelongsToProduct
+
+	Purchase purchaseDetailBelongsToPurchase
 
 	fieldMap map[string]field.Expr
 }
@@ -105,7 +119,7 @@ func (p *purchaseDetail) GetFieldByName(fieldName string) (field.OrderExpr, bool
 }
 
 func (p *purchaseDetail) fillFieldMap() {
-	p.fieldMap = make(map[string]field.Expr, 7)
+	p.fieldMap = make(map[string]field.Expr, 9)
 	p.fieldMap["id"] = p.ID
 	p.fieldMap["purchase_id"] = p.PurchaseID
 	p.fieldMap["product_id"] = p.ProductID
@@ -113,16 +127,185 @@ func (p *purchaseDetail) fillFieldMap() {
 	p.fieldMap["unit_price"] = p.UnitPrice
 	p.fieldMap["created_at"] = p.CreatedAt
 	p.fieldMap["updated_at"] = p.UpdatedAt
+
 }
 
 func (p purchaseDetail) clone(db *gorm.DB) purchaseDetail {
 	p.purchaseDetailDo.ReplaceConnPool(db.Statement.ConnPool)
+	p.Product.db = db.Session(&gorm.Session{Initialized: true})
+	p.Product.db.Statement.ConnPool = db.Statement.ConnPool
+	p.Purchase.db = db.Session(&gorm.Session{Initialized: true})
+	p.Purchase.db.Statement.ConnPool = db.Statement.ConnPool
 	return p
 }
 
 func (p purchaseDetail) replaceDB(db *gorm.DB) purchaseDetail {
 	p.purchaseDetailDo.ReplaceDB(db)
+	p.Product.db = db.Session(&gorm.Session{})
+	p.Purchase.db = db.Session(&gorm.Session{})
 	return p
+}
+
+type purchaseDetailBelongsToProduct struct {
+	db *gorm.DB
+
+	field.RelationField
+}
+
+func (a purchaseDetailBelongsToProduct) Where(conds ...field.Expr) *purchaseDetailBelongsToProduct {
+	if len(conds) == 0 {
+		return &a
+	}
+
+	exprs := make([]clause.Expression, 0, len(conds))
+	for _, cond := range conds {
+		exprs = append(exprs, cond.BeCond().(clause.Expression))
+	}
+	a.db = a.db.Clauses(clause.Where{Exprs: exprs})
+	return &a
+}
+
+func (a purchaseDetailBelongsToProduct) WithContext(ctx context.Context) *purchaseDetailBelongsToProduct {
+	a.db = a.db.WithContext(ctx)
+	return &a
+}
+
+func (a purchaseDetailBelongsToProduct) Session(session *gorm.Session) *purchaseDetailBelongsToProduct {
+	a.db = a.db.Session(session)
+	return &a
+}
+
+func (a purchaseDetailBelongsToProduct) Model(m *model.PurchaseDetail) *purchaseDetailBelongsToProductTx {
+	return &purchaseDetailBelongsToProductTx{a.db.Model(m).Association(a.Name())}
+}
+
+func (a purchaseDetailBelongsToProduct) Unscoped() *purchaseDetailBelongsToProduct {
+	a.db = a.db.Unscoped()
+	return &a
+}
+
+type purchaseDetailBelongsToProductTx struct{ tx *gorm.Association }
+
+func (a purchaseDetailBelongsToProductTx) Find() (result *model.Product, err error) {
+	return result, a.tx.Find(&result)
+}
+
+func (a purchaseDetailBelongsToProductTx) Append(values ...*model.Product) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Append(targetValues...)
+}
+
+func (a purchaseDetailBelongsToProductTx) Replace(values ...*model.Product) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Replace(targetValues...)
+}
+
+func (a purchaseDetailBelongsToProductTx) Delete(values ...*model.Product) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Delete(targetValues...)
+}
+
+func (a purchaseDetailBelongsToProductTx) Clear() error {
+	return a.tx.Clear()
+}
+
+func (a purchaseDetailBelongsToProductTx) Count() int64 {
+	return a.tx.Count()
+}
+
+func (a purchaseDetailBelongsToProductTx) Unscoped() *purchaseDetailBelongsToProductTx {
+	a.tx = a.tx.Unscoped()
+	return &a
+}
+
+type purchaseDetailBelongsToPurchase struct {
+	db *gorm.DB
+
+	field.RelationField
+}
+
+func (a purchaseDetailBelongsToPurchase) Where(conds ...field.Expr) *purchaseDetailBelongsToPurchase {
+	if len(conds) == 0 {
+		return &a
+	}
+
+	exprs := make([]clause.Expression, 0, len(conds))
+	for _, cond := range conds {
+		exprs = append(exprs, cond.BeCond().(clause.Expression))
+	}
+	a.db = a.db.Clauses(clause.Where{Exprs: exprs})
+	return &a
+}
+
+func (a purchaseDetailBelongsToPurchase) WithContext(ctx context.Context) *purchaseDetailBelongsToPurchase {
+	a.db = a.db.WithContext(ctx)
+	return &a
+}
+
+func (a purchaseDetailBelongsToPurchase) Session(session *gorm.Session) *purchaseDetailBelongsToPurchase {
+	a.db = a.db.Session(session)
+	return &a
+}
+
+func (a purchaseDetailBelongsToPurchase) Model(m *model.PurchaseDetail) *purchaseDetailBelongsToPurchaseTx {
+	return &purchaseDetailBelongsToPurchaseTx{a.db.Model(m).Association(a.Name())}
+}
+
+func (a purchaseDetailBelongsToPurchase) Unscoped() *purchaseDetailBelongsToPurchase {
+	a.db = a.db.Unscoped()
+	return &a
+}
+
+type purchaseDetailBelongsToPurchaseTx struct{ tx *gorm.Association }
+
+func (a purchaseDetailBelongsToPurchaseTx) Find() (result *model.Purchase, err error) {
+	return result, a.tx.Find(&result)
+}
+
+func (a purchaseDetailBelongsToPurchaseTx) Append(values ...*model.Purchase) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Append(targetValues...)
+}
+
+func (a purchaseDetailBelongsToPurchaseTx) Replace(values ...*model.Purchase) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Replace(targetValues...)
+}
+
+func (a purchaseDetailBelongsToPurchaseTx) Delete(values ...*model.Purchase) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Delete(targetValues...)
+}
+
+func (a purchaseDetailBelongsToPurchaseTx) Clear() error {
+	return a.tx.Clear()
+}
+
+func (a purchaseDetailBelongsToPurchaseTx) Count() int64 {
+	return a.tx.Count()
+}
+
+func (a purchaseDetailBelongsToPurchaseTx) Unscoped() *purchaseDetailBelongsToPurchaseTx {
+	a.tx = a.tx.Unscoped()
+	return &a
 }
 
 type purchaseDetailDo struct{ gen.DO }

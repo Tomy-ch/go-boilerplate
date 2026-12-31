@@ -2,6 +2,8 @@ package main
 
 import (
 	"go/ast"
+	"go/types"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -96,6 +98,98 @@ func Test_checker_walkAll(t *testing.T) {
 			c.walkAll(es)
 			assert.Equal(t, []string{rulePosition, rulePosition}, c.rules())
 		})
+	})
+}
+
+func associationCase(expr string, valid bool) func(*testing.T) {
+	const source = `package query
+import . "go-boilerplate/internal/infrastructure/rdb/driver"
+import "gorm.io/gen/field"
+import "go-boilerplate/internal/infrastructure/rdb/daoexpr"
+var _ = daoexpr.RelationPath
+type Cart struct { ID int "gorm:\"column:id;type:int\""; Items []*CartItem "gorm:\"->;foreignKey:CartID\" json:\"items\"" }
+type CartItem struct { Cart *Cart "gorm:\"->;foreignKey:CartID;references:ID\""; ID int "gorm:\"column:id;type:int\""; AddedAt int "gorm:\"column:added_at;type:int\"" }
+const TableNameCart = "carts"
+const TableNameCartItem = "cart_items"
+type cart struct { ID field.Int; Items field.RelationField }
+type cartItem struct { ID, AddedAt field.Int; Cart field.RelationField }
+type cartDo struct{}
+type cartItemDo struct{}
+func (cartDo) Create(...*Cart) {}
+func (cartItemDo) Create(...*CartItem) {}
+func (cart) WithContext(any) cartDo { return cartDo{} }
+func (cartDo) Joins(...field.RelationField) cartDo { return cartDo{} }
+func (cartDo) Preload(...field.RelationField) cartDo { return cartDo{} }
+func (cartDo) Select(field.Int) cartDo { return cartDo{} }
+func (cartDo) Find() {}
+func (cartDo) Take() {}
+func (cartDo) Delete() {}
+func (cartDo) Scan(any) {}
+type Query struct { Cart cart; CartItem cartItem }
+func (cartItem) WithContext(any) cartDo { return cartDo{} }
+func run(q Query) { q.Cart.WithContext(WithQueryName(nil,"cart")).`
+	return func(t *testing.T) {
+		t.Parallel()
+		code := source
+		if strings.HasPrefix(expr, "item:") {
+			code = strings.Replace(code, "q.Cart.WithContext", "q.CartItem.WithContext", 1)
+			expr = strings.TrimPrefix(expr, "item:")
+		}
+		u := snippetUnit(t, code+expr+"}")
+		cat, err := readCatalog(u.pkg)
+		require.NoError(t, err)
+		sig, ok := u.pkg.Scope().Lookup("run").Type().(*types.Signature)
+		require.True(t, ok)
+		q := sig.Params().At(0)
+		c := &checker{
+			unit: u, catalog: cat, dao: []string{u.pkg.Path()}, driver: rdbPath + driverDir, expr: rdbPath + exprDir,
+			file: u.files[0], queries: map[types.Object]bool{q: true},
+		}
+		body := functionBody(t, c.file, "run")
+		stmt, ok := body.List[0].(*ast.ExprStmt)
+		require.True(t, ok)
+		c.operation(callOf(t, stmt.X))
+		assert.Equal(t, valid, len(c.violations) == 0, "%v", c.violations)
+	}
+}
+
+func Test_checker_association(t *testing.T) {
+	t.Parallel()
+
+	const preload = "Preload(q.Cart.Items.Order(q.CartItem.AddedAt, q.CartItem.ID))."
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("関連先の絞り込み", associationCase("Preload(q.Cart.Items.On(q.CartItem.ID.IsNull())).Find()", true))
+		t.Run("明細付きの一覧", associationCase(preload+"Find()", true))
+		t.Run("明細付きの1件", associationCase(preload+"Take()", true))
+	})
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("複数行の結合", associationCase("Joins(q.Cart.Items).Find()", false))
+		t.Run("全関連の取得", associationCase("Preload(field.Associations).Find()", false))
+		t.Run("親の列で並べる", associationCase("Preload(q.Cart.Items.Order(q.CartItem.AddedAt, q.Cart.ID)).Find()", false))
+		t.Run("明細数を全親で制限する", associationCase("Preload(q.Cart.Items.Limit(1)).Find()", false))
+		t.Run("追加の関連操作", associationCase("Preload(q.Cart.Items.Limit(1).Order(q.CartItem.AddedAt, q.CartItem.ID)).Find()", false))
+		t.Run("親の列を絞る", associationCase(preload+"Select(q.Cart.ID).Find()", false))
+		t.Run("削除", associationCase(preload+"Delete()", false))
+		t.Run("関連を読み込まない Scan", associationCase(preload+"Scan(nil)", false))
+	})
+}
+
+func Test_checker_followPath(t *testing.T) {
+	t.Parallel()
+
+	const preload = "Preload(q.Cart.Items)."
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("多段の取得", associationCase("Preload(daoexpr.RelationPath(q.Cart.Items, q.CartItem.Cart)).Find()", true))
+		t.Run("単数の結合", associationCase("item:Joins(q.CartItem.Cart).Find()", true))
+	})
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("途中に複数行の結合", associationCase("Joins(daoexpr.RelationPath(q.Cart.Items, q.CartItem.Cart)).Find()", false))
+		t.Run("接続しない経路", associationCase("Preload(daoexpr.RelationPath(q.Cart.Items, q.Cart.Items)).Find()", false))
+		t.Run("重複", associationCase(preload+preload+"Find()", false))
 	})
 }
 

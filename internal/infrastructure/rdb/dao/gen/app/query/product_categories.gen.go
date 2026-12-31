@@ -35,6 +35,11 @@ func newProductCategory(db *gorm.DB, opts ...gen.DOOption) productCategory {
 	_productCategory.SortKey = field.NewInt16(tableName, "sort_key")
 	_productCategory.CreatedAt = field.NewTime(tableName, "created_at")
 	_productCategory.UpdatedAt = field.NewTime(tableName, "updated_at")
+	_productCategory.Products = productCategoryHasManyProducts{
+		db: db.Session(&gorm.Session{}),
+
+		RelationField: field.NewRelation("Products", "model.Product"),
+	}
 
 	_productCategory.fillFieldMap()
 
@@ -51,6 +56,7 @@ type productCategory struct {
 	SortKey   field.Int16                   // 順序
 	CreatedAt field.Time                    // 作成日時
 	UpdatedAt field.Time                    // 更新日時
+	Products  productCategoryHasManyProducts
 
 	fieldMap map[string]field.Expr
 }
@@ -101,23 +107,108 @@ func (p *productCategory) GetFieldByName(fieldName string) (field.OrderExpr, boo
 }
 
 func (p *productCategory) fillFieldMap() {
-	p.fieldMap = make(map[string]field.Expr, 6)
+	p.fieldMap = make(map[string]field.Expr, 7)
 	p.fieldMap["id"] = p.ID
 	p.fieldMap["name"] = p.Name
 	p.fieldMap["code"] = p.Code
 	p.fieldMap["sort_key"] = p.SortKey
 	p.fieldMap["created_at"] = p.CreatedAt
 	p.fieldMap["updated_at"] = p.UpdatedAt
+
 }
 
 func (p productCategory) clone(db *gorm.DB) productCategory {
 	p.productCategoryDo.ReplaceConnPool(db.Statement.ConnPool)
+	p.Products.db = db.Session(&gorm.Session{Initialized: true})
+	p.Products.db.Statement.ConnPool = db.Statement.ConnPool
 	return p
 }
 
 func (p productCategory) replaceDB(db *gorm.DB) productCategory {
 	p.productCategoryDo.ReplaceDB(db)
+	p.Products.db = db.Session(&gorm.Session{})
 	return p
+}
+
+type productCategoryHasManyProducts struct {
+	db *gorm.DB
+
+	field.RelationField
+}
+
+func (a productCategoryHasManyProducts) Where(conds ...field.Expr) *productCategoryHasManyProducts {
+	if len(conds) == 0 {
+		return &a
+	}
+
+	exprs := make([]clause.Expression, 0, len(conds))
+	for _, cond := range conds {
+		exprs = append(exprs, cond.BeCond().(clause.Expression))
+	}
+	a.db = a.db.Clauses(clause.Where{Exprs: exprs})
+	return &a
+}
+
+func (a productCategoryHasManyProducts) WithContext(ctx context.Context) *productCategoryHasManyProducts {
+	a.db = a.db.WithContext(ctx)
+	return &a
+}
+
+func (a productCategoryHasManyProducts) Session(session *gorm.Session) *productCategoryHasManyProducts {
+	a.db = a.db.Session(session)
+	return &a
+}
+
+func (a productCategoryHasManyProducts) Model(m *model.ProductCategory) *productCategoryHasManyProductsTx {
+	return &productCategoryHasManyProductsTx{a.db.Model(m).Association(a.Name())}
+}
+
+func (a productCategoryHasManyProducts) Unscoped() *productCategoryHasManyProducts {
+	a.db = a.db.Unscoped()
+	return &a
+}
+
+type productCategoryHasManyProductsTx struct{ tx *gorm.Association }
+
+func (a productCategoryHasManyProductsTx) Find() (result []*model.Product, err error) {
+	return result, a.tx.Find(&result)
+}
+
+func (a productCategoryHasManyProductsTx) Append(values ...*model.Product) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Append(targetValues...)
+}
+
+func (a productCategoryHasManyProductsTx) Replace(values ...*model.Product) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Replace(targetValues...)
+}
+
+func (a productCategoryHasManyProductsTx) Delete(values ...*model.Product) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Delete(targetValues...)
+}
+
+func (a productCategoryHasManyProductsTx) Clear() error {
+	return a.tx.Clear()
+}
+
+func (a productCategoryHasManyProductsTx) Count() int64 {
+	return a.tx.Count()
+}
+
+func (a productCategoryHasManyProductsTx) Unscoped() *productCategoryHasManyProductsTx {
+	a.tx = a.tx.Unscoped()
+	return &a
 }
 
 type productCategoryDo struct{ gen.DO }

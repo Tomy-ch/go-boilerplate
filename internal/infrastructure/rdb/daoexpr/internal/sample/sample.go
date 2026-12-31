@@ -35,6 +35,11 @@ const (
 )
 
 var (
+	// Parent は、親を指す見本の関連です。
+	Parent = field.NewRelation("Parent", "Parent")
+	// Children は、子の集合を指す見本の関連です。
+	Children = field.NewRelation("Children", "Child")
+
 	// ErrClause は、FailsOnAdd と FailsOnBuild の句が足すエラーです。
 	ErrClause = xerrors.New("clause failed")
 
@@ -80,6 +85,11 @@ type failing struct{ onAdd bool }
 
 // written は、句が書いた SQL を溜めます。引数は ? で書きます。
 type written struct{ strings.Builder }
+
+// Path は、関連 r のパスを返します。
+func Path(r field.RelationField) string {
+	return r.Path()
+}
 
 // WriteQuoted は、clause.Table なら表の名前、ほかは文字列にした値を、引用符で囲んで書きます。
 func (w *written) WriteQuoted(field any) {

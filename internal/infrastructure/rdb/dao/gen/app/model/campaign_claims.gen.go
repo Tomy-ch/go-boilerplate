@@ -21,6 +21,9 @@ type CampaignClaim struct {
 	ClaimedAt  time.Time `gorm:"column:claimed_at;type:timestamp with time zone;not null" json:"claimed_at"`                                           // 受け取り日時
 	CreatedAt  time.Time `gorm:"column:created_at;type:timestamp with time zone;not null;autoCreateTime:false" json:"created_at"`                      // 作成日時
 	UpdatedAt  time.Time `gorm:"column:updated_at;type:timestamp with time zone;not null;autoCreateTime:false;autoUpdateTime:false" json:"updated_at"` // 更新日時
+	Campaign   *Campaign `gorm:"->;foreignKey:CampaignID;references:ID" json:"-"`
+	Coupon     *Coupon   `gorm:"->;foreignKey:CouponID;references:ID" json:"-"`
+	User       *User     `gorm:"->;foreignKey:UserID;references:ID" json:"-"`
 }
 
 // TableName CampaignClaim's table name

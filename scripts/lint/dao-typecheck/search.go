@@ -55,6 +55,7 @@ type (
 		inner    []usage
 		used     []usage
 		steps    []string
+		paths    []string
 		selected []selected
 		ordered  []ast.Expr
 		filters  []ast.Expr
@@ -322,6 +323,12 @@ func (c *checker) isQuery(e ast.Expr) bool {
 
 // finish は、終わりのメソッドまで読んだ操作の、全体で決まる誤りを調べます。
 func (c *checker) finish(name *ast.Ident) {
+	if len(c.op.paths) > 0 && (name.Name != "Find" && name.Name != "Take" ||
+		slices.ContainsFunc(c.op.steps, func(step string) bool {
+			return !slices.Contains([]string{preloadMethod, joinsMethod, "Where", "Not", "Order", "Clauses", "Limit", "Offset"}, step)
+		})) {
+		c.report(name.Pos(), ruleMethod, "Preload と Joins は親行をそのまま取得する Find と Take に限る")
+	}
 	if c.op.hasPart && !slices.Contains(partEnders, name.Name) {
 		c.report(name.Pos(), rulePart, "部品の関数を使う操作の終わりに使えないメソッド: "+name.Name)
 	}

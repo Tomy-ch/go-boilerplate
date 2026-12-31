@@ -146,6 +146,15 @@ or the DAO, which golangci-lint checks. On top of the forms the tool allows, cod
   variable or a composite literal. For a slice of rows, to set such a column, write
   `rows := make([]*model.X, n)`, set every element at one place before the `Create` with such a literal
   (`rows[i] = &model.X{...}`), and use `rows` nowhere else; otherwise leave them all out with `Omit`. The tool does not check that every element is set.
+- **A Repository must stay within its Domain aggregate at every step**, including filters, joins and
+  associations whose values never reach the result. Review each step against the Domain model.
+  Only QueryService, CommandService and `system_cqrs` may cross aggregates within their
+  [respective responsibilities](../../../docs/design/data-access-pattern.md).
+  [ADR-0027](../../../docs/adr/0027-gorm-gen-dao.md) separates schema relationships from ownership.
+- Use generated read-only associations with `Preload` or, for a path of single rows, `Joins`.
+  Pass successive fields to `daoexpr.RelationPath` for a longer path. Apply `On` and, for `Preload`,
+  `Order` to the resulting path using the final table's columns. Finish with `Find` or `Take`.
+  The checker verifies that the tables connect. It cannot determine aggregate ownership.
 - Give `Join` a condition, and do not `Join` before a write.
 - Use columns only from the tables of the same query: its own table and the ones it joins. A `Join` condition may use only
   the tables joined so far, and a subquery may also use the tables of the queries around it. A row lock

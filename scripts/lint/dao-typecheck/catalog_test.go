@@ -157,6 +157,32 @@ func Test_catalog_add(t *testing.T) {
 	})
 }
 
+func Test_associationOf(t *testing.T) {
+	t.Parallel()
+
+	u := snippetUnit(t, "package model; type Item struct{}; type M struct{ Items []*Item; Item *Item; ID int }")
+	row := structOf(u.pkg.Scope().Lookup("M"))
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		many, ok := associationOf(row.Field(0), `json:"-" gorm:"foreignKey:OwnerID;->"`)
+		require.True(t, ok)
+		assert.True(t, many.many)
+		one, ok := associationOf(row.Field(1), `gorm:"->;foreignKey:OwnerID;references:ID"`)
+		require.True(t, ok)
+		assert.False(t, one.many)
+		assert.Same(t, one.row, many.row)
+	})
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+		_, ok := associationOf(row.Field(2), `gorm:"->;foreignKey:OwnerID"`)
+		assert.False(t, ok)
+		_, ok = associationOf(row.Field(0), `gorm:"foreignKey:OwnerID"`)
+		assert.False(t, ok)
+		_, ok = associationOf(row.Field(0), `gorm:"->;foreignKey:OwnerID;<-:create"`)
+		assert.False(t, ok)
+	})
+}
+
 func Test_modelOf(t *testing.T) {
 	t.Parallel()
 

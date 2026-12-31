@@ -48,6 +48,11 @@ func newCampaign(db *gorm.DB, opts ...gen.DOOption) campaign {
 	_campaign.SuspendedAt = field.NewTime(tableName, "suspended_at")
 	_campaign.CreatedAt = field.NewTime(tableName, "created_at")
 	_campaign.UpdatedAt = field.NewTime(tableName, "updated_at")
+	_campaign.Claims = campaignHasManyClaims{
+		db: db.Session(&gorm.Session{}),
+
+		RelationField: field.NewRelation("Claims", "model.CampaignClaim"),
+	}
 
 	_campaign.fillFieldMap()
 
@@ -76,6 +81,7 @@ type campaign struct {
 	SuspendedAt             field.Time                          // 停止日時（停止していないときNULL）
 	CreatedAt               field.Time                          // 作成日時
 	UpdatedAt               field.Time                          // 更新日時
+	Claims                  campaignHasManyClaims
 
 	fieldMap map[string]field.Expr
 }
@@ -134,7 +140,7 @@ func (c *campaign) GetFieldByName(fieldName string) (field.OrderExpr, bool) {
 }
 
 func (c *campaign) fillFieldMap() {
-	c.fieldMap = make(map[string]field.Expr, 18)
+	c.fieldMap = make(map[string]field.Expr, 19)
 	c.fieldMap["id"] = c.ID
 	c.fieldMap["code"] = c.Code
 	c.fieldMap["discount_kind"] = c.DiscountKind
@@ -153,16 +159,101 @@ func (c *campaign) fillFieldMap() {
 	c.fieldMap["suspended_at"] = c.SuspendedAt
 	c.fieldMap["created_at"] = c.CreatedAt
 	c.fieldMap["updated_at"] = c.UpdatedAt
+
 }
 
 func (c campaign) clone(db *gorm.DB) campaign {
 	c.campaignDo.ReplaceConnPool(db.Statement.ConnPool)
+	c.Claims.db = db.Session(&gorm.Session{Initialized: true})
+	c.Claims.db.Statement.ConnPool = db.Statement.ConnPool
 	return c
 }
 
 func (c campaign) replaceDB(db *gorm.DB) campaign {
 	c.campaignDo.ReplaceDB(db)
+	c.Claims.db = db.Session(&gorm.Session{})
 	return c
+}
+
+type campaignHasManyClaims struct {
+	db *gorm.DB
+
+	field.RelationField
+}
+
+func (a campaignHasManyClaims) Where(conds ...field.Expr) *campaignHasManyClaims {
+	if len(conds) == 0 {
+		return &a
+	}
+
+	exprs := make([]clause.Expression, 0, len(conds))
+	for _, cond := range conds {
+		exprs = append(exprs, cond.BeCond().(clause.Expression))
+	}
+	a.db = a.db.Clauses(clause.Where{Exprs: exprs})
+	return &a
+}
+
+func (a campaignHasManyClaims) WithContext(ctx context.Context) *campaignHasManyClaims {
+	a.db = a.db.WithContext(ctx)
+	return &a
+}
+
+func (a campaignHasManyClaims) Session(session *gorm.Session) *campaignHasManyClaims {
+	a.db = a.db.Session(session)
+	return &a
+}
+
+func (a campaignHasManyClaims) Model(m *model.Campaign) *campaignHasManyClaimsTx {
+	return &campaignHasManyClaimsTx{a.db.Model(m).Association(a.Name())}
+}
+
+func (a campaignHasManyClaims) Unscoped() *campaignHasManyClaims {
+	a.db = a.db.Unscoped()
+	return &a
+}
+
+type campaignHasManyClaimsTx struct{ tx *gorm.Association }
+
+func (a campaignHasManyClaimsTx) Find() (result []*model.CampaignClaim, err error) {
+	return result, a.tx.Find(&result)
+}
+
+func (a campaignHasManyClaimsTx) Append(values ...*model.CampaignClaim) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Append(targetValues...)
+}
+
+func (a campaignHasManyClaimsTx) Replace(values ...*model.CampaignClaim) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Replace(targetValues...)
+}
+
+func (a campaignHasManyClaimsTx) Delete(values ...*model.CampaignClaim) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Delete(targetValues...)
+}
+
+func (a campaignHasManyClaimsTx) Clear() error {
+	return a.tx.Clear()
+}
+
+func (a campaignHasManyClaimsTx) Count() int64 {
+	return a.tx.Count()
+}
+
+func (a campaignHasManyClaimsTx) Unscoped() *campaignHasManyClaimsTx {
+	a.tx = a.tx.Unscoped()
+	return &a
 }
 
 type campaignDo struct{ gen.DO }

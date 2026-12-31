@@ -35,6 +35,11 @@ func newPrefecture(db *gorm.DB, opts ...gen.DOOption) prefecture {
 	_prefecture.SortKey = field.NewInt16(tableName, "sort_key")
 	_prefecture.CreatedAt = field.NewTime(tableName, "created_at")
 	_prefecture.UpdatedAt = field.NewTime(tableName, "updated_at")
+	_prefecture.Users = prefectureHasManyUsers{
+		db: db.Session(&gorm.Session{}),
+
+		RelationField: field.NewRelation("Users", "model.User"),
+	}
 
 	_prefecture.fillFieldMap()
 
@@ -51,6 +56,7 @@ type prefecture struct {
 	SortKey   field.Int16                   // 順序
 	CreatedAt field.Time                    // 作成日時
 	UpdatedAt field.Time                    // 更新日時
+	Users     prefectureHasManyUsers
 
 	fieldMap map[string]field.Expr
 }
@@ -99,23 +105,108 @@ func (p *prefecture) GetFieldByName(fieldName string) (field.OrderExpr, bool) {
 }
 
 func (p *prefecture) fillFieldMap() {
-	p.fieldMap = make(map[string]field.Expr, 6)
+	p.fieldMap = make(map[string]field.Expr, 7)
 	p.fieldMap["id"] = p.ID
 	p.fieldMap["name"] = p.Name
 	p.fieldMap["code"] = p.Code
 	p.fieldMap["sort_key"] = p.SortKey
 	p.fieldMap["created_at"] = p.CreatedAt
 	p.fieldMap["updated_at"] = p.UpdatedAt
+
 }
 
 func (p prefecture) clone(db *gorm.DB) prefecture {
 	p.prefectureDo.ReplaceConnPool(db.Statement.ConnPool)
+	p.Users.db = db.Session(&gorm.Session{Initialized: true})
+	p.Users.db.Statement.ConnPool = db.Statement.ConnPool
 	return p
 }
 
 func (p prefecture) replaceDB(db *gorm.DB) prefecture {
 	p.prefectureDo.ReplaceDB(db)
+	p.Users.db = db.Session(&gorm.Session{})
 	return p
+}
+
+type prefectureHasManyUsers struct {
+	db *gorm.DB
+
+	field.RelationField
+}
+
+func (a prefectureHasManyUsers) Where(conds ...field.Expr) *prefectureHasManyUsers {
+	if len(conds) == 0 {
+		return &a
+	}
+
+	exprs := make([]clause.Expression, 0, len(conds))
+	for _, cond := range conds {
+		exprs = append(exprs, cond.BeCond().(clause.Expression))
+	}
+	a.db = a.db.Clauses(clause.Where{Exprs: exprs})
+	return &a
+}
+
+func (a prefectureHasManyUsers) WithContext(ctx context.Context) *prefectureHasManyUsers {
+	a.db = a.db.WithContext(ctx)
+	return &a
+}
+
+func (a prefectureHasManyUsers) Session(session *gorm.Session) *prefectureHasManyUsers {
+	a.db = a.db.Session(session)
+	return &a
+}
+
+func (a prefectureHasManyUsers) Model(m *model.Prefecture) *prefectureHasManyUsersTx {
+	return &prefectureHasManyUsersTx{a.db.Model(m).Association(a.Name())}
+}
+
+func (a prefectureHasManyUsers) Unscoped() *prefectureHasManyUsers {
+	a.db = a.db.Unscoped()
+	return &a
+}
+
+type prefectureHasManyUsersTx struct{ tx *gorm.Association }
+
+func (a prefectureHasManyUsersTx) Find() (result []*model.User, err error) {
+	return result, a.tx.Find(&result)
+}
+
+func (a prefectureHasManyUsersTx) Append(values ...*model.User) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Append(targetValues...)
+}
+
+func (a prefectureHasManyUsersTx) Replace(values ...*model.User) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Replace(targetValues...)
+}
+
+func (a prefectureHasManyUsersTx) Delete(values ...*model.User) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Delete(targetValues...)
+}
+
+func (a prefectureHasManyUsersTx) Clear() error {
+	return a.tx.Clear()
+}
+
+func (a prefectureHasManyUsersTx) Count() int64 {
+	return a.tx.Count()
+}
+
+func (a prefectureHasManyUsersTx) Unscoped() *prefectureHasManyUsersTx {
+	a.tx = a.tx.Unscoped()
+	return &a
 }
 
 type prefectureDo struct{ gen.DO }

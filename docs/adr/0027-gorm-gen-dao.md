@@ -41,12 +41,12 @@ These rules carry the decision:
   joins and association loads. Only CommandService, QueryService and `system_cqrs` may cross
   aggregate boundaries, and only within their respective
   [data access responsibilities](../design/data-access-pattern.md).
-- **Generate only associations explicitly approved for reads.** A foreign key alone does
-  not establish ownership or grant permission to follow an association.
-  Allow typed `Preload` and Join Preload (`Joins` for a single related row) only when the checker
-  can verify that the caller may follow every step of the path.
-  Reject loading all associations at once. Never let GORM
-  insert or update associated rows automatically.
+- **Generate both directions of every foreign key as read-only associations.** The referencing
+  side belongs to the referenced row. The inverse is `has one` if the foreign key is unique
+  and `has many` otherwise. A generated field describes the database relationship.
+  At each use of `Preload` or Join Preload, review the path against the domain's aggregate
+  boundaries and the caller's responsibility. The checker enforces the supported query forms.
+  Reject loading all associations at once and prevent automatic inserts and updates of related rows.
 - **Only column types that have been checked are generated.** `numeric` and `uuid` columns
   are mapped to this repository's types, and the generator fails on a PostgreSQL type that is
   not on its list.
@@ -130,9 +130,14 @@ instrumentation between two upstreams.
 
 The original ban on `Preload` prevented a Repository from following a chain of associations
 into another aggregate, whether deliberately or by accident. When fetching children in a separate query, callers
-had to collect parent IDs and group the children by hand even within one aggregate. Checking each
-association preserves the boundary while letting GORM assemble the result. Ordinary
-`Preload` still issues a separate query for the children.
+had to collect parent IDs and group the children by hand even within one aggregate. Typed associations let GORM
+assemble the result. Ordinary `Preload` still issues a separate query for the children.
+
+### Generate only associations approved for a caller
+
+This tied generation to one caller's aggregate boundary. The same foreign key may be needed
+by a QueryService and off limits to a Repository. The schema determines the fields, while
+the domain and the purpose of the operation determine which paths the caller may follow.
 
 ### sqlc
 

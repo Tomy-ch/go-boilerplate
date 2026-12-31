@@ -35,6 +35,11 @@ func newUserIdentity(db *gorm.DB, opts ...gen.DOOption) userIdentity {
 	_userIdentity.Subject = field.NewString(tableName, "subject")
 	_userIdentity.CreatedAt = field.NewTime(tableName, "created_at")
 	_userIdentity.UpdatedAt = field.NewTime(tableName, "updated_at")
+	_userIdentity.User = userIdentityBelongsToUser{
+		db: db.Session(&gorm.Session{}),
+
+		RelationField: field.NewRelation("User", "model.User"),
+	}
 
 	_userIdentity.fillFieldMap()
 
@@ -51,6 +56,7 @@ type userIdentity struct {
 	Subject   field.String                  // 認証主体（token の sub）
 	CreatedAt field.Time                    // 作成日時
 	UpdatedAt field.Time                    // 更新日時
+	User      userIdentityBelongsToUser
 
 	fieldMap map[string]field.Expr
 }
@@ -101,23 +107,108 @@ func (u *userIdentity) GetFieldByName(fieldName string) (field.OrderExpr, bool) 
 }
 
 func (u *userIdentity) fillFieldMap() {
-	u.fieldMap = make(map[string]field.Expr, 6)
+	u.fieldMap = make(map[string]field.Expr, 7)
 	u.fieldMap["id"] = u.ID
 	u.fieldMap["user_id"] = u.UserID
 	u.fieldMap["issuer"] = u.Issuer
 	u.fieldMap["subject"] = u.Subject
 	u.fieldMap["created_at"] = u.CreatedAt
 	u.fieldMap["updated_at"] = u.UpdatedAt
+
 }
 
 func (u userIdentity) clone(db *gorm.DB) userIdentity {
 	u.userIdentityDo.ReplaceConnPool(db.Statement.ConnPool)
+	u.User.db = db.Session(&gorm.Session{Initialized: true})
+	u.User.db.Statement.ConnPool = db.Statement.ConnPool
 	return u
 }
 
 func (u userIdentity) replaceDB(db *gorm.DB) userIdentity {
 	u.userIdentityDo.ReplaceDB(db)
+	u.User.db = db.Session(&gorm.Session{})
 	return u
+}
+
+type userIdentityBelongsToUser struct {
+	db *gorm.DB
+
+	field.RelationField
+}
+
+func (a userIdentityBelongsToUser) Where(conds ...field.Expr) *userIdentityBelongsToUser {
+	if len(conds) == 0 {
+		return &a
+	}
+
+	exprs := make([]clause.Expression, 0, len(conds))
+	for _, cond := range conds {
+		exprs = append(exprs, cond.BeCond().(clause.Expression))
+	}
+	a.db = a.db.Clauses(clause.Where{Exprs: exprs})
+	return &a
+}
+
+func (a userIdentityBelongsToUser) WithContext(ctx context.Context) *userIdentityBelongsToUser {
+	a.db = a.db.WithContext(ctx)
+	return &a
+}
+
+func (a userIdentityBelongsToUser) Session(session *gorm.Session) *userIdentityBelongsToUser {
+	a.db = a.db.Session(session)
+	return &a
+}
+
+func (a userIdentityBelongsToUser) Model(m *model.UserIdentity) *userIdentityBelongsToUserTx {
+	return &userIdentityBelongsToUserTx{a.db.Model(m).Association(a.Name())}
+}
+
+func (a userIdentityBelongsToUser) Unscoped() *userIdentityBelongsToUser {
+	a.db = a.db.Unscoped()
+	return &a
+}
+
+type userIdentityBelongsToUserTx struct{ tx *gorm.Association }
+
+func (a userIdentityBelongsToUserTx) Find() (result *model.User, err error) {
+	return result, a.tx.Find(&result)
+}
+
+func (a userIdentityBelongsToUserTx) Append(values ...*model.User) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Append(targetValues...)
+}
+
+func (a userIdentityBelongsToUserTx) Replace(values ...*model.User) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Replace(targetValues...)
+}
+
+func (a userIdentityBelongsToUserTx) Delete(values ...*model.User) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Delete(targetValues...)
+}
+
+func (a userIdentityBelongsToUserTx) Clear() error {
+	return a.tx.Clear()
+}
+
+func (a userIdentityBelongsToUserTx) Count() int64 {
+	return a.tx.Count()
+}
+
+func (a userIdentityBelongsToUserTx) Unscoped() *userIdentityBelongsToUserTx {
+	a.tx = a.tx.Unscoped()
+	return &a
 }
 
 type userIdentityDo struct{ gen.DO }

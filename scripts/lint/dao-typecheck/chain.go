@@ -5,6 +5,13 @@ import (
 	"go/constant"
 	"go/types"
 	"slices"
+	"strings"
+)
+
+const (
+	preloadMethod = "Preload"
+	joinsMethod   = "Joins"
+	relationPath  = "RelationPath"
 )
 
 const timestamptz = "timestamp with time zone"
@@ -69,6 +76,77 @@ func (c *checker) walkAll(es []ast.Expr) {
 	}
 }
 
+func (c *checker) association(e ast.Expr, t *table, join bool) bool {
+	var options []*ast.CallExpr
+	for {
+		call, ok := ast.Unparen(e).(*ast.CallExpr)
+		if !ok || c.exprPart(e, relationPath) != nil {
+			break
+		}
+		s, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok || c.function(call) == nil || len(call.Args) == 0 || call.Ellipsis.IsValid() ||
+			(s.Sel.Name != "On" && (s.Sel.Name != "Order" || join)) {
+			return false
+		}
+		options = append(options, call)
+		e = s.X
+	}
+	t = c.followPath(e, t, join)
+	if t == nil {
+		return false
+	}
+	outer := c.op
+	c.op = &operation{}
+	c.joined(e, t)
+	for _, option := range options {
+		for _, arg := range option.Args {
+			if c.function(option).Name() == "Order" {
+				c.order(arg)
+			} else {
+				c.condition(arg)
+			}
+		}
+	}
+	c.closeOperation()
+	c.op = outer
+	return true
+}
+
+func (c *checker) followPath(e ast.Expr, t *table, join bool) *table {
+	steps := []ast.Expr{e}
+	if path := c.exprPart(e, relationPath); path != nil {
+		if path.Ellipsis.IsValid() || len(path.Args) < 2 {
+			return nil
+		}
+		steps = path.Args
+	}
+	var path strings.Builder
+	for _, step := range steps {
+		s, ok := ast.Unparen(step).(*ast.SelectorExpr)
+		if !ok || t == nil || c.tableRef(s.X) != t {
+			return nil
+		}
+		a, ok := t.relations[c.info.Uses[s.Sel]]
+		if !ok || join && a.many {
+			return nil
+		}
+		path.WriteString("." + s.Sel.Name)
+		t = nil
+		for _, target := range c.tables {
+			if target.row == a.row {
+				t = target
+				break
+			}
+		}
+	}
+	key := path.String()
+	if t == nil || slices.Contains(c.op.paths, key) {
+		return nil
+	}
+	c.op.paths = append(c.op.paths, key)
+	return t
+}
+
 // step は、操作の 1 つのメソッドの引数を調べます。許していないメソッドなら偽を返します。
 func (c *checker) step(call *ast.CallExpr, name *ast.Ident, t *table) bool {
 	each := func(check func(ast.Expr)) {
@@ -89,6 +167,15 @@ func (c *checker) step(call *ast.CallExpr, name *ast.Ident, t *table) bool {
 		return true
 	}
 	switch name.Name {
+	case preloadMethod, joinsMethod:
+		if c.op.outer != nil || len(call.Args) == 0 || call.Ellipsis.IsValid() {
+			return false
+		}
+		for _, arg := range call.Args {
+			if !c.association(arg, t, name.Name == joinsMethod) {
+				return false
+			}
+		}
 	case "Order":
 		c.notEmpty(call, name)
 		each(c.order)

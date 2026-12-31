@@ -36,6 +36,17 @@ func newInquiryMessage(db *gorm.DB, opts ...gen.DOOption) inquiryMessage {
 	_inquiryMessage.Body = field.NewString(tableName, "body")
 	_inquiryMessage.StreamSequence = field.NewInt64(tableName, "stream_sequence")
 	_inquiryMessage.CreatedAt = field.NewTime(tableName, "created_at")
+	_inquiryMessage.Inquiry = inquiryMessageBelongsToInquiry{
+		db: db.Session(&gorm.Session{}),
+
+		RelationField: field.NewRelation("Inquiry", "model.Inquiry"),
+	}
+
+	_inquiryMessage.AuthorSubject = inquiryMessageBelongsToAuthorSubject{
+		db: db.Session(&gorm.Session{}),
+
+		RelationField: field.NewRelation("AuthorSubject", "model.User"),
+	}
 
 	_inquiryMessage.fillFieldMap()
 
@@ -53,6 +64,9 @@ type inquiryMessage struct {
 	Body            field.String                  // 本文
 	StreamSequence  field.Int64                   // 問い合わせ内の位置（1 起算）
 	CreatedAt       field.Time                    // 作成日時
+	Inquiry         inquiryMessageBelongsToInquiry
+
+	AuthorSubject inquiryMessageBelongsToAuthorSubject
 
 	fieldMap map[string]field.Expr
 }
@@ -104,7 +118,7 @@ func (i *inquiryMessage) GetFieldByName(fieldName string) (field.OrderExpr, bool
 }
 
 func (i *inquiryMessage) fillFieldMap() {
-	i.fieldMap = make(map[string]field.Expr, 7)
+	i.fieldMap = make(map[string]field.Expr, 9)
 	i.fieldMap["id"] = i.ID
 	i.fieldMap["inquiry_id"] = i.InquiryID
 	i.fieldMap["author_kind"] = i.AuthorKind
@@ -112,16 +126,185 @@ func (i *inquiryMessage) fillFieldMap() {
 	i.fieldMap["body"] = i.Body
 	i.fieldMap["stream_sequence"] = i.StreamSequence
 	i.fieldMap["created_at"] = i.CreatedAt
+
 }
 
 func (i inquiryMessage) clone(db *gorm.DB) inquiryMessage {
 	i.inquiryMessageDo.ReplaceConnPool(db.Statement.ConnPool)
+	i.Inquiry.db = db.Session(&gorm.Session{Initialized: true})
+	i.Inquiry.db.Statement.ConnPool = db.Statement.ConnPool
+	i.AuthorSubject.db = db.Session(&gorm.Session{Initialized: true})
+	i.AuthorSubject.db.Statement.ConnPool = db.Statement.ConnPool
 	return i
 }
 
 func (i inquiryMessage) replaceDB(db *gorm.DB) inquiryMessage {
 	i.inquiryMessageDo.ReplaceDB(db)
+	i.Inquiry.db = db.Session(&gorm.Session{})
+	i.AuthorSubject.db = db.Session(&gorm.Session{})
 	return i
+}
+
+type inquiryMessageBelongsToInquiry struct {
+	db *gorm.DB
+
+	field.RelationField
+}
+
+func (a inquiryMessageBelongsToInquiry) Where(conds ...field.Expr) *inquiryMessageBelongsToInquiry {
+	if len(conds) == 0 {
+		return &a
+	}
+
+	exprs := make([]clause.Expression, 0, len(conds))
+	for _, cond := range conds {
+		exprs = append(exprs, cond.BeCond().(clause.Expression))
+	}
+	a.db = a.db.Clauses(clause.Where{Exprs: exprs})
+	return &a
+}
+
+func (a inquiryMessageBelongsToInquiry) WithContext(ctx context.Context) *inquiryMessageBelongsToInquiry {
+	a.db = a.db.WithContext(ctx)
+	return &a
+}
+
+func (a inquiryMessageBelongsToInquiry) Session(session *gorm.Session) *inquiryMessageBelongsToInquiry {
+	a.db = a.db.Session(session)
+	return &a
+}
+
+func (a inquiryMessageBelongsToInquiry) Model(m *model.InquiryMessage) *inquiryMessageBelongsToInquiryTx {
+	return &inquiryMessageBelongsToInquiryTx{a.db.Model(m).Association(a.Name())}
+}
+
+func (a inquiryMessageBelongsToInquiry) Unscoped() *inquiryMessageBelongsToInquiry {
+	a.db = a.db.Unscoped()
+	return &a
+}
+
+type inquiryMessageBelongsToInquiryTx struct{ tx *gorm.Association }
+
+func (a inquiryMessageBelongsToInquiryTx) Find() (result *model.Inquiry, err error) {
+	return result, a.tx.Find(&result)
+}
+
+func (a inquiryMessageBelongsToInquiryTx) Append(values ...*model.Inquiry) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Append(targetValues...)
+}
+
+func (a inquiryMessageBelongsToInquiryTx) Replace(values ...*model.Inquiry) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Replace(targetValues...)
+}
+
+func (a inquiryMessageBelongsToInquiryTx) Delete(values ...*model.Inquiry) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Delete(targetValues...)
+}
+
+func (a inquiryMessageBelongsToInquiryTx) Clear() error {
+	return a.tx.Clear()
+}
+
+func (a inquiryMessageBelongsToInquiryTx) Count() int64 {
+	return a.tx.Count()
+}
+
+func (a inquiryMessageBelongsToInquiryTx) Unscoped() *inquiryMessageBelongsToInquiryTx {
+	a.tx = a.tx.Unscoped()
+	return &a
+}
+
+type inquiryMessageBelongsToAuthorSubject struct {
+	db *gorm.DB
+
+	field.RelationField
+}
+
+func (a inquiryMessageBelongsToAuthorSubject) Where(conds ...field.Expr) *inquiryMessageBelongsToAuthorSubject {
+	if len(conds) == 0 {
+		return &a
+	}
+
+	exprs := make([]clause.Expression, 0, len(conds))
+	for _, cond := range conds {
+		exprs = append(exprs, cond.BeCond().(clause.Expression))
+	}
+	a.db = a.db.Clauses(clause.Where{Exprs: exprs})
+	return &a
+}
+
+func (a inquiryMessageBelongsToAuthorSubject) WithContext(ctx context.Context) *inquiryMessageBelongsToAuthorSubject {
+	a.db = a.db.WithContext(ctx)
+	return &a
+}
+
+func (a inquiryMessageBelongsToAuthorSubject) Session(session *gorm.Session) *inquiryMessageBelongsToAuthorSubject {
+	a.db = a.db.Session(session)
+	return &a
+}
+
+func (a inquiryMessageBelongsToAuthorSubject) Model(m *model.InquiryMessage) *inquiryMessageBelongsToAuthorSubjectTx {
+	return &inquiryMessageBelongsToAuthorSubjectTx{a.db.Model(m).Association(a.Name())}
+}
+
+func (a inquiryMessageBelongsToAuthorSubject) Unscoped() *inquiryMessageBelongsToAuthorSubject {
+	a.db = a.db.Unscoped()
+	return &a
+}
+
+type inquiryMessageBelongsToAuthorSubjectTx struct{ tx *gorm.Association }
+
+func (a inquiryMessageBelongsToAuthorSubjectTx) Find() (result *model.User, err error) {
+	return result, a.tx.Find(&result)
+}
+
+func (a inquiryMessageBelongsToAuthorSubjectTx) Append(values ...*model.User) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Append(targetValues...)
+}
+
+func (a inquiryMessageBelongsToAuthorSubjectTx) Replace(values ...*model.User) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Replace(targetValues...)
+}
+
+func (a inquiryMessageBelongsToAuthorSubjectTx) Delete(values ...*model.User) (err error) {
+	targetValues := make([]any, len(values))
+	for i, v := range values {
+		targetValues[i] = v
+	}
+	return a.tx.Delete(targetValues...)
+}
+
+func (a inquiryMessageBelongsToAuthorSubjectTx) Clear() error {
+	return a.tx.Clear()
+}
+
+func (a inquiryMessageBelongsToAuthorSubjectTx) Count() int64 {
+	return a.tx.Count()
+}
+
+func (a inquiryMessageBelongsToAuthorSubjectTx) Unscoped() *inquiryMessageBelongsToAuthorSubjectTx {
+	a.tx = a.tx.Unscoped()
+	return &a
 }
 
 type inquiryMessageDo struct{ gen.DO }
