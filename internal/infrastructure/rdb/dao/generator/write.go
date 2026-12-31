@@ -1,8 +1,10 @@
 package generator
 
 import (
+	"maps"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"go-boilerplate/pkg/xerrors"
@@ -49,8 +51,10 @@ func Write(db *gorm.DB, outDir string, tables []string) error {
 		return err
 	}
 	fields := make(map[string]*[]gen.Field, len(tables))
-	pending := make(map[string][]gen.Field)
-	for _, table := range slices.Sorted(slices.Values(tables)) {
+	relationFields := make(map[string]func(relation) gen.Field, len(tables))
+	namesByOwner := make(map[string]map[string]int, len(tables))
+	orderedTables := slices.Sorted(slices.Values(tables))
+	for _, table := range orderedTables {
 		opts := []gen.ModelOpt{gen.FieldModify(pgField)}
 		for _, column := range generated[table] {
 			opts = append(opts, gen.FieldGORMTag(column, readOnly))
@@ -58,20 +62,32 @@ func Write(db *gorm.DB, outDir string, tables []string) error {
 		meta := g.GenerateModel(table, opts...)
 		models = append(models, meta)
 		fields[table] = &meta.Fields
-		for _, r := range relations[table] {
-			assoc := gen.FieldRelate(r.kind, r.name, meta, &field.RelateConfig{
+		names := make(map[string]int, len(meta.Fields))
+		for _, f := range meta.Fields {
+			names[f.Name]++
+		}
+		namesByOwner[table] = names
+		relationFields[table] = func(r relation) gen.Field {
+			return gen.FieldRelate(r.kind, r.name, meta, &field.RelateConfig{
 				RelatePointer:      r.kind != field.HasMany,
 				RelateSlicePointer: r.kind == field.HasMany,
 				JSONTag:            "-",
 				GORMTag:            field.GormTag{}.Set("foreignKey", r.foreign).Set("references", r.reference).Set("->"),
-			})
-			pending[r.owner] = append(pending[r.owner], assoc(nil))
+			})(nil)
+		}
+	}
+	disambiguateRelationNames(relations, namesByOwner)
+
+	pending := make(map[string][]gen.Field)
+	for _, table := range orderedTables {
+		for _, r := range relations[table] {
+			if fields[r.owner] != nil {
+				pending[r.owner] = append(pending[r.owner], relationFields[table](r))
+			}
 		}
 	}
 	for table, extra := range pending {
-		if dst := fields[table]; dst != nil {
-			*dst = append(*dst, extra...)
-		}
+		*fields[table] = append(*fields[table], extra...)
 	}
 	g.ApplyBasic(models...)
 	g.Execute()
@@ -102,7 +118,7 @@ JOIN pg_attribute dst ON dst.attrelid = parent.oid AND dst.attnum = k.dst
 WHERE fk.contype = 'f' AND ns.nspname = current_schema()
   AND parent.relnamespace = child.relnamespace
 GROUP BY child.relname, parent.relname, fk.conname, fk.conrelid, fk.conkey
-ORDER BY child.relname, parent.relname, fk.conname`).Scan(&rows).Error; err != nil {
+ORDER BY child.relname, parent.relname, foreign_columns, reference_columns, fk.conname`).Scan(&rows).Error; err != nil {
 		return nil, xerrors.Wrap(err, "failed to read foreign keys")
 	}
 	names := schema.NamingStrategy{SingularTable: true}
@@ -132,6 +148,33 @@ ORDER BY child.relname, parent.relname, fk.conname`).Scan(&rows).Error; err != n
 		byTarget[row.Child] = append(byTarget[row.Child], relation{row.Parent, inverse, fk, ref, kind})
 	}
 	return byTarget, nil
+}
+
+func disambiguateRelationNames(byTarget map[string][]relation, namesByOwner map[string]map[string]int) {
+	for target := range namesByOwner {
+		for _, r := range byTarget[target] {
+			if names := namesByOwner[r.owner]; names != nil {
+				names[r.name]++
+			}
+		}
+	}
+
+	for _, target := range slices.Sorted(maps.Keys(namesByOwner)) {
+		relations := byTarget[target]
+		for i, r := range relations {
+			names := namesByOwner[r.owner]
+			if names[r.name] <= 1 {
+				continue
+			}
+			base := r.name + "By" + strings.ReplaceAll(r.foreign, ",", "And")
+			name := base
+			for suffix := 2; names[name] != 0; suffix++ {
+				name = base + strconv.Itoa(suffix)
+			}
+			relations[i].name = name
+			names[name] = 1
+		}
+	}
 }
 
 func generatedColumns(db *gorm.DB) (map[string][]string, error) {
