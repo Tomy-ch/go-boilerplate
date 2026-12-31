@@ -91,20 +91,7 @@ func (r *repository) FindByID(ctx context.Context, id uuid.UUID) (*purchase.Purc
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	q := query.Use(driver.Gorm(ctx, r.db))
-	row, err := q.Purchase.WithContext(driver.WithQueryName(ctx, "purchase.find_by_id")).
-		Joins(q.Purchase.Status).
-		Preload(q.Purchase.Details.Order(q.PurchaseDetail.ID)).
-		Where(q.Purchase.ID.Eq(id)).
-		Take()
-	if err != nil {
-		return nil, pgerror.NormalizeError(err)
-	}
-	if row.Status == nil {
-		return nil, xerrors.Wrap(apperror.ErrInternal, "required purchase status is missing")
-	}
-
-	details, err := rowsToPurchaseDetails(row.Details)
+	row, details, err := r.loadPurchaseWithDetails(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -317,20 +304,7 @@ func (r *repository) FindDetailByID(ctx context.Context, id uuid.UUID) (*purchas
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	q := query.Use(driver.Gorm(ctx, r.db))
-	row, err := q.Purchase.WithContext(driver.WithQueryName(ctx, "purchase.find_detail_by_id")).
-		Joins(q.Purchase.Status).
-		Preload(q.Purchase.Details.Order(q.PurchaseDetail.ID)).
-		Where(q.Purchase.ID.Eq(id)).
-		Take()
-	if err != nil {
-		return nil, pgerror.NormalizeError(err)
-	}
-	if row.Status == nil {
-		return nil, xerrors.Wrap(apperror.ErrInternal, "required purchase status is missing")
-	}
-
-	details, err := rowsToPurchaseDetails(row.Details)
+	row, details, err := r.loadPurchaseWithDetails(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -452,6 +426,28 @@ func (r *repository) insertDetails(ctx context.Context, p *purchase.Purchase) er
 	}
 
 	return nil
+}
+
+func (r *repository) loadPurchaseWithDetails(ctx context.Context, id uuid.UUID) (*model.Purchase, []purchase.PurchaseDetail, error) {
+	q := query.Use(driver.Gorm(ctx, r.db))
+	row, err := q.Purchase.WithContext(driver.WithQueryName(ctx, "purchase.find_with_details_by_id")).
+		Joins(q.Purchase.Status).
+		Preload(q.Purchase.Details.Order(q.PurchaseDetail.ID)).
+		Where(q.Purchase.ID.Eq(id)).
+		Take()
+	if err != nil {
+		return nil, nil, pgerror.NormalizeError(err)
+	}
+	if row.Status == nil {
+		return nil, nil, xerrors.Wrap(apperror.ErrInternal, "required purchase status is missing")
+	}
+
+	details, err := rowsToPurchaseDetails(row.Details)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	return row, details, nil
 }
 
 func rowToPurchase(row joinedPurchase, details []purchase.PurchaseDetail) (*purchase.Purchase, error) {

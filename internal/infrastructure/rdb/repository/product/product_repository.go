@@ -183,7 +183,7 @@ func (r *repository) FindAllLowStock(ctx context.Context, limit int32) (product.
 	q := query.Use(driver.Gorm(ctx, r.db))
 	rows, err := q.Product.WithContext(driver.WithQueryName(ctx, "product.find_all_low_stock")).
 		Joins(q.Product.Status, q.Product.Category).
-		Preload(q.Product.Images.On(q.ProductImage.DeletedAt.IsNull()).Order(q.ProductImage.DisplaySort)).
+		Preload(q.Product.Images.On(q.ProductImage.DeletedAt.IsNull()).Order(q.ProductImage.ProductID, q.ProductImage.DisplaySort)).
 		Where(q.Product.StockWarningThreshold.IsNotNull(), q.Product.Quantity.LteCol(q.Product.StockWarningThreshold)).
 		Order(q.Product.Quantity, q.Product.ID).
 		Limit(int(limit)).
@@ -236,7 +236,7 @@ func (r *repository) FindByIDs(ctx context.Context, ids []uuid.UUID) (product.Pr
 	q := query.Use(driver.Gorm(ctx, r.db))
 	rows, err := q.Product.WithContext(driver.WithQueryName(ctx, "product.find_by_ids")).
 		Joins(q.Product.Status, q.Product.Category).
-		Preload(q.Product.Images.On(q.ProductImage.DeletedAt.IsNull()).Order(q.ProductImage.DisplaySort)).
+		Preload(q.Product.Images.On(q.ProductImage.DeletedAt.IsNull()).Order(q.ProductImage.ProductID, q.ProductImage.DisplaySort)).
 		Where(daoexpr.EqAny(q.Product.ID, ids)).
 		Order(q.Product.ID).
 		Find()

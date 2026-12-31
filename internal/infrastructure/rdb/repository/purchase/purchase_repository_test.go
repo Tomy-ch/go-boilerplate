@@ -1269,7 +1269,7 @@ func Test_repository_FindStatusesByUserID(t *testing.T) {
 	})
 }
 
-func TestFindDetailByIDPreloadsDetails(t *testing.T) {
+func Test_repository_loadPurchaseWithDetails(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
@@ -1279,7 +1279,7 @@ func TestFindDetailByIDPreloadsDetails(t *testing.T) {
 			testkit.HoldSuiteSerialization(t, testkit.NewTestDB(t))
 			var queries []testkit.ObservedQuery
 			db := testkit.NewObservedTestDB(t, func(q testkit.ObservedQuery) { queries = append(queries, q) })
-			repo := New(db, observability.NewNoopTracerFactory(t))
+			repo := &repository{db: db}
 			err := newTxManager(t, db).Do(t.Context(), func(ctx context.Context) error {
 				target := mustParse(t, "ef000000-0000-4000-8000-000000000004")
 				other := mustParse(t, "ef000000-0000-4000-8000-000000000005")
@@ -1289,12 +1289,13 @@ func TestFindDetailByIDPreloadsDetails(t *testing.T) {
 				insertStoredPurchase(ctx, t, db, other, newStoredPurchase(t, "details-other"), otherDetail)
 
 				queries = nil
-				got, err := repo.FindDetailByID(ctx, target)
+				row, details, err := repo.loadPurchaseWithDetails(ctx, target)
 				require.NoError(t, err)
-				assert.Equal(t, []storedDetail{first, second}, snapshotDetails(got.Details))
+				assert.Equal(t, target, row.ID)
+				assert.Equal(t, []storedDetail{first, second}, snapshotDetails(details))
 				assert.Equal(t, []testkit.ObservedQuery{
-					{Name: "purchase.find_detail_by_id", Status: "success"},
-					{Name: "purchase.find_detail_by_id", Status: "success"},
+					{Name: "purchase.find_with_details_by_id", Status: "success"},
+					{Name: "purchase.find_with_details_by_id", Status: "success"},
 				}, queries)
 				return errRollbackTx
 			})
