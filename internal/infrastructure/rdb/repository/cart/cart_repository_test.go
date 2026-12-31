@@ -1014,6 +1014,7 @@ func Test_repository_CreateOwnerIfAbsent(t *testing.T) {
 				require.NoError(t, err)
 				assert.Equal(t, c.ID(), got.ID())
 				assert.Nil(t, got.SessionToken())
+				assert.Empty(t, got.Items())
 
 				persisted, ferr := repo.FindByOwnerID(ctx, ownerID)
 				require.NoError(t, ferr)
@@ -1041,23 +1042,42 @@ func Test_repository_CreateOwnerIfAbsent(t *testing.T) {
 			requireExistingCartHeldUntilCommit(t)
 		})
 
-		t.Run("既にあるカートの明細を落とさずに返す", func(t *testing.T) {
+		t.Run("既存カートの明細を追加順で返し親行の再取得を行わない", func(t *testing.T) {
 			t.Parallel()
 
-			txm.WithinTx(func(ctx context.Context) {
-				productID := insertProduct(ctx, t, testDB, "c8000000-0000-4000-8000-000000000001")
+			testkit.HoldSuiteSerialization(t, testDB)
+			var queries []testkit.ObservedQuery
+			db := testkit.NewObservedTestDB(t, func(q testkit.ObservedQuery) { queries = append(queries, q) })
+			observedRepo := New(db, observability.NewNoopTracerFactory(t))
+			err := newTxManager(t, db).Do(t.Context(), func(ctx context.Context) error {
+				firstProductID := insertProduct(ctx, t, db, "c8000000-0000-4000-8000-000000000001")
+				secondProductID := insertProduct(ctx, t, db, "c8000000-0000-4000-8000-000000000002")
 				ownerID := mustParse(t, seedUserID)
 				existing := newOwnerCart(t, ownerID)
 				require.NoError(t, existing.SetItem(domaincart.SetItemAttributes{
-					ItemID: mustNewUUID(t), ProductID: productID, Quantity: 3,
+					ItemID: mustNewUUID(t), ProductID: secondProductID, Quantity: 5,
+				}, baseTime.Add(time.Minute)))
+				require.NoError(t, existing.SetItem(domaincart.SetItemAttributes{
+					ItemID: mustNewUUID(t), ProductID: firstProductID, Quantity: 3,
 				}, baseTime))
-				require.NoError(t, repo.Create(ctx, existing))
+				require.NoError(t, observedRepo.Create(ctx, existing))
 
-				got, err := repo.CreateOwnerIfAbsent(ctx, newOwnerCart(t, ownerID))
+				queries = nil
+				got, err := observedRepo.CreateOwnerIfAbsent(ctx, newOwnerCart(t, ownerID))
+
 				require.NoError(t, err)
-				require.Len(t, got.Items(), 1)
-				assert.Equal(t, productID, got.Items()[0].ProductID())
+				assert.Equal(t, existing.ID(), got.ID())
+				items := got.Items()
+				require.Len(t, items, 2)
+				assert.Equal(t, firstProductID, items[0].ProductID())
+				assert.Equal(t, secondProductID, items[1].ProductID())
+				assert.Equal(t, []testkit.ObservedQuery{
+					{Name: "cart.create_owner_if_absent", Status: "success"},
+					{Name: "cart.find_items", Status: "success"},
+				}, queries)
+				return errRollbackRaceTx
 			})
+			require.ErrorIs(t, err, errRollbackRaceTx)
 		})
 
 		t.Run("既にある行の全ての列を渡した値でなくDBの値で返す", func(t *testing.T) {
@@ -1977,47 +1997,6 @@ func Test_repository_insertItems(t *testing.T) {
 	})
 }
 
-func Test_repository_reconstruct(t *testing.T) {
-	t.Parallel()
-
-	testDB := testkit.NewTestDB(t)
-	repo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: testDB}
-	txm := testkit.NewTestTransactionRunner(t)
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("親行と明細を別クエリで読みGo側で結合する", func(t *testing.T) {
-			t.Parallel()
-
-			txm.WithinTx(func(ctx context.Context) {
-				productID := insertProduct(ctx, t, testDB, "c8000000-0000-4000-8000-000000000001")
-
-				withItems := newGuestCart(t, "rc1")
-				require.NoError(
-					t,
-					withItems.SetItem(domaincart.SetItemAttributes{ItemID: mustNewUUID(t), ProductID: productID, Quantity: 2}, baseTime),
-				)
-				require.NoError(t, repo.Create(ctx, withItems))
-
-				empty := newGuestCart(t, "rc2")
-				require.NoError(t, repo.Create(ctx, empty))
-
-				gotWithItems, err := repo.reconstruct(ctx, readCart(ctx, t, testDB, withItems.ID()))
-				require.NoError(t, err)
-				gotEmpty, eerr := repo.reconstruct(ctx, readCart(ctx, t, testDB, empty.ID()))
-				require.NoError(t, eerr)
-
-				require.Len(t, gotWithItems.Items(), 1)
-				assert.Empty(t, gotEmpty.Items())
-				assert.Equal(t, gotWithItems.ExpiresAt().UTC(), gotEmpty.ExpiresAt().UTC())
-				assert.Nil(t, gotWithItems.OwnerID())
-				assert.NotNil(t, gotWithItems.SessionToken())
-			})
-		})
-	})
-}
-
 func Test_rowToCart(t *testing.T) {
 	t.Parallel()
 
@@ -2035,7 +2014,7 @@ func Test_rowToCart(t *testing.T) {
 				ExpiresAt: baseTime.Add(24 * time.Hour),
 			}
 
-			got, err := rowToCart(row, nil)
+			got, err := rowToCart(row)
 
 			require.NoError(t, err)
 			assert.Equal(t, row.CreatedAt, got.CreatedAt())
