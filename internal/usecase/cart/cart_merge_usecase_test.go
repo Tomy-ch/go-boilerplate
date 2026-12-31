@@ -42,9 +42,8 @@ func newMergeUsecase(
 	return u
 }
 
-// expectEnsureOwner は、引き継ぎ先の確保の期待を置きます。
 func expectEnsureOwner(cartRepo *mock_cart.MockRepository, owner *cart.Cart) {
-	cartRepo.EXPECT().CreateOwnerIfAbsent(gomock.Any(), gomock.Any()).Return(owner, nil)
+	cartRepo.EXPECT().EnsureOwnerCartID(gomock.Any(), gomock.Any()).Return(owner.ID(), nil)
 }
 
 // newFilledItems は、上限まで明細を埋めるための互いに異なる商品の明細を n 件作ります。
@@ -99,7 +98,8 @@ func Test_usecase_MergeOnLogin(t *testing.T) {
 			owner := newOwnerCart(t, userID, expiresSoon)
 
 			cartRepo := mock_cart.NewMockRepository(ctrl)
-			cartRepo.EXPECT().FindBySessionToken(gomock.Any(), gomock.Any()).Return(guest, nil)
+			cartRepo.EXPECT().FindGuestCartRef(gomock.Any(), gomock.Any()).
+				Return(cart.NewGuestCartRef(guest.ID(), guest.ExpiresAt()), nil)
 			expectEnsureOwner(cartRepo, owner)
 			cartRepo.EXPECT().LockByIDs(gomock.Any(), gomock.Any()).Return(cart.Carts{guest, owner}, nil)
 
@@ -135,7 +135,8 @@ func Test_usecase_MergeOnLogin(t *testing.T) {
 				newTestCartItem(t, "merge_sum_o", productID, 3, nil))
 
 			cartRepo := mock_cart.NewMockRepository(ctrl)
-			cartRepo.EXPECT().FindBySessionToken(gomock.Any(), gomock.Any()).Return(guest, nil)
+			cartRepo.EXPECT().FindGuestCartRef(gomock.Any(), gomock.Any()).
+				Return(cart.NewGuestCartRef(guest.ID(), guest.ExpiresAt()), nil)
 			expectEnsureOwner(cartRepo, owner)
 			cartRepo.EXPECT().LockByIDs(gomock.Any(), gomock.Any()).Return(cart.Carts{guest, owner}, nil)
 
@@ -169,7 +170,8 @@ func Test_usecase_MergeOnLogin(t *testing.T) {
 				newTestCartItem(t, "merge_exp_o", uuidtestkit.NewTestFromSalt(t, "merge_exp_stale"), 3, nil))
 
 			cartRepo := mock_cart.NewMockRepository(ctrl)
-			cartRepo.EXPECT().FindBySessionToken(gomock.Any(), gomock.Any()).Return(guest, nil)
+			cartRepo.EXPECT().FindGuestCartRef(gomock.Any(), gomock.Any()).
+				Return(cart.NewGuestCartRef(guest.ID(), guest.ExpiresAt()), nil)
 			expectEnsureOwner(cartRepo, owner)
 			cartRepo.EXPECT().LockByIDs(gomock.Any(), gomock.Any()).Return(cart.Carts{guest, owner}, nil)
 			cartRepo.EXPECT().Delete(gomock.Any(), guest.ID()).Return(nil)
@@ -203,7 +205,8 @@ func Test_usecase_MergeOnLogin(t *testing.T) {
 				newTestCartItem(t, "merge_cl_o", productID, 50, nil))
 
 			cartRepo := mock_cart.NewMockRepository(ctrl)
-			cartRepo.EXPECT().FindBySessionToken(gomock.Any(), gomock.Any()).Return(guest, nil)
+			cartRepo.EXPECT().FindGuestCartRef(gomock.Any(), gomock.Any()).
+				Return(cart.NewGuestCartRef(guest.ID(), guest.ExpiresAt()), nil)
 			expectEnsureOwner(cartRepo, owner)
 			cartRepo.EXPECT().LockByIDs(gomock.Any(), gomock.Any()).Return(cart.Carts{guest, owner}, nil)
 			cartRepo.EXPECT().Update(gomock.Any(), gomock.Any()).Return(nil)
@@ -229,7 +232,8 @@ func Test_usecase_MergeOnLogin(t *testing.T) {
 			owner := newOwnerCart(t, userID, expiresSoon, newFilledItems(t, "merge_dr_o", 50)...)
 
 			cartRepo := mock_cart.NewMockRepository(ctrl)
-			cartRepo.EXPECT().FindBySessionToken(gomock.Any(), gomock.Any()).Return(guest, nil)
+			cartRepo.EXPECT().FindGuestCartRef(gomock.Any(), gomock.Any()).
+				Return(cart.NewGuestCartRef(guest.ID(), guest.ExpiresAt()), nil)
 			expectEnsureOwner(cartRepo, owner)
 			cartRepo.EXPECT().LockByIDs(gomock.Any(), gomock.Any()).Return(cart.Carts{guest, owner}, nil)
 			cartRepo.EXPECT().Update(gomock.Any(), gomock.Any()).Return(nil)
@@ -256,7 +260,8 @@ func Test_usecase_MergeOnLogin(t *testing.T) {
 
 			var locked []uuid.UUID
 			cartRepo := mock_cart.NewMockRepository(ctrl)
-			cartRepo.EXPECT().FindBySessionToken(gomock.Any(), gomock.Any()).Return(guest, nil)
+			cartRepo.EXPECT().FindGuestCartRef(gomock.Any(), gomock.Any()).
+				Return(cart.NewGuestCartRef(guest.ID(), guest.ExpiresAt()), nil)
 			expectEnsureOwner(cartRepo, owner)
 			cartRepo.EXPECT().LockByIDs(gomock.Any(), gomock.Any()).
 				DoAndReturn(func(_ context.Context, ids []uuid.UUID) (cart.Carts, error) {
@@ -282,8 +287,8 @@ func Test_usecase_MergeOnLogin(t *testing.T) {
 
 			// LockByIDs / Update / Delete の期待を置かないため、触れば gomock が失敗させる。
 			cartRepo := mock_cart.NewMockRepository(gomock.NewController(t))
-			cartRepo.EXPECT().FindBySessionToken(gomock.Any(), gomock.Any()).
-				Return(nil, xerrors.Wrap(apperror.ErrNotFound, "cart not found"))
+			cartRepo.EXPECT().FindGuestCartRef(gomock.Any(), gomock.Any()).
+				Return(cart.GuestCartRef{}, xerrors.Wrap(apperror.ErrNotFound, "cart not found"))
 
 			u := newMergeUsecase(t, newPassthroughTx(t), cartRepo, now)
 
@@ -300,11 +305,11 @@ func Test_usecase_MergeOnLogin(t *testing.T) {
 		t.Run("期限切れのゲストカートは引き継がない", func(t *testing.T) {
 			t.Parallel()
 
-			// CreateOwnerIfAbsent / LockByIDs の期待を置かないため、進めば gomock が失敗させる。
 			expired := newGuestCart(t, now.Add(-time.Second),
 				newTestCartItem(t, "merge_exp", productID, 1, nil))
 			cartRepo := mock_cart.NewMockRepository(gomock.NewController(t))
-			cartRepo.EXPECT().FindBySessionToken(gomock.Any(), gomock.Any()).Return(expired, nil)
+			cartRepo.EXPECT().FindGuestCartRef(gomock.Any(), gomock.Any()).
+				Return(cart.NewGuestCartRef(expired.ID(), expired.ExpiresAt()), nil)
 
 			u := newMergeUsecase(t, newPassthroughTx(t), cartRepo, now)
 
@@ -326,7 +331,8 @@ func Test_usecase_MergeOnLogin(t *testing.T) {
 			owner := newOwnerCart(t, userID, expiresSoon)
 
 			cartRepo := mock_cart.NewMockRepository(ctrl)
-			cartRepo.EXPECT().FindBySessionToken(gomock.Any(), gomock.Any()).Return(guest, nil)
+			cartRepo.EXPECT().FindGuestCartRef(gomock.Any(), gomock.Any()).
+				Return(cart.NewGuestCartRef(guest.ID(), guest.ExpiresAt()), nil)
 			expectEnsureOwner(cartRepo, owner)
 			// ゲストカートがロックの時点で消えている（引き継ぎ先だけが返る）。
 			cartRepo.EXPECT().LockByIDs(gomock.Any(), gomock.Any()).Return(cart.Carts{owner}, nil)
@@ -350,7 +356,8 @@ func Test_usecase_MergeOnLogin(t *testing.T) {
 			owner := newOwnerCart(t, userID, expiresSoon)
 
 			cartRepo := mock_cart.NewMockRepository(ctrl)
-			cartRepo.EXPECT().FindBySessionToken(gomock.Any(), gomock.Any()).Return(guest, nil)
+			cartRepo.EXPECT().FindGuestCartRef(gomock.Any(), gomock.Any()).
+				Return(cart.NewGuestCartRef(guest.ID(), guest.ExpiresAt()), nil)
 			expectEnsureOwner(cartRepo, owner)
 			// 引き継ぎ先がロックの時点で消えている（引き継ぎ元だけが返る）。
 			cartRepo.EXPECT().LockByIDs(gomock.Any(), gomock.Any()).Return(cart.Carts{guest}, nil)
@@ -372,8 +379,8 @@ func Test_usecase_MergeOnLogin(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			cartRepo := mock_cart.NewMockRepository(ctrl)
-			cartRepo.EXPECT().FindBySessionToken(gomock.Any(), gomock.Any()).
-				Return(nil, xerrors.Wrap(apperror.ErrNotFound, "cart not found"))
+			cartRepo.EXPECT().FindGuestCartRef(gomock.Any(), gomock.Any()).
+				Return(cart.GuestCartRef{}, xerrors.Wrap(apperror.ErrNotFound, "cart not found"))
 
 			txm := mock_tx.NewMockManager(ctrl)
 			txm.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(
@@ -416,8 +423,9 @@ func Test_usecase_MergeOnLogin(t *testing.T) {
 			guest := newGuestCart(t, expiresSoon)
 
 			cartRepo := mock_cart.NewMockRepository(gomock.NewController(t))
-			cartRepo.EXPECT().FindBySessionToken(gomock.Any(), gomock.Any()).Return(guest, nil)
-			cartRepo.EXPECT().CreateOwnerIfAbsent(gomock.Any(), gomock.Any()).Return(nil, expected)
+			cartRepo.EXPECT().FindGuestCartRef(gomock.Any(), gomock.Any()).
+				Return(cart.NewGuestCartRef(guest.ID(), guest.ExpiresAt()), nil)
+			cartRepo.EXPECT().EnsureOwnerCartID(gomock.Any(), gomock.Any()).Return(uuid.UUID{}, expected)
 
 			u := newMergeUsecase(t, newPassthroughTx(t), cartRepo, now)
 
@@ -438,7 +446,8 @@ func Test_usecase_MergeOnLogin(t *testing.T) {
 			owner := newOwnerCart(t, userID, expiresSoon)
 
 			cartRepo := mock_cart.NewMockRepository(ctrl)
-			cartRepo.EXPECT().FindBySessionToken(gomock.Any(), gomock.Any()).Return(guest, nil)
+			cartRepo.EXPECT().FindGuestCartRef(gomock.Any(), gomock.Any()).
+				Return(cart.NewGuestCartRef(guest.ID(), guest.ExpiresAt()), nil)
 			expectEnsureOwner(cartRepo, owner)
 			cartRepo.EXPECT().LockByIDs(gomock.Any(), gomock.Any()).Return(nil, expected)
 
@@ -471,7 +480,8 @@ func Test_usecase_MergeOnLogin(t *testing.T) {
 			)
 
 			cartRepo := mock_cart.NewMockRepository(ctrl)
-			cartRepo.EXPECT().FindBySessionToken(gomock.Any(), gomock.Any()).Return(guest, nil)
+			cartRepo.EXPECT().FindGuestCartRef(gomock.Any(), gomock.Any()).
+				Return(cart.NewGuestCartRef(guest.ID(), guest.ExpiresAt()), nil)
 			expectEnsureOwner(cartRepo, owner)
 			cartRepo.EXPECT().LockByIDs(gomock.Any(), gomock.Any()).Return(cart.Carts{guest, owner}, nil)
 			cartRepo.EXPECT().Delete(gomock.Any(), guest.ID()).DoAndReturn(func(ctx context.Context, _ uuid.UUID) error {
@@ -504,7 +514,7 @@ func Test_usecase_MergeOnLogin(t *testing.T) {
 			txm.EXPECT().Do(gomock.Any(), gomock.Any()).Return(expected)
 
 			cartRepo := mock_cart.NewMockRepository(ctrl)
-			cartRepo.EXPECT().FindBySessionToken(gomock.Any(), gomock.Any()).Times(0)
+			cartRepo.EXPECT().FindGuestCartRef(gomock.Any(), gomock.Any()).Times(0)
 
 			u := newMergeUsecase(t, txm, cartRepo, now)
 
@@ -531,7 +541,8 @@ func Test_usecase_findGuestCartID(t *testing.T) {
 
 			guest := newGuestCart(t, now.Add(time.Hour))
 			cartRepo := mock_cart.NewMockRepository(gomock.NewController(t))
-			cartRepo.EXPECT().FindBySessionToken(gomock.Any(), gomock.Any()).Return(guest, nil)
+			cartRepo.EXPECT().FindGuestCartRef(gomock.Any(), gomock.Any()).
+				Return(cart.NewGuestCartRef(guest.ID(), guest.ExpiresAt()), nil)
 
 			u := newMergeUsecase(t, newPassthroughTx(t), cartRepo, now)
 
@@ -546,8 +557,8 @@ func Test_usecase_findGuestCartID(t *testing.T) {
 			t.Parallel()
 
 			cartRepo := mock_cart.NewMockRepository(gomock.NewController(t))
-			cartRepo.EXPECT().FindBySessionToken(gomock.Any(), gomock.Any()).
-				Return(nil, xerrors.Wrap(apperror.ErrNotFound, "cart not found"))
+			cartRepo.EXPECT().FindGuestCartRef(gomock.Any(), gomock.Any()).
+				Return(cart.GuestCartRef{}, xerrors.Wrap(apperror.ErrNotFound, "cart not found"))
 
 			u := newMergeUsecase(t, newPassthroughTx(t), cartRepo, now)
 
@@ -563,7 +574,8 @@ func Test_usecase_findGuestCartID(t *testing.T) {
 			// 期限切れの行は物理削除されるまで引けてしまうため、ここで落とさないと引き継がれる。
 			expired := newGuestCart(t, now.Add(-time.Second))
 			cartRepo := mock_cart.NewMockRepository(gomock.NewController(t))
-			cartRepo.EXPECT().FindBySessionToken(gomock.Any(), gomock.Any()).Return(expired, nil)
+			cartRepo.EXPECT().FindGuestCartRef(gomock.Any(), gomock.Any()).
+				Return(cart.NewGuestCartRef(expired.ID(), expired.ExpiresAt()), nil)
 
 			u := newMergeUsecase(t, newPassthroughTx(t), cartRepo, now)
 
@@ -594,7 +606,8 @@ func Test_usecase_findGuestCartID(t *testing.T) {
 
 			expected := xerrors.New("find failed")
 			cartRepo := mock_cart.NewMockRepository(gomock.NewController(t))
-			cartRepo.EXPECT().FindBySessionToken(gomock.Any(), gomock.Any()).Return(nil, expected)
+			cartRepo.EXPECT().FindGuestCartRef(gomock.Any(), gomock.Any()).
+				Return(cart.GuestCartRef{}, expected)
 
 			u := newMergeUsecase(t, newPassthroughTx(t), cartRepo, now)
 
@@ -619,11 +632,10 @@ func Test_usecase_ensureOwnerCartID(t *testing.T) {
 		t.Run("確保したカートのIDを返す", func(t *testing.T) {
 			t.Parallel()
 
-			// 作成が競合しても勝ったほうの行が返るため、渡した候補ではなく返った行の ID になる。
 			existing := newOwnerCart(t, userID, now.Add(time.Hour))
 
 			cartRepo := mock_cart.NewMockRepository(gomock.NewController(t))
-			cartRepo.EXPECT().CreateOwnerIfAbsent(gomock.Any(), gomock.Any()).Return(existing, nil)
+			cartRepo.EXPECT().EnsureOwnerCartID(gomock.Any(), gomock.Any()).Return(existing.ID(), nil)
 
 			u := newMergeUsecase(t, newPassthroughTx(t), cartRepo, now)
 
@@ -640,10 +652,10 @@ func Test_usecase_ensureOwnerCartID(t *testing.T) {
 
 			var candidate *cart.Cart
 			cartRepo := mock_cart.NewMockRepository(gomock.NewController(t))
-			cartRepo.EXPECT().CreateOwnerIfAbsent(gomock.Any(), gomock.Any()).
-				DoAndReturn(func(_ context.Context, c *cart.Cart) (*cart.Cart, error) {
+			cartRepo.EXPECT().EnsureOwnerCartID(gomock.Any(), gomock.Any()).
+				DoAndReturn(func(_ context.Context, c *cart.Cart) (uuid.UUID, error) {
 					candidate = c
-					return existing, nil
+					return existing.ID(), nil
 				})
 
 			u := newMergeUsecase(t, newPassthroughTx(t), cartRepo, now)
@@ -667,7 +679,7 @@ func Test_usecase_ensureOwnerCartID(t *testing.T) {
 
 			expected := xerrors.New("create failed")
 			cartRepo := mock_cart.NewMockRepository(gomock.NewController(t))
-			cartRepo.EXPECT().CreateOwnerIfAbsent(gomock.Any(), gomock.Any()).Return(nil, expected)
+			cartRepo.EXPECT().EnsureOwnerCartID(gomock.Any(), gomock.Any()).Return(uuid.UUID{}, expected)
 
 			u := newMergeUsecase(t, newPassthroughTx(t), cartRepo, now)
 

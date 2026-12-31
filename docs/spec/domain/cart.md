@@ -265,6 +265,12 @@ values:
     セッショントークンからゲストカートを明細込みで取得する。存在しない場合は NotFound。
     所有者確定済みのカートは token を持たないため、本メソッドで引くことはできない。
 
+- name: FindGuestCartRef
+  signature: FindGuestCartRef(ctx context.Context, token SessionToken) (GuestCartRef, error)
+  behavior: |
+    引き継ぎ前の確認に使う参照を返す。存在しない場合は NotFound。
+    期限切れの行も返し、呼び出し側は ID() と IsExpired(now) を使う。
+
 - name: FindByOwnerID
   signature: FindByOwnerID(ctx context.Context, userID uuid.UUID) (*Cart, error)
   behavior: |
@@ -297,6 +303,12 @@ values:
     既にある場合は衝突として扱わず既存のカートを返す点が Create との違い。並行して作成が競合した
     場合も、勝ったほうのカートが返る。存在確認と作成を分けると、その間に他の要求が作った場合に
     一意制約違反でトランザクションごと中断してしまうため、単一文で確保して行を返す。
+
+- name: EnsureOwnerCartID
+  signature: EnsureOwnerCartID(ctx context.Context, c *Cart) (uuid.UUID, error)
+  behavior: |
+    CreateOwnerIfAbsent と同じ単一文で所有者のカートを確保し、確定した ID を返す。
+    明細を読むのは、引き継ぎ元と引き継ぎ先の両方を LockByIDs で取得するとき。
 
 - name: Update
   signature: Update(ctx context.Context, c *Cart) error

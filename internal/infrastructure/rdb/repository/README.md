@@ -38,11 +38,18 @@ Repository handles **Aggregate persistence (CRUD)**. Read-only queries for searc
 |---|---|---|
 |Purpose|Aggregate persistence|Usecase-specific search|
 |Interface placement|Domain layer|Usecase layer|
-|Return type|Domain Entity|DTO (display projection)|
-|Invariants|Guaranteed by Domain constructor|Not involved|
+|Typical return type|Domain entity or domain reference value|DTO (display projection)|
+|Invariants|Enforced by the Domain constructor when rebuilding the aggregate|Not involved|
 |Transactions|Controlled by Usecase (`tx.Manager`)|Principally read-only|
 
 This separation allows Repository to focus on Aggregate integrity while delegating search performance optimization to QS.
+
+A Repository may return a domain reference value for its own aggregate when the caller only needs
+to identify a candidate or decide whether to load the aggregate. The reference carries only the
+identity and state needed for that decision. Define its type and behavior in the aggregate's domain
+package. Keep generated persistence models inside Infrastructure. A caller that needs to apply
+aggregate behavior or make a change must obtain the full aggregate under the appropriate
+transaction and lock.
 
 > **Reference-master exception (return type / JOIN).** A Repository read MAY JOIN a *fixed reference
 > master* (enum-like lookup data with no independent write lifecycle, reached by a mandatory
@@ -177,7 +184,7 @@ Important rules
 
 - Do not return generated models directly to upper layers
 - Use Domain constructors
-- Repository converts Row / Model into Domain entities and returns them
+- Convert rows into the domain entities or domain reference values defined by the Repository contract
 - When the conversion goes beyond a direct constructor call, or is reused by more than one method,
   extract it as an unexported helper named `rowToXxx` (single) / `rowsToXxx` (slice). Fixing the name
   keeps conversion readable apart from the fetch helpers around it.
@@ -696,7 +703,7 @@ return <Aggregate>DTO{
 }
 ```
 
-Repository returns **only Domain entities**.
+Repository returns Domain entities for aggregate reads and domain reference values for candidate checks.
 
 ```go
 return <aggregate>.New(...)

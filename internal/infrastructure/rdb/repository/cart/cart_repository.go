@@ -56,6 +56,21 @@ func (r *repository) FindBySessionToken(ctx context.Context, token cart.SessionT
 	return rowToCart(row, row.Items)
 }
 
+// FindGuestCartRef は、トークンに対応するカートの ID と有効期限を取得します。
+func (r *repository) FindGuestCartRef(ctx context.Context, token cart.SessionToken) (cart.GuestCartRef, error) {
+	ctx, endSpan := r.tracer.Start(ctx)
+	defer endSpan()
+
+	q := query.Use(driver.Gorm(ctx, r.db))
+	row, err := q.Cart.WithContext(driver.WithQueryName(ctx, "cart.find_guest_cart_ref")).
+		Where(q.Cart.SessionToken.Eq(token.Value())).
+		Take()
+	if err != nil {
+		return cart.GuestCartRef{}, pgerror.NormalizeError(err)
+	}
+	return cart.NewGuestCartRef(row.ID, row.ExpiresAt), nil
+}
+
 // FindByOwnerID は、所有者からカートを明細込みで再構築して返します。
 // 存在しない場合は NotFound を返します。
 func (r *repository) FindByOwnerID(ctx context.Context, userID uuid.UUID) (*cart.Cart, error) {
@@ -127,22 +142,23 @@ func (r *repository) CreateOwnerIfAbsent(ctx context.Context, c *cart.Cart) (*ca
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	q := query.Use(driver.Gorm(ctx, r.db))
-	row := &model.Cart{ID: c.ID(), UserID: c.OwnerID(), ExpiresAt: c.ExpiresAt()}
-	err := q.Cart.WithContext(driver.WithQueryName(ctx, "cart.create_owner_if_absent")).
-		Omit(q.Cart.CreatedAt, q.Cart.UpdatedAt).
-		Clauses(
-			clause.OnConflict{
-				OnConstraint: "carts_user_id_unique",
-				DoUpdates:    clause.Assignments(map[string]any{"user_id": clause.Column{Table: "excluded", Name: "user_id"}}),
-			},
-			clause.Returning{},
-		).
-		Create(row)
+	row, err := r.ensureOwnerCartRow(ctx, c)
 	if err != nil {
-		return nil, pgerror.NormalizeError(err)
+		return nil, err
 	}
 	return r.reconstruct(ctx, row)
+}
+
+// EnsureOwnerCartID は、所有者のカートを確保し、確定した ID を返します。
+func (r *repository) EnsureOwnerCartID(ctx context.Context, c *cart.Cart) (uuid.UUID, error) {
+	ctx, endSpan := r.tracer.Start(ctx)
+	defer endSpan()
+
+	row, err := r.ensureOwnerCartRow(ctx, c)
+	if err != nil {
+		return uuid.UUID{}, err
+	}
+	return row.ID, nil
 }
 
 // Create は、カートを明細込みで新規登録します。
@@ -293,6 +309,25 @@ func checkLimit(ctx context.Context, limit int32) error {
 		return pgerror.NormalizeError(err)
 	}
 	return xerrors.Wrap(apperror.ErrInternal, "limit must not be negative")
+}
+
+func (r *repository) ensureOwnerCartRow(ctx context.Context, c *cart.Cart) (*model.Cart, error) {
+	q := query.Use(driver.Gorm(ctx, r.db))
+	row := &model.Cart{ID: c.ID(), UserID: c.OwnerID(), ExpiresAt: c.ExpiresAt()}
+	err := q.Cart.WithContext(driver.WithQueryName(ctx, "cart.create_owner_if_absent")).
+		Omit(q.Cart.CreatedAt, q.Cart.UpdatedAt).
+		Clauses(
+			clause.OnConflict{
+				OnConstraint: "carts_user_id_unique",
+				DoUpdates:    clause.Assignments(map[string]any{"user_id": clause.Column{Table: "excluded", Name: "user_id"}}),
+			},
+			clause.Returning{},
+		).
+		Create(row)
+	if err != nil {
+		return nil, pgerror.NormalizeError(err)
+	}
+	return row, nil
 }
 
 // reconstruct は、カート行と明細行から集約を再構築します。

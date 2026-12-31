@@ -377,6 +377,41 @@ func Test_repository_Create(t *testing.T) {
 	})
 }
 
+func Test_repository_FindGuestCartRef(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+	repo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: testDB}
+	txm := testkit.NewTestTransactionRunner(t)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("期限切れのカートもIDと期限を返す", func(t *testing.T) {
+			t.Parallel()
+			txm.WithinTx(func(ctx context.Context) {
+				c, err := domaincart.NewForGuest(mustNewUUID(t), newTestToken(t, "ref"), baseTime.Add(-time.Hour))
+				require.NoError(t, err)
+				require.NoError(t, repo.Create(ctx, c))
+				got, findErr := repo.FindGuestCartRef(ctx, *c.SessionToken())
+				require.NoError(t, findErr)
+				assert.Equal(t, c.ID(), got.ID())
+				assert.False(t, got.IsExpired(c.ExpiresAt()))
+				assert.True(t, got.IsExpired(c.ExpiresAt().Add(time.Nanosecond)))
+			})
+		})
+	})
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("トークンに対応する行が無ければNotFoundを返す", func(t *testing.T) {
+			t.Parallel()
+			txm.WithinTx(func(ctx context.Context) {
+				_, err := repo.FindGuestCartRef(ctx, newTestToken(t, "ref_missing"))
+				require.ErrorIs(t, err, apperror.ErrNotFound)
+			})
+		})
+	})
+}
+
 func Test_repository_FindBySessionToken(t *testing.T) {
 	t.Parallel()
 
@@ -870,6 +905,47 @@ func Test_repository_LockByIDs(t *testing.T) {
 
 			_, err := repo.LockByIDs(canceledContext(t), []uuid.UUID{mustNewUUID(t)})
 			require.ErrorIs(t, err, apperror.ErrCanceled)
+		})
+	})
+}
+
+func Test_repository_ensureOwnerCartRow(t *testing.T) {
+	t.Parallel()
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("キャンセルされた確保はエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			repo := &repository{db: testkit.NewTestDB(t)}
+			c := newOwnerCart(t, mustParse(t, seedUserID))
+			row, err := repo.ensureOwnerCartRow(canceledContext(t), c)
+			require.ErrorIs(t, err, apperror.ErrCanceled)
+			assert.Nil(t, row)
+		})
+	})
+}
+
+func Test_repository_EnsureOwnerCartID(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+	repo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: testDB}
+	txm := testkit.NewTestTransactionRunner(t)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("初回は作成したID、競合時は既存IDを返す", func(t *testing.T) {
+			t.Parallel()
+			txm.WithinTx(func(ctx context.Context) {
+				ownerID := mustParse(t, seedUserID)
+				candidate := newOwnerCart(t, ownerID)
+				created, err := repo.EnsureOwnerCartID(ctx, candidate)
+				require.NoError(t, err)
+				assert.Equal(t, candidate.ID(), created)
+
+				existing, err := repo.EnsureOwnerCartID(ctx, newOwnerCart(t, ownerID))
+				require.NoError(t, err)
+				assert.Equal(t, created, existing)
+			})
 		})
 	})
 }
