@@ -38,6 +38,10 @@ type (
 		CategoryName string `gorm:"column:category_name"`
 	}
 
+	lockedProductRow struct {
+		ID uuid.UUID `gorm:"column:id"`
+	}
+
 	productCounts struct {
 		TotalCount     int64 `gorm:"column:total_count"`
 		PublishedCount int64 `gorm:"column:published_count"`
@@ -260,11 +264,12 @@ func (r *repository) LockByID(ctx context.Context, id uuid.UUID) (*product.Produ
 	defer endSpan()
 
 	q := query.Use(driver.Gorm(ctx, r.db))
-	rows, err := q.Product.WithContext(driver.WithQueryName(ctx, "product.lock_by_id")).
+	var rows []lockedProductRow
+	err := q.Product.WithContext(driver.WithQueryName(ctx, "product.lock_by_id")).
 		Select(q.Product.ID).
 		Where(q.Product.ID.Eq(id)).
 		Clauses(clause.Locking{Strength: "UPDATE"}).
-		Find()
+		Scan(&rows)
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
@@ -280,12 +285,13 @@ func (r *repository) LockByIDs(ctx context.Context, ids []uuid.UUID) (product.Pr
 	defer endSpan()
 
 	q := query.Use(driver.Gorm(ctx, r.db))
-	rows, err := q.Product.WithContext(driver.WithQueryName(ctx, "product.lock_by_ids")).
+	var rows []lockedProductRow
+	err := q.Product.WithContext(driver.WithQueryName(ctx, "product.lock_by_ids")).
 		Select(q.Product.ID).
 		Where(daoexpr.EqAny(q.Product.ID, ids)).
 		Order(q.Product.ID).
 		Clauses(clause.Locking{Strength: "UPDATE"}).
-		Find()
+		Scan(&rows)
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}

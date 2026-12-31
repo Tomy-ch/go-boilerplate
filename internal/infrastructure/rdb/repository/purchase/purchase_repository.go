@@ -127,11 +127,14 @@ func (r *repository) LockByCode(ctx context.Context, code string) (*purchase.Pur
 	defer endSpan()
 
 	q := query.Use(driver.Gorm(ctx, r.db))
-	rows, err := q.Purchase.WithContext(driver.WithQueryName(ctx, "purchase.lock_by_code")).
+	var rows []struct {
+		ID uuid.UUID `gorm:"column:id"`
+	}
+	err := q.Purchase.WithContext(driver.WithQueryName(ctx, "purchase.lock_by_code")).
 		Select(q.Purchase.ID).
 		Where(q.Purchase.Code.Eq(code)).
 		Clauses(clause.Locking{Strength: "UPDATE"}).
-		Find()
+		Scan(&rows)
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
