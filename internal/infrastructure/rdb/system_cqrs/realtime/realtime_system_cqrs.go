@@ -63,7 +63,6 @@ func (a *allocator) Current(ctx context.Context, streamID realtimebndry.StreamID
 
 	q := query.Use(driver.Gorm(ctx, a.db))
 	row, err := q.RealtimeStreamSequence.WithContext(driver.WithQueryName(ctx, "CurrentStreamSequence")).
-		Select(q.RealtimeStreamSequence.LastSequence).
 		Where(q.RealtimeStreamSequence.StreamID.Eq(streamID.String())).
 		Take()
 	if err != nil {

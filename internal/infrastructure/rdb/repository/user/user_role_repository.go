@@ -35,7 +35,7 @@ func (r *roleRepository) FindRolesByUserID(ctx context.Context, userID uuid.UUID
 
 	q := query.Use(driver.Gorm(ctx, r.db))
 	rows, err := q.Role.WithContext(driver.WithQueryName(ctx, "user.find_roles")).
-		Select(q.Role.ID, q.Role.Name, q.Role.Code).
+		Select(q.Role.ALL).
 		Join(q.UserRole, q.UserRole.RoleID.EqCol(q.Role.ID)).
 		Where(q.UserRole.UserID.Eq(userID)).
 		Order(q.Role.SortKey).
