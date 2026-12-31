@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Go Boilerplate API
-  termsOfService: https://github.com/CompLever/go-boilerplate
+  termsOfService: https://github.com/CompBaseline/go-boilerplate
   contact:
     name: TomyC258460
     url: https://x.com/TomyC258460
