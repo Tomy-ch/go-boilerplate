@@ -18,6 +18,9 @@ because duplicate IDs would replace the already-discovered definitions.
   `rg --no-config -n -- <pattern> <path>` do not need approval. Generic
   `git diff`, `rg`, and `sed` still ask because their options can run helpers
   or write files.
+  Routine Git and GitHub inspection, explicit staging and commit, supported
+  push and PR creation forms, and CI reruns are preapproved at the tool level.
+  Keep the separate workflow approvals in `commit` and `submit-pr`.
 - The [repository plugin](plugins/repository/index.js) reports branch, checkout
   type, vendor, and DB-slot status to the model on prompts. It reuses the
   read-only [environment check](../.claude/scripts/session-start-env.sh).
@@ -44,9 +47,8 @@ active or the host is busy. If a local result is needed to proceed, use the
 smallest relevant check as described in [AGENTS.md](../AGENTS.md).
 For feature branch creation, use the existing fixed-argument wrapper:
 `sh .codex/scripts/git-switch-new.sh feature/<name> origin/release/<version>`.
-Resolve the base through the repository Git rules first. Pushes still use the
-`submit-pr` approval workflow; approve the specific destination rather than
-saving a wildcard permission for `git push`.
+Resolve the base through the repository Git rules first. Use `submit-pr` to
+confirm the destination and PR contents before using a preapproved push.
 
 ## Skills
 
