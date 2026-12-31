@@ -99,7 +99,7 @@ func (c *catalog) add(query *types.Package, dao *types.Var) error {
 	delete(vars, allColumns)
 	for i := range t.model.NumFields() {
 		f := t.model.Field(i)
-		if t.db == "carts" && f.Name() == "Items" && t.model.Tag(i) == `gorm:"->;foreignKey:CartID" json:"items"` && vars[f.Name()] != nil {
+		if vars[f.Name()] != nil && t.isCartItems(f, t.model.Tag(i)) {
 			t.items = vars[f.Name()]
 			delete(vars, f.Name())
 			continue
@@ -125,6 +125,19 @@ func (c *catalog) add(query *types.Package, dao *types.Var) error {
 	}
 	c.tables[dao] = t
 	return nil
+}
+
+func (t *table) isCartItems(f *types.Var, tag string) bool {
+	if t.db != "carts" || f.Name() != "Items" {
+		return false
+	}
+	child := t.row.Obj().Pkg().Scope().Lookup("CartItem")
+	if child == nil || !types.Identical(f.Type(), types.NewSlice(types.NewPointer(child.Type()))) {
+		return false
+	}
+	_, value, _ := strings.Cut(" "+tag, ` gorm:"`)
+	value, _, ok := strings.Cut(value, `"`)
+	return ok && (value == "->;foreignKey:CartID" || value == "foreignKey:CartID;->")
 }
 
 // modelOf は、生成された Create の引数から、dao のモデルと、DB の表の名前を求めます。

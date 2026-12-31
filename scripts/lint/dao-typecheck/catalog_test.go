@@ -157,6 +157,32 @@ func Test_catalog_add(t *testing.T) {
 	})
 }
 
+func Test_table_isCartItems(t *testing.T) {
+	t.Parallel()
+
+	u := snippetUnit(t, "package model; type CartItem struct{}; type Cart struct{ Items []*CartItem; Item *CartItem }")
+	row, ok := u.pkg.Scope().Lookup("Cart").Type().(*types.Named)
+	require.True(t, ok)
+	parent := &table{db: "carts", row: row}
+	items := structOf(row.Obj()).Field(0)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		assert.True(t, parent.isCartItems(items, `json:"lines" gorm:"foreignKey:CartID;->"`))
+		assert.True(t, parent.isCartItems(items, `gorm:"->;foreignKey:CartID"`))
+	})
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		single := types.NewField(items.Pos(), u.pkg, "Items", structOf(row.Obj()).Field(1).Type(), false)
+		assert.False(t, parent.isCartItems(single, `gorm:"->;foreignKey:CartID"`))
+		assert.False(t, parent.isCartItems(items, `gorm:"foreignKey:CartID"`))
+		assert.False(t, parent.isCartItems(items, `gorm:"->;foreignKey:ProductID"`))
+		assert.False(t, parent.isCartItems(items, `gorm:"->;foreignKey:CartID;<-:create"`))
+	})
+}
+
 func Test_modelOf(t *testing.T) {
 	t.Parallel()
 
