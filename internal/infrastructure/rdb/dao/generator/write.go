@@ -18,6 +18,11 @@ const (
 	decimalType = "decimal.Decimal"
 )
 
+type relation struct {
+	owner, name, foreign, reference string
+	kind                            field.RelationshipType
+}
+
 // Write は、tables の model と DAO を outDir の下に書きます。同じ名前のファイルは上書きし、ほかは残します。
 // tables の表が無いか、ファイルを書けなければ panic します。
 func Write(db *gorm.DB, outDir string, tables []string) error {
@@ -71,11 +76,6 @@ func Write(db *gorm.DB, outDir string, tables []string) error {
 	g.ApplyBasic(models...)
 	g.Execute()
 	return nil
-}
-
-type relation struct {
-	owner, name, foreign, reference string
-	kind                            field.RelationshipType
 }
 
 func foreignKeys(db *gorm.DB) (map[string][]relation, error) {

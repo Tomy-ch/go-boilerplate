@@ -86,7 +86,7 @@ func structOf(obj types.Object) *types.Struct {
 }
 
 func (c *catalog) add(query *types.Package, dao *types.Var) error {
-	t := &table{name: dao.Name(), columns: map[string]*column{}}
+	t := &table{name: dao.Name(), columns: map[string]*column{}, relations: map[types.Object]association{}}
 	row, db := modelOf(query, dao)
 	fields := structOf(dao)
 	if row != nil {
@@ -105,9 +105,6 @@ func (c *catalog) add(query *types.Package, dao *types.Var) error {
 	for i := range t.model.NumFields() {
 		f := t.model.Field(i)
 		if a, ok := associationOf(f, t.model.Tag(i)); ok && vars[f.Name()] != nil {
-			if t.relations == nil {
-				t.relations = map[types.Object]association{}
-			}
 			t.relations[vars[f.Name()]] = a
 			delete(vars, f.Name())
 			continue

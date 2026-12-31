@@ -5,6 +5,7 @@ import (
 	"go/constant"
 	"go/types"
 	"slices"
+	"strings"
 )
 
 const (
@@ -90,36 +91,10 @@ func (c *checker) association(e ast.Expr, t *table, join bool) bool {
 		options = append(options, call)
 		e = s.X
 	}
-	steps := []ast.Expr{e}
-	if path := c.exprPart(e, relationPath); path != nil {
-		if path.Ellipsis.IsValid() || len(path.Args) < 2 {
-			return false
-		}
-		steps = path.Args
-	}
-	var key string
-	for _, step := range steps {
-		s, ok := ast.Unparen(step).(*ast.SelectorExpr)
-		if !ok || t == nil || c.tableRef(s.X) != t {
-			return false
-		}
-		a, ok := t.relations[c.info.Uses[s.Sel]]
-		if !ok || join && a.many {
-			return false
-		}
-		key += "." + s.Sel.Name
-		t = nil
-		for _, target := range c.tables {
-			if target.row == a.row {
-				t = target
-				break
-			}
-		}
-	}
-	if t == nil || slices.Contains(c.op.paths, key) {
+	t = c.followPath(e, t, join)
+	if t == nil {
 		return false
 	}
-	c.op.paths = append(c.op.paths, key)
 	outer := c.op
 	c.op = &operation{}
 	c.joined(e, t)
@@ -135,6 +110,41 @@ func (c *checker) association(e ast.Expr, t *table, join bool) bool {
 	c.closeOperation()
 	c.op = outer
 	return true
+}
+
+func (c *checker) followPath(e ast.Expr, t *table, join bool) *table {
+	steps := []ast.Expr{e}
+	if path := c.exprPart(e, relationPath); path != nil {
+		if path.Ellipsis.IsValid() || len(path.Args) < 2 {
+			return nil
+		}
+		steps = path.Args
+	}
+	var path strings.Builder
+	for _, step := range steps {
+		s, ok := ast.Unparen(step).(*ast.SelectorExpr)
+		if !ok || t == nil || c.tableRef(s.X) != t {
+			return nil
+		}
+		a, ok := t.relations[c.info.Uses[s.Sel]]
+		if !ok || join && a.many {
+			return nil
+		}
+		path.WriteString("." + s.Sel.Name)
+		t = nil
+		for _, target := range c.tables {
+			if target.row == a.row {
+				t = target
+				break
+			}
+		}
+	}
+	key := path.String()
+	if t == nil || slices.Contains(c.op.paths, key) {
+		return nil
+	}
+	c.op.paths = append(c.op.paths, key)
+	return t
 }
 
 // step は、操作の 1 つのメソッドの引数を調べます。許していないメソッドなら偽を返します。

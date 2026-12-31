@@ -159,8 +159,6 @@ func Test_checker_association(t *testing.T) {
 	const preload = "Preload(q.Cart.Items.Order(q.CartItem.AddedAt, q.CartItem.ID))."
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
-		t.Run("多段の取得", associationCase("Preload(daoexpr.RelationPath(q.Cart.Items, q.CartItem.Cart)).Find()", true))
-		t.Run("単数の結合", associationCase("item:Joins(q.CartItem.Cart).Find()", true))
 		t.Run("関連先の絞り込み", associationCase("Preload(q.Cart.Items.On(q.CartItem.ID.IsNull())).Find()", true))
 		t.Run("明細付きの一覧", associationCase(preload+"Find()", true))
 		t.Run("明細付きの1件", associationCase(preload+"Take()", true))
@@ -168,8 +166,6 @@ func Test_checker_association(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 		t.Run("複数行の結合", associationCase("Joins(q.Cart.Items).Find()", false))
-		t.Run("途中に複数行の結合", associationCase("Joins(daoexpr.RelationPath(q.Cart.Items, q.CartItem.Cart)).Find()", false))
-		t.Run("接続しない経路", associationCase("Preload(daoexpr.RelationPath(q.Cart.Items, q.Cart.Items)).Find()", false))
 		t.Run("全関連の取得", associationCase("Preload(field.Associations).Find()", false))
 		t.Run("親の列で並べる", associationCase("Preload(q.Cart.Items.Order(q.CartItem.AddedAt, q.Cart.ID)).Find()", false))
 		t.Run("明細数を全親で制限する", associationCase("Preload(q.Cart.Items.Limit(1)).Find()", false))
@@ -177,6 +173,22 @@ func Test_checker_association(t *testing.T) {
 		t.Run("親の列を絞る", associationCase(preload+"Select(q.Cart.ID).Find()", false))
 		t.Run("削除", associationCase(preload+"Delete()", false))
 		t.Run("関連を読み込まない Scan", associationCase(preload+"Scan(nil)", false))
+	})
+}
+
+func Test_checker_followPath(t *testing.T) {
+	t.Parallel()
+
+	const preload = "Preload(q.Cart.Items)."
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("多段の取得", associationCase("Preload(daoexpr.RelationPath(q.Cart.Items, q.CartItem.Cart)).Find()", true))
+		t.Run("単数の結合", associationCase("item:Joins(q.CartItem.Cart).Find()", true))
+	})
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("途中に複数行の結合", associationCase("Joins(daoexpr.RelationPath(q.Cart.Items, q.CartItem.Cart)).Find()", false))
+		t.Run("接続しない経路", associationCase("Preload(daoexpr.RelationPath(q.Cart.Items, q.Cart.Items)).Find()", false))
 		t.Run("重複", associationCase(preload+preload+"Find()", false))
 	})
 }
