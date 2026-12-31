@@ -155,6 +155,18 @@ or the DAO, which golangci-lint checks. On top of the forms the tool allows, cod
   Pass successive fields to `daoexpr.RelationPath` for a longer path. Apply `On` and, for `Preload`,
   `Order` to the resulting path using the final table's columns. Finish with `Find` or `Take`.
   The checker verifies that the tables connect. It cannot determine aggregate ownership.
+- **Use the generated model for a row or association the caller needs as a whole.** If a caller uses
+  only a few fields of an inexpensive row, read the generated row and map the fields the caller
+  uses at the boundary. Load only the associations the operation needs.
+- **Use a custom scan struct only when the result shape or the cost justifies it.** A count, an
+  aggregate, or another result with no corresponding generated row has its own result type. For
+  a subset of a generated row, identify the substantial cost of fetching the fields the operation
+  does not need, such as large values or many rows. Review the amount of data transferred and held
+  in memory. A small column subset alone does not justify a second definition of a generated row.
+- For a business operation that spans aggregates, only a QueryService or CommandService may use
+  a projection across those aggregates, within its own responsibility. Use it when the result
+  shape requires it or when loading the participating rows and associations would materially
+  increase the amount of data fetched and retained. Keep generated models for inexpensive reads.
 - Give `Join` a condition, and do not `Join` before a write.
 - Use columns only from the tables of the same query: its own table and the ones it joins. A `Join` condition may use only
   the tables joined so far, and a subquery may also use the tables of the queries around it. A row lock
@@ -184,7 +196,7 @@ or the DAO, which golangci-lint checks. On top of the forms the tool allows, cod
   built by a function must have at least one column; the tool does not check this.
 - For a condition the DAO does not have, call a function of [`daoexpr`](#daoexpr) where the condition goes, and pass it the generated
   column itself.
-- To read joined columns, `Select` them, naming a column with a constant `As` of up to 63 letters, digits and
+- When the query needs a custom projection of joined columns, `Select` them, naming a column with a constant `As` of up to 63 letters, digits and
   `_` where needed, and `Scan(&rows)` into a struct that has exactly those columns, with the same types and only a `gorm:"column:..."` tag. Embed the
   generated model under its exported name to receive `ALL`.
 - To read rows without duplicates, name the columns in one `Distinct` in place of `Select`, and end the query with `Scan`. Use
