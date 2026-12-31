@@ -358,7 +358,8 @@ func (c *checker) finish(name *ast.Ident) {
 	c.closeOperation()
 }
 
-// finishAlias は、別名の付いた表の操作で、GORM と Gen が別名を正しく書けない形を断ります。
+// finishAlias は、Joins の関連の別名と問い合わせ内の表名の衝突を調べます。
+// 別名を付けた表では、GORM と Gen が別名を正しく書けない操作も断ります。
 func (c *checker) finishAlias(at token.Pos, name string) {
 	for _, alias := range c.op.joinAliases {
 		if c.op.has(alias) {
