@@ -13,6 +13,7 @@ const (
 	preloadMethod = "Preload"
 	joinsMethod   = "Joins"
 	relationPath  = "RelationPath"
+	ruleJoinOn    = "join-on"
 )
 
 const timestamptz = "timestamp with time zone"
@@ -92,6 +93,7 @@ func (c *checker) association(e ast.Expr, t *table, join bool) bool {
 		options = append(options, call)
 		e = s.X
 	}
+	c.checkJoinOn(e, options, join)
 	t = c.followPath(e, t, join)
 	if t == nil {
 		return false
@@ -111,6 +113,27 @@ func (c *checker) association(e ast.Expr, t *table, join bool) bool {
 	c.closeOperation()
 	c.op = outer
 	return true
+}
+
+func (c *checker) checkJoinOn(path ast.Expr, options []*ast.CallExpr, join bool) {
+	if !join || len(options) == 0 {
+		return
+	}
+	switch {
+	case c.exprPart(path, relationPath) != nil:
+		c.report(options[0].Pos(), ruleJoinOn, "多段の Joins では On の別名が合わないため、条件付きの関連は Preload を使う")
+		return
+	case len(c.op.steps) != 0 || len(c.op.paths) != 0:
+		c.report(options[0].Pos(), ruleJoinOn, "Joins の On は WithContext の直後の最初の関連に置く")
+		return
+	}
+	for _, option := range options {
+		for _, arg := range option.Args {
+			if _, s := c.columnCall(arg); s == nil || !slices.Contains(valued, s.Sel.Name) {
+				c.report(arg.Pos(), ruleJoinOn, "Joins の On が SQL に残すのは値との比較だけ。ほかの条件は Preload を使う")
+			}
+		}
+	}
 }
 
 func (c *checker) followPath(e ast.Expr, t *table, join bool) *table {
