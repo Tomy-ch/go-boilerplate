@@ -10,6 +10,8 @@ import (
 	"go-boilerplate/internal/infrastructure/rdb/pgerror"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/pkg/uuid"
+
+	"gorm.io/gen"
 )
 
 type roleRepository struct {
@@ -35,9 +37,9 @@ func (r *roleRepository) FindRolesByUserID(ctx context.Context, userID uuid.UUID
 
 	q := query.Use(driver.Gorm(ctx, r.db))
 	rows, err := q.Role.WithContext(driver.WithQueryName(ctx, "user.find_roles")).
-		Select(q.Role.ID, q.Role.Name, q.Role.Code).
-		Join(q.UserRole, q.UserRole.RoleID.EqCol(q.Role.ID)).
-		Where(q.UserRole.UserID.Eq(userID)).
+		Where(gen.Exists(q.UserRole.WithContext(ctx).
+			Select(q.UserRole.RoleID).
+			Where(q.UserRole.UserID.Eq(userID), q.UserRole.RoleID.EqCol(q.Role.ID)))).
 		Order(q.Role.SortKey).
 		Find()
 	if err != nil {
