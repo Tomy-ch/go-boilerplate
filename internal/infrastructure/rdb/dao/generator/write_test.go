@@ -2,9 +2,6 @@ package generator
 
 import (
 	"context"
-	"go/ast"
-	"go/parser"
-	"go/token"
 	"maps"
 	"slices"
 	"strings"
@@ -53,27 +50,13 @@ CREATE TABLE transfers (
 			require.NoError(t, Write(db, dir, []string{"accounts", "transfers"}))
 
 			got := outputs(t, dir)
-			const modelPath = "model/accounts.gen.go"
-			parsed, err := parser.ParseFile(token.NewFileSet(), modelPath, got[modelPath], parser.SkipObjectResolution)
-			require.NoError(t, err)
-
-			inverseFields := make(map[string]string, 2)
-			for node := range ast.Preorder(parsed) {
-				association, ok := node.(*ast.Field)
-				if !ok || association.Tag == nil || !strings.Contains(association.Tag.Value, "foreignKey:") {
-					continue
-				}
-				require.Len(t, association.Names, 1)
-				require.NotContains(t, inverseFields, association.Names[0].Name)
-				inverseFields[association.Names[0].Name] = strings.Trim(association.Tag.Value, "`")
-			}
-			assert.Equal(t, map[string]string{
-				"TransfersBySourceAccountID2":     `gorm:"->;foreignKey:SourceAccountID;references:ID" json:"-"`,
-				"TransfersByDestinationAccountID": `gorm:"->;foreignKey:DestinationAccountID;references:ID" json:"-"`,
-			}, inverseFields)
-			assert.Contains(t, got[modelPath], "column:transfers_by_source_account_id")
-			assert.Regexp(t, `TransfersBySourceAccountID2\s+\[\]\*Transfer\s`, got[modelPath])
-			assert.Regexp(t, `TransfersByDestinationAccountID\s+\[\]\*Transfer\s`, got[modelPath])
+			model := strings.Join(strings.Fields(got["model/accounts.gen.go"]), " ")
+			assert.Equal(t, 2, strings.Count(model, "foreignKey:"))
+			assert.Contains(t, model, "column:transfers_by_source_account_id")
+			assert.Contains(t, model, "TransfersBySourceAccountID2 []*Transfer "+"`"+
+				`gorm:"->;foreignKey:SourceAccountID;references:ID" json:"-"`)
+			assert.Contains(t, model, "TransfersByDestinationAccountID []*Transfer "+"`"+
+				`gorm:"->;foreignKey:DestinationAccountID;references:ID" json:"-"`)
 			dao := got["query/accounts.gen.go"]
 			assert.Contains(t, dao, `field.NewRelation("TransfersBySourceAccountID2", "model.Transfer")`)
 			assert.Contains(t, dao, `field.NewRelation("TransfersByDestinationAccountID", "model.Transfer")`)
