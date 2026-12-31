@@ -100,11 +100,9 @@ func Test_checker_walkAll(t *testing.T) {
 	})
 }
 
-func Test_checker_cartItems(t *testing.T) {
-	t.Parallel()
-
+func cartPreloadCase(expr string, valid bool) func(*testing.T) {
 	const source = `package query
-import rdb "go-boilerplate/internal/infrastructure/rdb/driver"
+import . "go-boilerplate/internal/infrastructure/rdb/driver"
 type Cart struct { ID int "gorm:\"column:id;type:int\""; Items []*CartItem "gorm:\"->;foreignKey:CartID\" json:\"items\"" }
 type CartItem struct { ID int "gorm:\"column:id;type:int\""; AddedAt int "gorm:\"column:added_at;type:int\"" }
 const TableNameCart = "carts"
@@ -126,39 +124,46 @@ func (cartDo) Take() {}
 func (cartDo) Delete() {}
 func (cartDo) Scan(any) {}
 type Query struct { Cart cart; CartItem cartItem }
-func run(q Query) { q.Cart.WithContext(rdb.WithQueryName(nil,"cart")).`
-	const preload = "Preload(q.Cart.Items.Order(q.CartItem.AddedAt, q.CartItem.ID))."
-	check := func(expr string, valid bool) func(*testing.T) {
-		return func(t *testing.T) {
-			t.Parallel()
-			u := snippetUnit(t, source+expr+"}")
-			cat, err := readCatalog(u.pkg)
-			require.NoError(t, err)
-			q := u.pkg.Scope().Lookup("run").Type().(*types.Signature).Params().At(0)
-			c := &checker{
-				unit: u, catalog: cat, dao: []string{u.pkg.Path()}, driver: rdbPath + driverDir,
-				file: u.files[0], queries: map[types.Object]bool{q: true},
-			}
-			body := functionBody(t, c.file, "run")
-			c.operation(callOf(t, body.List[0].(*ast.ExprStmt).X))
-			assert.Equal(t, valid, len(c.violations) == 0, "%v", c.violations)
+func run(q Query) { q.Cart.WithContext(WithQueryName(nil,"cart")).`
+	return func(t *testing.T) {
+		t.Parallel()
+		u := snippetUnit(t, source+expr+"}")
+		cat, err := readCatalog(u.pkg)
+		require.NoError(t, err)
+		sig, ok := u.pkg.Scope().Lookup("run").Type().(*types.Signature)
+		require.True(t, ok)
+		q := sig.Params().At(0)
+		c := &checker{
+			unit: u, catalog: cat, dao: []string{u.pkg.Path()}, driver: rdbPath + driverDir,
+			file: u.files[0], queries: map[types.Object]bool{q: true},
 		}
+		body := functionBody(t, c.file, "run")
+		stmt, ok := body.List[0].(*ast.ExprStmt)
+		require.True(t, ok)
+		c.operation(callOf(t, stmt.X))
+		assert.Equal(t, valid, len(c.violations) == 0, "%v", c.violations)
 	}
+}
+
+func Test_checker_cartItems(t *testing.T) {
+	t.Parallel()
+
+	const preload = "Preload(q.Cart.Items.Order(q.CartItem.AddedAt, q.CartItem.ID))."
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
-		t.Run("明細付きの一覧", check(preload+"Find()", true))
-		t.Run("明細付きの1件", check(preload+"Take()", true))
+		t.Run("明細付きの一覧", cartPreloadCase(preload+"Find()", true))
+		t.Run("明細付きの1件", cartPreloadCase(preload+"Take()", true))
 	})
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
-		t.Run("順序がない", check("Preload(q.Cart.Items).Find()", false))
-		t.Run("親の列で並べる", check("Preload(q.Cart.Items.Order(q.CartItem.AddedAt, q.Cart.ID)).Find()", false))
-		t.Run("明細数を全親で制限する", check("Preload(q.Cart.Items.Limit(1)).Find()", false))
-		t.Run("追加の関連操作", check("Preload(q.Cart.Items.Limit(1).Order(q.CartItem.AddedAt, q.CartItem.ID)).Find()", false))
-		t.Run("親の列を絞る", check(preload+"Select(q.Cart.ID).Find()", false))
-		t.Run("削除", check(preload+"Delete()", false))
-		t.Run("関連を読み込まない Scan", check(preload+"Scan(nil)", false))
-		t.Run("重複", check(preload+preload+"Find()", false))
+		t.Run("順序がない", cartPreloadCase("Preload(q.Cart.Items).Find()", false))
+		t.Run("親の列で並べる", cartPreloadCase("Preload(q.Cart.Items.Order(q.CartItem.AddedAt, q.Cart.ID)).Find()", false))
+		t.Run("明細数を全親で制限する", cartPreloadCase("Preload(q.Cart.Items.Limit(1)).Find()", false))
+		t.Run("追加の関連操作", cartPreloadCase("Preload(q.Cart.Items.Limit(1).Order(q.CartItem.AddedAt, q.CartItem.ID)).Find()", false))
+		t.Run("親の列を絞る", cartPreloadCase(preload+"Select(q.Cart.ID).Find()", false))
+		t.Run("削除", cartPreloadCase(preload+"Delete()", false))
+		t.Run("関連を読み込まない Scan", cartPreloadCase(preload+"Scan(nil)", false))
+		t.Run("重複", cartPreloadCase(preload+preload+"Find()", false))
 	})
 }
 

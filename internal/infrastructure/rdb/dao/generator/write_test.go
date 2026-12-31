@@ -19,6 +19,7 @@ func TestWrite(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
+		// sample-api:begin
 		t.Run("カートの明細を読み取り専用の関連として生成する", func(t *testing.T) {
 			t.Parallel()
 			db := newSchema(t, "CREATE TABLE carts (id uuid PRIMARY KEY); CREATE TABLE cart_items (id uuid PRIMARY KEY, cart_id uuid NOT NULL)")
@@ -29,6 +30,7 @@ func TestWrite(t *testing.T) {
 			assert.Contains(t, got["model/carts.gen.go"], `gorm:"->;foreignKey:CartID"`)
 			assert.Contains(t, got["query/carts.gen.go"], `field.NewRelation("Items", "model.CartItem")`)
 		})
+		// sample-api:end
 
 		t.Run("指定した表だけを生成し、ほかのファイルは残す", func(t *testing.T) {
 			t.Parallel()
