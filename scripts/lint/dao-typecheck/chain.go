@@ -177,6 +177,9 @@ func (c *checker) checkJoinAlias(at token.Pos, path string, t *table, join bool)
 		return
 	}
 	alias := strings.ReplaceAll(strings.TrimPrefix(path, "."), ".", "__")
+	if !slices.ContainsFunc(c.op.joinAliases, func(u usage) bool { return u.name == alias }) {
+		c.op.joinAliases = append(c.op.joinAliases, usage{at: at, name: alias})
+	}
 	for column := range t.columns {
 		if len(alias)+len("__")+len(column) > maxName {
 			c.report(at, ruleAlias, "Joins の関連 "+alias+" は列の別名が 63 バイトを超えるため、Preload を使う")
