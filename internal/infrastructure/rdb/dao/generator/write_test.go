@@ -194,6 +194,19 @@ CREATE TABLE transfers (
 			assert.Equal(t, before, outputs(t, dir))
 		})
 
+		t.Run("表のDAO名がQueryのメソッドと重なる場合は生成先に触れない", func(t *testing.T) {
+			t.Parallel()
+			db := newSchema(t, "CREATE TABLE transactions (id bigint)")
+			dir := newOutputModule(t)
+			before := outputs(t, dir)
+
+			err := Write(db, dir, []string{"transactions"})
+
+			require.ErrorIs(t, err, ErrNameConflict)
+			require.ErrorContains(t, err, `table "transactions" generates Transaction`)
+			assert.Equal(t, before, outputs(t, dir))
+		})
+
 		t.Run("DB から読めなければ、エラーを返す", func(t *testing.T) {
 			t.Parallel()
 			db := newSchema(t, "")
@@ -291,6 +304,38 @@ func Test_disambiguateRelationNames(t *testing.T) {
 			assert.Equal(t, "AccountByAccountID2", relations["accounts"][0].name)
 			assert.Equal(t, "AccountByAccountID3", relations["clients"][0].name)
 			assert.Equal(t, "AccountByAccountID", relations["references"][0].name)
+		})
+
+		t.Run("関連型とTx型の名前が重なると、それぞれに外部キーの列名を足す", func(t *testing.T) {
+			t.Parallel()
+			relations := map[string][]relation{
+				"accounts": {
+					{owner: "transfers", name: "Approver", foreign: "ApproverID", kind: field.BelongsTo},
+					{owner: "transfers", name: "ApproverTx", foreign: "ApproverTxID", kind: field.BelongsTo},
+					{owner: "transfers", name: "ApproverByApproverIDTx", foreign: "CoordinatorID", kind: field.BelongsTo},
+				},
+			}
+
+			disambiguateRelationNames(relations, map[string]map[string]int{"accounts": {}, "transfers": {}})
+
+			assert.Equal(t, "ApproverByApproverID2", relations["accounts"][0].name)
+			assert.Equal(t, "ApproverTxByApproverTxID", relations["accounts"][1].name)
+			assert.Equal(t, "ApproverByApproverIDTx", relations["accounts"][2].name)
+		})
+
+		t.Run("改名した関連型が既存のTx型と重なる場合は番号を足す", func(t *testing.T) {
+			t.Parallel()
+			relations := map[string][]relation{
+				"approvers": {
+					{owner: "transfers", name: "Approver", foreign: "DelegateTx", kind: field.BelongsTo},
+					{owner: "transfers", name: "ApproverByDelegate", foreign: "ApproverByDelegateID", kind: field.BelongsTo},
+				},
+			}
+
+			disambiguateRelationNames(relations, map[string]map[string]int{"approvers": {}, "transfers": {"Approver": 1}})
+
+			assert.Equal(t, "ApproverByDelegateTx2", relations["approvers"][0].name)
+			assert.Equal(t, "ApproverByDelegate", relations["approvers"][1].name)
 		})
 	})
 }

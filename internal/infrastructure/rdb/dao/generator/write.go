@@ -1,6 +1,7 @@
 package generator
 
 import (
+	"fmt"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -20,14 +21,30 @@ const (
 	decimalType = "decimal.Decimal"
 )
 
+var reservedAssociationNames = [...]string{
+	"ALL", "Alias", "As", "Columns", "GetFieldByName", "Table", "TableName", "WithContext",
+}
+
+var reservedQueryNames = [...]string{
+	"Available", "Begin", "QueryCtx", "ReadDB", "ReplaceDB", "Transaction", "UnderlyingDB", "WithContext", "WriteDB",
+}
+
 type relation struct {
 	owner, name, foreign, reference string
 	kind                            field.RelationshipType
 }
 
 // Write は、tables の model と DAO を outDir の下に書きます。同じ名前のファイルは上書きし、ほかは残します。
+// 表から生成する DAO 名が Query の予約名と重なる場合は、ファイルを書かずに ErrNameConflict を返します。
 // tables の表が無いか、ファイルを書けなければ panic します。
 func Write(db *gorm.DB, outDir string, tables []string) error {
+	orderedTables := slices.Sorted(slices.Values(tables))
+	for _, table := range orderedTables {
+		name := db.NamingStrategy.SchemaName(table)
+		if slices.Contains(reservedQueryNames[:], name) {
+			return xerrors.Wrap(ErrNameConflict, fmt.Sprintf("table %q generates %s, a name reserved by the query package", table, name))
+		}
+	}
 	generated, err := generatedColumns(db)
 	if err != nil {
 		return err
@@ -53,7 +70,6 @@ func Write(db *gorm.DB, outDir string, tables []string) error {
 	fields := make(map[string]*[]gen.Field, len(tables))
 	relationFields := make(map[string]func(relation) gen.Field, len(tables))
 	namesByOwner := make(map[string]map[string]int, len(tables))
-	orderedTables := slices.Sorted(slices.Values(tables))
 	for _, table := range orderedTables {
 		opts := []gen.ModelOpt{gen.FieldModify(pgField)}
 		for _, column := range generated[table] {
@@ -62,9 +78,12 @@ func Write(db *gorm.DB, outDir string, tables []string) error {
 		meta := g.GenerateModel(table, opts...)
 		models = append(models, meta)
 		fields[table] = &meta.Fields
-		names := make(map[string]int, len(meta.Fields))
+		names := make(map[string]int, len(meta.Fields)+len(reservedAssociationNames))
 		for _, f := range meta.Fields {
 			names[f.Name]++
+		}
+		for _, name := range reservedAssociationNames {
+			names[name]++
 		}
 		namesByOwner[table] = names
 		relationFields[table] = func(r relation) gen.Field {
@@ -155,10 +174,21 @@ ORDER BY child.relname, parent.relname, foreign_columns, reference_columns, fk.c
 }
 
 func disambiguateRelationNames(byTarget map[string][]relation, namesByOwner map[string]map[string]int) {
+	type queryType struct {
+		owner, name string
+		kind        field.RelationshipType
+	}
+	queryTypes := func(r relation, name string) [2]queryType {
+		return [2]queryType{{r.owner, name, r.kind}, {r.owner, name + "Tx", r.kind}}
+	}
+	typeNames := map[queryType]int{}
 	for target := range namesByOwner {
 		for _, r := range byTarget[target] {
 			if names := namesByOwner[r.owner]; names != nil {
 				names[r.name]++
+				for _, key := range queryTypes(r, r.name) {
+					typeNames[key]++
+				}
 			}
 		}
 	}
@@ -167,16 +197,22 @@ func disambiguateRelationNames(byTarget map[string][]relation, namesByOwner map[
 		relations := byTarget[target]
 		for i, r := range relations {
 			names := namesByOwner[r.owner]
-			if names[r.name] <= 1 {
+			original := queryTypes(r, r.name)
+			if names[r.name] <= 1 && typeNames[original[0]] <= 1 && typeNames[original[1]] <= 1 {
 				continue
 			}
 			base := r.name + "By" + strings.ReplaceAll(r.foreign, ",", "And")
 			name := base
-			for suffix := 2; names[name] != 0; suffix++ {
+			keys := queryTypes(r, name)
+			for suffix := 2; names[name] != 0 || typeNames[keys[0]] != 0 || typeNames[keys[1]] != 0; suffix++ {
 				name = base + strconv.Itoa(suffix)
+				keys = queryTypes(r, name)
 			}
 			relations[i].name = name
 			names[name] = 1
+			for _, key := range keys {
+				typeNames[key] = 1
+			}
 		}
 	}
 }

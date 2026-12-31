@@ -38,5 +38,12 @@ CREATE TABLE accounts (
 
 CREATE TABLE transfers (
     id bigint PRIMARY KEY,
-    owner_id bigint NOT NULL REFERENCES accounts (id)
+    owner_id bigint NOT NULL REFERENCES accounts (id),
+    approver_id bigint REFERENCES accounts (id),
+    approver_key bigint REFERENCES accounts (id),
+    approver_tx_id bigint REFERENCES accounts (id),
+    account__id bigint NOT NULL DEFAULT 0,
+    table_id bigint REFERENCES accounts (id),
+    table_name_id bigint REFERENCES accounts (id),
+    with_context_id bigint REFERENCES accounts (id)
 );

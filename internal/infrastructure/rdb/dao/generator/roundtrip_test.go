@@ -126,7 +126,8 @@ func TestGeneratedDAO(t *testing.T) {
 			)
 			require.Regexp(t, `(?m)^ok\s[^\n]*\nexit=0\n\z`, out)
 			for _, name := range []string{
-				"TestTypes", "TestArrays", "TestDefaults", "TestDBTime", "TestGeneratedColumn", "TestTypeTag", "TestBelongsToDirection",
+				"TestTypes", "TestArrays", "TestDefaults", "TestDBTime", "TestGeneratedColumn", "TestTypeTag",
+				"TestBelongsToDirection", "TestReservedAssociationNames", "TestAssociationColumnAliasCollision", "TestAssociationQueryTypeNames",
 			} {
 				assert.Contains(t, out, "--- PASS: "+name+" ")
 			}

@@ -3,11 +3,14 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/infrastructure/rdb/dao/generator"
@@ -23,6 +26,9 @@ const (
 
 // 原因には設定の値が入り得るため、含めません。
 var errConfig = xerrors.New("failed to load database config")
+
+var errBuild = xerrors.New("failed to build the generated DAO")
+var errEmptyOutput = xerrors.New("no generated DAO files")
 
 func main() {
 	os.Exit(run(os.Stderr, outDir, config.SetUpConfig, generator.Run))
@@ -45,8 +51,9 @@ func run(
 	return 0
 }
 
-// rebuild は、generate がすべて書き終えてから、outDir を丸ごと入れ替えます。GORM Gen は書けないと panic し、
-// 並行して書いているファイルを待たないため、outDir に直接書かせると、途中の失敗から元に戻せません。
+// rebuild は、generate が一時出力に書き終え、生成物のビルドが成功してから、outDir を丸ごと入れ替えます。
+// GORM Gen は書けないと panic し、並行して書いているファイルを待たないため、
+// outDir に直接書かせると、途中の失敗から元に戻せません。
 func rebuild(outDir string, generate func(dir string) error) error {
 	parent := filepath.Dir(outDir)
 	if err := os.MkdirAll(parent, dirPerm); err != nil {
@@ -62,6 +69,11 @@ func rebuild(outDir string, generate func(dir string) error) error {
 	if err := generate(next); err != nil {
 		return err
 	}
+	build := exec.CommandContext(context.Background(), "go", "build", "./...")
+	build.Dir = next
+	if output, err := build.CombinedOutput(); err != nil {
+		return xerrors.Join(errBuild, xerrors.Wrap(err, strings.TrimSpace(string(output))))
+	}
 	if err := moveImports(next, filepath.Base(work)); err != nil {
 		return err
 	}
@@ -76,13 +88,15 @@ func moveImports(dir, work string) error {
 		return xerrors.Wrap(err, "failed to open the generated files")
 	}
 	defer func() { _ = root.Close() }()
-	return fs.WalkDir(root.FS(), ".", func(path string, entry fs.DirEntry, err error) error {
+	found := false
+	if err := fs.WalkDir(root.FS(), ".", func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return xerrors.Wrap(err, "failed to list the generated files")
 		}
 		if entry.IsDir() {
 			return nil
 		}
+		found = found || strings.HasSuffix(path, ".gen.go")
 		content, err := root.ReadFile(path)
 		if err != nil {
 			return xerrors.Wrap(err, "failed to read a generated file")
@@ -91,7 +105,13 @@ func moveImports(dir, work string) error {
 			return xerrors.Wrap(err, "failed to write a generated file")
 		}
 		return nil
-	})
+	}); err != nil {
+		return err
+	}
+	if !found {
+		return errEmptyOutput
+	}
+	return nil
 }
 
 // swap は、next を outDir に置きます。置けなければ、old へ退避した前の outDir を戻そうとします。
