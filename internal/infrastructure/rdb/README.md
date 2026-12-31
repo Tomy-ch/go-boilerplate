@@ -122,13 +122,17 @@ CommandService and `system_cqrs` write their queries with.
 The two are separate so that removing every application table leaves `dao/gen/system/` building as it is.
 
 `make gen-dao` rebuilds both from the migrations: every table of the default schema (`public`) except
-`schema_migrations`. It replaces `dao/gen/` as a whole, and only after everything has been generated; a failure during
-generation leaves the previous output as it was. If the command is killed while it swaps the directories, restore
+`schema_migrations`. It builds the generated model and query packages in a temporary directory before replacing
+`dao/gen/` as a whole. If generation or compilation fails, the previous output stays in place.
+If the command is killed while it swaps the directories, restore
 `dao/gen/` with `git restore` and delete any `dao/tmp-*` that is left. Keep hand-written files out of `dao/gen/`.
 
 The command fails on a column whose type `dao/generator/` does not map yet: add the type to `checkTypes`, and to `pgDataTypes`
 when the generator's own choice would lose the value. It also fails on two tables that would get the same Go name, such
-as `item` and `items`.
+as `item` and `items`, or on a table whose Go name is reserved by the query package, such as `transactions`.
+When a generated association name clashes with a column, another association, or a name
+reserved by the model or DAO, the generator adds the foreign key's column names to the association name.
+This also resolves clashes between the association type and another association's `Tx` type for the same table and relation kind.
 
 Two properties of the generated models matter to a write:
 
@@ -161,8 +165,9 @@ or the DAO, which golangci-lint checks. On top of the forms the tool allows, cod
   Use `Preload` for other association filters.
   The checker verifies that the tables connect. It cannot determine aggregate ownership.
   For `Joins`, GORM joins the association names and each selected column name with `__` to form
-  a result column alias. If any alias along the path would exceed PostgreSQL's 63-byte limit,
-  use `Preload`.
+  a result column alias. Use `Preload` if any alias along the path would exceed PostgreSQL's 63-byte
+  limit, a joined column name contains `__`, or GORM would look up the alias as a root column.
+  GORM checks root column names before interpreting `__` as a relationship separator.
 - **Use the generated model for a row or association the caller needs as a whole.** If a caller uses
   only a few fields of an inexpensive row, read the generated row and map the fields the caller
   uses at the boundary. Load only the associations the operation needs.
@@ -622,6 +627,12 @@ A CommandService test additionally verifies:
   unique `23505` → `ErrConflict`)
 
 Concurrency / lock contention cannot be reproduced with the default `testkit` helper: its `WithinTx` serializes transactions (a single tx rolled back at the end). A branch that only fires under genuinely concurrent connections — e.g. `Claim`'s `lock_timeout` `55P03` (lock_not_available) — needs a dedicated integration test that runs two independent `TransactionManager.Do` calls (two connections / transactions) so one holds the row lock while the other times out.
+
+#### DAO generation and identifiers
+
+- Test pure naming and column lookup rules without a database, including collisions and names that should stay as they are.
+- Generate models and query code from an isolated PostgreSQL schema. Compile the resulting code and read distinct rows
+  through the generated associations to check which foreign keys and columns the queries actually use.
 
 #### Coverage exceptions (infallible defensive branches)
 

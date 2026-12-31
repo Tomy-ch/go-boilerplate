@@ -5,8 +5,11 @@ import (
 	"go/constant"
 	"go/token"
 	"go/types"
+	"maps"
 	"slices"
 	"strings"
+
+	"go-boilerplate/internal/infrastructure/rdb/dao"
 )
 
 const (
@@ -180,9 +183,20 @@ func (c *checker) checkJoinAlias(at token.Pos, path string, t *table, join bool)
 	if !slices.ContainsFunc(c.op.joinAliases, func(u usage) bool { return u.name == alias }) {
 		c.op.joinAliases = append(c.op.joinAliases, usage{at: at, name: alias})
 	}
-	for column := range t.columns {
-		if len(alias)+len("__")+len(column) > maxName {
+	var rootColumns map[string]*column
+	if len(c.op.tables) > 0 {
+		rootColumns = c.op.tables[0].table.columns
+	}
+	for _, column := range slices.Sorted(maps.Keys(t.columns)) {
+		switch result := alias + "__" + column; {
+		case len(result) > maxName:
 			c.report(at, ruleAlias, "Joins の関連 "+alias+" は列の別名が 63 バイトを超えるため、Preload を使う")
+			return
+		case strings.Contains(column, "__"):
+			c.report(at, ruleAlias, "Joins の関連 "+alias+" の列 "+column+" に関連の区切りと同じ __ があるため、Preload を使う")
+			return
+		case rootColumns[result] != nil || rootColumns[dao.ColumnLookupName(result)] != nil:
+			c.report(at, ruleAlias, "Joins の列の別名 "+result+" が親の列として読まれるため、Preload を使う")
 			return
 		}
 	}

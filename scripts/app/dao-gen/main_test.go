@@ -14,8 +14,9 @@ import (
 )
 
 const (
-	oldFile = "app/model/old.gen.go"
-	newFile = "app/model/new.gen.go"
+	oldFile  = "app/model/old.gen.go"
+	newFile  = "app/model/new.gen.go"
+	newModel = "package model\ntype Row struct{}\n"
 )
 
 func put(t *testing.T, dir, name, content string) {
@@ -27,9 +28,16 @@ func put(t *testing.T, dir, name, content string) {
 
 func newOutDir(t *testing.T) string {
 	t.Helper()
-	outDir := filepath.Join(t.TempDir(), "gen")
+	outDir := newModuleOutDir(t)
 	put(t, outDir, oldFile, "old")
 	return outDir
+}
+
+func newModuleOutDir(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	put(t, root, "go.mod", "module example.com/dao-test\n")
+	return filepath.Join(root, "dao", "gen")
 }
 
 // files は、出力先の親の下にあるファイルを返します。出力先のほかに何かが残っていれば、空のディレクトリでも失敗にします。
@@ -73,14 +81,14 @@ func Test_run(t *testing.T) {
 				func() (config.Config, error) { return config.MockConfigForTest(t), nil },
 				func(dbCfg config.DatabaseConfig, dir string) error {
 					name = dbCfg.DBName()
-					put(t, dir, newFile, "new")
+					put(t, dir, newFile, newModel)
 					return nil
 				},
 			)
 
 			assert.Equal(t, 0, code)
 			assert.Equal(t, config.NewDatabaseConfig(config.MockConfigForTest(t)).DBName(), name)
-			assert.Equal(t, map[string]string{"gen/" + newFile: "new"}, files(t, outDir))
+			assert.Equal(t, map[string]string{"gen/" + newFile: newModel}, files(t, outDir))
 			assert.Empty(t, stderr.String())
 		})
 	})
@@ -121,21 +129,28 @@ func Test_rebuild(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("import を出力先のものに直し、前の生成物を残さない", func(t *testing.T) {
+		t.Run("一時出力の import でビルドし、入れ替え時に本来の import に直す", func(t *testing.T) {
 			t.Parallel()
 			outDir := newOutDir(t)
+			const queryFile = "app/query/query.gen.go"
+			const queryPrefix = "package query\nimport \"example.com/dao-test/dao/"
+			const querySuffix = "gen/app/model\"\nvar _ model.Row\n"
 			require.NoError(t, rebuild(outDir, func(dir string) error {
-				put(t, dir, newFile, `import "m/`+filepath.Base(filepath.Dir(dir))+`/gen/app/model"`)
+				put(t, dir, newFile, newModel)
+				put(t, dir, queryFile, queryPrefix+filepath.Base(filepath.Dir(dir))+"/"+querySuffix)
 				return nil
 			}))
-			assert.Equal(t, map[string]string{"gen/" + newFile: `import "m/gen/app/model"`}, files(t, outDir))
+			assert.Equal(t, map[string]string{
+				"gen/" + newFile:   newModel,
+				"gen/" + queryFile: queryPrefix + querySuffix,
+			}, files(t, outDir))
 		})
 
 		t.Run("出力先が無くても作る", func(t *testing.T) {
 			t.Parallel()
-			outDir := filepath.Join(t.TempDir(), "dao", "gen")
-			require.NoError(t, rebuild(outDir, func(dir string) error { put(t, dir, newFile, "new"); return nil }))
-			assert.Equal(t, map[string]string{"gen/" + newFile: "new"}, files(t, outDir))
+			outDir := newModuleOutDir(t)
+			require.NoError(t, rebuild(outDir, func(dir string) error { put(t, dir, newFile, newModel); return nil }))
+			assert.Equal(t, map[string]string{"gen/" + newFile: newModel}, files(t, outDir))
 		})
 	})
 
@@ -143,6 +158,21 @@ func Test_rebuild(t *testing.T) {
 		t.Parallel()
 
 		before := map[string]string{"gen/" + oldFile: "old"}
+
+		t.Run("生成物がコンパイルできなければ、理由を返して前の生成物をそのまま残す", func(t *testing.T) {
+			t.Parallel()
+			outDir := newOutDir(t)
+			err := rebuild(outDir, func(dir string) error {
+				put(t, dir, "app/query/items.gen.go", `package query
+type items struct{ Table int }
+func (q items) Table() {}
+`)
+				return nil
+			})
+			require.ErrorIs(t, err, errBuild)
+			require.ErrorContains(t, err, "field and method with the same name Table")
+			assert.Equal(t, before, files(t, outDir))
+		})
 
 		t.Run("書きかけで失敗したら、前の生成物をそのまま残す", func(t *testing.T) {
 			t.Parallel()
@@ -170,7 +200,14 @@ func Test_rebuild(t *testing.T) {
 		t.Run("何も生成しなければ失敗し、前の生成物をそのまま残す", func(t *testing.T) {
 			t.Parallel()
 			outDir := newOutDir(t)
-			require.Error(t, rebuild(outDir, func(string) error { return nil }))
+			require.ErrorIs(t, rebuild(outDir, func(string) error { return nil }), errBuild)
+			assert.Equal(t, before, files(t, outDir))
+		})
+
+		t.Run("生成先を作るだけなら失敗し、前の生成物をそのまま残す", func(t *testing.T) {
+			t.Parallel()
+			outDir := newOutDir(t)
+			require.ErrorIs(t, rebuild(outDir, func(dir string) error { return os.MkdirAll(dir, 0o750) }), errEmptyOutput)
 			assert.Equal(t, before, files(t, outDir))
 		})
 
@@ -204,6 +241,13 @@ func Test_moveImports(t *testing.T) {
 		t.Run("生成物が無ければ失敗する", func(t *testing.T) {
 			t.Parallel()
 			require.ErrorContains(t, moveImports(filepath.Join(t.TempDir(), "none"), "tmp-1"), "failed to open the generated files")
+		})
+
+		t.Run("生成ファイル以外しか無ければ失敗する", func(t *testing.T) {
+			t.Parallel()
+			outDir := t.TempDir()
+			put(t, outDir, "app/model/model.go", newModel)
+			require.ErrorIs(t, moveImports(outDir, "tmp-1"), errEmptyOutput)
 		})
 	})
 }

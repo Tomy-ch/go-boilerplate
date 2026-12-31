@@ -31,7 +31,7 @@ var (
 	ErrOpen         = xerrors.New("failed to open database")
 	ErrMissingTable = xerrors.New("a system table is missing; apply the migrations first")
 	ErrUnknownType  = xerrors.New("a column has a type the generator does not map")
-	ErrNameConflict = xerrors.New("tables would be generated under the same name")
+	ErrNameConflict = xerrors.New("a generated name would collide")
 )
 
 // Run は、dbCfg の DB の既定のスキーマの表を読み、空の outDir の下の system と app に、model と DAO を書きます。

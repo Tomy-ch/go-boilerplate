@@ -140,6 +140,12 @@ func run(q Query) { q.Cart.WithContext(WithQueryName(nil,"cart")).`
 	return func(t *testing.T) {
 		t.Parallel()
 		code := source
+		if colliding, ok := strings.CutPrefix(expr, "item-collision:"); ok {
+			const rootColumn = `type CartItem struct { JoinedID int "gorm:\"column:cart__id;type:int\""; `
+			code = strings.Replace(code, "type CartItem struct {", rootColumn, 1)
+			code = strings.Replace(code, "type cartItem struct {", "type cartItem struct { JoinedID field.Int;", 1)
+			expr = "item:" + colliding
+		}
 		if strings.HasPrefix(expr, "item:") {
 			code = strings.Replace(code, "q.Cart.WithContext", "q.CartItem.WithContext", 1)
 			expr = strings.TrimPrefix(expr, "item:")
@@ -201,6 +207,8 @@ func Test_checker_followPath(t *testing.T) {
 		t.Run("結合で別名が長すぎる経路を先読みする", associationCase("item:Preload("+nested+").Find()", true))
 		t.Run("親の別名が関連名と重なっても先読みは許可する",
 			associationCase("item-as-cart:Preload(q.CartItem.Cart).Find()", true))
+		t.Run("関連の列別名に当たる親の列があっても先読みできる",
+			associationCase("item-collision:Preload(q.CartItem.Cart).Find()", true))
 	})
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
@@ -208,6 +216,8 @@ func Test_checker_followPath(t *testing.T) {
 		t.Run("多段の結合で列の別名が長すぎる", associationCase("item:Joins("+nested+").Find()", false, ruleAlias))
 		t.Run("親の別名が関連の別名と重なる結合を拒否する",
 			associationCase("item-as-cart:Joins(q.CartItem.Cart).Find()", false, ruleAlias))
+		t.Run("関連の列別名が親の列として照合される結合を拒否する",
+			associationCase("item-collision:Joins(q.CartItem.Cart).Find()", false, ruleAlias))
 		t.Run("最終表の列が短くても途中の結合で列の別名が長すぎる",
 			associationCase("Joins(daoexpr.RelationPath(q.Cart.Parent, q.Cart.LatestItem)).Find()", false, ruleAlias))
 		t.Run("接続しない経路", associationCase("Preload(daoexpr.RelationPath(q.Cart.Items, q.Cart.Items)).Find()", false))
@@ -230,8 +240,16 @@ func Test_checker_checkJoinAlias(t *testing.T) {
 		t.Run("先読みの経路では列の別名を検査しない", func(t *testing.T) {
 			t.Parallel()
 			c, _ := newChecker(t)
-			target := &table{columns: map[string]*column{strings.Repeat("列", 19): {}}}
+			target := &table{columns: map[string]*column{strings.Repeat("列", 19): {}, "external__code": {}}}
 			c.checkJoinAlias(token.NoPos, ".A.Bbbb", target, false)
+			assert.Empty(t, c.rules())
+		})
+		t.Run("関連の別名と区切りの異なる親の列は重ならない", func(t *testing.T) {
+			t.Parallel()
+			c, _ := newChecker(t)
+			c.op.tables = []usage{{table: &table{columns: map[string]*column{"primary_owner_id": {}}}}}
+			target := &table{columns: map[string]*column{"id": {}}}
+			c.checkJoinAlias(token.NoPos, ".PrimaryOwner", target, true)
 			assert.Empty(t, c.rules())
 		})
 		t.Run("関連先が決まらなければ別名の違反は出さない", func(t *testing.T) {
@@ -244,6 +262,36 @@ func Test_checker_checkJoinAlias(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+		t.Run("結合先の列名に関連の区切りがあれば違反にする", func(t *testing.T) {
+			t.Parallel()
+			c, _ := newChecker(t)
+			target := &table{columns: map[string]*column{"external__code": {}}}
+			c.checkJoinAlias(token.NoPos, ".Owner", target, true)
+			require.Len(t, c.violations, 1)
+			assert.Equal(t, ruleAlias, c.violations[0].Rule)
+			assert.Contains(t, c.violations[0].Message, "external__code")
+			assert.Contains(t, c.violations[0].Message, "Preload を使う")
+		})
+		t.Run("関連の別名と同じ親の列を拒否する", func(t *testing.T) {
+			t.Parallel()
+			c, _ := newChecker(t)
+			c.op.tables = []usage{{table: &table{columns: map[string]*column{"PrimaryOwner__id": {}}}}}
+			target := &table{columns: map[string]*column{"id": {}}}
+			c.checkJoinAlias(token.NoPos, ".PrimaryOwner", target, true)
+			require.Len(t, c.violations, 1)
+			assert.Equal(t, ruleAlias, c.violations[0].Rule)
+			assert.Contains(t, c.violations[0].Message, "親の列として読まれる")
+		})
+		t.Run("GORMが親の列へ変換する関連の別名を拒否する", func(t *testing.T) {
+			t.Parallel()
+			c, _ := newChecker(t)
+			c.op.tables = []usage{{table: &table{columns: map[string]*column{"primary_owner__id": {}}}}}
+			target := &table{columns: map[string]*column{"id": {}}}
+			c.checkJoinAlias(token.NoPos, ".PrimaryOwner", target, true)
+			require.Len(t, c.violations, 1)
+			assert.Equal(t, ruleAlias, c.violations[0].Rule)
+			assert.Contains(t, c.violations[0].Message, "親の列として読まれる")
+		})
 		t.Run("多バイト文字の列を含む別名が64バイトなら違反にする", func(t *testing.T) {
 			t.Parallel()
 			c, _ := newChecker(t)

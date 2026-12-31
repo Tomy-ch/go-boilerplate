@@ -84,6 +84,46 @@ func caseContext(t *testing.T) context.Context {
 
 func (s samples) query(ctx context.Context) *query.Query { return query.Use(driver.Gorm(ctx, s.db)) }
 
+func TestReservedAssociationNames(t *testing.T) {
+	t.Parallel()
+
+	s := openSamples(t, newSchema(t))
+	ctx := caseContext(t)
+	_, err := s.db.Exec(ctx, `INSERT INTO accounts (id) VALUES (10), (20), (30), (40);
+INSERT INTO transfers (id, owner_id, table_id, table_name_id, with_context_id) VALUES (50, 10, 20, 30, 40)`)
+	require.NoError(t, err)
+
+	q := s.query(ctx).Transfer
+	row, err := q.WithContext(ctx).
+		Joins(q.TableByTableID, q.TableNameByTableNameID, q.WithContextByWithContextID).Where(q.ID.Eq(50)).Take()
+	require.NoError(t, err)
+	require.NotNil(t, row.TableByTableID)
+	require.NotNil(t, row.TableNameByTableNameID)
+	require.NotNil(t, row.WithContextByWithContextID)
+	assert.Equal(t, int64(20), row.TableByTableID.ID)
+	assert.Equal(t, int64(30), row.TableNameByTableNameID.ID)
+	assert.Equal(t, int64(40), row.WithContextByWithContextID.ID)
+}
+
+func TestAssociationQueryTypeNames(t *testing.T) {
+	t.Parallel()
+
+	s := openSamples(t, newSchema(t))
+	ctx := caseContext(t)
+	_, err := s.db.Exec(ctx, `INSERT INTO accounts (id) VALUES (10), (20), (30);
+INSERT INTO transfers (id, owner_id, approver_id, approver_tx_id) VALUES (40, 10, 20, 30)`)
+	require.NoError(t, err)
+
+	q := s.query(ctx).Transfer
+	row, err := q.WithContext(ctx).
+		Preload(q.ApproverByApproverID, q.ApproverTxByApproverTxID).Where(q.ID.Eq(40)).Take()
+	require.NoError(t, err)
+	require.NotNil(t, row.ApproverByApproverID)
+	require.NotNil(t, row.ApproverTxByApproverTxID)
+	assert.Equal(t, int64(20), row.ApproverByApproverID.ID)
+	assert.Equal(t, int64(30), row.ApproverTxByApproverTxID.ID)
+}
+
 func TestBelongsToDirection(t *testing.T) {
 	t.Parallel()
 
@@ -113,6 +153,40 @@ INSERT INTO transfers (id, owner_id) VALUES (30, 10)`)
 			require.NoError(t, err)
 			require.NotNil(t, row.Owner)
 			assert.Equal(t, int64(10), row.Owner.ID)
+		})
+	})
+}
+
+func TestAssociationColumnAliasCollision(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		s := openSamples(t, newSchema(t))
+		_, err := s.db.Exec(caseContext(t), `INSERT INTO accounts (id) VALUES (10), (20);
+INSERT INTO transfers (id, owner_id, approver_key, account__id) VALUES (30, 10, 20, 40)`)
+		require.NoError(t, err)
+
+		t.Run("Joinsの列別名が親の列と重なると、関連のIDが親の列に入る", func(t *testing.T) {
+			t.Parallel()
+			ctx := caseContext(t)
+			q := s.query(ctx).Transfer
+			row, err := q.WithContext(ctx).Joins(q.Account).Where(q.ID.Eq(30)).Take()
+			require.NoError(t, err)
+			assert.Equal(t, int64(20), row.AccountID)
+			assert.Nil(t, row.Account)
+		})
+
+		t.Run("先読みなら親の列と関連のIDをそれぞれ読み取れる", func(t *testing.T) {
+			t.Parallel()
+			ctx := caseContext(t)
+			q := s.query(ctx).Transfer
+			row, err := q.WithContext(ctx).Preload(q.Account).Where(q.ID.Eq(30)).Take()
+			require.NoError(t, err)
+			require.NotNil(t, row.Account)
+			assert.Equal(t, int64(40), row.AccountID)
+			assert.Equal(t, int64(20), row.Account.ID)
 		})
 	})
 }
