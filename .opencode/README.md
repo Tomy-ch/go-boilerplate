@@ -42,6 +42,11 @@ Before running Go tests or lint, consider the host load and concurrent agent
 work, including your own parallel sessions. Prefer CI when other sessions are
 active or the host is busy. If a local result is needed to proceed, use the
 smallest relevant check as described in [AGENTS.md](../AGENTS.md).
+For feature branch creation, use the existing fixed-argument wrapper:
+`sh .codex/scripts/git-switch-new.sh feature/<name> origin/release/<version>`.
+Resolve the base through the repository Git rules first. Pushes still use the
+`submit-pr` approval workflow; approve the specific destination rather than
+saving a wildcard permission for `git push`.
 
 ## Skills
 

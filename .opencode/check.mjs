@@ -28,6 +28,12 @@ for (const [command, expected] of [
   ["rg -n --pre example pattern scripts", "ask"],
   ["sed -n '1,120p' .opencode/plugins/repository/closed-loop.js", "ask"],
   ["make ai-opencode-check", "allow"],
+  ["make ai-gate-fix", "allow"],
+  ["make ai-go-test-scripts", "allow"],
+  ["make ai-go-test-scripts MAKEFLAGS=-i", "ask"],
+  ["sh .codex/scripts/git-switch-new.sh feature/example origin/release/v3.0.0", "allow"],
+  ["sh .codex/scripts/git-switch-new.sh release/v3.0.0 origin/release/v3.0.0", "ask"],
+  ["git push -u origin feature/example", "ask"],
   ["gofmt -w scripts/agent/closed-loop/report.go", "ask"],
 ]) {
   assert.equal(config.permissions.findLast((rule) =>
