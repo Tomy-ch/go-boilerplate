@@ -95,10 +95,11 @@ func foreignKeys(db *gorm.DB) (map[string][]relation, error) {
 FROM pg_constraint fk
 JOIN pg_class child ON child.oid = fk.conrelid
 JOIN pg_class parent ON parent.oid = fk.confrelid
+JOIN pg_namespace ns ON ns.oid = child.relnamespace
 CROSS JOIN LATERAL unnest(fk.conkey, fk.confkey) WITH ORDINALITY AS k(src, dst, ord)
 JOIN pg_attribute src ON src.attrelid = child.oid AND src.attnum = k.src
 JOIN pg_attribute dst ON dst.attrelid = parent.oid AND dst.attnum = k.dst
-WHERE fk.contype = 'f' AND child.relnamespace = current_schema()::regnamespace
+WHERE fk.contype = 'f' AND ns.nspname = current_schema()
   AND parent.relnamespace = child.relnamespace
 GROUP BY child.relname, parent.relname, fk.conname, fk.conrelid, fk.conkey
 ORDER BY child.relname, parent.relname, fk.conname`).Scan(&rows).Error; err != nil {
