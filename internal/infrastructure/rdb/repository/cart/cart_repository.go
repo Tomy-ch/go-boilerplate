@@ -123,13 +123,13 @@ func (r *repository) LockByIDs(ctx context.Context, ids []uuid.UUID) (cart.Carts
 		return nil, pgerror.NormalizeError(err)
 	}
 
-	carts := make(cart.Carts, 0, len(rows))
-	for _, row := range rows {
+	carts := make(cart.Carts, len(rows))
+	for i, row := range rows {
 		entity, rerr := rowToCart(row, row.Items)
 		if rerr != nil {
 			return nil, rerr
 		}
-		carts = append(carts, entity)
+		carts[i] = entity
 	}
 	return carts, nil
 }
@@ -206,8 +206,8 @@ func (r *repository) Update(ctx context.Context, c *cart.Cart) error {
 	}
 
 	items := c.Items()
-	productIDs := make([]uuid.UUID, 0, len(items))
-	for _, item := range items {
+	productIDs := make([]uuid.UUID, len(items))
+	for i, item := range items {
 		quantity, cerr := safecast.IntToInt32(item.Quantity())
 		if cerr != nil {
 			return xerrors.Wrap(cerr, "invalid cart item quantity")
@@ -233,7 +233,7 @@ func (r *repository) Update(ctx context.Context, c *cart.Cart) error {
 		if uerr != nil {
 			return pgerror.NormalizeError(uerr)
 		}
-		productIDs = append(productIDs, item.ProductID())
+		productIDs[i] = item.ProductID()
 	}
 
 	if len(productIDs) > 0 {
@@ -371,19 +371,19 @@ func rowToCart(row *model.Cart, itemRows []*model.CartItem) (*cart.Cart, error) 
 
 // toCartItems は、明細行を値オブジェクトへ変換します。
 func toCartItems(rows []*model.CartItem) ([]cart.CartItem, error) {
-	items := make([]cart.CartItem, 0, len(rows))
-	for _, row := range rows {
+	items := make([]cart.CartItem, len(rows))
+	for i, row := range rows {
 		price, err := toPrice(row.LastSeenPrice)
 		if err != nil {
 			return nil, pgerror.NormalizeReconstructError(err)
 		}
 
-		items = append(items, cart.NewCartItem(row.ID, cart.CartItemAttributes{
+		items[i] = cart.NewCartItem(row.ID, cart.CartItemAttributes{
 			ProductID:     row.ProductID,
 			Quantity:      int(row.Quantity),
 			AddedAt:       row.AddedAt,
 			LastSeenPrice: price,
-		}))
+		})
 	}
 	return items, nil
 }

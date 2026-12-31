@@ -1189,6 +1189,7 @@ func Test_repository_FindPublishedByID(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				insertProduct(ctx, t, testDB, publishedID, probeKeyword+"-PUB", new("説明"), 1999, statusInStock, categoryElectronics, new(base))
+				insertProductImagesForRead(ctx, t, testDB, mustParse(t, publishedID))
 
 				got, err := repo.FindPublishedByID(ctx, mustParse(t, publishedID))
 				require.NoError(t, err)
@@ -1208,6 +1209,10 @@ func Test_repository_FindPublishedByID(t *testing.T) {
 				// DB は timestamptz をローカルタイムゾーンで返すため、格納した瞬間の一致で比較する。
 				require.NotNil(t, got.PublishedAt())
 				assert.True(t, base.Equal(*got.PublishedAt()))
+				images := got.Images()
+				require.Len(t, images, 2)
+				assert.Equal(t, "products/read-first.png", images[0].ImagePath())
+				assert.Equal(t, "products/read-last.png", images[1].ImagePath())
 			})
 		})
 	})
@@ -1222,6 +1227,34 @@ func Test_repository_FindPublishedByID(t *testing.T) {
 			assert.Nil(t, got)
 			requireUndefinedTable(t, err)
 			require.NotErrorIs(t, err, apperror.ErrNotFound)
+		})
+
+		t.Run("商品が見つかっても画像の取得に失敗すれば内部エラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			var statuses []string
+			schema := testkit.NewIsolatedSchema(t, "products", "product_statuses", "product_categories")
+			db := schema.Open(t, logging.NewTestLogger(t), func(record testkit.StatementRecord) {
+				statuses = append(statuses, record.Status)
+			})
+			isolated := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: db}
+			ctx := t.Context()
+			q := query.Use(driver.Gorm(ctx, db))
+			require.NoError(t, q.ProductStatus.WithContext(driver.WithQueryName(ctx, "product.test_insert_status")).
+				Create(&model.ProductStatus{
+					ID: mustParse(t, statusInStock), Name: "在庫あり", Code: 1, SortKey: 1, CreatedAt: base, UpdatedAt: base,
+				}))
+			require.NoError(t, q.ProductCategory.WithContext(driver.WithQueryName(ctx, "product.test_insert_category")).
+				Create(&model.ProductCategory{
+					ID: mustParse(t, categoryElectronics), Name: "電子機器", Code: 1, SortKey: 1, CreatedAt: base, UpdatedAt: base,
+				}))
+			insertProduct(ctx, t, db, publishedID, probeKeyword+"-PUB", nil, 1999, statusInStock, categoryElectronics, &base)
+
+			statuses = nil
+			got, err := isolated.FindPublishedByID(ctx, mustParse(t, publishedID))
+			assert.Nil(t, got)
+			requireUndefinedTable(t, err)
+			assert.Equal(t, []string{"success", "error"}, statuses)
 		})
 
 		t.Run("キャンセル済みコンテキストでは、NotFoundではなくErrCanceledへ正規化される", func(t *testing.T) {
@@ -2904,6 +2937,23 @@ func Test_repository_FindAllLowStock(t *testing.T) {
 			})
 		})
 
+		t.Run("在庫僅少商品の有効な画像だけを表示順に返す", func(t *testing.T) {
+			t.Parallel()
+			txm.WithinTx(func(ctx context.Context) {
+				insertProbeSet(ctx, t, testDB)
+				insertProductImagesForRead(ctx, t, testDB, mustParse(t, below))
+
+				products, err := repo.FindAllLowStock(ctx, probeLimit)
+				require.NoError(t, err)
+				got := findProbe(t, products, below)
+				require.NotNil(t, got)
+				images := got.Images()
+				require.Len(t, images, 2)
+				assert.Equal(t, "products/read-first.png", images[0].ImagePath())
+				assert.Equal(t, "products/read-last.png", images[1].ImagePath())
+			})
+		})
+
 		t.Run("limitが0の場合は空を返す", func(t *testing.T) {
 			t.Parallel()
 
@@ -3001,6 +3051,7 @@ func Test_repository_FindByIDs(t *testing.T) {
 	assertBatchProductFetchContract(
 		t, testDB,
 		"cccccccc-0000-4000-8002-", "FINDS", []string{}, repo.FindByIDs,
+		assertProductImagesPreloaded,
 	)
 }
 

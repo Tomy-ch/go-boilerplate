@@ -541,7 +541,9 @@ func Test_usecase_findGuestCartID(t *testing.T) {
 
 			guest := newGuestCart(t, now.Add(time.Hour))
 			cartRepo := mock_cart.NewMockRepository(gomock.NewController(t))
-			cartRepo.EXPECT().FindGuestCartRef(gomock.Any(), gomock.Any()).
+			token, err := cart.NewSessionToken(testSessionToken)
+			require.NoError(t, err)
+			cartRepo.EXPECT().FindGuestCartRef(gomock.Any(), token).
 				Return(cart.NewGuestCartRef(guest.ID(), guest.ExpiresAt()), nil)
 
 			u := newMergeUsecase(t, newPassthroughTx(t), cartRepo, now)

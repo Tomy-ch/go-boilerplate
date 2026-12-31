@@ -79,19 +79,22 @@ func Test_groupPurchaseDetails(t *testing.T) {
 			price := decimaltestkit.MustParse(t, "10")
 			rows := []*model.PurchaseDetail{
 				newDetailRow(t, "grp_d1", first, price),
-				newDetailRow(t, "grp_d2", first, price),
-				newDetailRow(t, "grp_d3", second, price),
+				newDetailRow(t, "grp_d2", second, price),
+				newDetailRow(t, "grp_d3", first, price),
+				newDetailRow(t, "grp_d4", first, price),
 			}
 
 			actual, err := groupPurchaseDetails(rows)
 			require.NoError(t, err)
 
 			require.Len(t, actual, 2)
-			require.Len(t, actual[first], 2)
+			require.Len(t, actual[first], 3)
 			assert.Equal(t, rows[0].ID, actual[first][0].ID())
-			assert.Equal(t, rows[1].ID, actual[first][1].ID())
+			assert.Equal(t, rows[2].ID, actual[first][1].ID())
+			assert.Equal(t, rows[3].ID, actual[first][2].ID())
+			assert.Equal(t, 3, cap(actual[first]))
 			require.Len(t, actual[second], 1)
-			assert.Equal(t, rows[2].ID, actual[second][0].ID())
+			assert.Equal(t, rows[1].ID, actual[second][0].ID())
 		})
 
 		t.Run("明細行が空の場合、空のマップを返す", func(t *testing.T) {

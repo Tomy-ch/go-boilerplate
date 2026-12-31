@@ -386,28 +386,46 @@ func Test_repository_FindGuestCartRef(t *testing.T) {
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
-		t.Run("期限切れのカートもIDと期限を返す", func(t *testing.T) {
+		t.Run("明細のある期限切れのカートを親行だけの1文で取得する", func(t *testing.T) {
 			t.Parallel()
-			txm.WithinTx(func(ctx context.Context) {
+			testkit.HoldSuiteSerialization(t, testDB)
+			var queries []testkit.ObservedQuery
+			db := testkit.NewObservedTestDB(t, func(q testkit.ObservedQuery) { queries = append(queries, q) })
+			observedRepo := New(db, observability.NewNoopTracerFactory(t))
+			err := newTxManager(t, db).Do(t.Context(), func(ctx context.Context) error {
 				c, err := domaincart.NewForGuest(mustNewUUID(t), newTestToken(t, "ref"), baseTime.Add(-time.Hour))
 				require.NoError(t, err)
-				require.NoError(t, repo.Create(ctx, c))
-				got, findErr := repo.FindGuestCartRef(ctx, *c.SessionToken())
-				require.NoError(t, findErr)
+				productID := insertProduct(ctx, t, db, "c4000000-0000-4000-8000-000000000012")
+				require.NoError(t, c.SetItem(domaincart.SetItemAttributes{ItemID: mustNewUUID(t), ProductID: productID, Quantity: 1}, baseTime))
+				require.NoError(t, observedRepo.Create(ctx, c))
+				require.NoError(t, observedRepo.Create(ctx, newGuestCart(t, "ref_other")))
+				queries = nil
+
+				got, err := observedRepo.FindGuestCartRef(ctx, *c.SessionToken())
+				require.NoError(t, err)
 				assert.Equal(t, c.ID(), got.ID())
 				assert.False(t, got.IsExpired(c.ExpiresAt()))
 				assert.True(t, got.IsExpired(c.ExpiresAt().Add(time.Nanosecond)))
+				assert.Equal(t, []testkit.ObservedQuery{{Name: "cart.find_guest_cart_ref", Status: "success"}}, queries)
+				return errRollbackRaceTx
 			})
+			require.ErrorIs(t, err, errRollbackRaceTx)
 		})
 	})
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
-		t.Run("トークンに対応する行が無ければNotFoundを返す", func(t *testing.T) {
+		t.Run("別トークンのカートだけがあればNotFoundを返す", func(t *testing.T) {
 			t.Parallel()
 			txm.WithinTx(func(ctx context.Context) {
+				require.NoError(t, repo.Create(ctx, newGuestCart(t, "ref_unrelated")))
 				_, err := repo.FindGuestCartRef(ctx, newTestToken(t, "ref_missing"))
 				require.ErrorIs(t, err, apperror.ErrNotFound)
 			})
+		})
+		t.Run("取得がキャンセルされた場合はErrCanceledを返す", func(t *testing.T) {
+			t.Parallel()
+			_, err := repo.FindGuestCartRef(canceledContext(t), newTestToken(t, "ref_canceled"))
+			require.ErrorIs(t, err, apperror.ErrCanceled)
 		})
 	})
 }
@@ -929,22 +947,47 @@ func Test_repository_EnsureOwnerCartID(t *testing.T) {
 
 	testDB := testkit.NewTestDB(t)
 	repo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: testDB}
-	txm := testkit.NewTestTransactionRunner(t)
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 		t.Run("初回は作成したID、競合時は既存IDを返す", func(t *testing.T) {
 			t.Parallel()
-			txm.WithinTx(func(ctx context.Context) {
+			testkit.HoldSuiteSerialization(t, testDB)
+			var queries []testkit.ObservedQuery
+			db := testkit.NewObservedTestDB(t, func(q testkit.ObservedQuery) { queries = append(queries, q) })
+			observedRepo := New(db, observability.NewNoopTracerFactory(t))
+			err := newTxManager(t, db).Do(t.Context(), func(ctx context.Context) error {
 				ownerID := mustParse(t, seedUserID)
 				candidate := newOwnerCart(t, ownerID)
-				created, err := repo.EnsureOwnerCartID(ctx, candidate)
+				queries = nil
+				created, err := observedRepo.EnsureOwnerCartID(ctx, candidate)
 				require.NoError(t, err)
 				assert.Equal(t, candidate.ID(), created)
+				assert.Equal(t, []testkit.ObservedQuery{{Name: "cart.create_owner_if_absent", Status: "success"}}, queries)
 
-				existing, err := repo.EnsureOwnerCartID(ctx, newOwnerCart(t, ownerID))
+				productID := insertProduct(ctx, t, db, "c4000000-0000-4000-8000-000000000013")
+				attrs := domaincart.SetItemAttributes{ItemID: mustNewUUID(t), ProductID: productID, Quantity: 1}
+				require.NoError(t, candidate.SetItem(attrs, baseTime))
+				require.NoError(t, observedRepo.Update(ctx, candidate))
+
+				queries = nil
+				existing, err := observedRepo.EnsureOwnerCartID(ctx, newOwnerCart(t, ownerID))
 				require.NoError(t, err)
 				assert.Equal(t, created, existing)
+				assert.Equal(t, []testkit.ObservedQuery{{Name: "cart.create_owner_if_absent", Status: "success"}}, queries)
+				return errRollbackRaceTx
+			})
+			require.ErrorIs(t, err, errRollbackRaceTx)
+		})
+	})
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("所有者が存在しなければゼロIDとErrInvalidArgumentを返す", func(t *testing.T) {
+			t.Parallel()
+			testkit.NewTestTransactionRunner(t).WithinTx(func(ctx context.Context) {
+				id, err := repo.EnsureOwnerCartID(ctx, newOwnerCart(t, mustNewUUID(t)))
+				require.ErrorIs(t, err, apperror.ErrInvalidArgument)
+				assert.Equal(t, uuid.UUID{}, id)
 			})
 		})
 	})

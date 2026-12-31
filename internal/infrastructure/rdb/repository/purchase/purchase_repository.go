@@ -35,13 +35,6 @@ type (
 
 		StatusCode int16 `gorm:"column:status_code"`
 	}
-
-	joinedPurchaseDetail struct {
-		model.Purchase
-
-		StatusCode int16  `gorm:"column:status_code"`
-		StatusName string `gorm:"column:status_name"`
-	}
 )
 
 // New は、purchase.Repository の RDB 実装を生成して返します。
@@ -98,26 +91,12 @@ func (r *repository) FindByID(ctx context.Context, id uuid.UUID) (*purchase.Purc
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	q := query.Use(driver.Gorm(ctx, r.db))
-	var rows []joinedPurchase
-	err := q.Purchase.WithContext(driver.WithQueryName(ctx, "purchase.find_by_id")).
-		Select(q.Purchase.ALL, q.PurchaseStatus.Code.As("status_code")).
-		Join(q.PurchaseStatus, q.Purchase.StatusID.EqCol(q.PurchaseStatus.ID)).
-		Where(q.Purchase.ID.Eq(id)).
-		Scan(&rows)
-	if err != nil {
-		return nil, pgerror.NormalizeError(err)
-	}
-	if len(rows) == 0 {
-		return nil, xerrors.Wrap(apperror.ErrNotFound, purchaseNotFoundMessage)
-	}
-
-	details, err := r.findDetails(ctx, rows[0].ID)
+	row, details, err := r.loadPurchaseWithDetails(ctx, id)
 	if err != nil {
 		return nil, err
 	}
 
-	return rowToPurchase(rows[0], details)
+	return rowToPurchase(joinedPurchase{Purchase: *row, StatusCode: row.Status.Code}, details)
 }
 
 // LockByCode は、購入コードで引いた購入行のみ悲観ロックし、その後に読み直した内容を明細込みで再構築して返します。
@@ -302,7 +281,14 @@ func (r *repository) FindShippable(ctx context.Context, limit int32) (purchase.P
 }
 
 func groupPurchaseDetails(rows []*model.PurchaseDetail) (map[uuid.UUID][]purchase.PurchaseDetail, error) {
-	grouped := make(map[uuid.UUID][]purchase.PurchaseDetail)
+	counts := make(map[uuid.UUID]int)
+	for _, row := range rows {
+		counts[row.PurchaseID]++
+	}
+	grouped := make(map[uuid.UUID][]purchase.PurchaseDetail, len(counts))
+	for id, count := range counts {
+		grouped[id] = make([]purchase.PurchaseDetail, 0, count)
+	}
 	for _, row := range rows {
 		detail, err := rowToPurchaseDetail(row)
 		if err != nil {
@@ -318,44 +304,30 @@ func (r *repository) FindDetailByID(ctx context.Context, id uuid.UUID) (*purchas
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	q := query.Use(driver.Gorm(ctx, r.db))
-	var rows []joinedPurchaseDetail
-	err := q.Purchase.WithContext(driver.WithQueryName(ctx, "purchase.find_detail_by_id")).
-		Select(q.Purchase.ALL, q.PurchaseStatus.Code.As("status_code"), q.PurchaseStatus.Name.As("status_name")).
-		Join(q.PurchaseStatus, q.Purchase.StatusID.EqCol(q.PurchaseStatus.ID)).
-		Where(q.Purchase.ID.Eq(id)).
-		Scan(&rows)
-	if err != nil {
-		return nil, pgerror.NormalizeError(err)
-	}
-	if len(rows) == 0 {
-		return nil, xerrors.Wrap(apperror.ErrNotFound, purchaseNotFoundMessage)
-	}
-
-	details, err := r.findDetails(ctx, rows[0].ID)
+	row, details, err := r.loadPurchaseWithDetails(ctx, id)
 	if err != nil {
 		return nil, err
 	}
 
 	return &purchase.Detail{
-		ID:             rows[0].ID,
-		Code:           rows[0].Code,
-		UserID:         rows[0].UserID,
-		StatusID:       rows[0].StatusID,
-		StatusCode:     int(rows[0].StatusCode),
-		StatusName:     rows[0].StatusName,
-		SubtotalAmount: int(rows[0].SubtotalAmount),
-		CouponID:       rows[0].CouponID,
-		DiscountAmount: int(rows[0].DiscountAmount),
-		TaxAmount:      int(rows[0].TaxAmount),
-		ShippingFee:    int(rows[0].ShippingFee),
-		TotalAmount:    int(rows[0].TotalAmount),
+		ID:             row.ID,
+		Code:           row.Code,
+		UserID:         row.UserID,
+		StatusID:       row.StatusID,
+		StatusCode:     int(row.Status.Code),
+		StatusName:     row.Status.Name,
+		SubtotalAmount: int(row.SubtotalAmount),
+		CouponID:       row.CouponID,
+		DiscountAmount: int(row.DiscountAmount),
+		TaxAmount:      int(row.TaxAmount),
+		ShippingFee:    int(row.ShippingFee),
+		TotalAmount:    int(row.TotalAmount),
 		Details:        details,
-		OrderedAt:      rows[0].OrderedAt,
-		PaidAt:         rows[0].PaidAt,
-		CanceledAt:     rows[0].CanceledAt,
-		ShippedAt:      rows[0].ShippedAt,
-		DeliveredAt:    rows[0].DeliveredAt,
+		OrderedAt:      row.OrderedAt,
+		PaidAt:         row.PaidAt,
+		CanceledAt:     row.CanceledAt,
+		ShippedAt:      row.ShippedAt,
+		DeliveredAt:    row.DeliveredAt,
 	}, nil
 }
 
@@ -456,16 +428,26 @@ func (r *repository) insertDetails(ctx context.Context, p *purchase.Purchase) er
 	return nil
 }
 
-func (r *repository) findDetails(ctx context.Context, id uuid.UUID) ([]purchase.PurchaseDetail, error) {
+func (r *repository) loadPurchaseWithDetails(ctx context.Context, id uuid.UUID) (*model.Purchase, []purchase.PurchaseDetail, error) {
 	q := query.Use(driver.Gorm(ctx, r.db))
-	rows, err := q.PurchaseDetail.WithContext(driver.WithQueryName(ctx, "purchase.find_details")).
-		Where(q.PurchaseDetail.PurchaseID.Eq(id)).
-		Order(q.PurchaseDetail.ID).
-		Find()
+	row, err := q.Purchase.WithContext(driver.WithQueryName(ctx, "purchase.find_with_details_by_id")).
+		Joins(q.Purchase.Status).
+		Preload(q.Purchase.Details.Order(q.PurchaseDetail.ID)).
+		Where(q.Purchase.ID.Eq(id)).
+		Take()
 	if err != nil {
-		return nil, pgerror.NormalizeError(err)
+		return nil, nil, pgerror.NormalizeError(err)
 	}
-	return rowsToPurchaseDetails(rows)
+	if row.Status == nil {
+		return nil, nil, xerrors.Wrap(apperror.ErrInternal, "required purchase status is missing")
+	}
+
+	details, err := rowsToPurchaseDetails(row.Details)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	return row, details, nil
 }
 
 func rowToPurchase(row joinedPurchase, details []purchase.PurchaseDetail) (*purchase.Purchase, error) {
