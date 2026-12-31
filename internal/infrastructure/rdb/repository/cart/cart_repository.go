@@ -62,21 +62,13 @@ func (r *repository) FindGuestCartRef(ctx context.Context, token cart.SessionTok
 	defer endSpan()
 
 	q := query.Use(driver.Gorm(ctx, r.db))
-	var rows []struct {
-		ID        uuid.UUID `gorm:"column:id"`
-		ExpiresAt time.Time `gorm:"column:expires_at"`
-	}
-	err := q.Cart.WithContext(driver.WithQueryName(ctx, "cart.find_guest_cart_ref")).
-		Select(q.Cart.ID, q.Cart.ExpiresAt).
+	row, err := q.Cart.WithContext(driver.WithQueryName(ctx, "cart.find_guest_cart_ref")).
 		Where(q.Cart.SessionToken.Eq(token.Value())).
-		Scan(&rows)
+		Take()
 	if err != nil {
 		return cart.GuestCartRef{}, pgerror.NormalizeError(err)
 	}
-	if len(rows) == 0 {
-		return cart.GuestCartRef{}, xerrors.Wrap(apperror.ErrNotFound, "cart not found")
-	}
-	return cart.GuestCartRef{ID: rows[0].ID, ExpiresAt: rows[0].ExpiresAt}, nil
+	return cart.GuestCartRef{ID: row.ID, ExpiresAt: row.ExpiresAt}, nil
 }
 
 // FindByOwnerID は、所有者からカートを明細込みで再構築して返します。
