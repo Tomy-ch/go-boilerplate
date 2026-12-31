@@ -143,6 +143,7 @@ func run(q Query) { q.Cart.WithContext(WithQueryName(nil,"cart")).`
 		if colliding, ok := strings.CutPrefix(expr, "item-collision:"); ok {
 			const rootColumn = `type CartItem struct { JoinedID int "gorm:\"column:cart__id;type:int\""; `
 			code = strings.Replace(code, "type CartItem struct {", rootColumn, 1)
+			code = strings.Replace(code, "type cartItem struct {", "type cartItem struct { JoinedID field.Int;", 1)
 			expr = "item:" + colliding
 		}
 		if strings.HasPrefix(expr, "item:") {
