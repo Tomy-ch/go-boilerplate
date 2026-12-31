@@ -112,11 +112,15 @@ func Test_repository_FindByID(t *testing.T) {
 		t.Run("購入と明細を取得し集約へ再構築する", func(t *testing.T) {
 			t.Parallel()
 
-			txm.WithinTx(func(ctx context.Context) {
-				purchaseID, _, productID := insertPurchaseWithDetail(ctx, t, testDB, "d1000000-0000-4000-8000-000000000001")
+			db, queries := observePurchaseRead(t, testDB)
+			observedRepo := &repository{tracer: lt, db: db}
+			err := newTxManager(t, db).Do(t.Context(), func(ctx context.Context) error {
+				purchaseID, _, productID := insertPurchaseWithDetail(ctx, t, db, "d1000000-0000-4000-8000-000000000001")
 
-				got, err := repo.FindByID(ctx, purchaseID)
+				*queries = nil
+				got, err := observedRepo.FindByID(ctx, purchaseID)
 				require.NoError(t, err)
+				assertPurchaseReadQueries(t, *queries)
 				assert.Equal(t, purchaseID, got.ID())
 				assert.Equal(t, mustParse(t, seedUnprocessedSID), got.StatusID())
 				assert.Equal(t, 176500, got.TotalAmount())
@@ -124,7 +128,9 @@ func Test_repository_FindByID(t *testing.T) {
 				require.Len(t, got.Details(), 1)
 				assert.Equal(t, productID, got.Details()[0].ProductID())
 				assert.Equal(t, "80000", got.Details()[0].UnitPrice().String())
+				return errRollbackTx
 			})
+			require.ErrorIs(t, err, errRollbackTx)
 		})
 	})
 
@@ -225,19 +231,23 @@ func Test_repository_FindDetailByID(t *testing.T) {
 		t.Run("配達済みの購入の全部の項目と、IDの順の明細を返す", func(t *testing.T) {
 			t.Parallel()
 
-			txm.WithinTx(func(ctx context.Context) {
+			db, queries := observePurchaseRead(t, testDB)
+			observedRepo := &repository{tracer: lt, db: db}
+			err := newTxManager(t, db).Do(t.Context(), func(ctx context.Context) error {
 				id, couponID := mustParse(t, "ef000000-0000-4000-8000-000000000001"), mustParse(t, "ec000000-0000-4000-8000-000000000002")
-				couponfixture.InsertCoupon(ctx, t, testDB, couponfixture.Coupon{ID: couponID})
+				couponfixture.InsertCoupon(ctx, t, db, couponfixture.Coupon{ID: couponID})
 				row := newStoredPurchase(t, "detail-delivered")
 				row.StatusID = mustParse(t, seedDeliveredID)
 				row.ShippedAt, row.DeliveredAt = new(row.OrderedAt.Add(3*time.Hour)), new(row.OrderedAt.Add(4*time.Hour))
 				row.CouponID, row.DiscountAmount = &couponID, 77
 				first, second := newStoredDetails(t, "1")
-				insertStoredPurchase(ctx, t, testDB, id, row, second, first)
+				insertStoredPurchase(ctx, t, db, id, row, second, first)
 
-				got, err := repo.FindDetailByID(ctx, id)
+				*queries = nil
+				got, err := observedRepo.FindDetailByID(ctx, id)
 
 				require.NoError(t, err)
+				assertPurchaseReadQueries(t, *queries)
 				assert.Equal(t, []storedDetail{first, second}, snapshotDetails(got.Details))
 				got.Details = nil
 				got.OrderedAt, got.PaidAt = got.OrderedAt.UTC(), utcPtr(got.PaidAt)
@@ -260,7 +270,9 @@ func Test_repository_FindDetailByID(t *testing.T) {
 					ShippedAt:      row.ShippedAt,
 					DeliveredAt:    row.DeliveredAt,
 				}, got)
+				return errRollbackTx
 			})
+			require.ErrorIs(t, err, errRollbackTx)
 		})
 
 		t.Run("キャンセル済みの購入はキャンセル日時を返し、クーポンが無ければnilにする", func(t *testing.T) {
@@ -1269,6 +1281,22 @@ func Test_repository_FindStatusesByUserID(t *testing.T) {
 	})
 }
 
+func observePurchaseRead(t *testing.T, testDB driver.DatabaseDriver) (driver.DatabaseDriver, *[]testkit.ObservedQuery) {
+	t.Helper()
+	testkit.HoldSuiteSerialization(t, testDB)
+	var queries []testkit.ObservedQuery
+	db := testkit.NewObservedTestDB(t, func(q testkit.ObservedQuery) { queries = append(queries, q) })
+	return db, &queries
+}
+
+func assertPurchaseReadQueries(t *testing.T, queries []testkit.ObservedQuery) {
+	t.Helper()
+	assert.Equal(t, []testkit.ObservedQuery{
+		{Name: "purchase.find_with_details_by_id", Status: "success"},
+		{Name: "purchase.find_with_details_by_id", Status: "success"},
+	}, queries)
+}
+
 func Test_repository_loadPurchaseWithDetails(t *testing.T) {
 	t.Parallel()
 
@@ -1293,10 +1321,7 @@ func Test_repository_loadPurchaseWithDetails(t *testing.T) {
 				require.NoError(t, err)
 				assert.Equal(t, target, row.ID)
 				assert.Equal(t, []storedDetail{first, second}, snapshotDetails(details))
-				assert.Equal(t, []testkit.ObservedQuery{
-					{Name: "purchase.find_with_details_by_id", Status: "success"},
-					{Name: "purchase.find_with_details_by_id", Status: "success"},
-				}, queries)
+				assertPurchaseReadQueries(t, queries)
 				return errRollbackTx
 			})
 			require.ErrorIs(t, err, errRollbackTx)

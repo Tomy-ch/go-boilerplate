@@ -184,11 +184,15 @@ func Test_repository_findImagesByProductIDs(t *testing.T) {
 				}
 				for _, displaySort := range []int16{3, 1, 2} {
 					for _, id := range []uuid.UUID{idA, idB} {
+						path := "products/a.png"
+						if id == idB {
+							path = "products/b.png"
+						}
 						imageID, err := uuid.New()
 						require.NoError(t, err)
 						require.NoError(t, q.ProductImage.WithContext(driver.WithQueryName(ctx, "product.test_insert_image")).
 							Omit(q.ProductImage.CreatedAt, q.ProductImage.UpdatedAt).
-							Create(&model.ProductImage{ID: imageID, ProductID: id, ImagePath: "products/a.png", DisplaySort: displaySort}))
+							Create(&model.ProductImage{ID: imageID, ProductID: id, ImagePath: path, DisplaySort: displaySort}))
 					}
 				}
 
@@ -200,6 +204,12 @@ func Test_repository_findImagesByProductIDs(t *testing.T) {
 				assert.Equal(t, []int{1, 2, 3}, displaySorts(got[idB]))
 				assert.Equal(t, 3, cap(got[idA]))
 				assert.Equal(t, 3, cap(got[idB]))
+				for _, img := range got[idA] {
+					assert.Equal(t, "products/a.png", img.ImagePath())
+				}
+				for _, img := range got[idB] {
+					assert.Equal(t, "products/b.png", img.ImagePath())
+				}
 			})
 		})
 
@@ -577,57 +587,75 @@ func Test_repository_buildProducts(t *testing.T) {
 	})
 }
 
-func TestFindByIDsPreloadsImages(t *testing.T) {
-	t.Parallel()
+func insertProductImagesForRead(ctx context.Context, t *testing.T, db driver.DatabaseDriver, productID uuid.UUID) {
+	t.Helper()
+	q := query.Use(driver.Gorm(ctx, db))
+	require.NoError(t, q.ProductImage.WithContext(driver.WithQueryName(ctx, "product.test_insert_read_images")).
+		Omit(q.ProductImage.CreatedAt, q.ProductImage.UpdatedAt).
+		Create(
+			&model.ProductImage{
+				ID: uuidtestkit.NewTestFromSalt(t, "read_last"), ProductID: productID,
+				ImagePath: "products/read-last.png", DisplaySort: 2,
+			},
+			&model.ProductImage{
+				ID: uuidtestkit.NewTestFromSalt(t, "read_first"), ProductID: productID,
+				ImagePath: "products/read-first.png", DisplaySort: 1,
+			},
+			&model.ProductImage{
+				ID: uuidtestkit.NewTestFromSalt(t, "read_deleted"), ProductID: productID,
+				ImagePath: "products/read-deleted.png", DisplaySort: 3, DeletedAt: new(testCreatedAt),
+			},
+		))
+}
 
-	t.Run("正常系", func(t *testing.T) {
+func assertProductImagesPreloaded(t *testing.T) {
+	t.Helper()
+
+	t.Run("複数の商品と有効な画像を計2文で表示順どおりに読む", func(t *testing.T) {
 		t.Parallel()
-		t.Run("複数の商品と有効な画像を計2文で表示順どおりに読む", func(t *testing.T) {
-			t.Parallel()
-			testkit.HoldSuiteSerialization(t, testkit.NewTestDB(t))
-			var observed []testkit.ObservedQuery
-			db := testkit.NewObservedTestDB(t, func(q testkit.ObservedQuery) { observed = append(observed, q) })
-			repo := New(db, observability.NewNoopTracerFactory(t))
-			err := newRaceTxManager(t, db).Do(t.Context(), func(ctx context.Context) error {
-				first := uuidtestkit.NewTestFromSalt(t, "preload_images_first")
-				second := uuidtestkit.NewTestFromSalt(t, "preload_images_second")
-				removed := newImage(t, "preload_images_removed", "products/removed.png", 3)
-				require.NoError(t, repo.Create(ctx, newProductWithImages(t, first, []domainproduct.Image{
-					newImage(t, "preload_images_last", "products/last.png", 2),
-					newImage(t, "preload_images_first_image", "products/first.png", 1),
-					removed,
-				})))
-				require.NoError(t, repo.Create(ctx, newProductWithImages(t, second, nil)))
-				q := query.Use(driver.Gorm(ctx, db))
-				_, deleteErr := q.ProductImage.WithContext(driver.WithQueryName(ctx, "test.mark_image_deleted")).
-					Where(q.ProductImage.ID.Eq(removed.ID())).
-					UpdateSimple(q.ProductImage.DeletedAt.Value(testCreatedAt))
-				require.NoError(t, deleteErr)
+		testkit.HoldSuiteSerialization(t, testkit.NewTestDB(t))
+		var observed []testkit.ObservedQuery
+		db := testkit.NewObservedTestDB(t, func(q testkit.ObservedQuery) { observed = append(observed, q) })
+		repo := New(db, observability.NewNoopTracerFactory(t))
+		err := newRaceTxManager(t, db).Do(t.Context(), func(ctx context.Context) error {
+			first := uuidtestkit.NewTestFromSalt(t, "preload_images_first")
+			second := uuidtestkit.NewTestFromSalt(t, "preload_images_second")
+			removed := newImage(t, "preload_images_removed", "products/removed.png", 3)
+			require.NoError(t, repo.Create(ctx, newProductWithImages(t, first, []domainproduct.Image{
+				newImage(t, "preload_images_last", "products/last.png", 2),
+				newImage(t, "preload_images_first_image", "products/first.png", 1),
+				removed,
+			})))
+			require.NoError(t, repo.Create(ctx, newProductWithImages(t, second, nil)))
+			q := query.Use(driver.Gorm(ctx, db))
+			_, deleteErr := q.ProductImage.WithContext(driver.WithQueryName(ctx, "test.mark_image_deleted")).
+				Where(q.ProductImage.ID.Eq(removed.ID())).
+				UpdateSimple(q.ProductImage.DeletedAt.Value(testCreatedAt))
+			require.NoError(t, deleteErr)
 
-				observed = nil
-				products, findErr := repo.FindByIDs(ctx, []uuid.UUID{first, second})
-				require.NoError(t, findErr)
-				require.Len(t, products, 2)
-				assert.Equal(t, []testkit.ObservedQuery{
-					{Name: "product.find_by_ids", Status: "success"},
-					{Name: "product.find_by_ids", Status: "success"},
-				}, observed)
+			observed = nil
+			products, findErr := repo.FindByIDs(ctx, []uuid.UUID{first, second})
+			require.NoError(t, findErr)
+			assert.Len(t, products, 2)
+			assert.Equal(t, []testkit.ObservedQuery{
+				{Name: "product.find_by_ids", Status: "success"},
+				{Name: "product.find_by_ids", Status: "success"},
+			}, observed)
 
-				byID := make(map[uuid.UUID]*domainproduct.Product, len(products))
-				for _, p := range products {
-					byID[p.ID()] = p
-				}
-				require.Contains(t, byID, first)
-				require.Contains(t, byID, second)
-				images := byID[first].Images()
-				require.Len(t, images, 2)
-				assert.Equal(t, "products/first.png", images[0].ImagePath())
-				assert.Equal(t, "products/last.png", images[1].ImagePath())
-				assert.Empty(t, byID[second].Images())
-				return errRollbackHolderTx
-			})
-			require.ErrorIs(t, err, errRollbackHolderTx)
+			byID := make(map[uuid.UUID]*domainproduct.Product, len(products))
+			for _, p := range products {
+				byID[p.ID()] = p
+			}
+			require.Contains(t, byID, first)
+			require.Contains(t, byID, second)
+			images := byID[first].Images()
+			require.Len(t, images, 2)
+			assert.Equal(t, "products/first.png", images[0].ImagePath())
+			assert.Equal(t, "products/last.png", images[1].ImagePath())
+			assert.Empty(t, byID[second].Images())
+			return errRollbackHolderTx
 		})
+		require.ErrorIs(t, err, errRollbackHolderTx)
 	})
 }
 
@@ -657,9 +685,17 @@ func Test_relatedRowToProduct(t *testing.T) {
 	})
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
-		t.Run("必須の参照マスタが欠けていれば内部エラーを返す", func(t *testing.T) {
+		t.Run("カテゴリだけが欠けていればErrInternalを返す", func(t *testing.T) {
 			t.Parallel()
-			row := productsRow(t, uuidtestkit.NewTestFromSalt(t, "missing_master"))
+			row := productsRow(t, uuidtestkit.NewTestFromSalt(t, "missing_category"))
+			row.Status = &model.ProductStatus{Name: "在庫あり"}
+			_, err := relatedRowToProduct(&row)
+			require.ErrorIs(t, err, apperror.ErrInternal)
+		})
+		t.Run("状態だけが欠けていればErrInternalを返す", func(t *testing.T) {
+			t.Parallel()
+			row := productsRow(t, uuidtestkit.NewTestFromSalt(t, "missing_status"))
+			row.Category = &model.ProductCategory{Name: "電子機器"}
 			_, err := relatedRowToProduct(&row)
 			require.ErrorIs(t, err, apperror.ErrInternal)
 		})

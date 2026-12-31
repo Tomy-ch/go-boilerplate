@@ -365,15 +365,18 @@ func Test_repository_insertDetails(t *testing.T) {
 
 				assert.Equal(t, []testkit.ObservedQuery{{Name: "purchase.create_details", Status: "success"}}, queries)
 				assert.Equal(t, []int{250}, counter.Snapshot().Binds)
-				loaded, err := observedRepo.FindDetailByID(ctx, entity.ID())
-				require.NoError(t, err)
-				got := loaded.Details
-				require.Len(t, got, 50)
-				for i, want := range entity.Details() {
-					assert.Equal(t, want.ID(), got[i].ID())
-					assert.Equal(t, want.ProductID(), got[i].ProductID())
-					assert.Equal(t, want.Quantity(), got[i].Quantity())
-					assert.Equal(t, want.UnitPrice().Decimal().String(), got[i].UnitPrice().Decimal().String())
+				got := readDetails(ctx, t, observed, entity.ID())
+				assert.Len(t, got, 50)
+				byID := make(map[uuid.UUID]*model.PurchaseDetail, len(got))
+				for _, row := range got {
+					byID[row.ID] = row
+				}
+				for _, want := range entity.Details() {
+					require.Contains(t, byID, want.ID())
+					row := byID[want.ID()]
+					assert.Equal(t, want.ProductID(), row.ProductID)
+					assert.Equal(t, want.Quantity(), int(row.Quantity))
+					assert.Equal(t, want.UnitPrice().Decimal().String(), row.UnitPrice.String())
 				}
 				return errRollbackTx
 			})
