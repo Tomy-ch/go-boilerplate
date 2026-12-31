@@ -365,8 +365,9 @@ func Test_repository_insertDetails(t *testing.T) {
 
 				assert.Equal(t, []testkit.ObservedQuery{{Name: "purchase.create_details", Status: "success"}}, queries)
 				assert.Equal(t, []int{250}, counter.Snapshot().Binds)
-				got, err := observedRepo.findDetails(ctx, entity.ID())
+				loaded, err := observedRepo.FindDetailByID(ctx, entity.ID())
 				require.NoError(t, err)
+				got := loaded.Details
 				require.Len(t, got, 50)
 				for i, want := range entity.Details() {
 					assert.Equal(t, want.ID(), got[i].ID())

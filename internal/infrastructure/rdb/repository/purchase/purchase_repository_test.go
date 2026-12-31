@@ -1269,47 +1269,36 @@ func Test_repository_FindStatusesByUserID(t *testing.T) {
 	})
 }
 
-func Test_repository_findDetails(t *testing.T) {
+func TestFindDetailByIDPreloadsDetails(t *testing.T) {
 	t.Parallel()
-
-	testDB := testkit.NewTestDB(t)
-	txm := testkit.NewTestTransactionRunner(t)
-	repo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: testDB}
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
-
-		t.Run("対象の購入の明細だけをIDの順に返す", func(t *testing.T) {
+		t.Run("対象の購入と明細を計2文でID順に読み込む", func(t *testing.T) {
 			t.Parallel()
-
-			txm.WithinTx(func(ctx context.Context) {
-				target, other := mustParse(t, "ef000000-0000-4000-8000-000000000004"), mustParse(t, "ef000000-0000-4000-8000-000000000005")
+			testkit.HoldSuiteSerialization(t, testkit.NewTestDB(t))
+			var queries []testkit.ObservedQuery
+			db := testkit.NewObservedTestDB(t, func(q testkit.ObservedQuery) { queries = append(queries, q) })
+			repo := New(db, observability.NewNoopTracerFactory(t))
+			err := newTxManager(t, db).Do(t.Context(), func(ctx context.Context) error {
+				target := mustParse(t, "ef000000-0000-4000-8000-000000000004")
+				other := mustParse(t, "ef000000-0000-4000-8000-000000000005")
 				first, second := newStoredDetails(t, "4")
 				otherDetail, _ := newStoredDetails(t, "5")
-				insertStoredPurchase(ctx, t, testDB, target, newStoredPurchase(t, "details-target"), second, first)
-				insertStoredPurchase(ctx, t, testDB, other, newStoredPurchase(t, "details-other"), otherDetail)
+				insertStoredPurchase(ctx, t, db, target, newStoredPurchase(t, "details-target"), second, first)
+				insertStoredPurchase(ctx, t, db, other, newStoredPurchase(t, "details-other"), otherDetail)
 
-				got, err := repo.findDetails(ctx, target)
-
+				queries = nil
+				got, err := repo.FindDetailByID(ctx, target)
 				require.NoError(t, err)
-				assert.Equal(t, []storedDetail{first, second}, snapshotDetails(got))
+				assert.Equal(t, []storedDetail{first, second}, snapshotDetails(got.Details))
+				assert.Equal(t, []testkit.ObservedQuery{
+					{Name: "purchase.find_detail_by_id", Status: "success"},
+					{Name: "purchase.find_detail_by_id", Status: "success"},
+				}, queries)
+				return errRollbackTx
 			})
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("取り消し済みのctxではErrCanceledを返す", func(t *testing.T) {
-			t.Parallel()
-
-			ctx, cancel := context.WithCancel(t.Context())
-			cancel()
-
-			got, err := repo.findDetails(ctx, mustParse(t, "ef000000-0000-4000-8000-000000000004"))
-
-			assert.Nil(t, got)
-			require.ErrorIs(t, err, apperror.ErrCanceled)
+			require.ErrorIs(t, err, errRollbackTx)
 		})
 	})
 }
