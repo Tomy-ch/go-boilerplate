@@ -68,7 +68,7 @@ func (r *repository) FindGuestCartRef(ctx context.Context, token cart.SessionTok
 	if err != nil {
 		return cart.GuestCartRef{}, pgerror.NormalizeError(err)
 	}
-	return cart.GuestCartRef{ID: row.ID, ExpiresAt: row.ExpiresAt}, nil
+	return cart.NewGuestCartRef(row.ID, row.ExpiresAt), nil
 }
 
 // FindByOwnerID は、所有者からカートを明細込みで再構築して返します。

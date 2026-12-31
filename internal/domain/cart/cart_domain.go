@@ -324,7 +324,7 @@ func (c *Cart) MarkSeen(prices map[uuid.UUID]money.Price) {
 func (c *Cart) IsExpired(now time.Time) bool { return isExpired(c.expiresAt, now) }
 
 // IsExpired は、ゲストカートの有効期限を過ぎているかを返します。有効期限と同時刻なら false です。
-func (r GuestCartRef) IsExpired(now time.Time) bool { return isExpired(r.ExpiresAt, now) }
+func (r GuestCartRef) IsExpired(now time.Time) bool { return isExpired(r.expiresAt, now) }
 
 func isExpired(expiresAt, now time.Time) bool { return now.After(expiresAt) }
 

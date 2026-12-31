@@ -99,7 +99,7 @@ func Test_usecase_MergeOnLogin(t *testing.T) {
 
 			cartRepo := mock_cart.NewMockRepository(ctrl)
 			cartRepo.EXPECT().FindGuestCartRef(gomock.Any(), gomock.Any()).
-				Return(cart.GuestCartRef{ID: guest.ID(), ExpiresAt: guest.ExpiresAt()}, nil)
+				Return(cart.NewGuestCartRef(guest.ID(), guest.ExpiresAt()), nil)
 			expectEnsureOwner(cartRepo, owner)
 			cartRepo.EXPECT().LockByIDs(gomock.Any(), gomock.Any()).Return(cart.Carts{guest, owner}, nil)
 
@@ -136,7 +136,7 @@ func Test_usecase_MergeOnLogin(t *testing.T) {
 
 			cartRepo := mock_cart.NewMockRepository(ctrl)
 			cartRepo.EXPECT().FindGuestCartRef(gomock.Any(), gomock.Any()).
-				Return(cart.GuestCartRef{ID: guest.ID(), ExpiresAt: guest.ExpiresAt()}, nil)
+				Return(cart.NewGuestCartRef(guest.ID(), guest.ExpiresAt()), nil)
 			expectEnsureOwner(cartRepo, owner)
 			cartRepo.EXPECT().LockByIDs(gomock.Any(), gomock.Any()).Return(cart.Carts{guest, owner}, nil)
 
@@ -171,7 +171,7 @@ func Test_usecase_MergeOnLogin(t *testing.T) {
 
 			cartRepo := mock_cart.NewMockRepository(ctrl)
 			cartRepo.EXPECT().FindGuestCartRef(gomock.Any(), gomock.Any()).
-				Return(cart.GuestCartRef{ID: guest.ID(), ExpiresAt: guest.ExpiresAt()}, nil)
+				Return(cart.NewGuestCartRef(guest.ID(), guest.ExpiresAt()), nil)
 			expectEnsureOwner(cartRepo, owner)
 			cartRepo.EXPECT().LockByIDs(gomock.Any(), gomock.Any()).Return(cart.Carts{guest, owner}, nil)
 			cartRepo.EXPECT().Delete(gomock.Any(), guest.ID()).Return(nil)
@@ -206,7 +206,7 @@ func Test_usecase_MergeOnLogin(t *testing.T) {
 
 			cartRepo := mock_cart.NewMockRepository(ctrl)
 			cartRepo.EXPECT().FindGuestCartRef(gomock.Any(), gomock.Any()).
-				Return(cart.GuestCartRef{ID: guest.ID(), ExpiresAt: guest.ExpiresAt()}, nil)
+				Return(cart.NewGuestCartRef(guest.ID(), guest.ExpiresAt()), nil)
 			expectEnsureOwner(cartRepo, owner)
 			cartRepo.EXPECT().LockByIDs(gomock.Any(), gomock.Any()).Return(cart.Carts{guest, owner}, nil)
 			cartRepo.EXPECT().Update(gomock.Any(), gomock.Any()).Return(nil)
@@ -233,7 +233,7 @@ func Test_usecase_MergeOnLogin(t *testing.T) {
 
 			cartRepo := mock_cart.NewMockRepository(ctrl)
 			cartRepo.EXPECT().FindGuestCartRef(gomock.Any(), gomock.Any()).
-				Return(cart.GuestCartRef{ID: guest.ID(), ExpiresAt: guest.ExpiresAt()}, nil)
+				Return(cart.NewGuestCartRef(guest.ID(), guest.ExpiresAt()), nil)
 			expectEnsureOwner(cartRepo, owner)
 			cartRepo.EXPECT().LockByIDs(gomock.Any(), gomock.Any()).Return(cart.Carts{guest, owner}, nil)
 			cartRepo.EXPECT().Update(gomock.Any(), gomock.Any()).Return(nil)
@@ -261,7 +261,7 @@ func Test_usecase_MergeOnLogin(t *testing.T) {
 			var locked []uuid.UUID
 			cartRepo := mock_cart.NewMockRepository(ctrl)
 			cartRepo.EXPECT().FindGuestCartRef(gomock.Any(), gomock.Any()).
-				Return(cart.GuestCartRef{ID: guest.ID(), ExpiresAt: guest.ExpiresAt()}, nil)
+				Return(cart.NewGuestCartRef(guest.ID(), guest.ExpiresAt()), nil)
 			expectEnsureOwner(cartRepo, owner)
 			cartRepo.EXPECT().LockByIDs(gomock.Any(), gomock.Any()).
 				DoAndReturn(func(_ context.Context, ids []uuid.UUID) (cart.Carts, error) {
@@ -309,7 +309,7 @@ func Test_usecase_MergeOnLogin(t *testing.T) {
 				newTestCartItem(t, "merge_exp", productID, 1, nil))
 			cartRepo := mock_cart.NewMockRepository(gomock.NewController(t))
 			cartRepo.EXPECT().FindGuestCartRef(gomock.Any(), gomock.Any()).
-				Return(cart.GuestCartRef{ID: expired.ID(), ExpiresAt: expired.ExpiresAt()}, nil)
+				Return(cart.NewGuestCartRef(expired.ID(), expired.ExpiresAt()), nil)
 
 			u := newMergeUsecase(t, newPassthroughTx(t), cartRepo, now)
 
@@ -332,7 +332,7 @@ func Test_usecase_MergeOnLogin(t *testing.T) {
 
 			cartRepo := mock_cart.NewMockRepository(ctrl)
 			cartRepo.EXPECT().FindGuestCartRef(gomock.Any(), gomock.Any()).
-				Return(cart.GuestCartRef{ID: guest.ID(), ExpiresAt: guest.ExpiresAt()}, nil)
+				Return(cart.NewGuestCartRef(guest.ID(), guest.ExpiresAt()), nil)
 			expectEnsureOwner(cartRepo, owner)
 			// ゲストカートがロックの時点で消えている（引き継ぎ先だけが返る）。
 			cartRepo.EXPECT().LockByIDs(gomock.Any(), gomock.Any()).Return(cart.Carts{owner}, nil)
@@ -357,7 +357,7 @@ func Test_usecase_MergeOnLogin(t *testing.T) {
 
 			cartRepo := mock_cart.NewMockRepository(ctrl)
 			cartRepo.EXPECT().FindGuestCartRef(gomock.Any(), gomock.Any()).
-				Return(cart.GuestCartRef{ID: guest.ID(), ExpiresAt: guest.ExpiresAt()}, nil)
+				Return(cart.NewGuestCartRef(guest.ID(), guest.ExpiresAt()), nil)
 			expectEnsureOwner(cartRepo, owner)
 			// 引き継ぎ先がロックの時点で消えている（引き継ぎ元だけが返る）。
 			cartRepo.EXPECT().LockByIDs(gomock.Any(), gomock.Any()).Return(cart.Carts{guest}, nil)
@@ -424,7 +424,7 @@ func Test_usecase_MergeOnLogin(t *testing.T) {
 
 			cartRepo := mock_cart.NewMockRepository(gomock.NewController(t))
 			cartRepo.EXPECT().FindGuestCartRef(gomock.Any(), gomock.Any()).
-				Return(cart.GuestCartRef{ID: guest.ID(), ExpiresAt: guest.ExpiresAt()}, nil)
+				Return(cart.NewGuestCartRef(guest.ID(), guest.ExpiresAt()), nil)
 			cartRepo.EXPECT().EnsureOwnerCartID(gomock.Any(), gomock.Any()).Return(uuid.UUID{}, expected)
 
 			u := newMergeUsecase(t, newPassthroughTx(t), cartRepo, now)
@@ -447,7 +447,7 @@ func Test_usecase_MergeOnLogin(t *testing.T) {
 
 			cartRepo := mock_cart.NewMockRepository(ctrl)
 			cartRepo.EXPECT().FindGuestCartRef(gomock.Any(), gomock.Any()).
-				Return(cart.GuestCartRef{ID: guest.ID(), ExpiresAt: guest.ExpiresAt()}, nil)
+				Return(cart.NewGuestCartRef(guest.ID(), guest.ExpiresAt()), nil)
 			expectEnsureOwner(cartRepo, owner)
 			cartRepo.EXPECT().LockByIDs(gomock.Any(), gomock.Any()).Return(nil, expected)
 
@@ -481,7 +481,7 @@ func Test_usecase_MergeOnLogin(t *testing.T) {
 
 			cartRepo := mock_cart.NewMockRepository(ctrl)
 			cartRepo.EXPECT().FindGuestCartRef(gomock.Any(), gomock.Any()).
-				Return(cart.GuestCartRef{ID: guest.ID(), ExpiresAt: guest.ExpiresAt()}, nil)
+				Return(cart.NewGuestCartRef(guest.ID(), guest.ExpiresAt()), nil)
 			expectEnsureOwner(cartRepo, owner)
 			cartRepo.EXPECT().LockByIDs(gomock.Any(), gomock.Any()).Return(cart.Carts{guest, owner}, nil)
 			cartRepo.EXPECT().Delete(gomock.Any(), guest.ID()).DoAndReturn(func(ctx context.Context, _ uuid.UUID) error {
@@ -542,7 +542,7 @@ func Test_usecase_findGuestCartID(t *testing.T) {
 			guest := newGuestCart(t, now.Add(time.Hour))
 			cartRepo := mock_cart.NewMockRepository(gomock.NewController(t))
 			cartRepo.EXPECT().FindGuestCartRef(gomock.Any(), gomock.Any()).
-				Return(cart.GuestCartRef{ID: guest.ID(), ExpiresAt: guest.ExpiresAt()}, nil)
+				Return(cart.NewGuestCartRef(guest.ID(), guest.ExpiresAt()), nil)
 
 			u := newMergeUsecase(t, newPassthroughTx(t), cartRepo, now)
 
@@ -575,7 +575,7 @@ func Test_usecase_findGuestCartID(t *testing.T) {
 			expired := newGuestCart(t, now.Add(-time.Second))
 			cartRepo := mock_cart.NewMockRepository(gomock.NewController(t))
 			cartRepo.EXPECT().FindGuestCartRef(gomock.Any(), gomock.Any()).
-				Return(cart.GuestCartRef{ID: expired.ID(), ExpiresAt: expired.ExpiresAt()}, nil)
+				Return(cart.NewGuestCartRef(expired.ID(), expired.ExpiresAt()), nil)
 
 			u := newMergeUsecase(t, newPassthroughTx(t), cartRepo, now)
 

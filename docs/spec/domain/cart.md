@@ -268,8 +268,8 @@ values:
 - name: FindGuestCartRef
   signature: FindGuestCartRef(ctx context.Context, token SessionToken) (GuestCartRef, error)
   behavior: |
-    引き継ぎ前の確認に使う ID と有効期限を返す。存在しない場合は NotFound。
-    期限切れの行も返し、有効期限の判定は呼び出し側で行う。
+    引き継ぎ前の確認に使う参照を返す。存在しない場合は NotFound。
+    期限切れの行も返し、呼び出し側は ID() と IsExpired(now) を使う。
 
 - name: FindByOwnerID
   signature: FindByOwnerID(ctx context.Context, userID uuid.UUID) (*Cart, error)

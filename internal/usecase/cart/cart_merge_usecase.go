@@ -71,7 +71,7 @@ func (u *usecase) findGuestCartID(
 	if guest.IsExpired(now) {
 		return uuid.UUID{}, false, nil
 	}
-	return guest.ID, true, nil
+	return guest.ID(), true, nil
 }
 
 // ensureOwnerCartID は、引き継ぎ先のカートを確保してその ID を返します。

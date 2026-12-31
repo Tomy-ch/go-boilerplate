@@ -10,8 +10,8 @@ import (
 
 // GuestCartRef は、ゲストカートの ID と有効期限です。
 type GuestCartRef struct {
-	ID        uuid.UUID
-	ExpiresAt time.Time
+	id        uuid.UUID
+	expiresAt time.Time
 }
 
 // Repository は、カート集約の永続化を抽象化します。明細だけを対象とする書き込みは持ちません。
@@ -21,7 +21,7 @@ type Repository interface {
 	// （理由: docs/spec/domain/cart.md の Repository Methods の FindBySessionToken）。
 	FindBySessionToken(ctx context.Context, token SessionToken) (*Cart, error)
 
-	// FindGuestCartRef は、期限切れを含め、トークンに対応するゲストカートの ID と有効期限を返します。
+	// FindGuestCartRef は、期限切れを含め、トークンに対応するゲストカートの参照を返します。
 	// 存在しない場合は NotFound を返します。
 	FindGuestCartRef(ctx context.Context, token SessionToken) (GuestCartRef, error)
 
@@ -72,3 +72,11 @@ type Repository interface {
 	// 片方だけを変更してはなりません。
 	DeleteExpired(ctx context.Context, now time.Time, limit int32) (int, error)
 }
+
+// NewGuestCartRef は、保存された ID と有効期限からゲストカートの参照を作ります。
+func NewGuestCartRef(id uuid.UUID, expiresAt time.Time) GuestCartRef {
+	return GuestCartRef{id: id, expiresAt: expiresAt}
+}
+
+// ID は、ゲストカートの ID を返します。
+func (r GuestCartRef) ID() uuid.UUID { return r.id }
