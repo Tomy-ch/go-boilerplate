@@ -1884,9 +1884,9 @@ func Test_repository_reconstruct(t *testing.T) {
 				empty := newGuestCart(t, "rc2")
 				require.NoError(t, repo.Create(ctx, empty))
 
-				gotWithItems, err := repo.LockByID(ctx, withItems.ID())
+				gotWithItems, err := repo.reconstruct(ctx, readCart(ctx, t, testDB, withItems.ID()))
 				require.NoError(t, err)
-				gotEmpty, eerr := repo.LockByID(ctx, empty.ID())
+				gotEmpty, eerr := repo.reconstruct(ctx, readCart(ctx, t, testDB, empty.ID()))
 				require.NoError(t, eerr)
 
 				require.Len(t, gotWithItems.Items(), 1)
@@ -1896,20 +1896,31 @@ func Test_repository_reconstruct(t *testing.T) {
 				assert.NotNil(t, gotWithItems.SessionToken())
 			})
 		})
+	})
+}
 
-		t.Run("監査時刻をDBの値から復元する", func(t *testing.T) {
+func Test_rowToCart(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("作成時刻と更新時刻を取り違えずに復元する", func(t *testing.T) {
 			t.Parallel()
+			ownerID := mustNewUUID(t)
+			row := &model.Cart{
+				ID:        mustNewUUID(t),
+				UserID:    &ownerID,
+				CreatedAt: baseTime,
+				UpdatedAt: baseTime.Add(time.Hour),
+				ExpiresAt: baseTime.Add(24 * time.Hour),
+			}
 
-			txm.WithinTx(func(ctx context.Context) {
-				c := newGuestCart(t, "rc3")
-				require.NoError(t, repo.Create(ctx, c))
+			got, err := rowToCart(row, nil)
 
-				got, err := repo.LockByID(ctx, c.ID())
-
-				require.NoError(t, err)
-				assert.False(t, got.CreatedAt().IsZero())
-				assert.False(t, got.UpdatedAt().IsZero())
-			})
+			require.NoError(t, err)
+			assert.Equal(t, row.CreatedAt, got.CreatedAt())
+			assert.Equal(t, row.UpdatedAt, got.UpdatedAt())
 		})
 	})
 }
