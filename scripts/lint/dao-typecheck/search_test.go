@@ -520,6 +520,21 @@ func Test_checker_finishAlias(t *testing.T) {
 		t.Run("副問い合わせで別名の表に結合し、Select を書かない", produces("o := q.Outbox.As(\"o\")\n_, "+outbox("Where(gen.Exists(o.WithContext(ctx)."+
 			"Join(q.RealtimeStreamSequence, q.RealtimeStreamSequence.StreamID.EqCol(o.AggregateID)).Where(o.ID.EqCol(q.Outbox.ID)))).Find()"), "alias"))
 		t.Run("別名の表を UpdateSimple で更新する", produces(start+"Where(o.ID.Eq(1)).UpdateSimple(o.EventType.Value(name))", "alias"))
+		t.Run("後から登録した表の名前が共有する関連の別名と重なれば一度だけ報告する", func(t *testing.T) {
+			t.Parallel()
+			c, _ := newChecker(t)
+			target := &table{db: "carts", columns: map[string]*column{"id": {}}}
+			c.op.tables = []usage{{name: target.db, table: target}}
+			c.checkJoinAlias(c.file.Pos(), ".A.Bbbb", target, true)
+			c.checkJoinAlias(c.file.Pos(), ".A.Bbbb", target, true)
+			assert.Empty(t, c.violations)
+
+			c.op.tables = append(c.op.tables, usage{name: "A__Bbbb", table: target})
+			c.finishAlias(c.file.Pos(), "Find")
+			require.Len(t, c.violations, 1)
+			assert.Equal(t, ruleAlias, c.violations[0].Rule)
+			assert.Contains(t, c.violations[0].Message, "重なる: A__Bbbb")
+		})
 	})
 }
 

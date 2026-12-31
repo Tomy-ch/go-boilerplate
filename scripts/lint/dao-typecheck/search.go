@@ -60,6 +60,8 @@ type (
 		ordered  []ast.Expr
 		filters  []ast.Expr
 
+		joinAliases []usage
+
 		aggregates []ast.Expr
 		sums       []ast.Expr
 		groups     []ast.Expr
@@ -358,6 +360,11 @@ func (c *checker) finish(name *ast.Ident) {
 
 // finishAlias は、別名の付いた表の操作で、GORM と Gen が別名を正しく書けない形を断ります。
 func (c *checker) finishAlias(at token.Pos, name string) {
+	for _, alias := range c.op.joinAliases {
+		if c.op.has(alias) {
+			c.report(alias.at, ruleAlias, "Joins の関連の別名が問い合わせ内の表の名前と重なる: "+alias.name)
+		}
+	}
 	if len(c.op.tables) == 0 || c.op.tables[0].name == c.op.tables[0].table.db {
 		return
 	}

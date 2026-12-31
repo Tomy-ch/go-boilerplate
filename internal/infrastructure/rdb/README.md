@@ -177,7 +177,8 @@ or the DAO, which golangci-lint checks. On top of the forms the tool allows, cod
   the columns set by `UpdateSimple` take only columns of the operation's own table.
 - Do not use one table name twice in a query, or in a subquery and the queries around it. The name is the alias, or the
   database table name without one. If the inner table has the column too, PostgreSQL reads it without an error. An alias
-  is up to 63 letters, digits and `_`.
+  is up to 63 letters, digits and `_`. Table names in the query must also differ from the association
+  aliases that GORM adds for `Joins`.
 - Set a column to `NULL` only if it allows one: with `Null()`, or with `daoexpr.ValueOrNull` when the value may be nil. Write each
   assignment in the `UpdateSimple` call itself. To set a column from another table, pass a subquery to
   `Columns(column).Set(...)`. It selects one column of the same database type and has a `Where` whose conditions are written

@@ -135,6 +135,7 @@ func (cartDo) Delete() {}
 func (cartDo) Scan(any) {}
 type Query struct { Cart cart; CartItem cartItem }
 func (cartItem) WithContext(any) cartDo { return cartDo{} }
+func (cartItem) As(string) cartItem { return cartItem{} }
 func run(q Query) { q.Cart.WithContext(WithQueryName(nil,"cart")).`
 	return func(t *testing.T) {
 		t.Parallel()
@@ -142,6 +143,10 @@ func run(q Query) { q.Cart.WithContext(WithQueryName(nil,"cart")).`
 		if strings.HasPrefix(expr, "item:") {
 			code = strings.Replace(code, "q.Cart.WithContext", "q.CartItem.WithContext", 1)
 			expr = strings.TrimPrefix(expr, "item:")
+		}
+		if aliased, ok := strings.CutPrefix(expr, "item-as-cart:"); ok {
+			code = strings.Replace(code, "q.Cart.WithContext", `item := q.CartItem.As("Cart"); item.WithContext`, 1)
+			expr = aliased
 		}
 		u := snippetUnit(t, code+expr+"}")
 		cat, err := readCatalog(u.pkg)
@@ -151,12 +156,9 @@ func run(q Query) { q.Cart.WithContext(WithQueryName(nil,"cart")).`
 		q := sig.Params().At(0)
 		c := &checker{
 			unit: u, catalog: cat, dao: []string{u.pkg.Path()}, driver: rdbPath + driverDir, expr: rdbPath + exprDir,
-			file: u.files[0], queries: map[types.Object]bool{q: true},
+			file: u.files[0], queries: map[types.Object]bool{q: true}, aliases: map[types.Object]alias{},
 		}
-		body := functionBody(t, c.file, "run")
-		stmt, ok := body.List[0].(*ast.ExprStmt)
-		require.True(t, ok)
-		c.operation(callOf(t, stmt.X))
+		c.walk(functionBody(t, c.file, "run"))
 		assert.Equal(t, valid, len(c.violations) == 0, "%v", c.violations)
 		if len(wantRules) > 0 {
 			assert.Equal(t, wantRules, c.rules())
@@ -197,11 +199,15 @@ func Test_checker_followPath(t *testing.T) {
 		t.Run("多段の取得", associationCase("Preload(daoexpr.RelationPath(q.Cart.Items, q.CartItem.Cart)).Find()", true))
 		t.Run("列の別名が63バイトに収まる単数の結合", associationCase("item:Joins(q.CartItem.Cart).Find()", true))
 		t.Run("結合で別名が長すぎる経路を先読みする", associationCase("item:Preload("+nested+").Find()", true))
+		t.Run("親の別名が関連名と重なっても先読みは許可する",
+			associationCase("item-as-cart:Preload(q.CartItem.Cart).Find()", true))
 	})
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 		t.Run("途中に複数行の結合", associationCase("Joins(daoexpr.RelationPath(q.Cart.Items, q.CartItem.Cart)).Find()", false))
 		t.Run("多段の結合で列の別名が長すぎる", associationCase("item:Joins("+nested+").Find()", false, ruleAlias))
+		t.Run("親の別名が関連の別名と重なる結合を拒否する",
+			associationCase("item-as-cart:Joins(q.CartItem.Cart).Find()", false, ruleAlias))
 		t.Run("最終表の列が短くても途中の結合で列の別名が長すぎる",
 			associationCase("Joins(daoexpr.RelationPath(q.Cart.Parent, q.Cart.LatestItem)).Find()", false, ruleAlias))
 		t.Run("接続しない経路", associationCase("Preload(daoexpr.RelationPath(q.Cart.Items, q.Cart.Items)).Find()", false))
