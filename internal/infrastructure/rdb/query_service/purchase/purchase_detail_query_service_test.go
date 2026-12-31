@@ -413,19 +413,15 @@ func Test_toPurchaseDetailItems(t *testing.T) {
 		t.Run("明細行を商品名込みの読み取りモデルへ写像する", func(t *testing.T) {
 			t.Parallel()
 
+			first := model.PurchaseDetail{
+				ProductID: uuidtestkit.NewTestFromSalt(t, "ti_p1"), Quantity: 2, UnitPrice: decimaltestkit.MustParse(t, "800"),
+			}
+			second := model.PurchaseDetail{
+				ProductID: uuidtestkit.NewTestFromSalt(t, "ti_p2"), Quantity: 1, UnitPrice: decimaltestkit.MustParse(t, "1500"),
+			}
 			rows := []purchaseDetailItemRow{
-				{
-					PurchaseDetail: {
-						ProductID: uuidtestkit.NewTestFromSalt(t, "ti_p1"), Quantity: 2, UnitPrice: decimaltestkit.MustParse(t, "800"),
-					},
-					ProductName: "商品A",
-				},
-				{
-					PurchaseDetail: {
-						ProductID: uuidtestkit.NewTestFromSalt(t, "ti_p2"), Quantity: 1, UnitPrice: decimaltestkit.MustParse(t, "1500"),
-					},
-					ProductName: "商品B",
-				},
+				{PurchaseDetail: first, ProductName: "商品A"},
+				{PurchaseDetail: second, ProductName: "商品B"},
 			}
 
 			items, err := toPurchaseDetailItems(rows)
@@ -446,14 +442,10 @@ func Test_toPurchaseDetailItems(t *testing.T) {
 		t.Run("単価が負の行はErrInternalへ正規化する", func(t *testing.T) {
 			t.Parallel()
 
-			rows := []purchaseDetailItemRow{
-				{
-					PurchaseDetail: {
-						ProductID: uuidtestkit.NewTestFromSalt(t, "ti_neg"), Quantity: 1, UnitPrice: decimaltestkit.MustParse(t, "-1"),
-					},
-					ProductName: "商品N",
-				},
+			detail := model.PurchaseDetail{
+				ProductID: uuidtestkit.NewTestFromSalt(t, "ti_neg"), Quantity: 1, UnitPrice: decimaltestkit.MustParse(t, "-1"),
 			}
+			rows := []purchaseDetailItemRow{{PurchaseDetail: detail, ProductName: "商品N"}}
 
 			_, err := toPurchaseDetailItems(rows)
 			require.ErrorIs(t, err, apperror.ErrInternal)
