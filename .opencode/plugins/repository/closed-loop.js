@@ -13,8 +13,8 @@ export async function registerClosedLoop(ctx, directory, runLocal) {
       await runLocal(directory, ".agents/closed-loop/marks.sh", ["--hook", event, "opencode"], {
         env: { ...process.env, GBP_OPENCODE_SESSION_ID: sessionID, GBP_OPENCODE_COMPACTION_REASON: reason },
       });
-    } catch (error) {
-      console.warn(`[go-boilerplate] 作業記録 ${event} に失敗: ${error.code ?? "unknown"}`);
+    } catch {
+      console.warn("[go-boilerplate] 作業記録の打刻に失敗しました。");
     }
   };
 
@@ -37,9 +37,9 @@ export async function registerClosedLoop(ctx, directory, runLocal) {
           await record(sessionID, "session-end");
         }
       }
-    } catch (error) {
+    } catch {
       if (!controller.signal.aborted) {
-        console.warn(`[go-boilerplate] 作業記録イベントの購読に失敗: ${error.code ?? "unknown"}`);
+        console.warn("[go-boilerplate] 作業記録イベントの購読に失敗しました。");
       }
     }
   })();
