@@ -41,7 +41,7 @@ func New(
 // 対象の条件と件数の意味は [command.CommandService] を参照。
 //
 // 分割の正当性・往復回数・行構築の契約は docs/spec/usecase/coupon.md の Command Service と
-// ADR-0034 (commandservice-atomicity-criterion) の Worked instances を参照。
+// ADR-0036 (commandservice-atomicity-criterion) の Worked instances を参照。
 func (s *commandService) IssueDiscontinuationCoupons(
 	ctx context.Context,
 	params command.IssueDiscontinuationCouponsParams,

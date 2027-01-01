@@ -1,6 +1,6 @@
 # Outbox Subsystem Design Reference
 
-This document consolidates the transactional outbox subsystem's **role theory, state transitions, implementation locations, what an integrator must implement, and glossary** into a single reference, derived from a close reading of the implementation. For per-package overviews see the READMEs; for the adoption rationale see the outbox ADRs ([ADR-0054 (transactional-outbox)](../adr/0054-transactional-outbox.md) onward); for the decision to ship the balanced relay and defer hardening to operational evidence (with the full multi-layer blueprint) see [ADR-0111 (outbox-relay-hardening-delegated)](../adr/0111-outbox-relay-hardening-delegated.md).
+This document consolidates the transactional outbox subsystem's **role theory, state transitions, implementation locations, what an integrator must implement, and glossary** into a single reference, derived from a close reading of the implementation. For per-package overviews see the READMEs; for the adoption rationale see the outbox ADRs ([ADR-0057 (transactional-outbox)](../adr/0057-transactional-outbox.md) onward); for the decision to ship the balanced relay and defer hardening to operational evidence (with the full multi-layer blueprint) see [ADR-0118 (outbox-relay-hardening-delegated)](../adr/0118-outbox-relay-hardening-delegated.md).
 
 ---
 
@@ -33,9 +33,9 @@ Design invariants:
 
 - **Dual-write avoidance**: `Emit` is called *inside* the same `tx.Manager.Do` as the domain change, so a rolled-back business tx discards its outbox row too — no lost and no phantom events.
 - **At-least-once, retry-by-poll**: a failed publish is **not** rolled back; unless the failure is permanent, the row stays `pending` and its `next_attempt_at` moves forward, and the *poll after that time is the retry*. Transport-level retry is therefore disabled (`MaxAttempts=1`) to avoid double-retry.
-- **Dead by kind, not by count**: a row becomes `dead` only when the publisher classifies the failure as permanent ([ADR-0058](../adr/0058-outbox-dead-on-permanent-error.md)). A transient failure retries with an exponential backoff capped at 60 s and never dead-letters, so a downstream outage costs latency rather than a backlog to replay by hand. A destination that the egress guard refuses is transient too, because a DNS answer or a setting can be corrected without touching the row. The row keeps waiting until the destination is fixed, and `outbox.lag_seconds` is what shows it.
+- **Dead by kind, not by count**: a row becomes `dead` only when the publisher classifies the failure as permanent ([ADR-0062](../adr/0062-outbox-dead-on-permanent-error.md)). A transient failure retries with an exponential backoff capped at 60 s and never dead-letters, so a downstream outage costs latency rather than a backlog to replay by hand. A destination that the egress guard refuses is transient too, because a DNS answer or a setting can be corrected without touching the row. The row keeps waiting until the destination is fixed, and `outbox.lag_seconds` is what shows it.
 - **Channel isolation**: every row carries a `delivery_channel`, and one relay process drains exactly one channel. Claim and failure progression never cross channels, so a stalled channel cannot hold up another.
-- **Ordering within a stream**: a row may carry an `ordering_key` (the stream) and an `ordering_sequence` (its position). The claim predicate refuses a row while an earlier sequence on the same key is unpublished, so what a consumer sees on a stream is a contiguous prefix with no holes ([ADR-0072](../adr/0072-postgres-state-dynamodb-eventlog.md)). Rows without an ordering key are unaffected.
+- **Ordering within a stream**: a row may carry an `ordering_key` (the stream) and an `ordering_sequence` (its position). The claim predicate refuses a row while an earlier sequence on the same key is unpublished, so what a consumer sees on a stream is a contiguous prefix with no holes ([ADR-0076](../adr/0076-postgres-state-dynamodb-eventlog.md)). Rows without an ordering key are unaffected.
 - **Multi-instance safety**: `ClaimPending` uses `FOR UPDATE SKIP LOCKED` and the whole claim→publish→mark runs in one tx, so a row's lock is held until delivery settles — two relay instances never publish the same row.
 - **Receiver idempotency**: each row carries a stable `message_id` (assigned at INSERT), propagated as the HTTP `Idempotency-Key`; at-least-once on the send side is made exactly-once-effect by the receiver deduping on it.
 - **Trace continuity**: `Emit` captures the current span's `traceparent` into `headers`; the publisher replays it so the receiver joins the originating trace.
@@ -63,7 +63,7 @@ stateDiagram-v2
     end note
     note right of Dead
       Terminal until a human replays. The class comes from the publisher
-      (apperror.ErrPermanent), never from a try count — ADR-0058.
+      (apperror.ErrPermanent), never from a try count — ADR-0062.
       Surfaced by the outbox.dead counter, recovered via the CLI replay subcommand.
     end note
 ```
@@ -223,7 +223,7 @@ The subsystem ships the **full machinery**: emit/relay/gc/replay usecases, the R
 > **Departure from Evans — no Published Language on this side.** The synchronous HTTP surface has one:
 > OpenAPI is committed as a resolved contract that a consumer in another repository can read without
 > this repository's toolchain, and a drift gate keeps it honest. The asynchronous surface has none.
-> [ADR-0057 (message-id-idempotency-propagation)](../adr/0057-message-id-idempotency-propagation.md) fixes a *transport* convention
+> [ADR-0061 (message-id-idempotency-propagation)](../adr/0061-message-id-idempotency-propagation.md) fixes a *transport* convention
 > (`Idempotency-Key`), not a language: nothing here defines or publishes the schema of the event
 > payloads or the vocabulary of `event_type`, so a receiver learns both by reading this repository's
 > source. The asymmetry is deliberate to the extent that item ② below hands payload and `event_type`
@@ -251,7 +251,7 @@ flowchart LR
 | ④ | `ENDPOINT_OUTBOX` (required; empty/invalid URL = relay refuses to start) + optional `OUTBOX_POLL_INTERVAL` / `OUTBOX_ERROR_BACKOFF` / `OUTBOX_BATCH_SIZE` | `env/` & IaC | `OutboxConfig` defaults |
 | ⑤ | run `cmd outbox-relay --channel=<channel>` as a resident process, one per delivery channel in use (it stays up until SIGTERM, drains on stop) | deployment / IaC | `cmd/outbox_relay.go` |
 | ⑥ | schedule `cmd job outbox-gc [--batch-size=N]` (k8s CronJob / cron) to prune `published` rows past retention | scheduler | `controller/job/outboxgc` |
-| ⑦ | alert on `outbox.dead`, on `outbox.lag_seconds` per channel (the age alert that replaces the old try-count backstop, [ADR-0058](../adr/0058-outbox-dead-on-permanent-error.md)) and on `outbox.blocked_streams`, then run `outbox-relay replay [--message-id=<uuid>]` to recover `dead` rows. Lag from `pending` rows, such as a destination the egress guard refuses, needs no replay: correct the DNS answer or the setting, and the next attempt delivers them | runbook | `cmd outbox-relay replay` |
+| ⑦ | alert on `outbox.dead`, on `outbox.lag_seconds` per channel (the age alert that replaces the old try-count backstop, [ADR-0062](../adr/0062-outbox-dead-on-permanent-error.md)) and on `outbox.blocked_streams`, then run `outbox-relay replay [--message-id=<uuid>]` to recover `dead` rows. Lag from `pending` rows, such as a destination the egress guard refuses, needs no replay: correct the DNS answer or the setting, and the next attempt delivers them | runbook | `cmd outbox-relay replay` |
 
 > The relay, GC, and replay all reuse the shared infra wiring; only the resident relay process carries the non-standard HTTP publisher profile. The GC job lives in the main server's job group, so `cmd job outbox-gc` is available from the same binary — it does not run on its own.
 
@@ -268,7 +268,7 @@ are declared instead, per payload, in `payload_parity.yaml` beside the `Build*` 
 
 `TestOutboxPayloadParity` reconciles the declaration with the code in both directions, so a field
 added to an aggregate cannot leave a `snapshot` payload silently behind
-([ADR-0113](../adr/0113-outbox-payload-kinds-and-parity-declaration.md)).
+([ADR-0058](../adr/0058-outbox-payload-kinds-and-parity-declaration.md)).
 
 A `snapshot` that carries a breakdown — amounts that a subscriber is expected to add up — additionally
 pins the arithmetic in its own unit test, with every term non-zero. Field-level parity proves the
@@ -292,7 +292,7 @@ fields are present; only the arithmetic proves they still agree.
 | **ordering key / ordering sequence** | The stream a row belongs to and its position in it (both `NULL` for channels that do not order). |
 | **head-of-line blocking** | The claim rule that holds a stream's order: a row is claimable only when no earlier sequence on its ordering key is still unpublished. |
 | **blocked stream** | A stream whose head row is `dead`, so nothing behind it can be claimed. Counted by `outbox.blocked_streams`; recovered by replaying the head. |
-| **dead** | A row whose failure the publisher classified as permanent ([ADR-0058](../adr/0058-outbox-dead-on-permanent-error.md)). Terminal until an operator replays it. Counted by `outbox.dead`. |
+| **dead** | A row whose failure the publisher classified as permanent ([ADR-0062](../adr/0062-outbox-dead-on-permanent-error.md)). Terminal until an operator replays it. Counted by `outbox.dead`. |
 | **replay** | Returning `dead` rows to `pending` (`attempts=0`, `last_error=NULL`, `next_attempt_at=NOW`). `ReplayUsecase` / `outbox-relay replay [--message-id]`. |
 | **GC (SweepPublished)** | Deleting `published` rows older than `Retention` (`DefaultRetention = 7d`) in batches of `DefaultGCBatchSize = 10000`. Run via `cmd job outbox-gc`. |
 | **message_id** | The stable per-row UUID (assigned at INSERT). Propagated as the HTTP `Idempotency-Key` for receiver dedup. |

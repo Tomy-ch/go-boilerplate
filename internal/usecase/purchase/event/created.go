@@ -1,7 +1,7 @@
 // Package event は、購入ユースケースが発行する outbox イベントの本文と、その marshal を提供します。
 // 版付きのイベント種別と JSON のワイヤ表現を本パッケージへ隔離し、usecase 本体を薄く保ちます
-// （ADR-0054 (transactional-outbox)）。payload の種別と集約との対応は payload_parity.yaml が宣言します
-// （ADR-0113 (outbox-payload-kinds-and-parity-declaration)）。
+// （ADR-0057 (transactional-outbox)）。payload の種別と集約との対応は payload_parity.yaml が宣言します
+// （ADR-0058 (outbox-payload-kinds-and-parity-declaration)）。
 package event
 
 import (

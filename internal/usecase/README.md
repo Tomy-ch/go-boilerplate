@@ -286,7 +286,7 @@ other.** This holds in both directions and is the same rule stated twice.
 
 - **Write** — infrastructure performs the write, then the usecase re-reads the affected aggregate
   through its Repository so the aggregate re-validates the result
-  ([ADR-0032 (lightweight-cqrs)](../../docs/adr/0032-lightweight-cqrs.md)).
+  ([ADR-0034 (lightweight-cqrs)](../../docs/adr/0034-lightweight-cqrs.md)).
 - **Read** — infrastructure applies the filter, then the usecase checks the returned entities
   against the domain predicate that defines the criterion. Infrastructure *executes* a criterion; it
   does not *author* one (see [`internal/domain/README.md`](../domain/README.md) § Query and
@@ -404,7 +404,7 @@ payloads:
 The declaration belongs to this layer because the wire format does: the event's *name* is domain
 vocabulary, its representation is not (`internal/domain/README.md` § Domain events). `TestOutboxPayloadParity`
 reconciles the declaration with the code, so adding a field to an aggregate fails until the payload's
-treatment of it is written down — see [ADR-0113](../../docs/adr/0113-outbox-payload-kinds-and-parity-declaration.md).
+treatment of it is written down — see [ADR-0058](../../docs/adr/0058-outbox-payload-kinds-and-parity-declaration.md).
 
 Owning the wire format includes how a payload spells a time: **every time field in an
 `<aggregate>/event/` payload goes through [`tools/datetime`](tools/datetime/README.md)**, which
@@ -702,7 +702,7 @@ to observe depends on the part of the wire contract the operation owns.
 
 - **Build a payload.** Use a real aggregate when its state drives the payload. Observe the
   public field names, values, and omissions that distinguish the supported states. Cover
-  reachable failures that the builder owns. Use [ADR-0113](../../docs/adr/0113-outbox-payload-kinds-and-parity-declaration.md)
+  reachable failures that the builder owns. Use [ADR-0058](../../docs/adr/0058-outbox-payload-kinds-and-parity-declaration.md)
   to distinguish aggregate snapshots from bounded notifications and rely on the existing parity
   check for declared snapshot field correspondence, not for the values or arithmetic of an
   emitted payload.

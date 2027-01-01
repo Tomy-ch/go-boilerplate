@@ -103,13 +103,13 @@ By design. `golangci-lint` picks up `.golangci.yaml` implicitly, which is a deli
 tuned for editor responsiveness; the authoritative gate is `.golangci.yaml`, which `make go-lint`
 and `make go-fix` pass explicitly and which carries the depguard layer rules. An editor that stays quiet
 is not evidence. Rationale:
-[ADR-0088 (layered-golangci-config)](../adr/0088-layered-golangci-config.md).
+[ADR-0092 (layered-golangci-config)](../adr/0092-layered-golangci-config.md).
 
 ### Local gates seem to have stopped running
 
 By design. The git hooks hold only the checks that are too late to fix after a push, and CI runs the
 rest on the pull request
-([ADR-0089 (local-hooks-irreversible-only)](../adr/0089-local-hooks-irreversible-only.md)). To run a
+([ADR-0093 (local-hooks-irreversible-only)](../adr/0093-local-hooks-irreversible-only.md)). To run a
 gate by hand, call its `make` target; `make load-status` prints how much of the CPU it will take.
 
 ### A `vendor/` inconsistency after switching branches

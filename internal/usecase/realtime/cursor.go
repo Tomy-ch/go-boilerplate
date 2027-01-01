@@ -18,7 +18,7 @@ import (
 
 // CursorValidator は、client が提示した cursor から replay を始められるかを判定します。
 type CursorValidator interface {
-	// Validate は、cursor より後ろを欠けなく replay できるなら nil を返します。replay floor（ADR-0072 —
+	// Validate は、cursor より後ろを欠けなく replay できるなら nil を返します。replay floor（ADR-0076 —
 	// 保存せず導出する）より前なら ErrCursorExpired、EventLog が読めなければ apperror.ErrUnavailable
 	// （retry 可能）を返します。cursor 0 は初期位置（stream の先頭から）です。
 	Validate(ctx context.Context, streamID rt.StreamID, cursor rt.Sequence) error

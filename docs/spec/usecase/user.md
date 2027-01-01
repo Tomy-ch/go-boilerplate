@@ -157,7 +157,7 @@ methods:
 - clock             # boundary/clock.Clock
 - authorizer        # boundary/authz.Authorizer（詳細系は admin または対象ユーザー本人、列挙系は admin 限定）
 - user_repository   # domain/user.Repository
-- user_lock_repository   # domain/user.LockRepository（更新と退会での対象行の排他ロック。[ADR-0036 (ordered-pessimistic-row-locks)]）
+- user_lock_repository   # domain/user.LockRepository（更新と退会での対象行の排他ロック。[ADR-0039 (ordered-pessimistic-row-locks)]）
 - prefecture_repository  # domain/prefecture.Repository
 - purchase_repository    # domain/purchase.Repository（退会時の進行中購入の確認、物理削除で残すかの判定）
 - inquiry_repository     # domain/inquiry.Repository（物理削除で残すかの判定）
@@ -346,7 +346,7 @@ errors:
 ```
 
 `UpdateUser` / `UpdateUserPartially` / `DeleteUser` は、どれも対象の行を排他ロックしてから読み、時刻もロックの後に
-取る（[ADR-0036 (ordered-pessimistic-row-locks)]）。ロックなしで読むと、`UpdateUserPartially` は並行する更新が確定した値を、
+取る（[ADR-0039 (ordered-pessimistic-row-locks)]）。ロックなしで読むと、`UpdateUserPartially` は並行する更新が確定した値を、
 未指定の項目に古い値で書き戻す。時刻をロックの前に取ると、待っている間に確定した更新より古い時刻になり、
 正しい要求が `updatedAt` / `deletedAt` の検証で拒まれる。同じ項目への並行した更新は、後からロックを取った側の値が残る。
 
@@ -379,7 +379,7 @@ errors:
   - LockByID(NotFound) / FindStatusesByUserID / MarkAsDeleted(ErrAlreadyDeleted) / Update / Emit を伝播
 ```
 
-ロックの取得順が不変条件である（[ADR-0036 (ordered-pessimistic-row-locks)]）。`LockByID` は進行中購入の判定より**前**に置く。判定より後だと
+ロックの取得順が不変条件である（[ADR-0039 (ordered-pessimistic-row-locks)]）。`LockByID` は進行中購入の判定より**前**に置く。判定より後だと
 「退会が判定を通過 → 購入作成が成立 → 退会が確定」の順序を止められず、退会済みユーザーに進行中の購入が
 ぶら下がる。購入作成側は同じ行を共有ロックで押さえるため、この排他ロックと衝突して直列化される。
 
@@ -455,7 +455,7 @@ notes:
     従属データには、受け取り記録・発行済みのクーポン・カート（明細ごと）を含む。どれも利用者を参照するため、
     先に消さないと物理削除そのものが参照制約で止まり、以降のバッチが前進できなくなる。
     クーポンと受け取り記録は 1 人に何件でもあり、持ち主の条件でしか決まらないため、CommandService が担う
-    （ADR-0114 の branch 3b）。
+    （ADR-0037 の branch 3b）。
   invariants:
     - 退会していないユーザーは、従属データを含めて削除しない。保持期間の判定は usecase の責務だが、
       「生きているユーザーを不可逆に消さない」ことは呼び手を問わないので、永続化側の最終防壁として持つ
@@ -503,4 +503,4 @@ workflow:
 ワイヤには UUID や表示名ではなく安定コードを出す。表示名は変更され得るため、クライアントの分岐を名称一致に
 依存させると表示の都合が権限判定を壊す。ロールの追加は `code` の enum 拡張として現れる。
 
-[ADR-0036 (ordered-pessimistic-row-locks)]: ../../adr/0036-ordered-pessimistic-row-locks.md
+[ADR-0039 (ordered-pessimistic-row-locks)]: ../../adr/0039-ordered-pessimistic-row-locks.md

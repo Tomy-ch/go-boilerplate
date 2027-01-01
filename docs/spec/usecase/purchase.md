@@ -1,14 +1,14 @@
 # Purchase — Usecase Spec
 
 > `POST /v1/purchases`（購入作成）の usecase spec。在庫の引当と購入の成立を単一 tx で原子的に行い、
-> 在庫減算・購入作成・明細作成・outbox 発行を単一トランザクションで原子的に行う（[ADR-0034 (commandservice-atomicity-criterion)]）。
+> 在庫減算・購入作成・明細作成・outbox 発行を単一トランザクションで原子的に行う（[ADR-0036 (commandservice-atomicity-criterion)]）。
 > 冪等キーがあれば最外 tx は `idempotency.Run` が所有し、本 usecase の `tx.Manager.Do` は nested で同じ tx に乗る。
 > キーが無ければ、本 usecase の `tx.Manager.Do` が最外 tx になる。
 > 表示通貨での参考換算額は、合成 usecase の [`docs/spec/usecase/checkout.md`](./checkout.md) が持つ。
 
 ## Overview
 
-購入作成ユースケースは、認証済みの内部ユーザー ID と購入明細（`productID` + 数量）を受け取り、購入を作成して DTO を返す。クーポンの指定があれば値引きを適用する。対象商品は先に悲観ロックするため書き込み対象の行を identity で名指しでき、在庫の減算は商品集約の振る舞いと `product.Repository` で、購入と明細の登録は `purchase.Repository` で行う（CommandService は用いない。判定は [ADR-0034 (commandservice-atomicity-criterion)]）。outbox 発行（`purchase.created.v1`）は usecase の責務（[ADR-0033 (system-cqrs-category)] の system_cqrs 区分）。
+購入作成ユースケースは、認証済みの内部ユーザー ID と購入明細（`productID` + 数量）を受け取り、購入を作成して DTO を返す。クーポンの指定があれば値引きを適用する。対象商品は先に悲観ロックするため書き込み対象の行を identity で名指しでき、在庫の減算は商品集約の振る舞いと `product.Repository` で、購入と明細の登録は `purchase.Repository` で行う（CommandService は用いない。判定は [ADR-0036 (commandservice-atomicity-criterion)]）。outbox 発行（`purchase.created.v1`）は usecase の責務（[ADR-0035 (system-cqrs-category)] の system_cqrs 区分）。
 
 ## Interface
 
@@ -73,7 +73,7 @@ output:
 - name: purchase.Repository              # Create（購入 + 明細の登録）/ FindByID（書き込み後の再検証・DTO 取得元）
 - name: product.Repository               # LockByIDs（在庫行の悲観ロック）/ UpdateStock（減算の永続化）
 - name: coupon.Repository                # LockByID（クーポン行の排他ロック）/ UpdateUsed（使用済みの確定）
-- name: user.LockRepository              # LockShareByID（購入者の共有ロック取得。退会との直列化。[ADR-0036 (ordered-pessimistic-row-locks)]）
+- name: user.LockRepository              # LockShareByID（購入者の共有ロック取得。退会との直列化。[ADR-0039 (ordered-pessimistic-row-locks)]）
 - name: domain/service/membership        # EnsurePurchasable（在籍の判定）
 - name: outbox.EmitUsecase               # purchase.created.v1 の emit（同一 tx）
 - name: clock.Clock                      # クーポンの失効の判定と使用日時に使う現在時刻
@@ -89,10 +89,10 @@ output:
   steps:
     - purchase.EnsureDetailCount で明細の数の上限を調べる（採番と行ロックより前）
     - id / code / 各 detail id を UUIDv7 で採番する
-    - purchase.EnsureDistinctProducts で productID の重複を拒否する（行ロックより前。[ADR-0036 (ordered-pessimistic-row-locks)]）
+    - purchase.EnsureDistinctProducts で productID の重複を拒否する（行ロックより前。[ADR-0039 (ordered-pessimistic-row-locks)]）
     - clock.Now で現在時刻を取る（クーポンの判定と使用日時に使う。txm.Do の外なので、この txm.Do が再試行されても取り直さない。冪等キーがあり、最外 tx の再試行で CreatePurchase が呼び直されれば取り直す）
     - "txm.Do 内で:"
-    - "  ⓪ userLock.LockShareByID で購入者を共有ロック付きで読み出し、membership.EnsurePurchasable で在籍を判定する（退会と直列化。[ADR-0036 (ordered-pessimistic-row-locks)]）"
+    - "  ⓪ userLock.LockShareByID で購入者を共有ロック付きで読み出し、membership.EnsurePurchasable で在籍を判定する（退会と直列化。[ADR-0039 (ordered-pessimistic-row-locks)]）"
     - "  クーポンの指定があれば、商品行より先にクーポン行をロックし、失効・使用済みを判定して使用済みへ遷移する（詳細は「クーポンの適用（CreatePurchase）」）"
     - "  ① productRepo.LockByIDs(productID 昇順) で在庫行をロックし price/quantity/廃番かどうか/公開中かどうか を得る"
     - "  ② purchase.New で入力検証・廃番・非公開・売り越しの検証・金額計算・snapshot・未処理ステータスを行う"
@@ -128,7 +128,7 @@ output:
 ```
 
 ロックはユーザー行 → クーポン行（指定があるときだけ）→ 商品行（id 昇順）の順で取る。全 tx で順序を固定することでデッドロックを構造的に
-避ける（順序固定・取得位置・ロックモードの規律は [ADR-0036 (ordered-pessimistic-row-locks)]）。
+避ける（順序固定・取得位置・ロックモードの規律は [ADR-0039 (ordered-pessimistic-row-locks)]）。
 
 購入者の在籍判定は、退会（`DELETE /v1/users/{userId}`）の「進行中の購入が残っていれば拒否」と
 **対になる 1 つの業務ルール**である。片方だけを読んでも全体は分からないため、もう一方は
@@ -153,7 +153,7 @@ output:
 進行中の購入の有無も見ない（商品側は自集約の楽観ロックだけで並行編集から守る）。
 ここで扱うのは成立済みの購入であり、廃番の商品と非公開の商品の新規購入は、作成時に拒否する。
 
-これは在籍ガードの対照例であり、[ADR-0034 (commandservice-atomicity-criterion)] の判定手順でいえば在籍ガードが分岐 2（同期ロック）、
+これは在籍ガードの対照例であり、[ADR-0036 (commandservice-atomicity-criterion)] の判定手順でいえば在籍ガードが分岐 2（同期ロック）、
 こちらが分岐 1（既定の分解）に当たる。同じ「一方の集約の書き込みと他方の集約の状態」という形から
 答えが分かれるのは、条件が陳腐化したときに業務上の誤りが生じるかどうかが違うためである。
 
@@ -168,7 +168,7 @@ output:
 購入者を問わない母集団へ切り替わる（admin 限定。商品の未公開可視範囲と同形）。
 一覧は概要のみ（明細の配列は含まない）だが、行を見分けるための要約 2 項目（先頭商品名・明細の点数）を持つ。
 先頭商品名は独立集約である商品（`products`）との結合で解決するため、この経路は子参照マスタ例外に収まらず
-**QueryService**（`internal/usecase/purchase/query`）に置く（[ADR-0032 (lightweight-cqrs)]。購入詳細と同じ扱い）。
+**QueryService**（`internal/usecase/purchase/query`）に置く（[ADR-0034 (lightweight-cqrs)]。購入詳細と同じ扱い）。
 ステータスの業務キーと名称は購入ステータスマスタとの JOIN で解決する。ページを先に閉じてから要約を LATERAL で
 結合するため、1 クエリで解決し N+1 にならない。
 
@@ -238,7 +238,7 @@ workflow:
 
 `GET /v1/purchases/{purchaseCode}`。本人の購入 1 件を明細（商品名込み）とともに取得する読み取り経路。購入（`purchases` / `purchase_details`）と
 商品（`products`）は独立集約であり、明細に商品名を含む集約跨ぎの read 投影のため **QueryService**（`internal/usecase/purchase/query`）で取得する
-（[ADR-0032 (lightweight-cqrs)]。子参照マスタへの JOIN で済む cancel/pay/ship/deliver の `purchase.Detail`（Repository read）とは経路を分ける）。商品名は `products` との
+（[ADR-0034 (lightweight-cqrs)]。子参照マスタへの JOIN で済む cancel/pay/ship/deliver の `purchase.Detail`（Repository read）とは経路を分ける）。商品名は `products` との
 JOIN でサーバー解決した現在名（live・非スナップショット）、ステータス名は購入ステータスマスタとの JOIN で解決する。所有権は QS 本体クエリの
 `WHERE p.code = @code AND p.user_id = @user_id` で担保し、他人の購入・不存在はいずれも 0 行 → NotFound（404）で存在を秘匿する（403 は用いない）。
 固定 2 クエリ（本体 + 明細 JOIN products）で N+1 を避ける。書き込みを伴わないため tx / authorizer は不要。
@@ -290,9 +290,9 @@ workflow:
 `GET /v1/users/me/purchases/summary`。認証主体自身の購入の件数・支払金額・明細金額・ステータス別内訳と、
 要求されたグループ化単位の内訳を返す集計読み取り経路（マイページの集計カード用。一覧・明細は返さない）。
 `COUNT` / `SUM` / `GROUP BY` の結果は購入集約を再構成できない
-**派生投影**であり、[ADR-0032 (lightweight-cqrs)] が Repository から集計を明示除外しているため **QueryService**（`internal/usecase/purchase/query`）に置く
+**派生投影**であり、[ADR-0034 (lightweight-cqrs)] が Repository から集計を明示除外しているため **QueryService**（`internal/usecase/purchase/query`）に置く
 （ステータス名解決だけで済む一覧の Repository read とは経路を分ける。集計は購入集約側に置き、user 配下には置かない）。
-配置判断は ADR-0032 (lightweight-cqrs) + `docs/rules.md` § Repository / QueryService Rules で既に固定化されているため**新規 ADR は発行しない**。
+配置判断は ADR-0034 (lightweight-cqrs) + `docs/rules.md` § Repository / QueryService Rules で既に固定化されているため**新規 ADR は発行しない**。
 所有権は QS の `WHERE p.user_id = @user_id` で担保し、パスに他者識別子を持たないため所有権チェックは不要。書き込みを伴わないため tx は不要。
 
 ユースケースは `internal/usecase/purchase`（tx / outbox を持つ書き込み中心のパッケージ）ではなく、
@@ -344,7 +344,7 @@ workflow:
 
 **金額は 2 つの尺度で返す。** `TotalAmount` は購入の支払金額（小計 - 値引き額 + 税額 + 送料）の合計で決済スケールの整数セント、
 `ItemsTotal` は明細金額（単価 × 数量）の合計で価格スケールの正確な decimal。税額・送料は明細へ按分できないため
-両者は一致しない。`ItemsTotal` を決済スケールへ丸めないのは、[ADR-0038 (two-scale-quantity-model)] が丸めを
+両者は一致しない。`ItemsTotal` を決済スケールへ丸めないのは、[ADR-0041 (two-scale-quantity-model)] が丸めを
 「正確な量が決済確定値になる 1 箇所」に限っているためで、参照系の集計はその 1 箇所ではない。丸めをグループごとに
 行えば `Σ groups ≠ ItemsTotal` となり、内訳が合計を説明しなくなる。
 
@@ -362,7 +362,7 @@ workflow:
 
 `PATCH /v1/purchases/{purchaseCode}/cancel`。本人の購入をキャンセルする状態遷移経路。状態機械の source of truth は
 `status_id`（現在状態）で、timestamps（`canceled_at` / `shipped_at` / `delivered_at`）はイベント発生の監査記録として併用する。
-在庫復元は `POST /v1/purchases` の在庫減算と対称な同一 tx 強整合で、対象商品を悲観ロックしてから商品集約の振る舞いで適用する（置き場の判定は [ADR-0034 (commandservice-atomicity-criterion)]）。
+在庫復元は `POST /v1/purchases` の在庫減算と対称な同一 tx 強整合で、対象商品を悲観ロックしてから商品集約の振る舞いで適用する（置き場の判定は [ADR-0036 (commandservice-atomicity-criterion)]）。
 キャンセル後の状態名解決は詳細読み取りモデル（`purchase.Detail`、GET 詳細で再利用可能な Repository read）で JOIN 解決する。
 適用していたクーポンは、有効期限内なら未使用へ戻す（詳細は「## クーポンの返却（CancelPurchase）」）。
 
@@ -426,7 +426,7 @@ workflow:
 `PATCH /v1/purchases/{purchaseCode}/pay`。本人の購入を支払い済みへ遷移させる状態遷移経路（擬似決済）。
 決済 SDK / PSP 連携・金額検証は行わず、`paid_at` のセットと `status_id` の「支払い済み」への更新のみを担う。在庫操作は伴わない。
 **単一集約（`purchases`）のみを更新するため、通常 usecase + Repository で完結する**
-（cancel は在庫復元を伴い複数集約へ書くが、対象行を名指しできるため同じく usecase + Repository で分解できる。判定軸は [ADR-0034 (commandservice-atomicity-criterion)]）。
+（cancel は在庫復元を伴い複数集約へ書くが、対象行を名指しできるため同じく usecase + Repository で分解できる。判定軸は [ADR-0036 (commandservice-atomicity-criterion)]）。
 状態機械の source of truth はキャンセルと統一で `status_id`（現在状態）、timestamps は監査記録として併用する。二重支払いは
 購入行ロック（`repo.LockByCode` の FOR UPDATE・並行制御であって集約横断ではない）+ ドメインの状態チェック（`ErrAlreadyPaid`）で防ぐ。
 支払い後の状態名解決は詳細読み取りモデル（`purchase.Detail`）で JOIN 解決する。
@@ -484,7 +484,7 @@ workflow:
 
 `PATCH /v1/purchases/{purchaseCode}/ship`。購入を発送済みへ遷移させる状態遷移経路。`shipped_at` のセットと `status_id` の
 「発送済み」への更新のみを担い、配送追跡（追跡番号 / 配送業者 / 追跡 URL）と在庫操作は伴わない。支払いと同じく
-**単一集約（`purchases`）のみを更新するため Repository で完結する**（[ADR-0034 (commandservice-atomicity-criterion)] の判定軸）。
+**単一集約（`purchases`）のみを更新するため Repository で完結する**（[ADR-0036 (commandservice-atomicity-criterion)] の判定軸）。
 二重発送は購入行ロック（`repo.LockByCode` の FOR UPDATE）+ ドメインの状態チェック（`ErrAlreadyShipped`）で防ぐ。
 
 支払い・キャンセルと異なり **admin 専用の運用操作**であり、認可の扱いが 3 点で異なる:
@@ -550,7 +550,7 @@ workflow:
 
 `PATCH /v1/purchases/{purchaseCode}/deliver`。購入を配達済みへ遷移させる状態遷移経路。`delivered_at` のセットと `status_id` の
 「配達済み」への更新のみを担い、配達確認の証跡（署名 / 受領写真 / GPS 位置）と在庫操作は伴わない。発送と同じく
-**単一集約（`purchases`）のみを更新するため Repository で完結する**（[ADR-0034 (commandservice-atomicity-criterion)] の判定軸）。
+**単一集約（`purchases`）のみを更新するため Repository で完結する**（[ADR-0036 (commandservice-atomicity-criterion)] の判定軸）。
 二重配達は購入行ロック（`repo.LockByCode` の FOR UPDATE）+ ドメインの状態チェック（`ErrAlreadyDelivered`）で防ぐ。
 
 発送と同じ **admin 専用の運用操作**であり、認可の扱いも同じ 3 点で支払い・キャンセルと異なる:
@@ -661,17 +661,17 @@ workflow:
 
 ## Notes
 
-- 冪等スコープは認証主体（`authn.Subject()`）で、購入者の内部ユーザー ID（`UserID`）ではない（[ADR-0063 (idempotency-scope-required)]）。
+- 冪等スコープは認証主体（`authn.Subject()`）で、購入者の内部ユーザー ID（`UserID`）ではない（[ADR-0067 (idempotency-scope-required)]）。
   スコープはキーの一意性の範囲を、`UserID` は購入の所有者を表す。スコープは middleware が設定し、本 usecase 側の固有作業はない。
 - 購入集計（`GET /v1/users/me/purchases/summary`）の `WHERE user_id = $1` は、購入履歴一覧用の複合インデックス
   `purchases (user_id, ordered_at DESC, id DESC)`（migration 000012）の先頭列で解決できるため、集計専用のインデックス追加は不要。
 
-[ADR-0032 (lightweight-cqrs)]: ../../adr/0032-lightweight-cqrs.md
-[ADR-0033 (system-cqrs-category)]: ../../adr/0033-system-cqrs-category.md
-[ADR-0034 (commandservice-atomicity-criterion)]: ../../adr/0034-commandservice-atomicity-criterion.md
-[ADR-0036 (ordered-pessimistic-row-locks)]: ../../adr/0036-ordered-pessimistic-row-locks.md
-[ADR-0038 (two-scale-quantity-model)]: ../../adr/0038-two-scale-quantity-model.md
-[ADR-0063 (idempotency-scope-required)]: ../../adr/0063-idempotency-scope-required.md
+[ADR-0034 (lightweight-cqrs)]: ../../adr/0034-lightweight-cqrs.md
+[ADR-0035 (system-cqrs-category)]: ../../adr/0035-system-cqrs-category.md
+[ADR-0036 (commandservice-atomicity-criterion)]: ../../adr/0036-commandservice-atomicity-criterion.md
+[ADR-0039 (ordered-pessimistic-row-locks)]: ../../adr/0039-ordered-pessimistic-row-locks.md
+[ADR-0041 (two-scale-quantity-model)]: ../../adr/0041-two-scale-quantity-model.md
+[ADR-0067 (idempotency-scope-required)]: ../../adr/0067-idempotency-scope-required.md
 
 ## クーポンの適用（CreatePurchase）
 

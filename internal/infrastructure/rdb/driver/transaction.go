@@ -58,7 +58,7 @@ type txEnder interface {
 }
 
 // NewTransactionManager は、リトライ上限と backoff を config から読んで組み立てます。
-// 0 以下の値は既定値へ倒します（リトライ方針そのものは ADR-0035）。
+// 0 以下の値は既定値へ倒します（リトライ方針そのものは ADR-0038）。
 func NewTransactionManager(
 	db DatabaseDriver, dbCfg config.DatabaseConfig, logger logging.Logger, sleeper clock.Sleeper,
 ) tx.Manager {
@@ -95,7 +95,7 @@ func NewTransactionManager(
 // tx.Manager（internal/usecase/boundary/tx）の doc が述べています。
 func (t *txManager) Do(ctx context.Context, fn func(ctx context.Context) error) error {
 	if _, ok := ctx.Value(txKey{}).(*sql.Tx); ok {
-		return fn(ctx) // nested: 外側の tx をそのまま使い 1 回だけ実行する（ADR-0035）
+		return fn(ctx) // nested: 外側の tx をそのまま使い 1 回だけ実行する（ADR-0038）
 	}
 
 	err := retry.Do(ctx, t.sleeper,
@@ -130,7 +130,7 @@ func normalizeTxResult(err error) error {
 //
 // エラーは、SQLSTATE を残したまま返します。IsRetryableTxError が生 SQLSTATE を errors.As で
 // 参照できる必要があるためで、apperror への写像は呼出元 Do がリトライ後に 1 度だけ行います
-// （chain に PgError が残る理由は ADR-0035）。COMMIT のエラーの扱いは、commit が決めます。
+// （chain に PgError が残る理由は ADR-0038）。COMMIT のエラーの扱いは、commit が決めます。
 //
 // ctx の確認は、fn の後、COMMIT の直前に置きます（README の Cancellation and COMMIT）。
 func (t *txManager) doOnce(ctx context.Context, fn func(ctx context.Context) error) error {

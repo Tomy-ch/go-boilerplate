@@ -12,7 +12,7 @@ import (
 )
 
 // Waker は、届いた wakeup を接続側へ渡す受け口です。
-// 同じ stream の wakeup が重複して届くことは正常であり、実装は冪等でなければなりません（ADR-0073）。
+// 同じ stream の wakeup が重複して届くことは正常であり、実装は冪等でなければなりません（ADR-0077）。
 // 呼び出しは engine の loop を止めるので、実装は接続を起こすだけで、読み直し自体は待ちません。
 type Waker interface {
 	// Wake は、streamID の event が upTo まで増えたことを伝えます。

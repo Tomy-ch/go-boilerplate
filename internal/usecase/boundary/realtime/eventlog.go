@@ -5,7 +5,7 @@ package realtime
 import "context"
 
 // EventLogStore は、stream ごとに sequence 順で event を保持する有界の replay store です
-// （ADR-0072: 現在状態の正本ではなく、保持期間内の replay のためだけに置く）。
+// （ADR-0076: 現在状態の正本ではなく、保持期間内の replay のためだけに置く）。
 // 失敗は apperror sentinel（読めない・書けないは ErrUnavailable）で返します。
 type EventLogStore interface {
 	// Append は、event を (StreamID, Sequence) の位置へ 1 度だけ書きます。

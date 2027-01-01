@@ -132,7 +132,7 @@ standing-answer row the owner did not answer, also waits. The proxy decides none
 - **Do not run the Go lint or tests locally, whatever the load**, not even the one run that `/cluster-worker` §6 allows for a failure
   CI reported. CI runs them. `make -s load-status` shows the load band, which no longer decides this.
 - The local checks are four: `commitlint` on every commit, and on a push the secret scan plus, when the push touches workflows, the
-  action-pin and egress checks. Every other check runs in CI (ADR-0089 (local-hooks-irreversible-only)).
+  action-pin and egress checks. Every other check runs in CI (ADR-0093 (local-hooks-irreversible-only)).
 - One heavy job at a time per window, subagents included.
 - **Never push with `--no-verify`.** The lead may approve excluding
   one hook stage for one push, never the secret scan; write the reason in the PR.

@@ -69,7 +69,7 @@ challenge. Both operations are for authenticated BFFs over a protected TLS conne
 service authenticator denies the request before the handler. A handler without a provider returns 503.
 
 The provider validates user credentials and protects accounts. The deployment edge applies
-request limits across the fleet ([ADR-0108](../adr/0108-no-in-app-rate-limiter.md)). GBP verifies
+request limits across the fleet ([ADR-0115](../adr/0115-no-in-app-rate-limiter.md)). GBP verifies
 the BFF credential, owns the continuation lifecycle when an adapter is configured and normalizes
 the provider's result. A challenge carries a single-use continuation bound to the authenticated
 BFF and login attempt. The BFF keeps this value server-side and exposes only the input type.
@@ -119,7 +119,7 @@ Design principles (invariants):
 - **A second authenticator exists for streams.** A long-lived SSE connection cannot carry an
 `Authorization` header through `EventSource`, so Realtime Delivery authenticates it with a
 short-lived, single-purpose **stream ticket** carried as a query parameter, registered as its own
-security scheme beside the JWT one ([ADR-0074 (query-ticket-stream-authentication)](../adr/0074-query-ticket-stream-authentication.md),
+security scheme beside the JWT one ([ADR-0078 (query-ticket-stream-authentication)](../adr/0078-query-ticket-stream-authentication.md),
 [realtime-delivery.md §2.4](realtime-delivery.md#24-ticket-lifecycle)). It is not a second way to
 present a JWT: the feature authorizes the subject for a destination *first*, using the ordinary token
 path above, and only then asks for a ticket. Authorization is therefore still decided here, and the

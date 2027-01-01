@@ -4,7 +4,7 @@
 
 ## 役割
 
-stream ticket は query パラメータとして運ばれる（ADR-0074 (query-ticket-stream-authentication)）ため、
+stream ticket は query パラメータとして運ばれる（ADR-0078 (query-ticket-stream-authentication)）ため、
 リクエスト URI そのものが資格情報を含みます。リクエストをログに出す箇所 — アクセスログ・エラーハンドラ・
 panic 復帰 — はすべて、URI と query の map を先に `Redactor` へ通します。規則は HTTP スタックで強制し、
 ハンドラには委ねません。

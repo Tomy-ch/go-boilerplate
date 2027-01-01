@@ -18,7 +18,7 @@ Wiring this package links `aws-sdk-go-v2/service/sqs` into the binary. Because `
 the role that consumes a queue — so isolation is defined over **coupling** instead: SQS is named
 only here and in the wiring that selects this package. Any wiring from the sample set therefore
 carries a `sample-api` marker.
-See [ADR-0053 (broker-sdk-isolation-measured-as-coupling)](../../../../docs/adr/0053-broker-sdk-isolation-measured-as-coupling.md).
+See [ADR-0056 (broker-sdk-isolation-measured-as-coupling)](../../../../docs/adr/0056-broker-sdk-isolation-measured-as-coupling.md).
 
 To use it in production, an integrator wires `NewConsumer` / `NewDeadLetter` into a
 `worker.Worker` registered in `WorkerModule`, and selects `NewPublisher` as the outbox
@@ -52,7 +52,7 @@ which headers survived a trim would follow Go's map iteration order, so a lost `
 be neither reproducible nor visible. A message with no event type is rejected before the send too, with
 `ErrMissingEventType`. The stored row decides both outcomes, so a resend cannot change them: both errors
 carry `apperror.ErrPermanent`, and the relay records the reason and marks the row `dead` on the first
-failure ([ADR-0058](../../../../docs/adr/0058-outbox-dead-on-permanent-error.md)).
+failure ([ADR-0062](../../../../docs/adr/0062-outbox-dead-on-permanent-error.md)).
 The limit is SQS's own, so it stays here — `publisher.Message` carries no attribute count.
 
 `NewClient` builds the client; swapping endpoint and credentials is enough to target ElasticMQ,

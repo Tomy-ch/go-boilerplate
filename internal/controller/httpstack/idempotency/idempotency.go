@@ -59,7 +59,7 @@ func handle(
 	}
 
 	reqCtx := idempotencyuc.WithRequest(r.Context(), idempotencyuc.Request{
-		// スコープは認証主体そのもの（ADR-0063 (idempotency-scope-required)）。内部ユーザー ID ではない。
+		// スコープは認証主体そのもの（ADR-0067 (idempotency-scope-required)）。内部ユーザー ID ではない。
 		Scope:       authn.Subject(),
 		Key:         key,
 		Fingerprint: fp,

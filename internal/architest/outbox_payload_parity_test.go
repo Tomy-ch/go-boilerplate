@@ -33,7 +33,7 @@ const domainStructName = "Thing"
 // 状態を運ぶもの（snapshot）と、起きた事実と識別子だけを運ぶもの（notification）が
 // 混ざっており、後者が集約の全フィールドを持たないのは正しい姿です。そこで各 payload に
 // 種別を宣言させ、snapshot に限って集約の全フィールドが「運ぶ / 運ばない（理由つき）」に
-// 分類されていることを課します（ADR-0113 (outbox-payload-kinds-and-parity-declaration)）。
+// 分類されていることを課します（ADR-0058 (outbox-payload-kinds-and-parity-declaration)）。
 //
 // 突き合わせる集合と、各方向が捕まえる間違いは次のとおりです。
 //
@@ -68,7 +68,7 @@ func TestOutboxPayloadParity(t *testing.T) {
 			assert.Empty(t, violations,
 				"outbox payload と集約の対応宣言が実物とずれている。"+
 					"payload_parity.yaml を実物へ合わせるか、集約に増えたフィールドの扱いを宣言すること"+
-					"（ADR-0113 (outbox-payload-kinds-and-parity-declaration)）")
+					"（ADR-0058 (outbox-payload-kinds-and-parity-declaration)）")
 		})
 
 		t.Run("event パッケージが 1 つも無いツリーは違反なしで通す", func(t *testing.T) {

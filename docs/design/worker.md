@@ -1,6 +1,6 @@
 # Worker Subsystem Design Reference
 
-This document consolidates the worker scaffold's **role theory, state transitions, implementation locations, what an integrator must implement, invariants, and glossary** into a single reference, derived from a close reading of the implementation. For the overview see the README; for the adoption rationale see the worker ADRs ([ADR-0050 (broker-agnostic-worker-scaffold)](../adr/0050-broker-agnostic-worker-scaffold.md) onward).
+This document consolidates the worker scaffold's **role theory, state transitions, implementation locations, what an integrator must implement, invariants, and glossary** into a single reference, derived from a close reading of the implementation. For the overview see the README; for the adoption rationale see the worker ADRs ([ADR-0053 (broker-agnostic-worker-scaffold)](../adr/0053-broker-agnostic-worker-scaffold.md) onward).
 
 ---
 
@@ -255,7 +255,7 @@ flowchart LR
 > A worked example of all six ships as part of the removable sample set: `internal/controller/worker/withdrawalarchive` consumes the withdrawal event the outbox emits and archives it to object storage. `make setup-remove-sample-api` removes it and leaves `WorkerModule()` with no worker registered.
 <!-- sample-api:end -->
 
-> A wired broker adapter links its SDK into the binary, and `serve` / `worker` / `outbox-relay` share one binary, so linkage cannot be scoped to the role that consumes a queue. Isolation is therefore defined over **coupling**: a concrete broker is named only by its adapter package and the wiring that selects it ([E3](#5-worker-invariants), the isolation of a concrete broker; [ADR-0053 (broker-sdk-isolation-measured-as-coupling)](../adr/0053-broker-sdk-isolation-measured-as-coupling.md)).
+> A wired broker adapter links its SDK into the binary, and `serve` / `worker` / `outbox-relay` share one binary, so linkage cannot be scoped to the role that consumes a queue. Isolation is therefore defined over **coupling**: a concrete broker is named only by its adapter package and the wiring that selects it ([E3](#5-worker-invariants), the isolation of a concrete broker; [ADR-0056 (broker-sdk-isolation-measured-as-coupling)](../adr/0056-broker-sdk-isolation-measured-as-coupling.md)).
 
 ---
 
@@ -280,9 +280,9 @@ What the engine and its boundaries must keep true. This table is the source for 
 | **D1** | When `Message.Attributes` carries a valid `traceparent`, its trace is continued. | [`telemetry.go`](../../internal/controller/worker/telemetry.go) |
 | **D2** | The engine owns its metrics, and none of them depends on a broker. | [`worker_metrics.go`](../../internal/observability/metrics/worker_metrics.go) |
 | **D3** | Logs about the outcome of a message carry the worker name, the message ID and the receive count. The error logs of the `Ack` / `Nack` / `Fail` calls themselves do not carry these three. | [`telemetry.go`](../../internal/controller/worker/telemetry.go) |
-| **E1** | The engine does not import infrastructure. | [ADR-0053 (broker-sdk-isolation-measured-as-coupling)](../adr/0053-broker-sdk-isolation-measured-as-coupling.md) |
-| **E2** | The engine is green on the in-memory fake alone. | [ADR-0053 (broker-sdk-isolation-measured-as-coupling)](../adr/0053-broker-sdk-isolation-measured-as-coupling.md) |
-| **E3** | Knowledge of a concrete broker is confined to its adapter package and the wiring that selects it. No core `*.go` and no core document names a broker adapter. | [ADR-0053 (broker-sdk-isolation-measured-as-coupling)](../adr/0053-broker-sdk-isolation-measured-as-coupling.md) |
+| **E1** | The engine does not import infrastructure. | [ADR-0056 (broker-sdk-isolation-measured-as-coupling)](../adr/0056-broker-sdk-isolation-measured-as-coupling.md) |
+| **E2** | The engine is green on the in-memory fake alone. | [ADR-0056 (broker-sdk-isolation-measured-as-coupling)](../adr/0056-broker-sdk-isolation-measured-as-coupling.md) |
+| **E3** | Knowledge of a concrete broker is confined to its adapter package and the wiring that selects it. No core `*.go` and no core document names a broker adapter. | [ADR-0056 (broker-sdk-isolation-measured-as-coupling)](../adr/0056-broker-sdk-isolation-measured-as-coupling.md) |
 
 ---
 

@@ -1,6 +1,6 @@
 # outbox payload と集約の対応宣言。internal/architest/outbox_payload_parity_test.go が読みます。
 # 書き方は internal/usecase/README.md の event/payload_parity.yaml、各 kind が何を約束するかは
-# ADR-0113 (outbox-payload-kinds-and-parity-declaration) を参照。
+# ADR-0058 (outbox-payload-kinds-and-parity-declaration) を参照。
 payloads:
   created:
     kind: snapshot

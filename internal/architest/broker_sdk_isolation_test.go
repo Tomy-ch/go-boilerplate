@@ -15,13 +15,13 @@ import (
 
 const (
 	brokerAdapterDir = "internal/infrastructure/queue/sqs"
-	// realtimeInfraDir は、instance 間の通知の fan-out に SNS / SQS を使う実装の置き場所です（ADR-0073）。
+	// realtimeInfraDir は、instance 間の通知の fan-out に SNS / SQS を使う実装の置き場所です（ADR-0077）。
 	realtimeInfraDir = "internal/infrastructure/realtime"
 	awsServicePath   = "github.com/aws/aws-sdk-go-v2/service"
 )
 
 // TestBrokerSDKIsConfined は、broker の adapter を import するのが結線だけで、broker の SDK を import するのが
-// adapter と realtime の fan-out だけであることを検査する（ADR-0053 の E3 の import の側）。
+// adapter と realtime の fan-out だけであることを検査する（ADR-0056 の E3 の import の側）。
 // scripts の確認用の道具は、バイナリに入らないため対象にしない。
 func TestBrokerSDKIsConfined(t *testing.T) {
 	t.Parallel()

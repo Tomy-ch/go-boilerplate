@@ -67,7 +67,7 @@ accepted
 ### 静的なドキュメント目次
 
 GitHub Pages 向けに `docs/portal/docs.json` から静的な目次を生成する
-（[ADR-0107](0107-docs-via-github-pages.md)）。目次にはセットアップ、機能仕様、
+（[ADR-0114](0114-docs-via-github-pages.md)）。目次にはセットアップ、機能仕様、
 OpenAPI、DB スキーマを掲載する。Markdown へのリンクは、公開したコミットの
 GitHub 上のソースファイルを指す。生成済みのリファレンス HTML は Pages で配信する。
 目次に載るセクションでは従来のハッシュルートを維持し、ガイドの直接 URL も維持する。

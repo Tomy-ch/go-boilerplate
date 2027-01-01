@@ -4,7 +4,7 @@
 // 運営の一覧・履歴・回答・購読を扱います。
 //
 // Realtime Delivery への変換（realtime adapter）はこの package の内側に置きます。機構側は
-// 問い合わせの語彙を知りません（ADR-0071 (realtime-delivery-driving-mechanism)）。
+// 問い合わせの語彙を知りません（ADR-0075 (realtime-delivery-driving-mechanism)）。
 package inquiry
 
 import (

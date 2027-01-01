@@ -165,7 +165,7 @@ func (d Discount) IsZero() bool { return d.kind.IsZero() }
 // 対象額が 0 以下なら差し引く額も 0 です。
 //
 // 丸めません。決済スケールへの丸めは [Coupon.DiscountFor] が 1 箇所で行います
-// （ADR-0038 (two-scale-quantity-model)）。
+// （ADR-0041 (two-scale-quantity-model)）。
 func (d Discount) Apply(eligible decimal.Decimal) decimal.Decimal {
 	if eligible.Sign() <= 0 {
 		return decimal.FromInt(0)

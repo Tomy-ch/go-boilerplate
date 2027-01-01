@@ -32,7 +32,7 @@ const (
 	testPath = "/v1/resources"
 	// sentinel は、後段ハンドラが呼ばれたことを示す戻り値です。
 	sentinel = "SENTINEL"
-	// testSubject は、冪等性スコープになる認証主体です（ADR-0063 (idempotency-scope-required)）。
+	// testSubject は、冪等性スコープになる認証主体です（ADR-0067 (idempotency-scope-required)）。
 	testSubject = "user-john-doe"
 	// testOperationID は、operationID の伝播を追うための任意値です。
 	testOperationID = "PostResources"

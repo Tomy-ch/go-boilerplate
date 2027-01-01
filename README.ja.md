@@ -166,7 +166,7 @@ GitHub の *Use this template* でリポジトリを作成し、自分のもの�
 
 - **レイヤ境界** — depguard が禁止インポートを弾き、`internal/architest` が構造上の規則を通常のテストとして表明します
 - **契約優先** — 入力は OpenAPI 定義と SQL マイグレーションであり、コミットされた生成物が再生成結果と食い違えば CI が落ちます
-- **コミットの衛生** — lefthook が止めるのは、push の後では直すのが手遅れになるもの（コミットメッセージ、秘密情報、固定していない action、通信制限の無いジョブ）だけです。ほかの検査はすべて CI で走ります（[ADR-0089](docs/adr/0089-local-hooks-irreversible-only.ja.md)）
+- **コミットの衛生** — lefthook が止めるのは、push の後では直すのが手遅れになるもの（コミットメッセージ、秘密情報、固定していない action、通信制限の無いジョブ）だけです。ほかの検査はすべて CI で走ります（[ADR-0093](docs/adr/0093-local-hooks-irreversible-only.ja.md)）
 
 規約: [docs/development-flow.md](docs/development-flow.md) ·
 [docs/testing-conventions.md](docs/testing-conventions.md) ·
@@ -243,7 +243,7 @@ model）と `CommandService`（読み込み・変更・保存の形では表現�
 
 読み側と書き側が非対称なのも意図的で、ドメインへの矢印が片方にしか無いのはそのためです。`QueryService`
 は DTO を返しドメイン型に一切触れませんが、`CommandService` は決定済みの集約を受け取ります。3 者の
-判別基準は [ADR-0032 (lightweight-cqrs)](docs/adr/0032-lightweight-cqrs.md) にあります。
+判別基準は [ADR-0034 (lightweight-cqrs)](docs/adr/0034-lightweight-cqrs.md) にあります。
 
 レイヤ境界は CI（`golangci-lint` depguard）で強制されており、ドキュメント上の約束事に留まりません。
 詳細: [docs/architecture.md](docs/architecture.md) / [docs/rules.md](docs/rules.md)。

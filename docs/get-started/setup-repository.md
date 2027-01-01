@@ -481,7 +481,7 @@ If your organization has (or needs) a prohibited-license policy, gate it yoursel
 1. Decide the acceptable set in terms of Trivy's own classification (`notice` / `unencumbered` / `permissive` / `reciprocal` / `restricted` / `forbidden` / `unknown`), and decide whether shipped artifacts and build-only tooling get the same bar. They may not: the classifications outside `notice` / `unencumbered` in this repository come from `docker/tools/`, which is build-only and never shipped.
 2. Treat Trivy's classification as a starting point, not an authority. `BlueOak-1.0.0` lands in `unknown` even though it is OSI-approved and permissive, so decide such cases explicitly instead of letting the bucket decide for you.
 3. Add the threshold to `trivy-license-ci` in [.makefiles/security/trivy.mk](../../.makefiles/security/trivy.mk) and have the license verdict of the `trivy-fs` job (its `trivy-license` output and its last step) fail when the threshold is exceeded, recording per-package exceptions in [.trivyignore.yaml](../../.trivyignore.yaml).
-4. Update the trigger matrix in [.github/workflows/README.md](../../.github/workflows/README.md) and the license row of [ADR-0093 (multi-layer-security-scanning)](../adr/0093-multi-layer-security-scanning.md), which both currently state that no policy exists.
+4. Update the trigger matrix in [.github/workflows/README.md](../../.github/workflows/README.md) and the license row of [ADR-0097 (multi-layer-security-scanning)](../adr/0097-multi-layer-security-scanning.md), which both currently state that no policy exists.
 
 ## Phase 15: Remove Sample APIs
 

@@ -217,8 +217,9 @@ DAO の使い方は `make go-dao-typecheck-ci` が検査します。GORM と DAO
 
 ### daoexpr
 
-`daoexpr/` は、GORM Gen に無い PostgreSQL の式を、列と値の型を決めた関数で提供します。
-固定の SQL を書く前に、こちらを使います。
+`daoexpr/` は、公式の型付き DAO API の範囲外にある PostgreSQL の式と句を提供します。
+拡張を追加する基準は
+[ADR-0028 (typed-postgresql-dao-extensions)](../../../docs/adr/0028-typed-postgresql-dao-extensions.ja.md) にあります。
 
 |関数|SQL|
 |---|---|
@@ -280,7 +281,7 @@ GORM は、ふつうのスライスを要素ごとの引数に開くので、一
 
 表に答えが無ければ、次の順に進みます。
 
-1. 同じ結果を返すように、標準の GORM Gen で問い合わせを書き換える。
+1. 元の意味を保ち、発行 SQL の読みやすさと実行時間の要件を満たせるなら、標準の GORM Gen で書く。
 2. `daoexpr` に在る関数を使う。
 3. GORM か GORM Gen が公開している拡張の口を使って、小さな汎用の関数を `daoexpr` に足す。
 4. 最後の手段として、[固定の SQL](#固定の-sql) を書く。
@@ -430,11 +431,11 @@ Repository / QueryService とは異なり、ビジネスドメインに属さな
 インターフェースは QueryService と並んで Usecase 層に、実装はここに置きます。集約ごとの保存へ分解
 できない書き込み —— 集約を跨いで原子的でなければならないか、対象行が述語でしか名指しできないため ——
 のために予約されています
-（[ADR-0032 (lightweight-cqrs)](../../../docs/adr/0032-lightweight-cqrs.md) /
-[ADR-0034 (commandservice-atomicity-criterion)](../../../docs/adr/0034-commandservice-atomicity-criterion.md) /
-[ADR-0114 (predicate-defined-set-writes-on-commandservice)](../../../docs/adr/0114-predicate-defined-set-writes-on-commandservice.md)）。
+（[ADR-0034 (lightweight-cqrs)](../../../docs/adr/0034-lightweight-cqrs.md) /
+[ADR-0036 (commandservice-atomicity-criterion)](../../../docs/adr/0036-commandservice-atomicity-criterion.md) /
+[ADR-0037 (predicate-defined-set-writes-on-commandservice)](../../../docs/adr/0037-predicate-defined-set-writes-on-commandservice.md)）。
 書き込み順序は
-[ADR-0036 (ordered-pessimistic-row-locks)](../../../docs/adr/0036-ordered-pessimistic-row-locks.md) に従います。
+[ADR-0039 (ordered-pessimistic-row-locks)](../../../docs/adr/0039-ordered-pessimistic-row-locks.md) に従います。
 
 <!-- sample-api:replace-begin -->
 このカテゴリには 3 つの実装があり、初めの 2 つによって基準が読み取れるようになっています。対象行を
@@ -444,13 +445,13 @@ identity で名指しできる書き込みはロックできるため Repository
 `command_service/product` は商品が廃番になったとき代償のクーポンを発行します。受給者はカート行に
 対する述語で決まり、書き込みの前に列挙できず、件数にも上限がありません。それとは独立に、この発行は
 商品自身の書き込みとコミットを共にしなければなりません。
-[ADR-0034 (commandservice-atomicity-criterion)](../../../docs/adr/0034-commandservice-atomicity-criterion.md)
+[ADR-0036 (commandservice-atomicity-criterion)](../../../docs/adr/0036-commandservice-atomicity-criterion.md)
 の分岐 3a の実例です。
 
 `command_service/coupon` は退会していない全ユーザーへ 1 枚ずつクーポンを発行します。書き込むのは
 `coupons` だけなので、原子性を理由にここへ来るわけではありません。受給者は同じく述語でしか決まらず、
 分解できない理由はそれだけです。
-[ADR-0114 (predicate-defined-set-writes-on-commandservice)](../../../docs/adr/0114-predicate-defined-set-writes-on-commandservice.md)
+[ADR-0037 (predicate-defined-set-writes-on-commandservice)](../../../docs/adr/0037-predicate-defined-set-writes-on-commandservice.md)
 の分岐 3b の実例です。
 **この 2 つを併せて読んでください。** このカテゴリは「集約を跨ぐ書き込み」ではなく、2 つ目の実装が
 それを示しています。どちらも同じ関数 `InsertCoupons` で書き込みます。書き込む表も列も同じである以上、
@@ -493,7 +494,7 @@ Usecase が所有し、冪等キーを持つ HTTP リクエストから始まる
 言い換えたものでなければなりません。相対更新の文の中のガードはドメインが既に検査した条件を言い換えたもので、返す
 sentinel も同じものです。つまり下流であり、ドメインの規則が変わればこちらも変わりますが、逆はありません。
 1 つの規則を独立に 2 度書くと、片方だけが動いた瞬間に黙って乖離します。
-[ADR-0032 (lightweight-cqrs)](../../../docs/adr/0032-lightweight-cqrs.md) § Derivation を参照。
+[ADR-0034 (lightweight-cqrs)](../../../docs/adr/0034-lightweight-cqrs.md) § Derivation を参照。
 
 ## testkit
 

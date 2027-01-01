@@ -17,7 +17,7 @@ worker シーム（`internal/usecase/boundary/worker`）に対する AWS SQS の
 リンクを限定することはできません。そのため隔離は**結合**で定義します。すなわち SQS を名指すのは
 このパッケージと、それを選ぶ配線だけです。サンプル群からの配線は、いずれも `sample-api` マーカーを
 伴います。
-[ADR-0053 (broker-sdk-isolation-measured-as-coupling)](../../../../docs/adr/0053-broker-sdk-isolation-measured-as-coupling.ja.md) を参照。
+[ADR-0056 (broker-sdk-isolation-measured-as-coupling)](../../../../docs/adr/0056-broker-sdk-isolation-measured-as-coupling.ja.md) を参照。
 
 本番で利用するには、integrator が `NewConsumer` / `NewDeadLetter` を `WorkerModule` に登録した
 `worker.Worker` に配線し、outbox の publish 先として `NewPublisher` を選びます。
@@ -49,7 +49,7 @@ map の反復順に従うため、`traceparent` を失っても再現せず気�
 メッセージも、送信前に `ErrMissingEventType` で弾きます。どちらになるかは保存済みの行だけで決まり、
 送り直しても結果は変わりません。そのため両方のエラーが `apperror.ErrPermanent` を持ち、relay は
 最初の失敗で理由を記録して行を `dead` にします
-（[ADR-0058](../../../../docs/adr/0058-outbox-dead-on-permanent-error.md)）。この上限は SQS 固有なのでここに留め、
+（[ADR-0062](../../../../docs/adr/0062-outbox-dead-on-permanent-error.md)）。この上限は SQS 固有なのでここに留め、
 `publisher.Message` は属性数を持ちません。
 
 クライアントの生成は `NewClient` が担い、endpoint と資格情報の差し替えだけで ElasticMQ・LocalStack・

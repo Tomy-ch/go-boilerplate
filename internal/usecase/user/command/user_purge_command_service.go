@@ -1,7 +1,7 @@
 //go:generate mockgen -source=$GOFILE -destination=mock/mock_$GOFILE.gen.go -package=mock_$GOPACKAGE
 
 // Package command は、退会済みユーザーの物理削除の書き込み操作（CommandService）のインターフェースを
-// 定義します（ADR-0032 (lightweight-cqrs)）。
+// 定義します（ADR-0034 (lightweight-cqrs)）。
 package command
 
 import (

@@ -98,7 +98,7 @@ func unclaimable(err error) error {
 // claimWithin は、開かれたトランザクションの中で受け取りを成立させ、発行したクーポンを返します。
 //
 // 呼び出し順がそのまま直列化の前提になります。ロック（LockByCode）を最初に取り、
-// 枚数を数えるのはその後です（ADR-0036 (ordered-pessimistic-row-locks) の決定 2）。
+// 枚数を数えるのはその後です（ADR-0039 (ordered-pessimistic-row-locks) の決定 2）。
 func (u *usecase) claimWithin(ctx context.Context, in claimInput) (*coupon.Coupon, error) {
 	c, err := u.campaignRepo.LockByCode(ctx, in.Code)
 	if err != nil {

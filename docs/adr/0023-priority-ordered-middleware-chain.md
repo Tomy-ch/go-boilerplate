@@ -20,7 +20,7 @@ order is: uri-pre (1), timeout-pre (2), bodyLimit-pre (3), requestID (1), observ
 recovery (3), cors (4), security (5), httpredmetrics (6), openapi (7), forcejson (8), logging
 (9), cookie (10).
 
-The project uses [ADR-0040](0040-uber-fx-di.md) (Uber fx) for dependency injection. Each
+The project uses [ADR-0043](0043-uber-fx-di.md) (Uber fx) for dependency injection. Each
 middleware lives in its own `*_di.go` file under `internal/di/server/extension/`, meaning
 there is no single location where the call sequence is written down. If each `*_di.go` called
 `e.Use(...)` directly, the effective chain order would be an emergent consequence of Go module

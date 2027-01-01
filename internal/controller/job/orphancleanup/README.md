@@ -4,7 +4,7 @@
 
 - A **one-shot reclamation entry point** (Controller layer / CLI driving adapter): another entry point into the Usecase layer, not a new architectural layer.
 - It is the recovery half of the [Realtime Delivery](../../../../docs/design/realtime-delivery.md) fan-out. A serve instance creates its own SQS queue and SNS subscription at start and deletes them at stop; an instance that dies without that stop leaves both behind, and its instance lease is the only index that still points at them. This job reclaims what those leases name.
-- An external scheduler (k8s CronJob / cron) runs it as a **cron, not a daemon** — a single `cmd job orphan-cleanup` invocation sweeps and exits. Nothing inside the application starts it, and no in-app singleton election guards it ([ADR-0109](../../../../docs/adr/0109-scheduled-job-concurrency-delegated.md)): running two of them concurrently is safe because ownership is taken with a conditional write.
+- An external scheduler (k8s CronJob / cron) runs it as a **cron, not a daemon** — a single `cmd job orphan-cleanup` invocation sweeps and exits. Nothing inside the application starts it, and no in-app singleton election guards it ([ADR-0116](../../../../docs/adr/0116-scheduled-job-concurrency-delegated.md)): running two of them concurrently is safe because ownership is taken with a conditional write.
 - The job owns only **args rejection, span start/end, and result logging**; which instances may be reclaimed, and in what order, is fully delegated to `realtime.OrphanSweeper`. It never touches a store or the fan-out directly.
 
 ## Public API

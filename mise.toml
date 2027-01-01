@@ -5,11 +5,11 @@
 # FROM タグ・関連 README へ伝播する。短い名前で解決できないツールは backend を明示する。
 #
 # PyPI のツールだけはここに書かない。バージョンの宣言は python/*.in、推移依存まで含めた
-# 解決結果と sha256 は python/*.txt が持つ（ADR-0084）。
+# 解決結果と sha256 は python/*.txt が持つ（ADR-0088）。
 min_version = "2026.12.5"
 
 [tools]
-# 言語ランタイム。make tool-cooldown-* の検査対象から意図的に外してあり（ADR-0095）、
+# 言語ランタイム。make tool-cooldown-* の検査対象から意図的に外してあり（ADR-0099）、
 # 昇格の判断は LTS を待つ方針が担う。
 go = "1.27.5"
 node = "26.15.1"

@@ -27,12 +27,12 @@ accepted
 ## 決定
 
 **スキーマの信頼できる唯一の源泉は SQL である。** テーブルを変えるのは SQL マイグレーションだけである
-（[ADR-0029](0029-append-only-immutable-migrations.ja.md)）。model はマイグレーション適用後のデータベースから生成し、
+（[ADR-0030](0030-append-only-immutable-migrations.ja.md)）。model はマイグレーション適用後のデータベースから生成し、
 データベースを変えることはない。Go の構造体からの自動マイグレーションは使わない。
 
 **クエリは、生成した DAO を使って Go で書く**（[ADR-0027](0027-gorm-gen-dao.ja.md)）。条件は生成した列から組み立てる。
-`ILIKE ANY` や `LATERAL` 結合のように GORM Gen に無い PostgreSQL の式は、`daoexpr` の小さな関数にする。その関数は型付きの
-列・値・クエリを受け取り、SQL の文字列は決して受け取らず、このシステムのものの名前を持たない。
+クエリに必要な構文が公式のクエリ API に無い場合は、
+[ADR-0028 (typed-postgresql-dao-extensions)](0028-typed-postgresql-dao-extensions.ja.md) に従い、型付きの PostgreSQL 拡張を使う。
 
 **DAO で書けない文と、DAO にすると大事な点が変わる文は、固定の SQL で書く。** 固定の SQL は、それを送るパッケージの定数とし、
 コードの隣の `fixed_sql.yaml` に持ち主と理由を添えて載せ、実際のデータベースでのテストで覆う。これは最後の手段である。DAO での
@@ -50,7 +50,7 @@ accepted
 
 - 任意の絞り込みは、一覧とその件数の両方が使う 1 つの関数に、一度だけ書く。
 - スキーマは素の SQL としてレビューでき、生成した model が気づかれないままスキーマからずれることはない
-  （[ADR-0028](0028-dao-from-migrated-database.ja.md)）。
+  （[ADR-0029](0029-dao-from-migrated-database.ja.md)）。
 - アプリケーションのコードにある固定の SQL は、DAO のクエリでない理由とともに一覧に載るため、例外を数えられる。検査の 1 つが
   各項目のクエリ名・定数・送る関数をコードと突き合わせ、テストが 1 つずつマイグレーション適用後のデータベースで prepare する。
   理由が妥当かどうかはレビュアーが判断する。
@@ -98,7 +98,7 @@ pgx に依存しなくなったのは、生成されたクエリのコードで�
 
 ## 補足
 
-- DAO の生成方法: [ADR-0028](0028-dao-from-migrated-database.ja.md)。
+- DAO の生成方法: [ADR-0029](0029-dao-from-migrated-database.ja.md)。
 - DAO のクエリと固定の SQL で認める書き方:
   [`internal/infrastructure/rdb/README.md`](../../internal/infrastructure/rdb/README.ja.md#dao)。
 - どのレイヤーが何を問い合わせてよいか: [`docs/rules.md`](../rules.ja.md#repository--queryservice-ルール) の

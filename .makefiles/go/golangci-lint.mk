@@ -22,12 +22,12 @@ go-fix:
 	@$(LOAD_BAND); $$GOBP_NICE $(GOLANGCI_LINT) run --fix --config .golangci.yaml --timeout $(GOLANGCI_LINT_TIMEOUT) $$GOLANGCI_CONCURRENCY_FLAG
 
 # ゲートではなく、修正が他ファイルへ波及する違反（層境界・依存の向き）を早く知るための pass。
-# 緑になっても lint を通ったことにはならない（ADR-0088）。
+# 緑になっても lint を通ったことにはならない（ADR-0092）。
 go-lint-fast:
 	@echo "ℹ️  lint-fast は権威ゲートではありません。マージ可否は make go-lint / CI が決めます。"
 	@$(LOAD_BAND); $$GOBP_NICE $(GOLANGCI_LINT) run --config .golangci-fast.yaml --timeout $(GOLANGCI_LINT_TIMEOUT) $$GOLANGCI_CONCURRENCY_FLAG
 
-# ゲートが読むのは .golangci.yaml だけなので、残る 2 つが受ける唯一の検査（ADR-0088）。
+# ゲートが読むのは .golangci.yaml だけなので、残る 2 つが受ける唯一の検査（ADR-0092）。
 go-lint-config-check:
 	@for f in .golangci.yaml .golangci-fast.yaml .golangci-min.yaml; do \
 		printf '  %-22s ' "$$f"; \

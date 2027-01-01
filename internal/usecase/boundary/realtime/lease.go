@@ -11,7 +11,7 @@ import (
 type InstanceID string
 
 // InstanceLease は、serve instance の生存記録です。lock でも leader election でもなく、
-// crash した instance の配送 resource を後から回収するためだけに使います（ADR-0073）。
+// crash した instance の配送 resource を後から回収するためだけに使います（ADR-0077）。
 type InstanceLease struct {
 	// InstanceID は、記録の主です。
 	InstanceID InstanceID

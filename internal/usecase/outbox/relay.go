@@ -26,7 +26,7 @@ const (
 
 	// retryInitialInterval は、1 回目の publish 失敗後に空ける待機時間です。
 	retryInitialInterval = 1 * time.Second
-	// retryMaxInterval は、再試行間隔の上限です（ADR-0058）。
+	// retryMaxInterval は、再試行間隔の上限です（ADR-0062）。
 	retryMaxInterval = 60 * time.Second
 	// retryMultiplier は、失敗を重ねるごとの間隔の倍率です。
 	retryMultiplier = 2.0
@@ -256,7 +256,7 @@ func (u *relayUsecase) deliver(ctx context.Context, m outboxbndry.PendingMessage
 }
 
 // isPermanent は、publish の失敗が再試行で結果の変わらない永久失敗かを返します。
-// どちらの分類も持たないエラーは一時失敗として扱います（既定の理由は ADR-0058）。
+// どちらの分類も持たないエラーは一時失敗として扱います（既定の理由は ADR-0062）。
 func isPermanent(err error) bool {
 	return xerrors.Is(err, apperror.ErrPermanent)
 }
