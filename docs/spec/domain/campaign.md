@@ -30,7 +30,7 @@
 双方が同じ 1 本を通る（[`docs/spec/usecase/campaign.md`](../usecase/campaign.md)）。名前ではなく
 クーポンの値オブジェクトを直接持たせない理由は [Notes](#notes) を参照。
 
-`id` は UUIDv7（[ADR-0037](../../adr/0037-uuidv7-identifiers.md)）で、生成は usecase 層が行いドメインへ渡す。
+`id` は UUIDv7（[ADR-0040](../../adr/0040-uuidv7-identifiers.md)）で、生成は usecase 層が行いドメインへ渡す。
 配布期間も時刻境界から供給された値を受け取る。
 
 ## Entity
@@ -140,7 +140,7 @@ fields:
     purchase の遷移メソッドが Event を返すのと同じ形である。
 
     **呼び出す前にキャンペーン行の排他ロックを取ること。** ここが守る上限は「読んで判断して書く」形であり、
-    ロックを条件の評価より後に取ると直列化されない（[ADR-0036](../../adr/0036-ordered-pessimistic-row-locks.md)
+    ロックを条件の評価より後に取ると直列化されない（[ADR-0039](../../adr/0039-ordered-pessimistic-row-locks.md)
     の決定 2）。1 人あたり上限の判定に要る枚数を引数で受けるのは、ドメインが I/O を持たないためである。
 - name: Suspend
   signature: Suspend(now time.Time) error
@@ -168,7 +168,7 @@ fields:
     照合順序や関数索引へ預けない（業務規則が永続化層へ移ると、規則の所在が読めなくなる）。
 
     最短の長さは、総当たりの抑止をアプリケーション内に持たないと決めている
-    （[ADR-0108](../../adr/0108-no-in-app-rate-limiter.md)）ことの帰結である。コードは推測されにくさを
+    （[ADR-0115](../../adr/0115-no-in-app-rate-limiter.md)）ことの帰結である。コードは推測されにくさを
     自分の長さで持つ必要がある一方、人が転記できる範囲に留める必要もあり、下限と上限はその折り合い。
   factory: NewCode
   methods:
@@ -234,7 +234,7 @@ fields:
 
     **配布期間・停止・上限では絞らない。** 守るべき条件を判定するのはドメインであり、SQL に条件を置くと
     業務条件の著作権が永続化側へ移るうえ、「不在」と「対象外」が同じ 0 行に潰れて区別できなくなる
-    （ADR-0036 の決定 5）。
+    （ADR-0039 の決定 5）。
 - name: LockByID
   signature: LockByID(ctx context.Context, id uuid.UUID) (*Campaign, error)
   behavior: |
@@ -243,7 +243,7 @@ fields:
   signature: CountClaims(ctx context.Context, params ClaimCountParams) (int, error)
   behavior: |
     指定利用者が指定キャンペーンから既に受け取った枚数を返す。
-    **キャンペーン行のロックを取ったあとで呼ぶこと**（ADR-0036 の決定 2）。
+    **キャンペーン行のロックを取ったあとで呼ぶこと**（ADR-0039 の決定 2）。
 - name: RecordClaim
   signature: RecordClaim(ctx context.Context, claim *Claim) error
   behavior: |

@@ -1,6 +1,6 @@
 # Realtime Delivery サブシステム設計リファレンス
 
-本書は Realtime Delivery サブシステムの**役割理論・状態遷移・実装位置・integrator が実装すべきもの・用語集**を 1 つのリファレンスに統合したものである。実装がこれに合わせて作られる設計であり、§3 は現在のコードの読解である。本書がシンボル名・既定値・手順の順序を挙げている箇所は意図された具体として扱い、それが属する機構——ordering chain、connection の状態機械、ticket の契約——が統べる。採択の根拠は realtime の ADR 4 本: [ADR-0071 (realtime-delivery-driving-mechanism)](../adr/0071-realtime-delivery-driving-mechanism.ja.md)、[ADR-0072 (postgres-state-dynamodb-eventlog)](../adr/0072-postgres-state-dynamodb-eventlog.ja.md)、[ADR-0073 (sns-sqs-instance-fanout)](../adr/0073-sns-sqs-instance-fanout.ja.md)、[ADR-0074 (query-ticket-stream-authentication)](../adr/0074-query-ticket-stream-authentication.ja.md)。outbox 行が dead になる条件は [ADR-0058 (outbox-dead-on-permanent-error)](../adr/0058-outbox-dead-on-permanent-error.ja.md)。
+本書は Realtime Delivery サブシステムの**役割理論・状態遷移・実装位置・integrator が実装すべきもの・用語集**を 1 つのリファレンスに統合したものである。実装がこれに合わせて作られる設計であり、§3 は現在のコードの読解である。本書がシンボル名・既定値・手順の順序を挙げている箇所は意図された具体として扱い、それが属する機構——ordering chain、connection の状態機械、ticket の契約——が統べる。採択の根拠は realtime の ADR 4 本: [ADR-0075 (realtime-delivery-driving-mechanism)](../adr/0075-realtime-delivery-driving-mechanism.ja.md)、[ADR-0076 (postgres-state-dynamodb-eventlog)](../adr/0076-postgres-state-dynamodb-eventlog.ja.md)、[ADR-0077 (sns-sqs-instance-fanout)](../adr/0077-sns-sqs-instance-fanout.ja.md)、[ADR-0078 (query-ticket-stream-authentication)](../adr/0078-query-ticket-stream-authentication.ja.md)。outbox 行が dead になる条件は [ADR-0062 (outbox-dead-on-permanent-error)](../adr/0062-outbox-dead-on-permanent-error.ja.md)。
 
 ---
 
@@ -24,23 +24,23 @@ Realtime Delivery は、**feature が commit 済みの event を、それを待�
 | **ticket 発行 usecase**（`usecase/<feature>/`） | usecase（feature 側） | subject × destination を認可してから Realtime Delivery に ticket を求める | ticket の形式や保存 |
 | **boundary/realtime** | usecase/boundary | 継ぎ目: `DeliveryEvent`、`SequenceAllocator`、`EventLogStore`、`StreamTicketStore`、`InstanceLeaseStore`、`RevocationNotifier` | 実装、feature の語彙 |
 | **usecase/realtime** | usecase | ticket の発行 / 検証、cursor の検証と失効、replay の読み出し、lease heartbeat、orphan cleanup の所有権 | HTTP transport、poll loop |
-| **realtime relay**（`controller/outbox` + realtime publisher） | controller / infrastructure | realtime channel の行を stream 順に claim し、EventLog へ append し、wakeup を publish する | 業務判断、[ADR-0058] を超える retry 方針 |
+| **realtime relay**（`controller/outbox` + realtime publisher） | controller / infrastructure | realtime channel の行を stream 順に claim し、EventLog へ append し、wakeup を publish する | 業務判断、[ADR-0062] を超える retry 方針 |
 | **Streamer**（`controller/stream/`） | controller | connection registry（subject で索引）、capacity gate、replay / catch-up のスケジューリング、heartbeat、backpressure、drain、control-event protocol | 認可、feature の語彙 |
 | **EventLog / ticket / lease store**（`infrastructure/eventlog`、`streamticket`、`instancelease`） | infrastructure | boundary store の DynamoDB 実装 | 業務判断 |
 | **fan-out substrate**（`infrastructure/realtime/`） | infrastructure | SNS publish（realtime publisher と revocation notifier）、instance ごとの SQS queue / subscription の lifecycle、instance 自身の queue に対する receive と delete | wakeup の意味 |
 | **consumer engine**（`controller/realtime/`） | controller | instance 自身の queue を drain し、batch ごとに wakeup を coalesce して、それと revocation を Streamer の sink へ渡す。instance lease の heartbeat loop | wakeup をどう扱うか（Streamer が持つ）・transport |
-| **orphan-cleanup job** | controller/job + cli | crash した instance の queue / subscription / lease を conditional な所有権の下で回収する | スケジューリング（scheduler が持つ。[ADR-0109 (scheduled-job-concurrency-delegated)](../adr/0109-scheduled-job-concurrency-delegated.ja.md)） |
+| **orphan-cleanup job** | controller/job + cli | crash した instance の queue / subscription / lease を conditional な所有権の下で回収する | スケジューリング（scheduler が持つ。[ADR-0116 (scheduled-job-concurrency-delegated)](../adr/0116-scheduled-job-concurrency-delegated.ja.md)） |
 | **DI module** | di | feature adapter が 1 つ以上あるときだけ runtime を結線する | 業務ロジック |
 | **RealtimeConfig** | config | deployment 依存の knob のみ（§3.3） | 固定の protocol 値 |
 
 設計の不変条件:
 
-- **ordering chain は 1 つ。** feature の commit 順 → outbox → EventLog 可視化 → client cursor は単一の不変条件である（[ADR-0072]）: sequence に gap は無く、client-visible な sequence は連続 prefix を成し、terminal failure は sequence を飛ばさず stream を止める。
+- **ordering chain は 1 つ。** feature の commit 順 → outbox → EventLog 可視化 → client cursor は単一の不変条件である（[ADR-0076]）: sequence に gap は無く、client-visible な sequence は連続 prefix を成し、terminal failure は sequence を飛ばさず stream を止める。
 - **クライアントに配るのは EventLog だけ。** wakeup は状態を運ばない。重複 wakeup は同じ catch-up read であり、欠落は periodic catch-up が覆う。
 - **feature 非依存は依頼ではなく強制。** Realtime Delivery は `internal/domain/<feature>` も `internal/usecase/<feature>` も import しない。`depguard` と architecture test が build を落とす。
 - **adapter ゼロなら runtime ゼロ。** feature adapter が結線されていなければ、serve graph は Streamer を起動せず EventLog も fan-out substrate も要求しない——sample feature は機構を残したまま削除できる。
 - **認可は端で行い、Streamer では行わない。** feature が ticket 発行時に認可し、identity resolver が全 REST request を認可する。Streamer は ticket を検証し失効に従うだけである。
-- **capacity は instance ごとに守り、rate は守らない。** connection と replay の capacity はプロセス内で有界にする。クライアントがどれだけ頻繁に再接続してよいかは edge の関心である（[ADR-0108 (no-in-app-rate-limiter)](../adr/0108-no-in-app-rate-limiter.ja.md)）。
+- **capacity は instance ごとに守り、rate は守らない。** connection と replay の capacity はプロセス内で有界にする。クライアントがどれだけ頻繁に再接続してよいかは edge の関心である（[ADR-0115 (no-in-app-rate-limiter)](../adr/0115-no-in-app-rate-limiter.ja.md)）。
 
 ---
 
@@ -87,7 +87,7 @@ stateDiagram-v2
     end note
 ```
 
-retryable か permanent かは attempt 回数ではなく error 分類で決まる（[ADR-0058]）。backoff 中の行は claim 述語に選ばれないだけで、lock されることがないため `SKIP LOCKED` の意味論は変わらない。
+retryable か permanent かは attempt 回数ではなく error 分類で決まる（[ADR-0062]）。backoff 中の行は claim 述語に選ばれないだけで、lock されることがないため `SKIP LOCKED` の意味論は変わらない。
 
 ### 2.3 connection の lifecycle（1 つの SSE 接続）
 
@@ -124,7 +124,7 @@ stateDiagram-v2
     Revoked --> [*]
 ```
 
-ticket の TTL は *新しい* 接続を開始できる期限を定める。確立済みの接続は別途 **maximum connection lifetime（1 時間）**で有界であり、到達するとサーバーは `REAUTHENTICATE` を送って閉じる。クライアントは feature の認可経路で新しい ticket を得る。この service 内での失効（membership の soft-delete、destination アクセスの剥奪）は即時——ticket を無効化し、fan-out 経由で該当接続を閉じる。無効化は ticket の table に置く記録で、接続のたびに強い一貫性で読む。失効から 2 分後までに発行された ticket をすべて拒否するので、アクセスが剥奪される直前に認可された発行要求も、使える ticket を残さない。ただし、request timeout と instance 間の時計の差の合計がその 2 分に収まる限りである。この余白の間に発行された ticket は、余白が過ぎても拒否されたままになる。同じ destination を再び許可された subject は、新しい ticket を取る。記録を読めないときは 503 で接続を断る。identity provider での失効は観測せず、lifetime だけで収束する（[ADR-0074]、`auth.md` §2）。
+ticket の TTL は *新しい* 接続を開始できる期限を定める。確立済みの接続は別途 **maximum connection lifetime（1 時間）**で有界であり、到達するとサーバーは `REAUTHENTICATE` を送って閉じる。クライアントは feature の認可経路で新しい ticket を得る。この service 内での失効（membership の soft-delete、destination アクセスの剥奪）は即時——ticket を無効化し、fan-out 経由で該当接続を閉じる。無効化は ticket の table に置く記録で、接続のたびに強い一貫性で読む。失効から 2 分後までに発行された ticket をすべて拒否するので、アクセスが剥奪される直前に認可された発行要求も、使える ticket を残さない。ただし、request timeout と instance 間の時計の差の合計がその 2 分に収まる限りである。この余白の間に発行された ticket は、余白が過ぎても拒否されたままになる。同じ destination を再び許可された subject は、新しい ticket を取る。記録を読めないときは 503 で接続を断る。identity provider での失効は観測せず、lifetime だけで収束する（[ADR-0078]、`auth.md` §2）。
 
 ### 2.5 serve instance の lifecycle と instance lease
 
@@ -184,7 +184,7 @@ ticket を失効の記録と照合する。直後に 1 回、90 秒後にもう 
 | `internal/usecase/boundary/realtime/` | `DeliveryEvent`（eventId / streamId / 10 進文字列の sequence / type / occurredAt / schemaVersion / payload ≤ 64 KiB）、`SequenceAllocator`（`Allocate(streamID)` — 次の sequence、行ロックは commit まで / `Current(streamID)` — stream の現在位置。読み出し endpoint（History、一覧）の cursor に使う）、`EventLogStore`（conditional append、cursor 以降の `ConsistentRead` 読み出し、降順 1 件の latest）、`StreamTicketStore`（hash 化 ticket、bind、無効化、失効の記録の読み取り）、`InstanceLeaseStore`（heartbeat、expiry、conditional な cleanup 所有権）、`RevocationNotifier`（subject が destination を失ったことを全 instance へ伝える） |
 | `internal/usecase/realtime/` | ticket の発行 / 検証、失効 seam `AccessRevoker`（ticket を無効化してから通知）、開いている接続のための失効の記録の読み取り、cursor の検証と replay floor の導出、replay の読み取り、lease の heartbeat と orphan cleanup の引き受け |
 | `internal/controller/stream/` | subject で索引する connection registry、capacity gate、初回 replay の admission、replay / catch-up の semaphore と jitter 付き scheduler、heartbeat、write deadline、buffer と満杯時 close、drain、control-event writer、非 strict の SSE handler |
-| `internal/infrastructure/rdb/system_cqrs/realtime/` | PostgreSQL の `system_cqrs` table（`stream_id`、`last_sequence`）上の `SequenceAllocator`——outbox / idempotency の table と同じ区分（[ADR-0033 (system-cqrs-category)](../adr/0033-system-cqrs-category.ja.md)） |
+| `internal/infrastructure/rdb/system_cqrs/realtime/` | PostgreSQL の `system_cqrs` table（`stream_id`、`last_sequence`）上の `SequenceAllocator`——outbox / idempotency の table と同じ区分（[ADR-0035 (system-cqrs-category)](../adr/0035-system-cqrs-category.ja.md)） |
 | `internal/infrastructure/eventlog/dynamodb/`、`internal/infrastructure/streamticket/dynamodb/`、`internal/infrastructure/instancelease/dynamodb/` | DynamoDB の store。idempotent な one-shot table initializer（application 起動時には作らない） |
 | `internal/infrastructure/realtime/aws/` | realtime publisher（EventLog append → SNS publish）、revocation notifier、`InstanceSubscription` port（provision / receive / delete / teardown）の背後にある instance ごとの SQS queue / subscription の lifecycle。`internal/infrastructure/realtime/local/` は emulator の queue attribute の集合だけ——wire 非互換が判明した唯一の呼び出しの組 |
 | `internal/controller/realtime/` | `InstanceSubscription` を drain し、wakeup / revocation を `controller/stream` が実装する sink へ渡す consumer engine（`controller/outbox` や `controller/worker` と同じ driving adapter の形）。lease の heartbeat loop |
@@ -210,7 +210,7 @@ architecture rule（いずれも機械的に検査される）:
 1. `boundary/realtime`、`usecase/realtime`、`controller/stream`、`controller/realtime`、5 つの infrastructure package は `internal/domain/<feature>` も `internal/usecase/<feature>` も import しない。
 2. `InstanceLeaseStore` を import できるのは realtime package 群、realtime DI module、orphan-cleanup job の入口だけ。
 
-規約 1 は意図的に二重で検査される: `depguard`（`maintain_realtime_feature_neutrality`、`.golangci.yaml`——`make go-lint` と CI が実際に走らせる config——に宣言され、editor でも表示されるよう `.golangci.yaml` にも複製されている。[ADR-0088 (layered-golangci-config)](../adr/0088-layered-golangci-config.ja.md)）が他の layer rule と並んで lint 時点で落とし、`internal/architest/realtime_isolation_test.go` が test 時点で落とすのに加えて、走査対象の package 一覧が今も存在することまで assert する——対象がリネームで消えたルールは、linter には報告できない唯一の失敗である。規約 2 は architecture test にしか存在しない: これは単一の**シンボル**を制約するものであり、`depguard` は package 丸ごとしか拒否できないため、そこで表現すると同じ package からの正当な `EventLogStore` / `StreamTicketStore` の import まで拒否してしまう。
+規約 1 は意図的に二重で検査される: `depguard`（`maintain_realtime_feature_neutrality`、`.golangci.yaml`——`make go-lint` と CI が実際に走らせる config——に宣言され、editor でも表示されるよう `.golangci.yaml` にも複製されている。[ADR-0092 (layered-golangci-config)](../adr/0092-layered-golangci-config.ja.md)）が他の layer rule と並んで lint 時点で落とし、`internal/architest/realtime_isolation_test.go` が test 時点で落とすのに加えて、走査対象の package 一覧が今も存在することまで assert する——対象がリネームで消えたルールは、linter には報告できない唯一の失敗である。規約 2 は architecture test にしか存在しない: これは単一の**シンボル**を制約するものであり、`depguard` は package 丸ごとしか拒否できないため、そこで表現すると同じ package からの正当な `EventLogStore` / `StreamTicketStore` の import まで拒否してしまう。
 
 この二重検査には既知の穴が 1 つある。`depguard` は import path を素の prefix で照合するため、`usecase/realtime` を機構へ戻す `allow` 記述は、その文字列で始まるだけの将来の兄弟 package まで通してしまう。architecture test の `isFeatureImport` も同じ導出をしているため、二つの検査は互いを補えず同じ弱点を共有している。現時点でそのような package は存在しない——制約は、`internal/usecase/` に `realtime` で始まる名前の feature package を作らないことである。
 
@@ -220,7 +220,7 @@ outbox の delivery-channel の作業で追加され、全 channel で共有さ�
 
 - `delivery_channel` — `NOT NULL`、default なし（channel を忘れた emit は黙って HTTP に落ちるのではなく失敗する）。
 - `ordering_key` / `ordering_sequence` — nullable。順序を持たない channel は `NULL`。
-- `next_attempt_at` — message ごとの backoff（[ADR-0058]）。
+- `next_attempt_at` — message ごとの backoff（[ADR-0062]）。
 - channel ごとに 1 つの relay 実行 loop。claim 述語は channel、`next_attempt_at <= now()`、§2.2 の head-of-line 規則を加える。
 
 ### 3.3 設定と固定値
@@ -242,9 +242,9 @@ close は閉じ方ごとに metric を分けず、`reason` を持つ 1 本で表
 | replay / catch-up | `replay.executions`（`trigger`）、`replay.events`、`replay.depth`、`replay.failures`、`replay.in_flight`（並行数の枠の占有）、`replay.admission_timeouts`（上限内に枠を取れなかった回数）、`catchup.lag_ms`（読み取りを始める時に未読だった通知の一群ごとに、最初の通知を受けた時 → その中で最大の位置までを送出バッファに読み込んだ時。読み取りが届かなかった一群は、届いた読み取りが記録する。初回 replay は記録しない） |
 | delivery | `eventlog.appends`（`result`）、**`delivery.latency_ms`** = `occurredAt` → SSE write 成功（2 つの instance を跨ぐため clock skew を含む。構造上の近似値）、**`eventlog.lag_ms`** = outbox `created_at` → append、`wakeup.publish_failures`、`recovery.executions`（`result`）、`revocation_check.executions`（`result`。開いている接続を失効の記録と照合した 1 回ごと。1 件でも記録を読めなければ `error`） |
 | cleanup | `lease.heartbeat_failures`、`cleanup.executions`（`result`）、`cleanup.instances`（`outcome`） |
-| outbox | delivery channel ごとの lag、channel ごとの最古 pending 行の age（attempt 回数に代わる alert。[ADR-0058]）。これらは realtime ではなく outbox の meter に載る——**blocked stream**（先頭が dead）もそこから読む |
+| outbox | delivery channel ごとの lag、channel ごとの最古 pending 行の age（attempt 回数に代わる alert。[ADR-0062]）。これらは realtime ではなく outbox の meter に載る——**blocked stream**（先頭が dead）もそこから読む |
 
-trace: command → outbox → relay → EventLog は outbox header を通じて 1 つの trace を共有する。長寿命接続は元の command の child span にはならない。各 delivery / replay 操作は短い span で、event の origin trace へ span link を張る。公式の OpenTelemetry semantic convention のみを使う（[ADR-0077 (official-otel-semconv)](../adr/0077-official-otel-semconv.ja.md)）。payload、ticket、query credential は span attribute にも log field にも決して現れない。
+trace: command → outbox → relay → EventLog は outbox header を通じて 1 つの trace を共有する。長寿命接続は元の command の child span にはならない。各 delivery / replay 操作は短い span で、event の origin trace へ span link を張る。公式の OpenTelemetry semantic convention のみを使う（[ADR-0081 (official-otel-semconv)](../adr/0081-official-otel-semconv.ja.md)）。payload、ticket、query credential は span attribute にも log field にも決して現れない。
 
 ---
 
@@ -265,7 +265,7 @@ trace: command → outbox → relay → EventLog は outbox header を通じて 
 
 ### 4.2 deployment 側
 
-- **DynamoDB**: 3 table（`occurredAt` 由来の失効で TTL 7 日の EventLog、TTL 付きの StreamTicket、InstanceLease）。partition = stream。at-rest 暗号化。point-in-time recovery、backup、alarm はこの repository の外で provisioning する（[ADR-0106 (vendor-neutral-deploy-skeleton)](../adr/0106-vendor-neutral-deploy-skeleton.ja.md)）。table そのものは topic と同じく環境を provisioning する側のものである。infrastructure-as-code が provisioning する環境では IaC が持ち主であり、この repository の何も table を作らない。local、CI、IaC の無い環境では one-shot の `realtime-init` subcommand が runtime image から table（と topic）を作る——`migrate-up` を走らせるのと同じ形である（[ADR-0101 (single-runtime-image)](../adr/0101-single-runtime-image.ja.md)）。application は起動時に table を作らない。単一の hot stream は 1 partition と 1 PostgreSQL 行で有界であり、機構はそれを shard しない。
+- **DynamoDB**: 3 table（`occurredAt` 由来の失効で TTL 7 日の EventLog、TTL 付きの StreamTicket、InstanceLease）。partition = stream。at-rest 暗号化。point-in-time recovery、backup、alarm はこの repository の外で provisioning する（[ADR-0113 (vendor-neutral-deploy-skeleton)](../adr/0113-vendor-neutral-deploy-skeleton.ja.md)）。table そのものは topic と同じく環境を provisioning する側のものである。infrastructure-as-code が provisioning する環境では IaC が持ち主であり、この repository の何も table を作らない。local、CI、IaC の無い環境では one-shot の `realtime-init` subcommand が runtime image から table（と topic）を作る——`migrate-up` を走らせるのと同じ形である（[ADR-0107 (single-runtime-image)](../adr/0107-single-runtime-image.ja.md)）。application は起動時に table を作らない。単一の hot stream は 1 partition と 1 PostgreSQL 行で有界であり、機構はそれを shard しない。
 - **SNS / SQS**: standard topic を 1 つ。deployment が provisioning し、`REALTIME_TOPIC` でアプリケーションに名前を渡す（ローカルでは `make realtime-init` が作る）。アプリケーション自身が作る resource は instance ごとの standard queue だけで、serve 起動時に `<REALTIME_QUEUE_PREFIX>-<instance id>` として作る。属性は次のとおり: `aws:SourceArn` がその topic のときに限り `sns.amazonaws.com` からの `sqs:SendMessage` を許可する access policy、subscription の `RawMessageDelivery=true`、long polling（`ReceiveMessageWaitTimeSeconds=20`）、`VisibilityTimeout=30`、`SqsManagedSseEnabled=true`（customer-managed な KMS 鍵は機構が公開する調整点ではない）、そして `REALTIME_DLQ` が設定されているときは共有 DLQ への `maxReceiveCount=5` の `RedrivePolicy`——DLQ 自体は deployment が provisioning するものであり、wakeup を 1 つ失っても定期 catch-up が拾うので、正しさの要件ではなく運用上の安全網である。最小 IAM: relay は topic への `sns:Publish`。権利を失効させる worker は topic への `sns:Publish` と StreamTicket の表への書き込み。serve instance は `<prefix>-*` への `sqs:CreateQueue` / `sqs:GetQueueAttributes` / `sqs:SetQueueAttributes` / `sqs:ReceiveMessage` / `sqs:DeleteMessage` / `sqs:DeleteQueue` と、topic への `sns:Subscribe` / `sns:SetSubscriptionAttributes` / `sns:Unsubscribe`、および revocation のための topic への `sns:Publish`。orphan-cleanup job はこれに加えて、topic への `sns:ListSubscriptionsByTopic` と `<prefix>-*` への `sqs:GetQueueUrl` が要る——死んだ instance の queue へは、キャッシュした URL ではなく名前から辿るためで、そこでの拒否は「既に無い」と区別が付かないため、queue が残ったまま job が毎回失敗し続ける。`sns:CreateTopic` はどこも必要としない。
 - **edge**: HTTPS。固定の CORS origin。クライアントの CSP `connect-src`。load balancer / proxy の idle timeout は heartbeat 間隔より長く、stream path では response buffering を無効化。reconnect の rate limiting があるなら edge で。**stream path の query string を edge / proxy / load balancer の access log から除外または redact する**——ticket は query parameter で運ばれ、プロセス内の除去はプロセス外で書かれる log には届かない。
 - **local**: shared infrastructure profile の DynamoDB Local と SNS/SQS emulator（GoAWS）。table と topic は idempotent な initializer が作り、table 名・topic・queue prefix のすべてに worktree slot ごとの suffix を付ける——emulator を共有する checkout どうしが状態を共有しないようにするためである。GoAWS は queue policy を受け付けず、redrive / 暗号化の属性も尊重しないため、emulator 用の queue attribute の集合（`infrastructure/realtime/local`）は timing の属性だけを設定する。DI module は emulator の環境ではこちらを、`dev` 以降では完全な集合を選ぶ。

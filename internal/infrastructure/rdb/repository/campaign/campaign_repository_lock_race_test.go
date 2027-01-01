@@ -59,7 +59,7 @@ func newRaceTxManager(t *testing.T, testDB driver.DatabaseDriver) tx.Manager {
 //
 // これが DoD「総枚数上限が並行引き換えの下で守られる」の機械的な証明です。判定の前にロックを取らなければ、
 // 両者とも「まだ 1 枚残っている」を読んで 2 枚配ってしまいます
-// （ADR-0036 (ordered-pessimistic-row-locks) の決定 2）。
+// （ADR-0039 (ordered-pessimistic-row-locks) の決定 2）。
 //
 // tx を 2 本同時に生かす必要があるため testkit.WithinTx（tx 1 本 + ロールバック）では表現できません。
 // 先行役をコミットさせる必要から、検証用の行は後始末で物理削除します。

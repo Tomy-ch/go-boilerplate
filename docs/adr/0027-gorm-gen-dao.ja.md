@@ -25,13 +25,14 @@ GORM は広く知られた Go の ORM であり、GORM Gen は既存のデータ
 
 ## 決定
 
-model と DAO の生成に **GORM Gen** を使い、**このリポジトリにある型レベルの検査**が受け入れる書き方だけを認める
+データベースへのアクセスに **GORM** を使い、model と DAO の生成に **GORM Gen** を使う。
+**このリポジトリにある型レベルの検査**が受け入れる書き方だけを認める
 （`make go-dao-typecheck-ci`、CI で実行）。検査なしに DAO を使ってはならない。受け入れる書き方と、検査には見えない少数の規則は
 [`internal/infrastructure/rdb/README.md`](../../internal/infrastructure/rdb/README.ja.md#dao) に載せる。
 決定を担うのは次の規則である。
 
 - **DAO はトランザクションを開始しない。** 境界は、ユースケースが `tx.Manager` を通して決める
-  （[ADR-0035](0035-transaction-retry-idempotent-callers.ja.md)）。GORM が自分で開くトランザクションと、入れ子のセーブポイントは
+  （[ADR-0038](0038-transaction-retry-idempotent-callers.ja.md)）。GORM が自分で開くトランザクションと、入れ子のセーブポイントは
   driver が無効にする。明示的なトランザクションの呼び出しは GORM に残っており、検査の対象のコードでは検査が拒否する。
 - **Repository は意図の有無を問わず、担当する集約の境界を越えてはならない。** 明示的な結合にも関連の読み込みにも適用する。
   集約の境界を越えてよいのは CommandService、QueryService、`system_cqrs` だけであり、
@@ -50,16 +51,27 @@ model と DAO の生成に **GORM Gen** を使い、**このリポジトリに�
 - **固定の SQL は定数とし、一覧に載せ、prepare し、テストする。** 検査は一覧をコードと突き合わせる。テスト
   （`internal/infrastructure/rdb/fixed_sql_test.go`）は、マイグレーションで作ったデータベースで 1 つずつ、実行せずに prepare
   する。返るものも確かめる。受け取る構造体と同じ列名であること、単一の値なら 1 列であること、`Exec` なら列が無いことである。
-- **GORM Gen に無いものは、小さな汎用の関数として足す。** `daoexpr` に置き、このシステムのためではなく PostgreSQL のために書き、
-  それを使う最初のクエリと一緒に足す。検査は、式を返す関数の SQL と引数を確かめ、句を返す関数が書いてよいものを一覧で持つ。
 - **行が無いことは、ほかのデータベースのエラーと同じように変換する。** `gorm.ErrRecordNotFound` はアプリケーションの not found
   エラーになる。ただし、バージョンの競合のように、行が無いことがその操作にとって別の意味を持つ場合を除く。
 
 GORM と DAO を import するのは `internal/infrastructure/rdb/` の下だけで、`depguard` がこれを強制する。
 
+### 採用理由と上流の保守
+
+GORM は広く使われている Go の ORM であり、クエリの実行と関連の読み込みを担う。
+GORM Gen は DB スキーマから model、型付きの列参照、型付きの DAO を生成する。
+GORM の主要メンテナーが [GORM Gen の保守チーム](https://github.com/go-gorm/gen#maintainers) にも参加している。
+Gen の変更がこの構成に影響するのは、スキーマの読み取り、生成される API、Go や GORM との互換性に関わる場合である。
+使用するバージョンの組み合わせで DAO を再生成でき、検査と DB テストが通る間は、Gen のリリース間隔が長くても許容できる。
+
+上流の保守が終了し、固定しているバージョンに修正が必要になった場合は、MIT ライセンスの Gen のコードを自前で保守できる。
+元の著作権表示とライセンス文を保持し、可能な限り生成 API を維持する。
+引き取る範囲は生成器と型付き DAO の実行時の層である。
+実行の中核に GORM を使い続けることで、自前で保守する範囲を抑えられる。
+
 ### ライブラリ選定方針の例外
 
-[ADR-0081](0081-library-selection-policy.ja.md) は、依存 1 つにつき責務 1 つを求める。GORM Gen はこれを満たさない。生成する DAO は
+[ADR-0085](0085-library-selection-policy.ja.md) は、依存 1 つにつき責務 1 つを求める。GORM Gen はこれを満たさない。生成する DAO は
 `gorm.io/gen` と `gorm.io/plugin/dbresolver` を import するため、どちらも生成時だけには収まらず、`gorm.io/gen` は MySQL の
 ドライバと `golang.org/x/tools` を持ち込む。このリポジトリは 1 つの PostgreSQL データベースに接続する。レプリカへの振り分けは
 設定せず、MySQL への接続も開かない。
@@ -73,7 +85,7 @@ GORM と DAO を import するのは `internal/infrastructure/rdb/` の下だけ
 
 代償も合わせて受け入れる。これらのモジュールは生成した DAO の依存であり、そのどれかに報告された脆弱性は、影響を受ける関数を
 使っていなくても対処しなければならない。これは既に一度、MySQL のドライバが必要とする `filippo.io/edwards25519` で起きている。
-[ADR-0082](0082-bridge-instrumentation-exceptions.ja.md) はこの場合を扱わない。あちらは 2 つの上流の間の計装についてのもので
+[ADR-0086](0086-bridge-instrumentation-exceptions.ja.md) はこの場合を扱わない。あちらは 2 つの上流の間の計装についてのもので
 ある。
 
 ## 影響
@@ -104,10 +116,10 @@ GORM と DAO を import するのは `internal/infrastructure/rdb/` の下だけ
 
 ### 関連の読み込みを一律に禁止する
 
-当初 `Preload` を禁止したのは、意図の有無を問わず、Repository が関連をたどって別の集約に入り込むのを防ぐためだった。
-しかし子を別のクエリでまとめて取得する場合、同じ集約内でも呼び出し側で親の ID を集め、
-子を親ごとに振り分ける処理を書く必要があった。型付きの関連を使うと、結果の組み立てを GORM に任せられる。
-通常の `Preload` では、子の取得に別のクエリを発行する。
+一律の禁止は、関連をたどって集約境界を越える経路を一つ減らせる。
+集約内では、型付きの関連を使って親と子の組み立てを GORM に任せられる。
+通常の `Preload` は子を別のクエリで取得し、親ごとに振り分ける。
+各関連の経路は、呼び出し元の責務と集約境界に照らしてレビューする。
 
 ### 呼び出し元に許可した関連だけを生成する
 
@@ -116,30 +128,27 @@ Repository ではたどれない場合がある。生成する項目はスキー
 
 ### sqlc
 
-この決定が置き換える、前の立場。SQL ファイルから型付きの関数を生成し、実行時に足すものはほとんど無く、未知の列を生成時に
-拒否する。退けたのは、文の形を実行時に組み立てられないためである。複数の形が要る検索では、各条件をそのすべてで繰り返すことに
-なる（[ADR-0026](0026-sql-schema-generated-queries.ja.md)）。
+[sqlc](https://docs.sqlc.dev/en/latest/howto/generate.html) は SQL ファイルから型付きの関数を生成し、
+実行時に加わる仕組みが少なく、存在しない列への参照を生成時に検出できる。ビルド時に SQL が決まるクエリに向いている。
+生成された関数が使う SQL はあらかじめ定義するため、任意の絞り込み条件によって文の形が変わる検索では、
+複数のクエリ定義に共通の条件を繰り返し書く場合がある（[ADR-0026](0026-sql-schema-generated-queries.ja.md)）。
 
 ### 生成したコードを使わない GORM
 
 却下: 列に型が無く、model は手書きになり、隣にあるスキーマからずれ得る。
 
+### Jet
+
+Jet は型付きの列参照を生成し、SQL の句を Go のメソッドとして提供する。
+採用すると、SQL 文の組み立てと結果のマッピングも、生成と同じ上流に委ねることになる。
+上流の保守が終了した場合、自前で保守するか置き換える範囲が広がる。
+GORM と GORM Gen の組み合わせでは、クエリの実行と関連の読み込みを、広く使われている GORM 本体が担う。
+[Jet のドキュメント](https://github.com/go-jet/jet)
+
 ### 検査なしの GORM Gen
 
 却下: *背景* に挙げた誤りはコンパイルを通る。`field.Or` に条件を 1 つだけ渡した場合も同じで、前にある条件を `AND` ではなく `OR`
 でつなぎ、隠しておかなければならない行を返し得る。
-
-### CTE と `DISTINCT ON` の関数
-
-足さない: このリポジトリでそれらを使っていたクエリは、サブクエリか結合で書いても同じ行を返し、関数を 1 つ足すごとに検査が
-知るべき書き方が 1 つ増える。同じ結果を返すように書き換えられないとき、または書き換えたものが現実的なデータで遅すぎるときに
-足す。`LATERAL` があるのは後者の理由による。ページの各行の最初の子を読むクエリは、行に子が多いとき、`LATERAL` なしでは遅かった。
-実行計画がサブクエリを行ごとに 2 回実行したためである。
-
-### GORM の句の拡張ライブラリ
-
-却下: `gorm-extra-clause-plugin` は CTE と `UNION` を足すが、検査が締め出そうとしている文字列の SQL を受け取り、想定外の型の値を、
-エラーにせず空の `UNION` に変える。
 
 ### Ent
 
@@ -148,6 +157,7 @@ Repository ではたどれない場合がある。生成する項目はスキー
 ## 補足
 
 - 検査: `scripts/lint/dao-typecheck/`。生成器: `internal/infrastructure/rdb/dao/generator/`。
+- 型付き DAO の PostgreSQL 拡張は [ADR-0028 (typed-postgresql-dao-extensions)](0028-typed-postgresql-dao-extensions.ja.md) に記載する。
 - 生成したコードは手で編集しない: [`docs/rules.md`](../rules.ja.md#生成コードルール) の生成コードルール。
 - GORM、GORM Gen、dialect、pgx、クエリのトレーサーを更新した後は、ほかのファイルが変わっていなくても、検査、DAO のドリフトの
-  検査（[ADR-0092](0092-generated-artifact-drift-gate.ja.md)）、データベースのテストを実行する。
+  検査（[ADR-0096](0096-generated-artifact-drift-gate.ja.md)）、データベースのテストを実行する。

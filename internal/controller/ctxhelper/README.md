@@ -24,7 +24,7 @@ Hand-written (`authn.go`) — the `Authn` slot:
 - `SetAuthnFailure(ctx, err) bool` — record an authentication failure; returns `false` when no slot is present
 - `AuthnFailure(ctx) error` — read the recorded failure; `nil` when authentication did not fail
 
-Hand-written (`stream_grant.go`) — the `StreamGrant` slot, filled by the `StreamTicket` security scheme (ADR-0074 (query-ticket-stream-authentication)) with the verified ticket's bindings. A rejected ticket is recorded through `SetAuthnFailure`, so the same fail-closed stage denies it:
+Hand-written (`stream_grant.go`) — the `StreamGrant` slot, filled by the `StreamTicket` security scheme (ADR-0078 (query-ticket-stream-authentication)) with the verified ticket's bindings. A rejected ticket is recorded through `SetAuthnFailure`, so the same fail-closed stage denies it:
 
 - `WithStreamGrant(ctx) context.Context` — install an empty slot (call before authentication)
 - `SetStreamGrant(ctx, grant) bool` — write the verified `realtime.StreamGrant`; `false` when no slot is present

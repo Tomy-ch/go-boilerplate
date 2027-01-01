@@ -5,7 +5,7 @@
 > `purchases` 自身の読み取りは今も JOIN で `StatusName` を解決しており、本パッケージの Repository を経由しない。
 > `GET /v1/purchases/statuses`（一覧取得 usecase は `usecase.md`）の全件一覧は
 > QueryService ではなく Repository の simple list（`FindAll`）として提供する
-> （ADR-0032 (lightweight-cqrs) / `docs/rules.md` の Repository 境界に準拠）。
+> （ADR-0034 (lightweight-cqrs) / `docs/rules.md` の Repository 境界に準拠）。
 > 一覧の口を持つことは独立集約であることを意味しない。`internal/domain/prefecture` は
 > 特定の集約に従属しない一般概念であるため独立集約だが、購入ステータスは購入の状態を読み解くための
 > 従属次元であり、属性を usecase 層のバッチ取得で解決する形（`FindByIDs`）を取らない。

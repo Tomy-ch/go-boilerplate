@@ -129,8 +129,11 @@ func docReplacements() []replacement {
 	envReadme := drop(", `env/README.ja.md`")
 	envReadmePath := drop(", env/README.ja.md")
 	excludeGlob := drop("-g '!**/*.ja.md' ")
+	denyJapaneseDocs := drop("  - action: read\n    resource: \"*.ja.md\"\n    effect: deny\n")
 
 	return slices.Concat(
+		forFile(".opencode/agents/impl-review-worker.md", anyLanguage, denyJapaneseDocs),
+		forFile(".opencode/agents/workflow-reader.md", anyLanguage, denyJapaneseDocs),
 		forFile("docs/portal/manifest.yaml", japanese,
 			swap(
 				"meta:\n",

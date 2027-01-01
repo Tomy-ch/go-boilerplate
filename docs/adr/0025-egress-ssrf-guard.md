@@ -126,7 +126,7 @@ the single canonical transport used by all outbound calls (see
   `httpclient` substrate normalises to `ErrUnavailable` and does not retry, even when the cause
   is a transient wrong DNS answer. The AWS SDK does not retry it within one call either. That
   verdict covers one call, not an outbox row: the row stays `pending` and is sent again after
-  its backoff ([ADR-0058](0058-outbox-dead-on-permanent-error.md)).
+  its backoff ([ADR-0062](0062-outbox-dead-on-permanent-error.md)).
 - Testing outbound calls against local test servers requires either the permissive dial control
   (`permissiveDialControl`, unexported, and handed to a transport only by a test helper that
   takes `*testing.T`; an architecture test rejects a use of either from a file that is not test

@@ -389,7 +389,7 @@ URLs" 参照）。commit / compare / blob / release の URL はクロスリフ�
 - `make go-test` —— カバレッジ付きで全テストを実行
 - `make go-lint-fast` + `make go-test-arch` —— 手元の答えが要るときに使う軽い対。他ファイルへ波及する
   ものだけを見る。DB 不要で、分ではなく秒。どちらもゲートではない —— 可否は `make go-lint` / `make go-test` と CI が
-  決める（ADR-0088）
+  決める（ADR-0092）
 - `make md-lint` / `make md-fix` —— Markdown の Lint / 自動修正
 - `make sql-lint` / `make sql-fix` —— SQL の Lint / 自動修正
 

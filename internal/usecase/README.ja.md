@@ -303,7 +303,7 @@ WITH 句
 双方向に成り立ち、同じ規則を 2 回言っているにすぎません。
 
 - **書き込み** — インフラが書き込みを実行し、その後 Usecase が対象集約を Repository 経由で読み直し、
-  集約自身に検証させます（[ADR-0032 (lightweight-cqrs)](../../docs/adr/0032-lightweight-cqrs.ja.md)）。
+  集約自身に検証させます（[ADR-0034 (lightweight-cqrs)](../../docs/adr/0034-lightweight-cqrs.ja.md)）。
 - **読み取り** — インフラが絞り込みを実行し、その後 Usecase が返ったエンティティを、基準を定義する
   ドメインの述語で確かめます。インフラは基準を**実行**するのであって**著作**しません
   （[`internal/domain/README.md`](../domain/README.ja.md) の Query and Aggregate 節を参照）。
@@ -418,7 +418,7 @@ payloads:
 宣言がこの層に属するのはワイヤ表現がこの層に属するからで、事象の**名前**はドメインの語彙だが表現は
 そうではない（`internal/domain/README.md` の Domain events）。`TestOutboxPayloadParity` が宣言とコードを
 突き合わせるので、集約にフィールドを足すと payload での扱いを書き下すまで落ちる。
-詳細は [ADR-0113](../../docs/adr/0113-outbox-payload-kinds-and-parity-declaration.ja.md)。
+詳細は [ADR-0058](../../docs/adr/0058-outbox-payload-kinds-and-parity-declaration.ja.md)。
 
 ワイヤ表現を所有するということは、payload が時刻をどう綴るかも所有するということである。**`<集約>/event/`
 の payload に載る時刻項目はすべて [`tools/datetime`](tools/datetime/README.ja.md) を通す** — 瞬間を UTC で
@@ -712,7 +712,7 @@ Usecase
 
 - **payload を作る。** 集約の状態が payload を決めるなら、実際の集約を使います。対応する状態を
   区別する公開フィールド名・値・省略を確認し、生成処理が担う到達可能な失敗も検証します。
-  [ADR-0113](../../docs/adr/0113-outbox-payload-kinds-and-parity-declaration.md) に従って
+  [ADR-0058](../../docs/adr/0058-outbox-payload-kinds-and-parity-declaration.md) に従って
   集約のスナップショットと情報を限定した通知を区別し、宣言済みのスナップショットのフィールド対応は
   既存の parity 検査に委ねます。実際の payload の値や計算結果は、この検査の対象ではありません。
 - **payload を読み戻す。** 読み取れない入力も含め、公開形式で書いた入力を使用します。生成と復元を

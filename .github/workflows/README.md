@@ -529,7 +529,7 @@ the workflows runs in the `doc-references` job instead. Run `make ci-verdict` be
 
 <!-- boilerplate-only:end -->
 What the gate does not catch, and why it works this way:
-[ADR-0116 (declared-ci-gate)](../../docs/adr/0116-declared-ci-gate.md).
+[ADR-0102 (declared-ci-gate)](../../docs/adr/0102-declared-ci-gate.md).
 
 `make required-check-lint` checks that every ruleset-required context is reported by
 exactly one job in a workflow whose `pull_request` trigger is unfiltered and lists `opened`,
@@ -600,7 +600,7 @@ SARIF upload and the sticky PR comment are both switched off. Each costs a write
 
 #### Runner Hardening
 
-Every job in this directory that has steps starts with `bullfrogsec/bullfrog`. All except `trufflehog` use `egress-policy: block`, with their own allowed domains and name resolution limited to them (`dns-policy: allowed-domains-only`). Those jobs refuse unlisted outbound connections from the runner host. The decision record and the vendor's accepted limits are in [ADR-0093](../../docs/adr/0093-multi-layer-security-scanning.md) `3; the measured Docker bridge limit is below.
+Every job in this directory that has steps starts with `bullfrogsec/bullfrog`. All except `trufflehog` use `egress-policy: block`, with their own allowed domains and name resolution limited to them (`dns-policy: allowed-domains-only`). Those jobs refuse unlisted outbound connections from the runner host. The decision record and the vendor's accepted limits are in [ADR-0097](../../docs/adr/0097-multi-layer-security-scanning.md) `3; the measured Docker bridge limit is below.
 
 The step stays **inline in every job**, and that is a constraint rather than a preference. A local composite action (`uses: ./.github/actions/*`) resolves only once the repository is checked out, and bullfrog has to run *before* the checkout — the checkout is itself an outbound call, and guarding it is the point. Factoring the step out would open the window it exists to close. Expect this proposal to recur; the answer is that it is not available, not that it was weighed and declined.
 

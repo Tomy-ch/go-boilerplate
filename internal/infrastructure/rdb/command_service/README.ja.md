@@ -19,10 +19,10 @@
   不変条件を言い直したものでなければならず、同じドメインの sentinel を返します。
 
 背後にある決定は
-[ADR-0032 (lightweight-cqrs)](../../../../docs/adr/0032-lightweight-cqrs.md) と
-[ADR-0034 (commandservice-atomicity-criterion)](../../../../docs/adr/0034-commandservice-atomicity-criterion.md)
+[ADR-0034 (lightweight-cqrs)](../../../../docs/adr/0034-lightweight-cqrs.md) と
+[ADR-0036 (commandservice-atomicity-criterion)](../../../../docs/adr/0036-commandservice-atomicity-criterion.md)
 です。書き込み順序は
-[ADR-0036 (ordered-pessimistic-row-locks)](../../../../docs/adr/0036-ordered-pessimistic-row-locks.md)
+[ADR-0039 (ordered-pessimistic-row-locks)](../../../../docs/adr/0039-ordered-pessimistic-row-locks.md)
 に従います。
 
 ## 配置

@@ -10,8 +10,8 @@
 extends: ["./scripts/node_modules/@stoplight/spectral-owasp-ruleset/dist/ruleset.js"]
 
 rules:
-  # --- レート制限系: ADR-0108 (no-in-app-rate-limiter) と衝突するため無効化 ---
-  # ADR-0108 (no-in-app-rate-limiter) は「レート制限をアプリケーションに実装せず、API Gateway / LB / service mesh へ委譲する」
+  # --- レート制限系: ADR-0115 (no-in-app-rate-limiter) と衝突するため無効化 ---
+  # ADR-0115 (no-in-app-rate-limiter) は「レート制限をアプリケーションに実装せず、API Gateway / LB / service mesh へ委譲する」
   # ことを決定として明記している。これらのルールは 429 レスポンスと RateLimit-* ヘッダを
   # spec に宣言することを要求するが、本アプリはレート制限を一切知らないため、宣言すれば
   # 実装が保証しない契約を spec が約束することになる。
@@ -81,7 +81,7 @@ overrides:
       owasp:api8:2023-no-server-http: off
 
   # SSE の stream ticket は query に載せる。ブラウザの EventSource がリクエストヘッダを設定できないため、
-  # Bearer を使えない（ADR-0074 (query-ticket-stream-authentication)）。TTL 5 分・destination 束縛・
+  # Bearer を使えない（ADR-0078 (query-ticket-stream-authentication)）。TTL 5 分・destination 束縛・
   # hash 保存・log / trace からの除去を前提にした限定的な採用で、他の scheme へは広げない。
   # ルール自体は有効なまま「この 1 scheme だけ」を対象外にする。pointer で当てるため、この scheme は
   # openapi.yaml に inline で宣言している（$ref 先ファイルに報告される finding は overrides で抑止できない）。

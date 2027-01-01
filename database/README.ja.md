@@ -45,7 +45,7 @@ flowchart LR
 
 ## 既存の環境を、分けた役割へ移す
 
-migration とアプリは、別々のデータベースの役割でつなぎます（[ADR-0117 (separate-database-roles)](../docs/adr/0117-separate-database-roles.ja.md)）。これまで 1 つの役割で migration を流してきたデータベースは、次の順で 1 度だけ移します。手元のデータベースでは、`make db-init` がすべてを行い、データも作り直します。
+migration とアプリは、別々のデータベースの役割でつなぎます（[ADR-0033 (separate-database-roles)](../docs/adr/0033-separate-database-roles.ja.md)）。これまで 1 つの役割で migration を流してきたデータベースは、次の順で 1 度だけ移します。手元のデータベースでは、`make db-init` がすべてを行い、データも作り直します。
 
 下の `app_owner` と `app` は名前の例です。`app_readwrite` は、migration が権限を与える相手なので固定です。下の文は PostgreSQL 16 以降のための物です。
 

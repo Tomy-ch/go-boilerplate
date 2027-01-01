@@ -14,7 +14,7 @@ import (
 	"go-boilerplate/pkg/xerrors"
 )
 
-// TicketTTL は、発行した ticket で新しい接続を始められる期間です（ADR-0074）。
+// TicketTTL は、発行した ticket で新しい接続を始められる期間です（ADR-0078）。
 // 確立済みの接続はこれとは別に最大接続時間で区切られます。
 const TicketTTL = 5 * time.Minute
 

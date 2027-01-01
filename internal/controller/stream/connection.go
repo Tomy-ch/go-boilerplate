@@ -130,7 +130,7 @@ func (c *connection) takeControl() (gen.ControlEvent, bool) {
 }
 
 // wake は、stream の位置が upTo まで進んだことを、読み取りを待たずに伝えます。
-// 重複と後戻りがあってもよく、どちらも待っている位置を下げません（ADR-0073）。
+// 重複と後戻りがあってもよく、どちらも待っている位置を下げません（ADR-0077）。
 func (c *connection) wake(upTo rt.Sequence) {
 	c.backlog.note(upTo)
 

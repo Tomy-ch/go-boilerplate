@@ -14,7 +14,7 @@ A Japanese reference translation of this skill is available at `SKILL.ja.md` in 
 
 This command analyzes uncommitted changes in the working tree and produces one or more git commits with appropriate granularity and the project's prefix convention. All commit messages are in Japanese, per `CLAUDE.md`.
 
-The git hooks run on every commit: the `commit-msg` hook checks the message with `commitlint`, while the message can still be corrected without rewriting history. Lint, tests and every other check run in CI after the push (ADR-0089 (local-hooks-irreversible-only)), so this command runs none of them. Formatting is the one exception (Step 0): it changes the files, so it has to come before the commit.
+The git hooks run on every commit: the `commit-msg` hook checks the message with `commitlint`, while the message can still be corrected without rewriting history. Lint, tests and every other check run in CI after the push (ADR-0093 (local-hooks-irreversible-only)), so this command runs none of them. Formatting is the one exception (Step 0): it changes the files, so it has to come before the commit.
 
 ## Step 0. Auto-format
 

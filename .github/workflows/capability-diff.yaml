@@ -15,7 +15,7 @@ run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', 
 #
 # Go-only by construction: capslock analyses Go call graphs, so the npm side of
 # this repository is not covered. That asymmetry, and why no equivalent tool is
-# adopted for npm, is recorded in ADR-0093 (multi-layer-security-scanning).
+# adopted for npm, is recorded in ADR-0097 (multi-layer-security-scanning).
 
 on:
   pull_request:

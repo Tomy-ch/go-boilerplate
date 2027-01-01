@@ -371,7 +371,7 @@ throttling happens without anyone remembering to ask for it. Three bands:
 | `ci-first` | 5 or more | Throttled like `low`. `gate-fix` does nothing and leaves formatting to CI, and the heavy gates are meant to be left to CI as well |
 
 The git hooks are the same in every band: they hold only the checks that are too late to fix after a push
-([ADR-0089](../docs/adr/0089-local-hooks-irreversible-only.md)), and CI runs the rest.
+([ADR-0093](../docs/adr/0093-local-hooks-irreversible-only.md)), and CI runs the rest.
 
 | Command | Description | Notes |
 | --- | --- | --- |
@@ -401,10 +401,10 @@ generation, Trivy scans) is left alone — it is not what saturates a host, beca
 | --- | --- | --- |
 | `make fmt` | Formats Go code. | Executes `go fmt ./...`. |
 | `make go-lint` | Executes static analysis via GolangCI-Lint. | None |
-| `make go-lint-config-check` | Verifies that all three golangci configs parse (`golangci-lint config verify`). | CI runs it before the heavy lint. Only `.golangci.yaml` is consumed by a gate, so this is the one check the other two get (ADR-0088). |
+| `make go-lint-config-check` | Verifies that all three golangci configs parse (`golangci-lint config verify`). | CI runs it before the heavy lint. Only `.golangci.yaml` is consumed by a gate, so this is the one check the other two get (ADR-0092). |
 | `make go-dao-typecheck-ci` | Checks, down to the types, that every package depending on GORM uses the generated DAO only in the allowed forms. Packages that generate or connect the DAO are excluded by name. | CI target (`.makefiles/go/dao-typecheck.mk`), run by `go-lint.yaml` and `sample-removal-check.yaml`. Needs no DB. Fails when it finds no DAO operation, unless `DAO_TYPECHECK_FLAGS` has `-allow-empty`. |
 | `make go-dao-typecheck-cover-ci` | Fails when the coverage of `scripts/lint/dao-typecheck` alone is below `SCRIPTS_COVERAGE_THRESHOLD`. | CI target (`.makefiles/go/dao-typecheck.mk`), run by `go-test.yaml`. `cover-scripts` measures all tools together, which would hide it. |
-| `make go-lint-fast` | Static analysis with `.golangci-fast.yaml` — only the rules whose violation propagates. | Not a gate; `go-lint` / CI decide. With `go-test-arch`, the light pair for when you need a local answer (ADR-0088). |
+| `make go-lint-fast` | Static analysis with `.golangci-fast.yaml` — only the rules whose violation propagates. | Not a gate; `go-lint` / CI decide. With `go-test-arch`, the light pair for when you need a local answer (ADR-0092). |
 | `make go-fix` | Executes auto-fix via GolangCI-Lint. | None |
 | `make tidy-lib` | Cleans Go module dependencies and updates `vendor`. | Executes `go mod tidy` and `go mod vendor`. |
 | `make vendor-sync` | Regenerates `vendor` when it has drifted from `go.mod`. | Runs `go mod vendor` only when Go's own vendor consistency check fails, so it is a no-op in the normal case. Called by the `post-merge` / `post-checkout` hooks: `vendor` is gitignored, so the checkout that breaks is the one merely receiving someone else's `go.mod` change. |
@@ -452,7 +452,7 @@ both are gates, and a broken gate reports a clean run rather than an error.
 ## `.makefiles/python` group
 
 The CLI tools this repository installs from PyPI are declared in `python/*.in` and locked, with a
-sha256 hash per package, in `python/*.txt` ([ADR-0084 (mise-ssot-drift-gate)](../docs/adr/0084-mise-ssot-drift-gate.md)).
+sha256 hash per package, in `python/*.txt` ([ADR-0088 (mise-ssot-drift-gate)](../docs/adr/0088-mise-ssot-drift-gate.md)).
 These targets regenerate the lockfiles; nothing installs from a `.in` file directly.
 
 | Command | Description | Notes |

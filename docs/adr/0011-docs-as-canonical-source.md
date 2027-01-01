@@ -108,7 +108,7 @@ documentation sections: `docs/portal`, `docs/openapi`, `docs/coverage`, `docs/db
 ### Static documentation index
 
 Generate a static index from `docs/portal/docs.json` for GitHub Pages
-([ADR-0107](0107-docs-via-github-pages.md)). The index lists setup, feature specs, OpenAPI,
+([ADR-0114](0114-docs-via-github-pages.md)). The index lists setup, feature specs, OpenAPI,
 and DB Schema. Markdown links point to source files on GitHub at the deployed commit.
 Generated reference HTML remains on Pages. Keep existing hash routes for sections listed in the
 index and keep direct guide URLs.

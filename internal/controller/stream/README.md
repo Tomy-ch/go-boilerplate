@@ -6,7 +6,7 @@ connection registry that runs everything after commit (admission, replay, catch-
 control events, drain).
 
 Design reference: `docs/design/realtime-delivery.md` §2.3 (connection lifecycle) and §3.1 (package
-placement); ADR-0074 (query-ticket-stream-authentication).
+placement); ADR-0078 (query-ticket-stream-authentication).
 
 ## What happens on connect
 
@@ -24,7 +24,7 @@ and `AccessRevoker` invalidates tickets before it notifies, so re-checking after
 either way: verified after the invalidation, the connection is refused; verified before it, the
 connection was indexed before it too, and the notification finds it. Without this, a subject whose
 access was withdrawn keeps receiving events until the connection lifetime expires, which
-[ADR-0074](../../../docs/adr/0074-query-ticket-stream-authentication.md) names as a reason for
+[ADR-0078](../../../docs/adr/0078-query-ticket-stream-authentication.md) names as a reason for
 rejecting an alternative design.
 
 Every refusal is an ordinary HTTP error answered by the shared error handler; nothing here writes a

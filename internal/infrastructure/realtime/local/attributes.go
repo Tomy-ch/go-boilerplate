@@ -1,5 +1,5 @@
 // Package local は、SNS / SQS emulator（GoAWS）が wire 互換でないと実測された呼び出しにだけ当てる
-// compatibility implementation です（ADR-0073: 第 2 の protocol adapter は作らない）。
+// compatibility implementation です（ADR-0077: 第 2 の protocol adapter は作らない）。
 // 対象は instance queue の属性の 1 点で、fan-out・lifecycle API・種別属性は native の実装をそのまま使います。
 package local
 

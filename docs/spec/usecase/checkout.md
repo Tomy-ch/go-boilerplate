@@ -109,6 +109,6 @@ output:
   同じ認証主体が、保持されている完了済みのキーで再送した時に `displayCurrency` の指定の有無が変われば、本文が同じでも 422 になる。
 - 参考換算額は表示専用で、購入のデータには保存しない。冪等キーがあれば、応答の JSON の一部として冪等ストアに残る。
 - 丸めは half-up で、決済額（切り捨て）とは規則が分かれる。決済額は課金される権威的な値、参考換算額は表示だけの値で、
-  目的が異なるためである（[ADR-0038 (two-scale-quantity-model)]）。
+  目的が異なるためである（[ADR-0041 (two-scale-quantity-model)]）。
 
-[ADR-0038 (two-scale-quantity-model)]: ../../adr/0038-two-scale-quantity-model.md
+[ADR-0041 (two-scale-quantity-model)]: ../../adr/0041-two-scale-quantity-model.md

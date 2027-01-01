@@ -11,7 +11,7 @@ var (
 	// ErrPayloadTooLarge は、直列化した DeliveryEvent が MaxSerializedBytes を超える場合のエラーです。
 	ErrPayloadTooLarge = xerrors.Wrap(apperror.ErrPayloadTooLarge, "realtime: serialized event exceeds the limit")
 	// ErrSequenceConflict は、同じ (StreamID, Sequence) に異なる EventID の event が既にある場合のエラーです。
-	// 順序の連鎖（ADR-0072）が壊れたことを意味し、retry では解消しません。
+	// 順序の連鎖（ADR-0076）が壊れたことを意味し、retry では解消しません。
 	ErrSequenceConflict = xerrors.Wrap(apperror.ErrConflict, "realtime: sequence already holds a different event")
 	// ErrReceivingEndGone は、instance の受信先が使えないことを示すエラーです。まだ作っていない場合と、
 	// 作った後に外から消された場合（orphan cleanup が停滞した instance を誤って回収した場合）の両方を指します。

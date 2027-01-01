@@ -364,7 +364,7 @@ Run tests and lint locally only when you cannot go on without the result, and th
 - `make go-test` — run all tests with coverage
 - `make go-lint-fast` + `make go-test-arch` — the light pair, for when you do need a local answer:
   only what propagates to other files, no DB, seconds rather than minutes. Neither is a gate —
-  `make go-lint` / `make go-test` and CI decide (ADR-0088)
+  `make go-lint` / `make go-test` and CI decide (ADR-0092)
 - `make md-lint` / `make md-fix` — Markdown lint / auto-fix
 - `make sql-lint` / `make sql-fix` — SQL lint / auto-fix
 

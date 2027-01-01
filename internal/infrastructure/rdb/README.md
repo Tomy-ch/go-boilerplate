@@ -254,8 +254,9 @@ or the DAO, which golangci-lint checks. On top of the forms the tool allows, cod
 
 ### daoexpr
 
-`daoexpr/` holds PostgreSQL expressions that GORM Gen does not have, as functions with typed columns and values.
-Use it before you write fixed SQL.
+`daoexpr/` holds PostgreSQL expressions and clauses outside the official typed DAO API.
+The criteria for adding an extension are in
+[ADR-0028 (typed-postgresql-dao-extensions)](../../../docs/adr/0028-typed-postgresql-dao-extensions.md).
 
 |Function|SQL|
 |---|---|
@@ -316,7 +317,8 @@ Some syntax needs a decision, not a rewrite:
 
 If the table does not answer it, go in this order:
 
-1. Rewrite the query with standard GORM Gen so that it returns the same result.
+1. Use standard GORM Gen if the query preserves the original semantics and meets the requirements for
+   SQL readability and execution time.
 2. Use a function that `daoexpr` has.
 3. Add a small general function to `daoexpr`, through an extension point that GORM or GORM Gen exports.
 4. Write [fixed SQL](#fixed-sql), as the last resort.
@@ -472,11 +474,11 @@ See details below.
 `command_service` implements a **CommandService** — the write-side counterpart of QueryService
 (interface in the Usecase layer alongside QueryService, implementation here). It is reserved for a write
 that cannot be decomposed into per-aggregate saves — because it must be atomic across aggregates, or
-because its target rows are named only by a predicate (see [ADR-0032 (lightweight-cqrs)](../../../docs/adr/0032-lightweight-cqrs.md)
-/ [ADR-0034 (commandservice-atomicity-criterion)](../../../docs/adr/0034-commandservice-atomicity-criterion.md)
-/ [ADR-0114 (predicate-defined-set-writes-on-commandservice)](../../../docs/adr/0114-predicate-defined-set-writes-on-commandservice.md)),
+because its target rows are named only by a predicate (see [ADR-0034 (lightweight-cqrs)](../../../docs/adr/0034-lightweight-cqrs.md)
+/ [ADR-0036 (commandservice-atomicity-criterion)](../../../docs/adr/0036-commandservice-atomicity-criterion.md)
+/ [ADR-0037 (predicate-defined-set-writes-on-commandservice)](../../../docs/adr/0037-predicate-defined-set-writes-on-commandservice.md)),
 and the write ordering follows
-[ADR-0036 (ordered-pessimistic-row-locks)](../../../docs/adr/0036-ordered-pessimistic-row-locks.md).
+[ADR-0039 (ordered-pessimistic-row-locks)](../../../docs/adr/0039-ordered-pessimistic-row-locks.md).
 
 <!-- sample-api:replace-begin -->
 The category carries three implementations, and the first two are what make the criterion readable. A
@@ -487,12 +489,12 @@ composed of Repository calls, which is why the purchase flow does not use one.
 defined by a predicate over cart rows, cannot be enumerated before the write, and have no upper bound;
 independently, the issuance must commit together with the product's own write. It is the worked
 instance of branch 3a in
-[ADR-0034 (commandservice-atomicity-criterion)](../../../docs/adr/0034-commandservice-atomicity-criterion.md).
+[ADR-0036 (commandservice-atomicity-criterion)](../../../docs/adr/0036-commandservice-atomicity-criterion.md).
 
 `command_service/coupon` issues one coupon to every user who has not withdrawn. It writes `coupons` and
 nothing else, so no atomicity requirement puts it here; its recipients are likewise fixed only by a
 predicate, and that alone is why it cannot decompose. It is the worked instance of branch 3b in
-[ADR-0114 (predicate-defined-set-writes-on-commandservice)](../../../docs/adr/0114-predicate-defined-set-writes-on-commandservice.md).
+[ADR-0037 (predicate-defined-set-writes-on-commandservice)](../../../docs/adr/0037-predicate-defined-set-writes-on-commandservice.md).
 **Read the two together:** the category is not "writes that span aggregates", and the second
 implementation is what shows it. Both write through the same `InsertCoupons` function: the table and the
 columns are the same, so duplicating the statement per issuing reason would leave one copy behind the
@@ -541,7 +543,7 @@ invariant that already exists — a guard in a relative-update statement restate
 domain has already checked, and returns that same domain sentinel. It is downstream: a change to the
 domain rule obliges a change here, never the reverse. Two independently written copies of one rule
 diverge silently the first time only one of them moves. See
-[ADR-0032 (lightweight-cqrs)](../../../docs/adr/0032-lightweight-cqrs.md) § Derivation.
+[ADR-0034 (lightweight-cqrs)](../../../docs/adr/0034-lightweight-cqrs.md) § Derivation.
 
 ## testkit
 

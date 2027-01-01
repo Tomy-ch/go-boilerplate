@@ -31,14 +31,13 @@ where it does not.
 ## Decision
 
 **SQL is the source of truth for the schema.** Only the SQL migrations change a table
-([ADR-0029](0029-append-only-immutable-migrations.md)). Models are generated from the
+([ADR-0030](0030-append-only-immutable-migrations.md)). Models are generated from the
 migrated database and never change it; automatic migration from Go structs is not used.
 
 **Queries are written in Go with the generated DAO**
-([ADR-0027](0027-gorm-gen-dao.md)). Conditions are built from generated columns. A PostgreSQL
-expression that GORM Gen does not offer, such as `ILIKE ANY` or a `LATERAL` join, is a small
-function in `daoexpr`. It takes typed columns, values and queries, never SQL text, and names
-nothing of this system.
+([ADR-0027](0027-gorm-gen-dao.md)). Conditions are built from generated columns. Use typed
+PostgreSQL extensions under [ADR-0028 (typed-postgresql-dao-extensions)](0028-typed-postgresql-dao-extensions.md)
+when the official query API does not provide a construct the query needs.
 
 **A statement the DAO cannot express, or would change in a way that matters, is written as
 fixed SQL**: a constant in the package that sends it, listed with its owner and the reason in
@@ -60,7 +59,7 @@ change the database engine easily.
 
 - An optional filter is written once, in a function that the list and its count both use.
 - The schema stays reviewable as plain SQL, and the generated models cannot drift from it
-  unnoticed ([ADR-0028](0028-dao-from-migrated-database.md)).
+  unnoticed ([ADR-0029](0029-dao-from-migrated-database.md)).
 - Fixed SQL in the application's code is listed with the reason it is not a DAO query, so the
   exceptions can be counted. One check matches each
   entry's query name, constant and sending function against the code, and a test
@@ -115,7 +114,7 @@ or a comparison between unrelated types is found only when the statement runs.
 
 ## Notes
 
-- How the DAO is generated: [ADR-0028](0028-dao-from-migrated-database.md).
+- How the DAO is generated: [ADR-0029](0029-dao-from-migrated-database.md).
 - The forms allowed for DAO queries and fixed SQL:
   [`internal/infrastructure/rdb/README.md`](../../internal/infrastructure/rdb/README.md#dao).
 - Which layer may query what: the Repository / QueryService rules in

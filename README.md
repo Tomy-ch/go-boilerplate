@@ -171,7 +171,7 @@ What is checked mechanically, so review does not have to:
 
 - **Layer boundaries** — depguard rejects a forbidden import, and `internal/architest` asserts the structural rules as ordinary tests
 - **Contract-first** — the OpenAPI document and the SQL migrations are the inputs; CI fails when a committed generated artifact differs from what regeneration produces
-- **Commit hygiene** — lefthook stops only what is too late to fix after a push (commit messages, secrets, unpinned actions, jobs without an egress limit); every other check runs in CI ([ADR-0089](docs/adr/0089-local-hooks-irreversible-only.md))
+- **Commit hygiene** — lefthook stops only what is too late to fix after a push (commit messages, secrets, unpinned actions, jobs without an egress limit); every other check runs in CI ([ADR-0093](docs/adr/0093-local-hooks-irreversible-only.md))
 
 Conventions: [docs/development-flow.md](docs/development-flow.md) ·
 [docs/testing-conventions.md](docs/testing-conventions.md) ·
@@ -251,7 +251,7 @@ and live there.
 The read and write sides are asymmetric on purpose, which is why only one of them has an arrow
 into the domain: `QueryService` returns DTOs and never touches a domain type, whereas
 `CommandService` receives the decided aggregate. The discriminator between all three is in
-[ADR-0032 (lightweight-cqrs)](docs/adr/0032-lightweight-cqrs.md).
+[ADR-0034 (lightweight-cqrs)](docs/adr/0034-lightweight-cqrs.md).
 
 Boundaries are enforced in CI (`golangci-lint` depguard), not just documented. Full detail:
 [docs/architecture.md](docs/architecture.md) and [docs/rules.md](docs/rules.md).

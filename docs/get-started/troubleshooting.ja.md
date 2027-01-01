@@ -98,12 +98,12 @@ ERROR: template database "template1" has a collation version mismatch (SQLSTATE 
 意図的です。`golangci-lint` は暗黙に `.golangci.yaml` を拾い、これはエディタの応答性に合わせた最小構成
 です。権威あるゲートは `.golangci.yaml` で、`make go-lint` / `make go-fix` が明示的に渡し、レイヤー境界の
 depguard ルールを持つのもこちらです。エディタが静かなことは根拠になりません。理由は
-[ADR-0088（layered-golangci-config）](../adr/0088-layered-golangci-config.ja.md)。
+[ADR-0092（layered-golangci-config）](../adr/0092-layered-golangci-config.ja.md)。
 
 ### ローカルのゲートが動かなくなったように見える
 
 意図した動作です。git フックが持つのは、push の後では直すのが手遅れになる検査だけで、残りはプルリクエストの
-CI が走らせます（[ADR-0089（local-hooks-irreversible-only）](../adr/0089-local-hooks-irreversible-only.ja.md)）。
+CI が走らせます（[ADR-0093（local-hooks-irreversible-only）](../adr/0093-local-hooks-irreversible-only.ja.md)）。
 手で走らせるときは `make` ターゲットを呼んでください。CPU をどれだけ使うかは `make load-status` が表示します。
 
 ### ブランチを切り替えたあとに `vendor/` の不整合が出る

@@ -24,7 +24,7 @@ claim します。したがって停止したチャネルが別のチャネル�
 
 `MarkFailed` は dead 化しません。行が `dead` になるのは `MarkDead` を通る場合だけで、relay は
 publisher が失敗を恒久的と分類したときにこれを呼びます
-（[ADR-0058](../../../../docs/adr/0058-outbox-dead-on-permanent-error.md)）。
+（[ADR-0062](../../../../docs/adr/0062-outbox-dead-on-permanent-error.md)）。
 
 ## なぜ抽象化するのか
 

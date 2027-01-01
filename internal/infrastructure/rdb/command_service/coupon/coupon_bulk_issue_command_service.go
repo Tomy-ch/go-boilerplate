@@ -39,7 +39,7 @@ func New(
 // IssuePromotionalCoupons は、退会していないすべての利用者へクーポンを一括発行します。
 //
 // 分割の正当性・往復回数・行構築の契約は docs/spec/usecase/coupon.md の Command Service と
-// ADR-0114 (predicate-defined-set-writes-on-commandservice) を参照。
+// ADR-0037 (predicate-defined-set-writes-on-commandservice) を参照。
 func (s *commandService) IssuePromotionalCoupons(
 	ctx context.Context,
 	params command.IssuePromotionalCouponsParams,

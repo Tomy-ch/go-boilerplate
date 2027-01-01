@@ -333,7 +333,7 @@ pinned version is a separate supply-chain-window task owned by `tools-upgrade`. 
 | pre-push | `make secret-scan`, `make secret-scan-push`; `.github/workflows/**`, `.github/actions/**`, `.github/actions-pin.toml` → `make pin-actions-check`; `.github/workflows/**`, `.github/egress.toml` and the egress tool → `make egress-check` |
 
 The hooks guard what is too late to fix after publication. Generated-artifact checks run in CI
-(ADR-0089 (local-hooks-irreversible-only)).
+(ADR-0093 (local-hooks-irreversible-only)).
 
 Keep pre-push hooks enabled. Resolve a failing hook before retrying the push. When the cause
 looks unrelated, first rule out a stale tool-runner image (§9) or an unrelated local file (§6).
@@ -508,7 +508,7 @@ declaration is yours to correct.
 revokes a bad publish — not from blast radius. `scripts/toolchain/tool-cooldown/main.go` holds both constants
 (`releaseWindowDays` for `aqua:` / `ubi:` / `github:`, `registryWindowDays` for `go:` / `npm:` /
 `pypi:` / `pipx:`), `scripts/toolchain/go-cooldown/main.go` holds `defaultWindowDays`, and the reasoning is
-[ADR-0094](../../../docs/adr/0095-malicious-package-detection-via-cooldown.md) plus the Dependencies
+[ADR-0098](../../../docs/adr/0099-malicious-package-detection-via-cooldown.md) plus the Dependencies
 section of `docs/design/security.md`. Read the constants rather than trusting a number quoted
 anywhere — including here. Language runtimes are outside every window by the same ADR.
 

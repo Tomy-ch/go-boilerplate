@@ -1,6 +1,6 @@
 # Worker サブシステム設計リファレンス
 
-本書は worker scaffold の **役割論・状態遷移・実装箇所・integrator が書く箇所・守りごと・用語** を、実装を精査して 1 枚にまとめた参照資料です。概要は README、採用判断は worker ADR（[ADR-0050](../adr/0050-broker-agnostic-worker-scaffold.ja.md) 以降）を参照。
+本書は worker scaffold の **役割論・状態遷移・実装箇所・integrator が書く箇所・守りごと・用語** を、実装を精査して 1 枚にまとめた参照資料です。概要は README、採用判断は worker ADR（[ADR-0053](../adr/0053-broker-agnostic-worker-scaffold.ja.md) 以降）を参照。
 
 ---
 
@@ -256,7 +256,7 @@ flowchart LR
 > ①〜⑥ すべての実例が、削除可能なサンプル群の一部として同梱されている。`internal/controller/worker/withdrawalarchive` が outbox の emit する退会イベントを消費し、オブジェクトストレージへ証跡を書き出す。`make setup-remove-sample-api` はそれを削除し、`WorkerModule()` に worker が 1 つも登録されていない状態にする。
 <!-- sample-api:end -->
 
-> ブローカー adapter を配線すると、その SDK はバイナリに入る。`serve` / `worker` / `outbox-relay` は同一バイナリのため、リンクをキューを消費する役割へ絞ることはできない。したがって分離は**結合**で定義する。具体的なブローカーを名指すのは、その adapter のパッケージと、それを選ぶ配線だけである（[E3](#5-worker-の守りごと)、具体的なブローカーの分離。[ADR-0053](../adr/0053-broker-sdk-isolation-measured-as-coupling.ja.md)）。
+> ブローカー adapter を配線すると、その SDK はバイナリに入る。`serve` / `worker` / `outbox-relay` は同一バイナリのため、リンクをキューを消費する役割へ絞ることはできない。したがって分離は**結合**で定義する。具体的なブローカーを名指すのは、その adapter のパッケージと、それを選ぶ配線だけである（[E3](#5-worker-の守りごと)、具体的なブローカーの分離。[ADR-0056](../adr/0056-broker-sdk-isolation-measured-as-coupling.ja.md)）。
 
 ---
 
@@ -281,9 +281,9 @@ engine とその境界が守ること。各番号の正本はこの表とし、�
 | **D1** | `Message.Attributes` に有効な `traceparent` があれば、その trace を継続する。 | [`telemetry.go`](../../internal/controller/worker/telemetry.go) |
 | **D2** | engine が自分のメトリクスを持ち、どれもブローカーに依存しない。 | [`worker_metrics.go`](../../internal/observability/metrics/worker_metrics.go) |
 | **D3** | メッセージの処理結果のログには、worker の名前・メッセージ ID・受信回数を付ける。`Ack` / `Nack` / `Fail` の呼び出し自体のエラーログには、この 3 つを付けない。 | [`telemetry.go`](../../internal/controller/worker/telemetry.go) |
-| **E1** | engine は infrastructure を import しない。 | [ADR-0053](../adr/0053-broker-sdk-isolation-measured-as-coupling.ja.md) |
-| **E2** | engine は、in-memory の fake だけで green になる。 | [ADR-0053](../adr/0053-broker-sdk-isolation-measured-as-coupling.ja.md) |
-| **E3** | 具体的なブローカーの知識は、その adapter のパッケージと、それを選ぶ配線だけに閉じ込める。core の `*.go` も core のドキュメントも、ブローカー adapter を名指さない。 | [ADR-0053](../adr/0053-broker-sdk-isolation-measured-as-coupling.ja.md) |
+| **E1** | engine は infrastructure を import しない。 | [ADR-0056](../adr/0056-broker-sdk-isolation-measured-as-coupling.ja.md) |
+| **E2** | engine は、in-memory の fake だけで green になる。 | [ADR-0056](../adr/0056-broker-sdk-isolation-measured-as-coupling.ja.md) |
+| **E3** | 具体的なブローカーの知識は、その adapter のパッケージと、それを選ぶ配線だけに閉じ込める。core の `*.go` も core のドキュメントも、ブローカー adapter を名指さない。 | [ADR-0056](../adr/0056-broker-sdk-isolation-measured-as-coupling.ja.md) |
 
 ---
 

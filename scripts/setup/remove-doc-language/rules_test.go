@@ -104,12 +104,12 @@ func Test_redactor_judge(t *testing.T) {
 			assert.Equal(
 				t,
 				cut,
-				redactor{file: "README.md", removed: removes("README.ja.md"), vanished: namesAnyTranslation}.judge("[ADR-0035]: README.ja.md"),
+				redactor{file: "README.md", removed: removes("README.ja.md"), vanished: namesAnyTranslation}.judge("[ADR-0038]: README.ja.md"),
 			)
 			assert.Equal(
 				t,
 				keep,
-				redactor{file: "README.md", removed: removes("README.ja.md"), vanished: namesAnyTranslation}.judge("[ADR-0035]: other.ja.md"),
+				redactor{file: "README.md", removed: removes("README.ja.md"), vanished: namesAnyTranslation}.judge("[ADR-0038]: other.ja.md"),
 			)
 		})
 

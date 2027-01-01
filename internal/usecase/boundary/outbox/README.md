@@ -26,7 +26,7 @@ is what makes a stream's delivery a contiguous prefix rather than a set with hol
 
 `MarkFailed` does not dead-letter. A row becomes `dead` only through `MarkDead`,
 which the relay calls when the publisher classified the failure as permanent
-(see [ADR-0058](../../../../docs/adr/0058-outbox-dead-on-permanent-error.md)).
+(see [ADR-0062](../../../../docs/adr/0062-outbox-dead-on-permanent-error.md)).
 
 ## Why Abstract?
 

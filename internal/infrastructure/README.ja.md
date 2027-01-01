@@ -96,7 +96,7 @@ Infrastructure 層では以下を行ってはいけません。
   インデックスのように保つべきものが変わってしまうときだけ（[固定の SQL](rdb/README.ja.md#固定の-sql)）
 - Repository と QueryService の分割は「検索かどうか」ではなく、その読み取りが何を対象にするかで決める。
   集約の system-of-record（完全な集約を再構成できる）は Repository、派生した射影 / リードモデルは
-  QueryService。[ADR-0032 (lightweight-cqrs)](../../docs/adr/0032-lightweight-cqrs.ja.md) を参照
+  QueryService。[ADR-0034 (lightweight-cqrs)](../../docs/adr/0034-lightweight-cqrs.ja.md) を参照
 - クエリはすべて `driver.Gorm(ctx, db)` から始める（ログ / トレースは driver の接続層で付与される）
 - context を必ず伝搬する
 - 外部エラーは必ず正規化する

@@ -24,7 +24,7 @@ ctxhelperは「contextの利用を制御する境界レイヤ」です。
 - `SetAuthnFailure(ctx, err) bool` — 認証の失敗を記録する。スロットが無ければ `false`
 - `AuthnFailure(ctx) error` — 記録された失敗を読む。認証が失敗していなければ `nil`
 
-手書き（`stream_grant.go`）— `StreamGrant` スロット。`StreamTicket` security scheme（ADR-0074 (query-ticket-stream-authentication)）が検証済み ticket の束縛を書き込む。拒否された ticket は `SetAuthnFailure` で記録され、同じ fail-closed の段で拒否される:
+手書き（`stream_grant.go`）— `StreamGrant` スロット。`StreamTicket` security scheme（ADR-0078 (query-ticket-stream-authentication)）が検証済み ticket の束縛を書き込む。拒否された ticket は `SetAuthnFailure` で記録され、同じ fail-closed の段で拒否される:
 
 - `WithStreamGrant(ctx) context.Context` — 空のスロットを仕込む（認証前に呼ぶ）
 - `SetStreamGrant(ctx, grant) bool` — 検証済みの `realtime.StreamGrant` を書き込む。スロットが無ければ `false`

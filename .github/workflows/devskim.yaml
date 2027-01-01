@@ -130,7 +130,7 @@ jobs:
       # DS176209 (a suspicious comment was left behind) reports a state this repository leaves on
       # purpose: such a comment hands work to a human. Only the early local lint passes report
       # it, through `godox` in .golangci-fast.yaml and .golangci-min.yaml, and it never blocks
-      # a merge (ADR-0088). DevSkim also matches the keyword lists that configure godox there.
+      # a merge (ADR-0092). DevSkim also matches the keyword lists that configure godox there.
       - name: DevSkim scan
         run: |
           devskim analyze \

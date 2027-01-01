@@ -1,7 +1,7 @@
 # infrastructure/eventlog
 
 EventLog の seam（`internal/usecase/boundary/realtime.EventLogStore`）— Realtime Delivery の有界 replay store
-（[ADR-0072](../../../docs/adr/0072-postgres-state-dynamodb-eventlog.ja.md)）— を実装する adapter 群です。
+（[ADR-0076](../../../docs/adr/0076-postgres-state-dynamodb-eventlog.ja.md)）— を実装する adapter 群です。
 
 ## 役割
 

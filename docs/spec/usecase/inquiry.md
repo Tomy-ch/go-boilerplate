@@ -2,7 +2,7 @@
 
 > 問い合わせの usecase spec。利用者の投稿 / 履歴 / stream ticket 発行、運営側の一覧 / 履歴 / 回答 / feed ticket 発行を扱う。
 > Realtime Delivery（[`docs/design/realtime-delivery.md`](../../design/realtime-delivery.md)）への変換（realtime adapter）は
-> この usecase package の内側に置き、機構側は問い合わせの語彙を知らない（[ADR-0071 (realtime-delivery-driving-mechanism)]）。
+> この usecase package の内側に置き、機構側は問い合わせの語彙を知らない（[ADR-0075 (realtime-delivery-driving-mechanism)]）。
 > HTTP のワイヤ契約（path / status / query の形）は `openapi/openapi.yaml` が正本であり、ここには置かない。
 
 ## Overview
@@ -17,7 +17,7 @@
 問い合わせ ID、feed は feed ID）から採番し、行ロックを commit まで保持する。連番はどの集約の field でもない。
 
 投稿と回答はクライアントの timeout 後再送でメッセージを二重に生まないよう idempotency middleware に opt-in する
-（[ADR-0067 (idempotency-orthogonal-concerns)] のとおり handler ごとに独立）。
+（[ADR-0071 (idempotency-orthogonal-concerns)] のとおり handler ごとに独立）。
 
 ## Interface
 
@@ -322,13 +322,13 @@ output:
 - **realtime adapter の置き場所。** feature event → `DeliveryEvent` の変換（destination の決定、event type、payload の組み立て、
   `SequenceAllocator` からの採番、ordering_key / ordering_sequence の付与）は `internal/usecase/inquiry/` 内の adapter が担う。
   Realtime Delivery 側の package は `inquiry` を import しない（architecture test で強制。
-  [ADR-0071 (realtime-delivery-driving-mechanism)]）。
+  [ADR-0075 (realtime-delivery-driving-mechanism)]）。
 - **author に主体 ID を載せない。** `inquiry.message.created.v1` の `author` は `kind` だけを持つ。会話画面は
   「利用者か回答者か」しか必要とせず、主体 ID を配ると宛先の識別子が stream の外へ広がる。
 - **2 つの destination。** 会話画面は問い合わせ stream（`streamId` = 問い合わせ ID）、一覧画面は組織 feed stream（`streamId` =
   feed ID、単一組織のため固定値 1 つ）を購読する。1 event = 1 stream を守るため 2 行 emit し、連番は `SequenceAllocator` の
   stream ごとの行から採番する。feed の行は組織で 1 つなので、feed の採番は組織内のあらゆる投稿・回答を直列化する
-  （[ADR-0072 (postgres-state-dynamodb-eventlog)] の「1 stream の書き込みは 1 行で直列化する」がそのまま feed に当たる。
+  （[ADR-0076 (postgres-state-dynamodb-eventlog)] の「1 stream の書き込みは 1 行で直列化する」がそのまま feed に当たる。
   sample の規模では見えない制約で、feed をシャーディングする設計はこの spec の範囲外）。feed の event は本文を持たない軽量なもの
   （`inquiryId / userId / sequence / updatedAt`）。
 - **最初の投稿の競合。** 同じ利用者の初回投稿が並行しても、`CreateIfAbsent` は一意インデックスが単一文の中で裁定する
@@ -339,7 +339,7 @@ output:
   さらに `idempotency.Run` の内側では `Manager.Do` が外側の tx を再利用するため、usecase が自前で tx をやり直しても
   新しい tx は取れない。この経路で UNIQUE 違反に頼る設計を採ってはならない。
 - **追加のロックの順。** 投稿と回答は、問い合わせの行 → 会話の採番の行 → feed の採番の行の順でロックし、時刻もロックの後に
-  取る（[ADR-0036 (ordered-pessimistic-row-locks)]）。ロックなしで読むと、並行する追加が確定した updatedAt を知らずに、古い時刻で
+  取る（[ADR-0039 (ordered-pessimistic-row-locks)]）。ロックなしで読むと、並行する追加が確定した updatedAt を知らずに、古い時刻で
   上書きする。feed の event の発生時刻は、保持期限の判定に使うので、据え置くことのある updatedAt ではなく、メッセージの
   作成日時にする。
 - **streamCursor と snapshot。** History は先に `SequenceAllocator.Current` で stream の現在位置（cursor）を読み、次に
@@ -352,7 +352,7 @@ output:
   購読には最初のページの値を使い、410・RESYNC の後は一覧を最初から読み直す。
 - **認可の場所。** 利用者は `UserID` で自分の問い合わせに閉じ（構造的に他者の問い合わせへ到達しない）、運営は `authz` で
   admin ロールを判定する。ticket 発行時に認可した subject × destination を Realtime Delivery が保持し、Streamer は認可を
-  行わない（[ADR-0074 (query-ticket-stream-authentication)]）。
+  行わない（[ADR-0078 (query-ticket-stream-authentication)]）。
 - **失効の呼び出し。** 利用者が退会したら、発行のときと同じ内部ユーザー ID を subject にして、会話 stream と feed の
   購読の権利を `RevokeStreamAccess` で失効させる。いつ呼ぶかは `docs/spec/usecase/user.md` の `DeleteUser` に書く。feed を含めるのは、
   運営の利用者も退会するため。購読していない利用者の失効は何も起こさない。運営の admin ロールを
@@ -362,8 +362,8 @@ output:
   認証済み主体。同じキーの初回がまだ処理中なら、再送はその完了を待ち、待ちきれなければ 409 になる。
 - **placeholder。** feed ID は単一組織の固定値。組織が複数になれば `ListInquiries` / `IssueFeedTicket` に組織の軸が入る。
 
-[ADR-0036 (ordered-pessimistic-row-locks)]: ../../adr/0036-ordered-pessimistic-row-locks.md
-[ADR-0067 (idempotency-orthogonal-concerns)]: ../../adr/0067-idempotency-orthogonal-concerns.md
-[ADR-0071 (realtime-delivery-driving-mechanism)]: ../../adr/0071-realtime-delivery-driving-mechanism.md
-[ADR-0072 (postgres-state-dynamodb-eventlog)]: ../../adr/0072-postgres-state-dynamodb-eventlog.md
-[ADR-0074 (query-ticket-stream-authentication)]: ../../adr/0074-query-ticket-stream-authentication.md
+[ADR-0039 (ordered-pessimistic-row-locks)]: ../../adr/0039-ordered-pessimistic-row-locks.md
+[ADR-0071 (idempotency-orthogonal-concerns)]: ../../adr/0071-idempotency-orthogonal-concerns.md
+[ADR-0075 (realtime-delivery-driving-mechanism)]: ../../adr/0075-realtime-delivery-driving-mechanism.md
+[ADR-0076 (postgres-state-dynamodb-eventlog)]: ../../adr/0076-postgres-state-dynamodb-eventlog.md
+[ADR-0078 (query-ticket-stream-authentication)]: ../../adr/0078-query-ticket-stream-authentication.md

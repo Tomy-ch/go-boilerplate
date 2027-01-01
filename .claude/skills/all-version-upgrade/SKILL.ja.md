@@ -8,7 +8,7 @@
 
 ## 権限と範囲
 
-計画前に `AGENTS.md`、`docs/rules.md`、`docs/design/security.md`、`docs/adr/0095-malicious-package-detection-via-cooldown.md`、以下で名指しする管掌スキルすべての `SKILL.md`、現在の宣言を読む。作業は `make -s base-branch` が解決する、数値比較で最新の release base（既存 PR があればその `baseRefName`）から切った feature worktree で行う。`base-branch` は `ai-<target>` 規則の例外（出力そのものが成果物）なので素のまま呼ぶ。それ以外の make ターゲットは `ai-<target>` で呼び、`rg` / `fd` を使う。各 cooldown を決めるのはこのシートの要約ではなく、リポジトリ自身のゲートと lockfile 設定である。ホストツールのインストールや cooldown 方針の変更を自分の判断で行わない。
+計画前に `AGENTS.md`、`docs/rules.md`、`docs/design/security.md`、`docs/adr/0099-malicious-package-detection-via-cooldown.md`、以下で名指しする管掌スキルすべての `SKILL.md`、現在の宣言を読む。作業は `make -s base-branch` が解決する、数値比較で最新の release base（既存 PR があればその `baseRefName`）から切った feature worktree で行う。`base-branch` は `ai-<target>` 規則の例外（出力そのものが成果物）なので素のまま呼ぶ。それ以外の make ターゲットは `ai-<target>` で呼び、`rg` / `fd` を使う。各 cooldown を決めるのはこのシートの要約ではなく、リポジトリ自身のゲートと lockfile 設定である。ホストツールのインストールや cooldown 方針の変更を自分の判断で行わない。
 
 承認された範囲に限り書き込める対象: `mise.toml` と `mise.tool.toml`、`python/*.in` と生成物 `python/*.txt`、`go.mod` / `go.sum` / `vendor/`、各リポジトリの `package.json` / `pnpm-lock.yaml` / `pnpm-workspace.yaml`（最後は承認された exact 例外に限る）、Dockerfile と Compose の image 参照および `docker/images-pin.toml`、外部 Action の tag コメントおよび `.github/actions-pin.toml`、security 設計が定める日付付き bypass ファイル。管掌スキルの範囲はより狭く、狭い側が優先する。生成ソース・Python の hash lock・SHA / digest lock を手で編集しない。`AGENTS.md` と既存 migration は編集しない。バージョン更新を通すためだけにアプリの挙動・workflow の入力・コンテナ設定を変えない——それは別の判断として提示する。
 
@@ -30,7 +30,7 @@ upstream に問い合わせる前に、すべての直接宣言の現行 exact �
 
 この時点で**脆弱性のベースライン**も取る: リポジトリの Go・pnpm・Python・image の**すべての** lockfile を、今回触らないファイルも含めて既知の脆弱性について走査する。採用計画が差分だけでなく引き継いだ状態を見られるようにし、すべての修正を 1 回の統合判断で扱えるようにするためである。
 
-実際の cooldown 設定源をそれぞれ読む: pnpm の workspace 設定と `.github/pnpm-cooldown-bypass.toml`、Go モジュールゲートとその日付付き bypass、ツール backend ゲート（`make ai-tool-cooldown-gate BASE=origin/<approved-base>`）と `.github/tool-cooldown-bypass.toml`、`.makefiles/docker/pin.mk` / `.makefiles/github/pin.mk` の最小経過日数。ADR-0095 は `go`・`node`・`python` の**言語ランタイム**を公開 cooldown から除外する。その依存と image digest は引き続きゲート対象である。Dependabot の遅延は PR を開く時期を決めるだけで、このスキルの採用窓ではない。
+実際の cooldown 設定源をそれぞれ読む: pnpm の workspace 設定と `.github/pnpm-cooldown-bypass.toml`、Go モジュールゲートとその日付付き bypass、ツール backend ゲート（`make ai-tool-cooldown-gate BASE=origin/<approved-base>`）と `.github/tool-cooldown-bypass.toml`、`.makefiles/docker/pin.mk` / `.makefiles/github/pin.mk` の最小経過日数。ADR-0099 は `go`・`node`・`python` の**言語ランタイム**を公開 cooldown から除外する。その依存と image digest は引き続きゲート対象である。Dependabot の遅延は PR を開く時期を決めるだけで、このスキルの採用窓ではない。
 
 ## 2. 分類し、triage する fresh 候補を尋ねる
 

@@ -22,12 +22,12 @@ const (
 )
 
 // AccessRevoker は、feature が subject の destination への権利を取り下げたときに呼ぶ失効の seam です。
-// この service の中で起きた失効は即時に伝わり（ADR-0074）、IdP 側の失効はここを通りません。
+// この service の中で起きた失効は即時に伝わり（ADR-0078）、IdP 側の失効はここを通りません。
 type AccessRevoker interface {
 	// Revoke は、subject へ destination に対して発行済みの ticket と、この後 RevocationMargin の間に
 	// 発行される ticket を無効にしたうえで、
 	// 開いている接続を閉じるよう各 instance へ伝えます。該当する ticket や接続が無くてもエラーになりません。
-	// 無効化が先で、通知に失敗しても無効化は成立しています（順序の根拠は README / ADR-0074）。
+	// 無効化が先で、通知に失敗しても無効化は成立しています（順序の根拠は README / ADR-0078）。
 	Revoke(ctx context.Context, subject string, destination rt.StreamID) error
 }
 

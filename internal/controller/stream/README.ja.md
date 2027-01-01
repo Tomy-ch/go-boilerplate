@@ -5,7 +5,7 @@ generic な SSE endpoint `GET /v1/streams/{destination}` です。Realtime Deliv
 heartbeat、control event、drain）を回す connection registry — を持ちます。
 
 設計の正本: `docs/design/realtime-delivery.md` §2.3（接続の lifecycle）と §3.1（package の配置）、
-ADR-0074 (query-ticket-stream-authentication)。
+ADR-0078 (query-ticket-stream-authentication)。
 
 ## 接続時に起きること
 
@@ -22,7 +22,7 @@ ADR-0074 (query-ticket-stream-authentication)。
 ticket を無効化するので、索引へ載せた後に検証し直せばどちらに転んでも決着します: 無効化より後に検証したなら
 接続は拒否され、前に検証したなら登録も無効化より前なので、後続の失効通知がその接続を拾えます。これが無いと、
 アクセスを取り上げられた subject が接続の寿命が尽きるまで event を受け取り続けます。
-[ADR-0074](../../../docs/adr/0074-query-ticket-stream-authentication.md) はそれを、代替案を却下した理由として
+[ADR-0078](../../../docs/adr/0078-query-ticket-stream-authentication.md) はそれを、代替案を却下した理由として
 名指ししています。
 
 拒否はすべて共有のエラーハンドラが返す通常の HTTP エラーで、ここはレスポンス本文を書きません。ticket の生値は

@@ -45,7 +45,7 @@ flowchart LR
 
 ## Moving an Existing Environment to Separate Roles
 
-Migrations and the application connect with different database roles ([ADR-0117 (separate-database-roles)](../docs/adr/0117-separate-database-roles.md)). A database that one role has migrated so far is moved once, in this order. For the local databases, `make db-init` does all of it and rebuilds the data.
+Migrations and the application connect with different database roles ([ADR-0033 (separate-database-roles)](../docs/adr/0033-separate-database-roles.md)). A database that one role has migrated so far is moved once, in this order. For the local databases, `make db-init` does all of it and rebuilds the data.
 
 `app_owner` and `app` below are example names. `app_readwrite` is fixed, because the migrations grant to it. The statements below are for PostgreSQL 16 or later.
 

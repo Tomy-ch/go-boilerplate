@@ -68,7 +68,7 @@ a longer query string. See [ADR-0019 (search-query-parameter-shape)](../../../do
 
 The identifier a client sends for a master row is its `code` — a static alias fixed by the migration that
 inserted the row. Which UUID that row carries is decided by the migration, so application code must not
-hold it ([ADR-0031](../../../docs/adr/0031-master-data-via-migration.md)); the same reasoning applies at the
+hold it ([ADR-0032](../../../docs/adr/0032-master-data-via-migration.md)); the same reasoning applies at the
 API boundary. A client can keep `code` as a constant, whereas a UUID has to be resolved by calling the
 master endpoint first, and at 36 characters each it makes a multi-value filter expensive to express.
 

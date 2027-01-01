@@ -1,6 +1,6 @@
 # 権威あるゲート。make go-lint / make go-fix と CI が --config で明示的に指す。暗黙探索の既定でもあるため、
 # 設定を指定しないツールはこの最も厳しい集合を得る。
-# 3 者の関係: .golangci-min.yaml（保存時）⊆ .golangci-fast.yaml（チェックポイント）⊆ 本ファイル（ADR-0088）。
+# 3 者の関係: .golangci-min.yaml（保存時）⊆ .golangci-fast.yaml（チェックポイント）⊆ 本ファイル（ADR-0092）。
 version: "2"
 
 linters:
@@ -55,7 +55,7 @@ linters:
     - gocyclo # 関数単位での複雑度を計算します
     - godoclint # godocの記法・作法をチェックします
     # - godot # Goのコメント末尾に必ずピリオドをつけるスタイルをチェックする静的解析ツール
-    # - godox # 引き継ぎのために残したコメントを検出します。欠陥ではないので、ここでは有効にしません（ADR-0088）
+    # - godox # 引き継ぎのために残したコメントを検出します。欠陥ではないので、ここでは有効にしません（ADR-0092）
     # - goheader # Goファイルのヘッダーコメントをチェックします
     # - gomoddirectives # go.modファイルのディレクティブをチェックします
     # - gomodguard_v2 # go.modの直接依存に対する許可・禁止リストをチェックします
@@ -738,7 +738,7 @@ linters:
 
 run:
   # 固定 timeout なし（0=無効）。予算は呼び出し元が持つ（make の GOLANGCI_LINT_TIMEOUT / CI の
-  # timeout-minutes）。ここに固定秒数を置いてはいけない理由は ADR-0088 (layered-golangci-config)。
+  # timeout-minutes）。ここに固定秒数を置いてはいけない理由は ADR-0092 (layered-golangci-config)。
   timeout: "0s"
   issues-exit-code: 1
   tests: true

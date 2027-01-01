@@ -3,7 +3,7 @@
 // Package aws は、Realtime Delivery の fan-out substrate（SNS topic → serve instance ごとの SQS queue）の
 // AWS SDK v2 実装です。publish 側（EventLog へ append してから wakeup を publish する outbox publisher と、
 // 失効通知の RevocationNotifier）と、受信側（instance 固有の queue と subscription の lifecycle）を持ちます。
-// wakeup は状態を運ばず、重複は同じ読み直しに畳まれ、欠落は periodic catch-up が覆います（ADR-0073）。
+// wakeup は状態を運ばず、重複は同じ読み直しに畳まれ、欠落は periodic catch-up が覆います（ADR-0077）。
 package aws
 
 import (

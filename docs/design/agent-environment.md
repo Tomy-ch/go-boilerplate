@@ -21,13 +21,13 @@ flowchart TD
 
 ## Correct after action
 
-Decidable properties fail mechanically: `depguard` and architecture tests protect layer boundaries; generators and drift checks protect derived artifacts; focused linters protect workflow and documentation conventions. Reading-comprehension judgments remain independent review, using the finder-to-verifier shape in [ADR-0097 (multi-model-adversarial-review)](../adr/0097-multi-model-adversarial-review.md).
+Decidable properties fail mechanically: `depguard` and architecture tests protect layer boundaries; generators and drift checks protect derived artifacts; focused linters protect workflow and documentation conventions. Reading-comprehension judgments remain independent review, using the finder-to-verifier shape in [ADR-0103 (multi-model-adversarial-review)](../adr/0103-multi-model-adversarial-review.md).
 
 ## Escalation and load-aware verification
 
 Escalate a matter when it changes an approved decision, crosses an architectural boundary, or cannot reappear through an existing check. Do not create a durable task merely because a mechanism already reports the same condition reliably.
 
-Heavy checks run in CI however many worktrees are open, because a saturated host makes their failures unreliable; the local hooks hold only what a push makes irreversible ([ADR-0089 (local-hooks-irreversible-only)](../adr/0089-local-hooks-irreversible-only.md)). The load band only sizes the CPU share and priority of a check that someone runs by hand. The one thing it hands over is automatic formatting, which the `ci-first` band leaves to CI. None of this permits verification to be skipped: the authoritative check still runs remotely.
+Heavy checks run in CI however many worktrees are open, because a saturated host makes their failures unreliable; the local hooks hold only what a push makes irreversible ([ADR-0093 (local-hooks-irreversible-only)](../adr/0093-local-hooks-irreversible-only.md)). The load band only sizes the CPU share and priority of a check that someone runs by hand. The one thing it hands over is automatic formatting, which the `ci-first` band leaves to CI. None of this permits verification to be skipped: the authoritative check still runs remotely.
 
 ## Signals whose meaning depends on a human sending them
 
