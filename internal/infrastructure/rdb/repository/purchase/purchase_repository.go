@@ -83,12 +83,12 @@ func (r *repository) FindByID(ctx context.Context, id uuid.UUID) (*purchase.Purc
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	row, details, err := r.loadPurchaseWithDetails(ctx, id)
+	row, err := r.loadPurchaseWithDetails(ctx, id)
 	if err != nil {
 		return nil, err
 	}
 
-	return rowToPurchase(row, details)
+	return rowToPurchase(row)
 }
 
 // LockByCode は、購入コードで引いた購入行のみ悲観ロックし、その後に読み直した内容を明細込みで再構築して返します。
@@ -244,11 +244,7 @@ func (r *repository) FindShippable(ctx context.Context, limit int32) (purchase.P
 	}
 	purchases := make(purchase.Purchases, len(rows))
 	for i, row := range rows {
-		details, err := rowsToPurchaseDetails(row.Details)
-		if err != nil {
-			return nil, err
-		}
-		entity, rerr := rowToPurchase(row, details)
+		entity, rerr := rowToPurchase(row)
 		if rerr != nil {
 			return nil, rerr
 		}
@@ -262,7 +258,11 @@ func (r *repository) FindDetailByID(ctx context.Context, id uuid.UUID) (*purchas
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	row, details, err := r.loadPurchaseWithDetails(ctx, id)
+	row, err := r.loadPurchaseWithDetails(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	details, err := rowsToPurchaseDetails(row.Details)
 	if err != nil {
 		return nil, err
 	}
@@ -385,7 +385,7 @@ func (r *repository) insertDetails(ctx context.Context, p *purchase.Purchase) er
 	return nil
 }
 
-func (r *repository) loadPurchaseWithDetails(ctx context.Context, id uuid.UUID) (*model.Purchase, []purchase.PurchaseDetail, error) {
+func (r *repository) loadPurchaseWithDetails(ctx context.Context, id uuid.UUID) (*model.Purchase, error) {
 	q := query.Use(driver.Gorm(ctx, r.db))
 	row, err := q.Purchase.WithContext(driver.WithQueryName(ctx, "purchase.find_with_details_by_id")).
 		Joins(q.Purchase.Status).
@@ -393,21 +393,20 @@ func (r *repository) loadPurchaseWithDetails(ctx context.Context, id uuid.UUID) 
 		Where(q.Purchase.ID.Eq(id)).
 		Take()
 	if err != nil {
-		return nil, nil, pgerror.NormalizeError(err)
+		return nil, pgerror.NormalizeError(err)
 	}
 	if row.Status == nil {
-		return nil, nil, xerrors.Wrap(apperror.ErrInternal, "required purchase status is missing")
+		return nil, xerrors.Wrap(apperror.ErrInternal, "required purchase status is missing")
 	}
 
-	details, err := rowsToPurchaseDetails(row.Details)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	return row, details, nil
+	return row, nil
 }
 
-func rowToPurchase(row *model.Purchase, details []purchase.PurchaseDetail) (*purchase.Purchase, error) {
+func rowToPurchase(row *model.Purchase) (*purchase.Purchase, error) {
+	details, err := rowsToPurchaseDetails(row.Details)
+	if err != nil {
+		return nil, err
+	}
 	if row.Status == nil {
 		return nil, xerrors.Wrap(apperror.ErrInternal, "required purchase status is missing")
 	}

@@ -172,7 +172,7 @@ func (r *repository) FindPublishedByID(ctx context.Context, id uuid.UUID) (*prod
 		return nil, pgerror.NormalizeError(err)
 	}
 
-	return relatedRowToProduct(row)
+	return rowToProduct(row)
 }
 
 func (r *repository) FindByID(ctx context.Context, id uuid.UUID) (*product.Product, error) {
@@ -189,7 +189,7 @@ func (r *repository) FindByID(ctx context.Context, id uuid.UUID) (*product.Produ
 		return nil, pgerror.NormalizeError(err)
 	}
 
-	return relatedRowToProduct(row)
+	return rowToProduct(row)
 }
 
 func (r *repository) FindByIDs(ctx context.Context, ids []uuid.UUID) (product.Products, error) {
@@ -465,7 +465,7 @@ func toImageRows(p *product.Product) ([]*model.ProductImage, error) {
 func relatedRowsToProducts(rows []*model.Product) (product.Products, error) {
 	products := make(product.Products, len(rows))
 	for i, row := range rows {
-		p, err := relatedRowToProduct(row)
+		p, err := rowToProduct(row)
 		if err != nil {
 			return nil, err
 		}
@@ -474,7 +474,13 @@ func relatedRowsToProducts(rows []*model.Product) (product.Products, error) {
 	return products, nil
 }
 
-func relatedRowToProduct(row *model.Product) (*product.Product, error) {
+func rowToProductImage(img *model.ProductImage) product.Image {
+	return product.NewImage(img.ID, product.ImageAttributes{
+		ImagePath: img.ImagePath, DisplaySort: int(img.DisplaySort),
+	})
+}
+
+func rowToProduct(row *model.Product) (*product.Product, error) {
 	if row.Status == nil || row.Category == nil {
 		return nil, xerrors.Wrap(apperror.ErrInternal, "required product reference master is missing")
 	}
@@ -482,17 +488,7 @@ func relatedRowToProduct(row *model.Product) (*product.Product, error) {
 	for i, img := range row.Images {
 		images[i] = rowToProductImage(img)
 	}
-	return rowToProduct(row, images)
-}
 
-func rowToProductImage(img *model.ProductImage) product.Image {
-	return product.NewImage(img.ID, product.ImageAttributes{
-		ImagePath: img.ImagePath, DisplaySort: int(img.DisplaySort),
-	})
-}
-
-// rowToProduct は、参照マスタ付きの商品行と画像から商品を再構築します。
-func rowToProduct(row *model.Product, images []product.Image) (*product.Product, error) {
 	price, err := money.NewPrice(row.Price)
 	if err != nil {
 		return nil, pgerror.NormalizeReconstructError(err)

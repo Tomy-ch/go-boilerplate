@@ -473,49 +473,6 @@ func assertProductImagesPreloaded(
 	})
 }
 
-func Test_relatedRowToProduct(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-		t.Run("生成された関連を画像と参照マスタに変換する", func(t *testing.T) {
-			t.Parallel()
-			id := uuidtestkit.NewTestFromSalt(t, "related_product")
-			row := productsRow(t, id)
-			row.Status = &model.ProductStatus{Name: "在庫あり"}
-			row.Category = &model.ProductCategory{Name: "電子機器"}
-			row.Images = []*model.ProductImage{{
-				ID: uuidtestkit.NewTestFromSalt(t, "related_image"), ImagePath: "products/related.png", DisplaySort: 1,
-			}}
-
-			got, err := relatedRowToProduct(&row)
-			require.NoError(t, err)
-			assert.Equal(t, id, got.ID())
-			assert.Equal(t, "在庫あり", got.Status().Name())
-			assert.Equal(t, "電子機器", got.Category().Name())
-			require.Len(t, got.Images(), 1)
-			assert.Equal(t, "products/related.png", got.Images()[0].ImagePath())
-		})
-	})
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-		t.Run("カテゴリだけが欠けていればErrInternalを返す", func(t *testing.T) {
-			t.Parallel()
-			row := productsRow(t, uuidtestkit.NewTestFromSalt(t, "missing_category"))
-			row.Status = &model.ProductStatus{Name: "在庫あり"}
-			_, err := relatedRowToProduct(&row)
-			require.ErrorIs(t, err, apperror.ErrInternal)
-		})
-		t.Run("状態だけが欠けていればErrInternalを返す", func(t *testing.T) {
-			t.Parallel()
-			row := productsRow(t, uuidtestkit.NewTestFromSalt(t, "missing_status"))
-			row.Category = &model.ProductCategory{Name: "電子機器"}
-			_, err := relatedRowToProduct(&row)
-			require.ErrorIs(t, err, apperror.ErrInternal)
-		})
-	})
-}
-
 func Test_relatedRowsToProducts(t *testing.T) {
 	t.Parallel()
 

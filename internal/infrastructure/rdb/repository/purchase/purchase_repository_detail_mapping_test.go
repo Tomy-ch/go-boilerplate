@@ -69,10 +69,10 @@ func Test_rowToPurchase(t *testing.T) {
 	t.Parallel()
 
 	at := time.Date(2026, time.June, 1, 0, 0, 0, 0, time.UTC)
-	newRow := func(t *testing.T) *model.Purchase {
+	newRow := func(t *testing.T, detail *model.PurchaseDetail) *model.Purchase {
 		t.Helper()
 		return &model.Purchase{
-			ID:             uuidtestkit.NewTestFromSalt(t, "row_purchase"),
+			ID:             detail.PurchaseID,
 			Code:           "row-code",
 			UserID:         uuidtestkit.NewTestFromSalt(t, "row_user"),
 			StatusID:       uuidtestkit.NewTestFromSalt(t, "row_status"),
@@ -85,12 +85,13 @@ func Test_rowToPurchase(t *testing.T) {
 			CreatedAt:      at.Add(5 * time.Hour),
 			UpdatedAt:      at.Add(6 * time.Hour),
 			Status:         &model.PurchaseStatus{Code: 7},
+			Details:        []*model.PurchaseDetail{detail},
 		}
 	}
-	newWant := func(t *testing.T, detail storedDetail) purchaseSnapshot {
+	newWant := func(t *testing.T, detail *model.PurchaseDetail) purchaseSnapshot {
 		t.Helper()
 		return purchaseSnapshot{
-			ID:             uuidtestkit.NewTestFromSalt(t, "row_purchase"),
+			ID:             detail.PurchaseID,
 			Code:           "row-code",
 			UserID:         uuidtestkit.NewTestFromSalt(t, "row_user"),
 			StatusID:       uuidtestkit.NewTestFromSalt(t, "row_status"),
@@ -99,19 +100,20 @@ func Test_rowToPurchase(t *testing.T) {
 			TaxAmount:      102,
 			ShippingFee:    53,
 			TotalAmount:    1156,
-			Details:        []storedDetail{detail},
-			OrderedAt:      at,
-			PaidAt:         new(at.Add(time.Hour)),
+			Details: []storedDetail{{
+				ID:        detail.ID,
+				ProductID: detail.ProductID,
+				Quantity:  int(detail.Quantity),
+				UnitPrice: detail.UnitPrice.String(),
+			}},
+			OrderedAt: at,
+			PaidAt:    new(at.Add(time.Hour)),
 		}
 	}
-	newDetail := func(t *testing.T) storedDetail {
+	newDetail := func(t *testing.T) *model.PurchaseDetail {
 		t.Helper()
-		return storedDetail{
-			ID:        uuidtestkit.NewTestFromSalt(t, "row_detail"),
-			ProductID: uuidtestkit.NewTestFromSalt(t, "row_product"),
-			Quantity:  3,
-			UnitPrice: "1.25",
-		}
+		id := uuidtestkit.NewTestFromSalt(t, "row_purchase")
+		return newDetailRow(t, "row_detail", id, decimaltestkit.MustParse(t, "1.25"))
 	}
 
 	t.Run("正常系", func(t *testing.T) {
@@ -122,7 +124,7 @@ func Test_rowToPurchase(t *testing.T) {
 
 			detail := newDetail(t)
 
-			got, err := rowToPurchase(newRow(t), []purchase.PurchaseDetail{newDomainDetail(t, detail)})
+			got, err := rowToPurchase(newRow(t, detail))
 
 			require.NoError(t, err)
 			assert.Equal(t, newWant(t, detail), snapshotPurchase(got))
@@ -133,14 +135,14 @@ func Test_rowToPurchase(t *testing.T) {
 
 			detail := newDetail(t)
 			couponID := uuidtestkit.NewTestFromSalt(t, "row_coupon")
-			row, want := newRow(t), newWant(t, detail)
+			row, want := newRow(t, detail), newWant(t, detail)
 			row.Status.Code, want.StatusCode = 9, 9
 			row.ShippedAt, want.ShippedAt = new(at.Add(3*time.Hour)), new(at.Add(3*time.Hour))
 			row.DeliveredAt, want.DeliveredAt = new(at.Add(4*time.Hour)), new(at.Add(4*time.Hour))
 			row.CouponID, want.CouponID = &couponID, &couponID
 			row.DiscountAmount, want.DiscountAmount = 77, 77
 
-			got, err := rowToPurchase(row, []purchase.PurchaseDetail{newDomainDetail(t, detail)})
+			got, err := rowToPurchase(row)
 
 			require.NoError(t, err)
 			assert.Equal(t, want, snapshotPurchase(got))
@@ -150,11 +152,11 @@ func Test_rowToPurchase(t *testing.T) {
 			t.Parallel()
 
 			detail := newDetail(t)
-			row, want := newRow(t), newWant(t, detail)
+			row, want := newRow(t, detail), newWant(t, detail)
 			row.Status.Code, want.StatusCode = 6, 6
 			row.CanceledAt, want.CanceledAt = new(at.Add(2*time.Hour)), new(at.Add(2*time.Hour))
 
-			got, err := rowToPurchase(row, []purchase.PurchaseDetail{newDomainDetail(t, detail)})
+			got, err := rowToPurchase(row)
 
 			require.NoError(t, err)
 			assert.Equal(t, want, snapshotPurchase(got))
@@ -167,9 +169,9 @@ func Test_rowToPurchase(t *testing.T) {
 		t.Run("状態の関連が無ければErrInternalを返す", func(t *testing.T) {
 			t.Parallel()
 
-			row := newRow(t)
+			row := newRow(t, newDetail(t))
 			row.Status = nil
-			got, err := rowToPurchase(row, []purchase.PurchaseDetail{newDomainDetail(t, newDetail(t))})
+			got, err := rowToPurchase(row)
 
 			require.ErrorIs(t, err, apperror.ErrInternal)
 			assert.Nil(t, got)
@@ -178,10 +180,23 @@ func Test_rowToPurchase(t *testing.T) {
 		t.Run("明細が無く再構築できない場合はErrInternalを返す", func(t *testing.T) {
 			t.Parallel()
 
-			got, err := rowToPurchase(newRow(t), nil)
+			row := newRow(t, newDetail(t))
+			row.Details = nil
+			got, err := rowToPurchase(row)
 
 			assert.Nil(t, got)
 			require.ErrorIs(t, err, apperror.ErrInternal)
+		})
+
+		t.Run("関連明細の単価が不正な場合はErrInternalを返す", func(t *testing.T) {
+			t.Parallel()
+
+			detail := newDetail(t)
+			detail.UnitPrice = decimal.FromInt(-1)
+			got, err := rowToPurchase(newRow(t, detail))
+
+			require.ErrorIs(t, err, apperror.ErrInternal)
+			assert.Nil(t, got)
 		})
 	})
 }
