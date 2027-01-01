@@ -104,7 +104,7 @@ func validateConfig(cfg Loader) error {
 	if err := validateDatabaseConfig(cfg.Database); err != nil {
 		return err
 	}
-	if err := validateExplainConfig(cfg.App.Env, cfg.Database); err != nil {
+	if err := validateExplainConfig(cfg.App.Env, cfg.Database, time.Now()); err != nil {
 		return err
 	}
 
@@ -227,20 +227,28 @@ func validateUploadBodyLimit(bodyLimitMB int, maxUploadBytes int64) error {
 	return nil
 }
 
-func validateExplainConfig(appEnv string, dbCfg databaseEnv) error {
+func validateExplainConfig(appEnv string, dbCfg databaseEnv, now time.Time) error {
 	if !dbCfg.ExplainEnabled {
 		return nil
 	}
 	if !slices.Contains([]string{EnvLocal, EnvCI, EnvTest, EnvDevelopment, EnvStaging, EnvProduction}, appEnv) {
 		return xerrors.Wrap(errInvalidConfig, "DB_EXPLAIN_ENABLED is not supported in this APP_ENV")
 	}
-	if dbCfg.ExplainUntil.IsZero() {
+	if dbCfg.ExplainUntil == "" {
 		if appEnv == EnvProduction {
 			return xerrors.Wrap(errInvalidConfig, "DB_EXPLAIN_UNTIL is required when DB_EXPLAIN_ENABLED is true in prd")
 		}
 		return nil
 	}
-	if time.Until(dbCfg.ExplainUntil) > time.Hour {
+	until, err := time.Parse(time.RFC3339, dbCfg.ExplainUntil)
+	if err != nil {
+		return xerrors.Wrap(errInvalidConfig, "DB_EXPLAIN_UNTIL must be an RFC 3339 timestamp")
+	}
+	remaining := until.Sub(now)
+	if remaining <= 0 {
+		return nil
+	}
+	if remaining > time.Hour {
 		return xerrors.Wrap(errInvalidConfig, "DB_EXPLAIN_UNTIL must be no more than one hour ahead")
 	}
 	threshold := dbCfg.SlowQueryWarnThreshold

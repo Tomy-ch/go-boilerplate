@@ -478,6 +478,27 @@ func Test_queryTracer_TraceQueryStart(t *testing.T) {
 			require.Len(t, entries, 1)
 			assert.Equal(t, parentSpanID, entries[0].ContextMap()[logging.ParentSpanIDKey])
 		})
+
+		t.Run("診断対象の接続から実際のPIDを取得してログに引き継ぐ", func(t *testing.T) {
+			t.Parallel()
+			dbCfg, osCfg, _ := newMeasurementConfigs(t)
+			cfg, err := pgx.ParseConfig(DSNWithTimeZoneString(dbCfg, osCfg))
+			require.NoError(t, err)
+			logger, observed := logging.NewObservedTestLogger(t)
+			cfg.Tracer = newObservedQueryTracer(t, logger)
+			conn, err := pgx.ConnectConfig(t.Context(), cfg)
+			require.NoError(t, err)
+			defer func() { require.NoError(t, conn.Close(t.Context())) }()
+			var pid int
+			require.NoError(t, conn.QueryRow(t.Context(), "SELECT pg_backend_pid()").Scan(&pid))
+			conn.PgConn().CustomData()[explainConnectionKey] = true
+			require.NoError(t, conn.QueryRow(t.Context(), "SELECT pg_backend_pid()").Scan(&pid))
+
+			entries := observed.FilterMessage("DB query completed").All()
+			require.Len(t, entries, 2)
+			assert.NotContains(t, entries[0].ContextMap(), "db_backend_pid")
+			assert.EqualValues(t, pid, entries[1].ContextMap()["db_backend_pid"])
+		})
 	})
 }
 
@@ -634,7 +655,6 @@ func Test_queryTracer_endFields(t *testing.T) {
 		t.Run("実行計画を記録する接続のPIDをログに含める", func(t *testing.T) {
 			t.Parallel()
 			qt, _ := newTestQueryTracer(t)
-			assert.NotContains(t, qt.endFields(ld, time.Millisecond, nil), logging.Int("db_backend_pid", 123))
 
 			withPID := ld
 			withPID.backendPID = 123

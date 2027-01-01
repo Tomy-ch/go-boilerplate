@@ -139,6 +139,18 @@ func TestNewMeasuredDB(t *testing.T) {
 			assert.True(t, xerrors.Is(err, ErrInvalidMeasurementSchema))
 			assert.Nil(t, db)
 		})
+
+		t.Run("実行計画の期限を過ぎても存在しない測定用スキーマを拒否する", func(t *testing.T) {
+			t.Parallel()
+			dbCfg, osCfg, dbConnCfg := newMeasurementConfigs(t, func(in *config.Loader) {
+				in.Database.ExplainEnabled = true
+				in.Database.ExplainUntil = "2000-01-01T00:00:00Z"
+			})
+
+			db, err := NewMeasuredDB(dbCfg, osCfg, dbConnCfg, MeasurementOptions{Schema: randomSchemaName(t)})
+			require.ErrorIs(t, err, ErrUnexpectedSearchPath)
+			assert.Nil(t, db)
+		})
 	})
 }
 

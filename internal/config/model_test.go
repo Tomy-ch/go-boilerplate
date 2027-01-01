@@ -3,10 +3,8 @@ package config
 import (
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 func TestOperatingSystemConfig_TimeZone(t *testing.T) {
@@ -456,13 +454,11 @@ func TestDatabaseConfig_ExplainEnabled(t *testing.T) {
 			assert.False(t, NewDatabaseConfig(cfg).ExplainEnabled())
 		})
 
-		t.Run("検証環境で明示的に有効にできる", func(t *testing.T) {
+		t.Run("設定された有効フラグを返す", func(t *testing.T) {
 			t.Parallel()
 
 			loader := mockLoader(t)
-			loader.App.Env = EnvStaging
 			loader.Database.ExplainEnabled = true
-			require.NoError(t, validateConfig(loader))
 			cfg := buildConfig(loader, nil)
 			assert.True(t, NewDatabaseConfig(cfg).ExplainEnabled())
 		})
@@ -471,11 +467,22 @@ func TestDatabaseConfig_ExplainEnabled(t *testing.T) {
 
 func TestDatabaseConfig_ExplainUntil(t *testing.T) {
 	t.Parallel()
-	loader := mockLoader(t)
-	assert.True(t, NewDatabaseConfig(buildConfig(loader, nil)).ExplainUntil().IsZero())
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
 
-	loader.Database.ExplainUntil = time.Date(2027, time.January, 2, 0, 0, 0, 0, time.UTC)
-	assert.Equal(t, loader.Database.ExplainUntil, NewDatabaseConfig(buildConfig(loader, nil)).ExplainUntil())
+		t.Run("期限が指定されていなければ空を返す", func(t *testing.T) {
+			t.Parallel()
+			cfg := buildConfig(mockLoader(t), nil)
+			assert.Empty(t, NewDatabaseConfig(cfg).ExplainUntil())
+		})
+
+		t.Run("設定された期限を返す", func(t *testing.T) {
+			t.Parallel()
+			loader := mockLoader(t)
+			loader.Database.ExplainUntil = "2027-01-02T00:00:00Z"
+			assert.Equal(t, loader.Database.ExplainUntil, NewDatabaseConfig(buildConfig(loader, nil)).ExplainUntil())
+		})
+	})
 }
 
 func TestDatabaseConfig_SlowQueryWarnThreshold(t *testing.T) {

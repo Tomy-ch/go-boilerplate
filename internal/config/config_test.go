@@ -38,6 +38,19 @@ func setLocalSignInEnvForTesting(t *testing.T) {
 
 func TestNew(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
+		t.Run("環境変数から実行計画の有効化と期限を読み込む", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用のため並列化不可
+			setEnvVarsForTesting(t)
+			until := time.Now().Add(time.Minute).Format(time.RFC3339)
+			t.Setenv("DB_EXPLAIN_ENABLED", "true")
+			t.Setenv("DB_EXPLAIN_UNTIL", until)
+
+			cfg, err := New()
+			require.NoError(t, err)
+			db := NewDatabaseConfig(cfg)
+			assert.True(t, db.ExplainEnabled())
+			assert.Equal(t, until, db.ExplainUntil())
+		})
+
 		t.Run("configに必要な環境変数が全て設定されている場合", func(t *testing.T) { //nolint:paralleltest // t.Setenv/t.Chdir使用のため並列化不可
 			setEnvVarsForTesting(t)
 			//nolint:dupl // Config の全フィールドを網羅比較するための構造体リテラルであり、mock 側期待値との重複は不可避
@@ -421,7 +434,9 @@ func Test_validateConfig(t *testing.T) {
 			cfg.App.Env = EnvProduction
 			cfg.Database.ExplainEnabled = true
 
-			require.ErrorContains(t, validateConfig(cfg), "DB_EXPLAIN_UNTIL")
+			err := validateConfig(cfg)
+			require.ErrorIs(t, err, errInvalidConfig)
+			require.ErrorContains(t, err, "DB_EXPLAIN_UNTIL")
 		})
 
 		t.Run("アプリケーション設定でエラーが発生する場合、エラーが返されること", func(t *testing.T) {
@@ -482,33 +497,85 @@ func Test_validateConfig(t *testing.T) {
 
 func Test_validateExplainConfig(t *testing.T) {
 	t.Parallel()
-	now := time.Now()
-	for _, tc := range []struct {
-		name      string
-		enabled   bool
-		until     time.Time
-		threshold time.Duration
-		wantError string
-	}{
-		{name: "無効なら終了時刻なしで起動できる"},
-		{name: "期限付きで起動できる", enabled: true, until: now.Add(30 * time.Minute), threshold: time.Millisecond},
-		{name: "期限後も起動できる", enabled: true, until: now.Add(-time.Minute), threshold: time.Millisecond},
-		{name: "許容時間を超えた期限を拒否する", enabled: true, until: now.Add(2 * time.Hour), threshold: time.Millisecond, wantError: "DB_EXPLAIN_UNTIL"},
-		{name: "閾値なしでの有効化を拒否する", enabled: true, until: now.Add(30 * time.Minute), wantError: "DB_SLOW_QUERY_WARN_THRESHOLD"},
-		{name: "ミリ秒未満の端数を拒否する", enabled: true, until: now.Add(30 * time.Minute), threshold: 1500 * time.Microsecond, wantError: "DB_SLOW_QUERY_WARN_THRESHOLD"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
+
+	now := time.Date(2027, time.January, 2, 0, 0, 0, 0, time.UTC)
+	future := now.Add(time.Minute).Format(time.RFC3339)
+	const maxThreshold = 2147483647 * time.Millisecond
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("無効なら期限がなくても起動できる", func(t *testing.T) {
 			t.Parallel()
-			err := validateExplainConfig(EnvProduction, databaseEnv{
-				ExplainEnabled: tc.enabled, ExplainUntil: tc.until, SlowQueryWarnThreshold: tc.threshold,
-			})
-			if tc.wantError != "" {
-				require.ErrorContains(t, err, tc.wantError)
-				return
-			}
-			require.NoError(t, err)
+			require.NoError(t, validateExplainConfig(EnvProduction, databaseEnv{}, now))
 		})
-	}
+
+		t.Run("ステージングは期限なしで有効にできる", func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, validateExplainConfig(EnvStaging, databaseEnv{ExplainEnabled: true}, now))
+		})
+
+		t.Run("期限がちょうど1時間先で閾値が1msなら受理する", func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, validateExplainConfig(EnvProduction, databaseEnv{ExplainEnabled: true, ExplainUntil: now.Add(time.Hour).Format(time.RFC3339), SlowQueryWarnThreshold: time.Millisecond}, now))
+		})
+
+		t.Run("閾値がPostgreSQLの上限なら受理する", func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, validateExplainConfig(EnvProduction, databaseEnv{ExplainEnabled: true, ExplainUntil: future, SlowQueryWarnThreshold: maxThreshold}, now))
+		})
+
+		t.Run("期限と現在時刻が同じなら通常の閾値で起動できる", func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, validateExplainConfig(EnvProduction, databaseEnv{ExplainEnabled: true, ExplainUntil: now.Format(time.RFC3339)}, now))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("対象外の環境で有効にすると拒否する", func(t *testing.T) {
+			t.Parallel()
+			err := validateExplainConfig(EnvDast, databaseEnv{ExplainEnabled: true}, now)
+			require.ErrorIs(t, err, errInvalidConfig)
+			require.ErrorContains(t, err, "DB_EXPLAIN_ENABLED")
+		})
+
+		t.Run("期限がRFC 3339形式でなければ拒否する", func(t *testing.T) {
+			t.Parallel()
+			err := validateExplainConfig(EnvProduction, databaseEnv{ExplainEnabled: true, ExplainUntil: "tomorrow"}, now)
+			require.ErrorIs(t, err, errInvalidConfig)
+			require.ErrorContains(t, err, "DB_EXPLAIN_UNTIL")
+		})
+
+		t.Run("期限が1時間を1秒でも超えると拒否する", func(t *testing.T) {
+			t.Parallel()
+			err := validateExplainConfig(EnvProduction, databaseEnv{ExplainEnabled: true, ExplainUntil: now.Add(time.Hour + time.Second).Format(time.RFC3339), SlowQueryWarnThreshold: time.Millisecond}, now)
+			require.ErrorIs(t, err, errInvalidConfig)
+			require.ErrorContains(t, err, "DB_EXPLAIN_UNTIL")
+		})
+
+		t.Run("診断中の閾値が0なら拒否する", func(t *testing.T) {
+			t.Parallel()
+			err := validateExplainConfig(EnvProduction, databaseEnv{ExplainEnabled: true, ExplainUntil: future}, now)
+			require.ErrorIs(t, err, errInvalidConfig)
+			require.ErrorContains(t, err, "DB_SLOW_QUERY_WARN_THRESHOLD")
+		})
+
+		t.Run("閾値にミリ秒未満の端数があれば拒否する", func(t *testing.T) {
+			t.Parallel()
+			err := validateExplainConfig(EnvProduction, databaseEnv{ExplainEnabled: true, ExplainUntil: future, SlowQueryWarnThreshold: 1500 * time.Microsecond}, now)
+			require.ErrorIs(t, err, errInvalidConfig)
+			require.ErrorContains(t, err, "DB_SLOW_QUERY_WARN_THRESHOLD")
+		})
+
+		t.Run("閾値がPostgreSQLの上限を1ms超えると拒否する", func(t *testing.T) {
+			t.Parallel()
+			err := validateExplainConfig(EnvProduction, databaseEnv{ExplainEnabled: true, ExplainUntil: future, SlowQueryWarnThreshold: maxThreshold + time.Millisecond}, now)
+			require.ErrorIs(t, err, errInvalidConfig)
+			require.ErrorContains(t, err, "DB_SLOW_QUERY_WARN_THRESHOLD")
+		})
+	})
 }
 
 //nolint:paralleltest // embeddedAppEnv パッケージ変数を操作するため並列化不可

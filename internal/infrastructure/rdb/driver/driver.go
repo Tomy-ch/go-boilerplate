@@ -84,7 +84,9 @@ func openPool(
 	applyDBTimeouts(poolCfg, dbCfg.StatementTimeout(), dbCfg.LockTimeout())
 
 	if dbCfg.ExplainEnabled() {
-		configureExplainPool(poolCfg, dbCfg.ExplainUntil(), dbCfg.SlowQueryWarnThreshold())
+		if err := configureExplainPool(poolCfg, dbCfg.ExplainUntil(), dbCfg.SlowQueryWarnThreshold(), time.Now); err != nil {
+			return nil, err
+		}
 	}
 
 	if tracer != nil {

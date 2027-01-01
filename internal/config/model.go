@@ -263,7 +263,7 @@ func (d DatabaseConfig) SlowQueryWarnThreshold() time.Duration { return d.env.Sl
 func (d DatabaseConfig) ExplainEnabled() bool { return d.env.ExplainEnabled }
 
 // ExplainUntil は、実行計画の記録期限を返します。期限が未指定の場合はゼロ値を返します。
-func (d DatabaseConfig) ExplainUntil() time.Time { return d.env.ExplainUntil }
+func (d DatabaseConfig) ExplainUntil() string { return d.env.ExplainUntil }
 
 // StatementTimeout は、SQL 文の実行時間上限を返します（0 なら DB かロールの既定に従う）。ctx を無視する runaway query の backstop。
 func (d DatabaseConfig) StatementTimeout() time.Duration { return d.env.StatementTimeout }
