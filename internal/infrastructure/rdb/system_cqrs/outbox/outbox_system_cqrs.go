@@ -287,11 +287,7 @@ func (s *store) CountBlockedStreams(ctx context.Context, channel outboxbndry.Cha
 
 	q := query.Use(driver.Gorm(ctx, s.db))
 	o, earlier := q.Outbox.As("o"), q.Outbox.As("earlier")
-	var row struct {
-		Blocked int64 `gorm:"column:blocked"`
-	}
-	err := o.WithContext(driver.WithQueryName(ctx, "CountBlockedStreamsOutbox")).
-		Select(o.ID.Count().As("blocked")).
+	count, err := o.WithContext(driver.WithQueryName(ctx, "CountBlockedStreamsOutbox")).
 		Where(
 			daoexpr.EqConst(o.Status, "dead"),
 			o.DeliveryChannel.Eq(channel.String()),
@@ -305,11 +301,11 @@ func (s *store) CountBlockedStreams(ctx context.Context, channel outboxbndry.Cha
 				earlier.OrderingSequence.LtCol(o.OrderingSequence),
 				daoexpr.NotEqConst(earlier.Status, "published"),
 			))).
-		Scan(&row)
+		Count()
 	if err != nil {
 		return 0, pgerror.NormalizeError(err)
 	}
-	return row.Blocked, nil
+	return count, nil
 }
 
 // checkLimit は、負の件数を断ります。GORM は負の件数で LIMIT を省くため、DAO に渡す前に調べます。

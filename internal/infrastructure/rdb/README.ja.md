@@ -259,7 +259,7 @@ GORM は、ふつうのスライスを要素ごとの引数に開くので、一
 |更新や削除をする行を選ぶ `WITH`|`UpdateSimple` か `Delete` の `Where` に書く、同じ `In`。元の順序・件数の上限・行のロックは、外側の行の列を使わない副問い合わせの中に書く。その順序が決めるのは、どの行を選んで先にロックするかで、書き込みの順序ではない。元に無いロックは足さない|
 |`INNER JOIN LATERAL ... ON TRUE`|`Clauses(daoexpr.JoinLateral(rows, alias))`。読むときだけ、行のロックなしで使う。当たる行の無い外側の行は消えるので、`LEFT JOIN LATERAL` の代わりにはならない|
 |組ごとに最初の行を読む `DISTINCT ON`|組ごとに 1 行を持つ表から、同じ条件と、同順位も決まる `Order` と、`Limit(1)` を付けた `daoexpr.JoinLateral` を使う。結果の順序は外側の問い合わせで付ける。`DISTINCT ON` は `NULL` のキーを 1 つの組にまとめるが、`=` の結合はどれにも当たらない|
-|最初の行を数えるか選ぶ `DISTINCT ON`|同じ組のより前の行を探す副問い合わせを付けた `.Not(gen.Exists(...))`。両側に同じ条件を書き、組と順序の中の同順位と `NULL` を確かめる。数えるときは、主キーの `Select(id.Count().As(name))` と `Scan` を使う。組のキーを数えると `NULL` が抜けるため。`Count()` で終わる問い合わせのあるファイルと、条件や順序を組み立てる関数を持つか使うファイルでは、道具が `Not` を断る|
+|最初の行を数えるか選ぶ `DISTINCT ON`|同じ組のより前の行を探す副問い合わせを付けた `.Not(gen.Exists(...))`。両側に同じ条件を書き、組と順序の中の同順位と `NULL` を確かめる。残った行を数えるときは `Count()` を使う。組み合わせられるのは `Where`、`Join`、引数が `gen.Exists(...)` 1 件の `Not`。`Count()` を使うか、条件や順序を組み立てる関数を定義または呼び出すファイルでは、最上位の読み取りでのみこの形の `Not` を使える|
 |`= ANY(list)`|`daoexpr.EqAny`。一覧が空か nil なら、どの行にも当たらない|
 |`<> ALL(list)`|`daoexpr.NotEqAll`。一覧が空なら、`NULL` の行も含めてすべての行に当たるので、書き込みには使わない。道具はこれを確かめない。nil なら、どの行にも当たらない|
 |`COUNT(*) FILTER (WHERE column IS NOT NULL)`|`column.Count()`|
