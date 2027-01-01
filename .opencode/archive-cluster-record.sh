@@ -35,7 +35,7 @@ source=tmp/cluster-record.md
   fail 'tmp/closed-loop があるため、単一ファイルの退避では完了できません。'
 
 umask 077
-directory="$main/tmp/worktree-records/gbp-worker$worker"
+directory="$main/tmp/worktree-records/gbp-worker$worker-$name"
 for path in "$main/tmp" "$main/tmp/worktree-records" "$directory"; do
   [ ! -L "$path" ] || fail '退避先にシンボリックリンクがあります。'
   mkdir -p "$path"

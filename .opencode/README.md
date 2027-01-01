@@ -33,8 +33,10 @@ because duplicate IDs would replace the already-discovered definitions.
   require confirmation.
 - To preserve a worker's single `tmp/cluster-record.md` during cluster
   wind-down, run `sh .opencode/archive-cluster-record.sh` without arguments
-  from the worker worktree root. It refuses symlinks and existing copies with
-  different content, and reports success only after comparing the files.
+  from the worker worktree root. It saves the record under
+  `tmp/worktree-records/<worker-name>-<worktree-name>/` in the main checkout.
+  It refuses symlinks and existing copies with different content, and reports
+  success only after comparing the files.
   If `tmp/closed-loop` exists, follow the full record-preservation procedure.
   This command does not remove a worktree.
 - The [repository plugin](plugins/repository/index.js) reports branch, checkout
