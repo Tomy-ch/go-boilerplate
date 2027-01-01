@@ -227,7 +227,7 @@ patterns:
         path: docs/rules.md
         section: "Allowed in Domain"
       - kind: adr
-        id: "0037"
+        id: "0040"
         slug: uuidv7-identifiers
     deviation_declared: false
     deviation_note: ""
@@ -252,10 +252,10 @@ patterns:
         path: internal/domain/README.md
         section: "Entity or Value Object"
       - kind: adr
-        id: "0039"
+        id: "0042"
         slug: domain-lexicon
       - kind: adr
-        id: "0038"
+        id: "0041"
         slug: two-scale-quantity-model
       - kind: readme
         path: internal/domain/lexicon/README.md
@@ -357,7 +357,7 @@ patterns:
         id: "0002"
         slug: onion-architecture
       - kind: adr
-        id: "0098"
+        id: "0104"
         slug: lean-a-spec-scaffold
     deviation_declared: false
     deviation_note: ""
@@ -390,7 +390,7 @@ patterns:
         path: pkg/README.md
         section: "Constraints"
       - kind: adr
-        id: "0039"
+        id: "0042"
         slug: domain-lexicon
     deviation_declared: true
     deviation_note: >-
@@ -442,13 +442,13 @@ patterns:
         path: docs/rules.md
         section: "Repository / QueryService Rules"
       - kind: adr
-        id: "0032"
+        id: "0034"
         slug: lightweight-cqrs
       - kind: adr
-        id: "0034"
+        id: "0036"
         slug: commandservice-atomicity-criterion
       - kind: adr
-        id: "0036"
+        id: "0039"
         slug: ordered-pessimistic-row-locks
     deviation_declared: true
     deviation_note: >-
@@ -546,13 +546,13 @@ patterns:
       Evans が集約単位の save を語る粒度をメソッド本数ではなく契約の保証内容で読んだもので、差異は無い。
     interpreted_by:
       - kind: adr
-        id: "0032"
+        id: "0034"
         slug: lightweight-cqrs
       - kind: adr
         id: "0003"
         slug: interface-based-decoupling
       - kind: adr
-        id: "0034"
+        id: "0036"
         slug: commandservice-atomicity-criterion
       - kind: doc
         path: docs/rules.md
@@ -631,7 +631,7 @@ patterns:
         path: docs/rules.md
         section: "Domain Layer Constraints"
       - kind: adr
-        id: "0036"
+        id: "0039"
         slug: ordered-pessimistic-row-locks
     deviation_declared: true
     deviation_note: >-
@@ -693,13 +693,13 @@ patterns:
         path: internal/usecase/boundary/README.md
         section: "publisher"
       - kind: adr
-        id: "0050"
+        id: "0053"
         slug: broker-agnostic-worker-scaffold
       - kind: adr
-        id: "0034"
+        id: "0036"
         slug: commandservice-atomicity-criterion
       - kind: adr
-        id: "0036"
+        id: "0039"
         slug: ordered-pessimistic-row-locks
     deviation_declared: true
     deviation_note: >-
@@ -727,7 +727,7 @@ patterns:
       docs/rules.md の Context nesting 節は bounded context をパッケージ命名規約の語として流用している。
     interpreted_by:
       - kind: adr
-        id: "0039"
+        id: "0042"
         slug: domain-lexicon
       - kind: adr
         id: "0004"
@@ -772,7 +772,7 @@ patterns:
         path: docs/design/context-map.md
         section: "An undecided edge is an entry, not a blank / Edges / The open questions / What this map does not cover"
       - kind: adr
-        id: "0039"
+        id: "0042"
         slug: domain-lexicon
       - kind: adr
         id: "0004"
@@ -804,7 +804,7 @@ patterns:
       共同所有の判断）は語に依存しない形で lexicon 側に保持している。
     interpreted_by:
       - kind: adr
-        id: "0039"
+        id: "0042"
         slug: domain-lexicon
       - kind: doc
         path: docs/rules.md
@@ -859,10 +859,10 @@ patterns:
         id: "0001"
         slug: avoid-lock-in
       - kind: adr
-        id: "0047"
+        id: "0050"
         slug: apperror-protocol-agnostic-errors
       - kind: adr
-        id: "0110"
+        id: "0117"
         slug: no-generic-cache-abstraction
     deviation_declared: true
     deviation_note: >-
