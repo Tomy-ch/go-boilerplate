@@ -46,6 +46,7 @@ destination="$directory/cluster-record.md"
 if [ ! -e "$destination" ]; then
   cp -n "$source" "$destination"
 fi
-[ -f "$destination" ] && [ ! -L "$destination" ] &&
-  cmp -s "$source" "$destination" || fail 'コピー先を照合できません。既存のファイルは上書きしません。'
+if [ ! -f "$destination" ] || [ -L "$destination" ] || ! cmp -s "$source" "$destination"; then
+  fail 'コピー先を照合できません。既存のファイルは上書きしません。'
+fi
 printf '退避完了（%s）\n' "$destination"
