@@ -2,10 +2,12 @@ package purchase
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
 	"go-boilerplate/internal/apperror"
+	"go-boilerplate/internal/config"
 	domainpurchase "go-boilerplate/internal/domain/purchase"
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
 	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
@@ -15,6 +17,7 @@ import (
 	"go-boilerplate/internal/infrastructure/rdb/repository/purchase/purchasefixture"
 	"go-boilerplate/internal/infrastructure/rdb/repository/user/userfixture"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
+	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/pkg/decimal"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
@@ -505,6 +508,54 @@ func Test_repository_LockByCode(t *testing.T) {
 				assert.Equal(t, paidAt.UTC(), got.PaidAt().UTC())
 			})
 		})
+
+		t.Run("明細が複数あっても、購入行のロックと状態と明細を各1文で取得する", func(t *testing.T) {
+			t.Parallel()
+
+			logger, observed := logging.NewObservedTestLogger(t)
+			db := testkit.NewIsolatedSchema(t, "purchases", "purchase_details", "purchase_statuses").
+				Open(t, logger, func(testkit.StatementRecord) {}, func(l *config.Loader) { l.Database.SlowQueryWarnThreshold = 0 })
+			observedRepo := New(db, observability.NewNoopTracerFactory(t))
+
+			err := newTxManager(t, db).Do(t.Context(), func(ctx context.Context) error {
+				id := mustParse(t, "ea000000-0000-4000-8000-000000000007")
+				row := newStoredPurchase(t, "lock-with-details")
+				first, second := newStoredDetails(t, "9")
+				q := query.Use(driver.Gorm(ctx, db))
+				require.NoError(t, q.PurchaseStatus.WithContext(driver.WithQueryName(ctx, "purchase_test.insert_status")).
+					Omit(q.PurchaseStatus.CreatedAt, q.PurchaseStatus.UpdatedAt).
+					Create(&model.PurchaseStatus{ID: row.StatusID, Name: "支払い済み", Code: statusCodeOf(t, domainpurchase.StatusPaid), SortKey: 1}))
+				insertStoredPurchase(ctx, t, db, id, row, second, first)
+
+				observed.TakeAll()
+				got, err := observedRepo.LockByCode(ctx, row.Code)
+				require.NoError(t, err)
+				assert.Equal(t, id, got.ID())
+				assert.Equal(t, domainpurchase.StatusPaid.Code(), got.StatusCode())
+				assert.Equal(t, []storedDetail{first, second}, snapshotDetails(got.Details()))
+				entries := observed.FilterMessage("DB query completed").All()
+				require.Len(t, entries, 3)
+				tableName := func(sql string) string {
+					_, sources, found := strings.Cut(sql, " FROM ")
+					require.True(t, found, "取得元の表が見つからない SQL: %s", sql)
+					fields := strings.Fields(sources)
+					require.NotEmpty(t, fields)
+					return strings.Trim(fields[0], `"`)
+				}
+				rootSQL, _ := entries[0].ContextMap()[logging.RawQueryKey].(string)
+				assert.Equal(t, model.TableNamePurchase, tableName(rootSQL))
+				assert.Contains(t, rootSQL, "FOR UPDATE")
+				firstRelatedSQL, _ := entries[1].ContextMap()[logging.RawQueryKey].(string)
+				secondRelatedSQL, _ := entries[2].ContextMap()[logging.RawQueryKey].(string)
+				assert.ElementsMatch(t,
+					[]string{model.TableNamePurchaseDetail, model.TableNamePurchaseStatus},
+					[]string{tableName(firstRelatedSQL), tableName(secondRelatedSQL)},
+				)
+				assert.NotContains(t, firstRelatedSQL+"\n"+secondRelatedSQL, `"purchases"`)
+				return errRollbackTx
+			})
+			require.ErrorIs(t, err, errRollbackTx)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -534,6 +585,33 @@ func Test_repository_LockByCode(t *testing.T) {
 				return lockDetails(holder, testDB)
 			}, func(ctx context.Context) error {
 				_, err := repo.LockByCode(ctx, "details-locked-3")
+				return err
+			})
+
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			assert.True(t, pgerror.IsLockNotAvailable(err))
+		})
+
+		t.Run("状態マスタの取得だけがロック待ちで失敗すると、ErrUnavailableを返す", func(t *testing.T) {
+			t.Parallel()
+
+			testkit.HoldSuiteSerialization(t, testDB)
+
+			detail := storedDetail{
+				ID:        mustParse(t, "ed000000-0000-4000-8001-000000000001"),
+				ProductID: mustParse(t, shippableProductIDs[0]),
+				Quantity:  2,
+				UnitPrice: "12.34",
+			}
+			row := newStoredPurchase(t, "status-locked")
+			id := mustParse(t, "ea000000-0000-4000-8000-00000000000b")
+			insertCommittedPurchase(t, testDB, id, row, detail)
+
+			err := callWhileLocked(t, testDB, func(holder context.Context) error {
+				return driver.Gorm(driver.WithQueryName(holder, "purchase_test.lock_statuses"), testDB).Exec(lockStatusesSQL).Error
+			}, func(ctx context.Context) error {
+				got, err := repo.LockByCode(ctx, row.Code)
+				assert.Nil(t, got)
 				return err
 			})
 

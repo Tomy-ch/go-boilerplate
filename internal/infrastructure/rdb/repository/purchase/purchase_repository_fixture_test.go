@@ -37,7 +37,8 @@ const (
 	bystanderID      = "ee000000-0000-4000-8000-0000000000dd"
 
 	// 表のロックは DAO で書けない。
-	lockDetailsSQL = "LOCK TABLE purchase_details IN ACCESS EXCLUSIVE MODE"
+	lockDetailsSQL  = "LOCK TABLE purchase_details IN ACCESS EXCLUSIVE MODE"
+	lockStatusesSQL = "LOCK TABLE purchase_statuses IN ACCESS EXCLUSIVE MODE"
 )
 
 // errRollbackTx は、成功した tx をロールバックさせるための番兵です。
