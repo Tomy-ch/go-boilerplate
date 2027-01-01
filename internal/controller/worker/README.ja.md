@@ -43,7 +43,7 @@ SIGTERM/SIGINT で受信を止め、未着手のものは（poll loop と同じ 
 - `process.go`（1 メッセージの dispatch と処理）、`extend.go`（保持中のメッセージの可視性延長）、`result.go`（処理結果に応じた `Ack` / `Nack` / dead-letter への退避）。
 - `circuit.go`（3 状態ブレーカ、cooldown は `pkg/backoff`）、`classify.go`（error→分類）、`settings.go`（engine-core `Settings`）、`dispatch.go`（`PartitionKey` 直列化）、`state.go`（`worker.State` 実装）、`errors.go`（registry sentinel）、`telemetry.go`（O11Y。traceparent 継続／構造化ログのフィールド生成。engine 所有の metric 実体は `otelmetrics.WorkerMetrics`）。
 
-broker の adapter は**削除可能なサンプル群**の一部として配線してよい。broker SDK の分離はリンクではなく**結合**で測る。具体的な broker を名指すのは、その adapter のパッケージとそれを選ぶ配線だけである — [E3](../../../docs/design/worker.ja.md#5-worker-の守りごと) と [ADR-0053 (broker-sdk-isolation-measured-as-coupling)](../../../docs/adr/0053-broker-sdk-isolation-measured-as-coupling.ja.md) を参照。
+broker の adapter は**削除可能なサンプル群**の一部として配線してよい。broker SDK の分離はリンクではなく**結合**で測る。具体的な broker を名指すのは、その adapter のパッケージとそれを選ぶ配線だけである — [E3](../../../docs/design/worker.ja.md#5-worker-の守りごと) と [ADR-0056 (broker-sdk-isolation-measured-as-coupling)](../../../docs/adr/0056-broker-sdk-isolation-measured-as-coupling.ja.md) を参照。
 
 <!-- sample-api:begin -->
 [`withdrawalarchive/`](withdrawalarchive/README.ja.md) が同梱のサンプル worker であり、`docs/design/worker.md` §4 が integrator に求めるもの一式の実例にあたる。outbox が emit する退会イベントを消費し、サンプル一式と一緒に削除される。

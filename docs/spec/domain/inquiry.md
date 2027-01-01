@@ -25,7 +25,7 @@ back-reference to its parent」）。追加は必ず Root の `AppendMessage` �
 メッセージが持つ `sequence` は「その問い合わせの何通目か」を表す値であり、配送順序の基準として Realtime Delivery が要求する。
 値そのものは機構が採番し（usecase spec の `realtime.SequenceAllocator`）、ドメインは「正の整数である」ことだけを検証する。
 
-`id` は UUIDv7（[ADR-0037 (uuidv7-identifiers)]）で、生成は usecase 層が行いドメインへ渡す。時刻も clock 境界から供給され、
+`id` は UUIDv7（[ADR-0040 (uuidv7-identifiers)]）で、生成は usecase 層が行いドメインへ渡す。時刻も clock 境界から供給され、
 ドメインは乱数・時刻に直接依存しない。
 
 ## Entity
@@ -74,7 +74,7 @@ fields:
 ## Cross-field Invariants
 
 - `Message.sequence >= 1`。問い合わせ内での一意性と単調増加は機構側（sequence allocator の行ロック、
-  [ADR-0072 (postgres-state-dynamodb-eventlog)] の不変条件 1）が保証し、Message 単体では「正の整数である」ことだけを
+  [ADR-0076 (postgres-state-dynamodb-eventlog)] の不変条件 1）が保証し、Message 単体では「正の整数である」ことだけを
   検証する（一意性は集約 1 件では判定できない）。永続化側は `(inquiryID, sequence)` の UNIQUE で防御する。
 - `Message.body` は空でなく、`maxBodyLength` 文字（rune 数）以下。UTF-8 で最大 4 バイト × 4000 = 16,000 バイト、
   JSON のエスケープを含めても最大 6 バイト × 4000 = 24,000 バイトであり、Realtime Delivery の上限 64 KiB（JSON に直した event 全体の
@@ -190,11 +190,11 @@ fields:
   経由しない一覧も持たない）ため、[`internal/domain/README.md`](../../../internal/domain/README.md) の基準どおり
   sub-entity であり、問い合わせと合わせて 1 集約である。したがって投稿 1 回の transaction で書かれるのは
   **問い合わせ集約 1 件**（`inquiry_messages` の 1 行と `inquiries.updated_at`）+ 機構の行（sequence 行、outbox 行）だけで、
-  [ADR-0034 (commandservice-atomicity-criterion)] の逸脱には当たらない。sequence 行と outbox 行はどの集約にも属さない機構の
+  [ADR-0036 (commandservice-atomicity-criterion)] の逸脱には当たらない。sequence 行と outbox 行はどの集約にも属さない機構の
   状態で、同 ADR の worked instance（outbox insert は CommandService を正当化しない）と同型である。
 
   この形は `cart` / `cart_item` と同じで、Root と同じパッケージに sub-entity を置き、Repository は Root の 1 本だけを持つ。
-  Message を独立した集約にすると `inquiries.updated_at` の更新が集約跨ぎの書き込みになり、ADR-0034 が認める 2 つの逸脱の
+  Message を独立した集約にすると `inquiries.updated_at` の更新が集約跨ぎの書き込みになり、ADR-0036 が認める 2 つの逸脱の
   どちらにも当たらないまま同一 tx に入ることになる——それが避けられている理由は、境界の引き方が
   「到達経路」という基準に従っているからである。
 
@@ -212,6 +212,6 @@ fields:
   実施済み。Realtime Delivery 本体は
   残る（親 issue「sample 削除後の残存」）。
 
-[ADR-0034 (commandservice-atomicity-criterion)]: ../../adr/0034-commandservice-atomicity-criterion.md
-[ADR-0037 (uuidv7-identifiers)]: ../../adr/0037-uuidv7-identifiers.md
-[ADR-0072 (postgres-state-dynamodb-eventlog)]: ../../adr/0072-postgres-state-dynamodb-eventlog.md
+[ADR-0036 (commandservice-atomicity-criterion)]: ../../adr/0036-commandservice-atomicity-criterion.md
+[ADR-0040 (uuidv7-identifiers)]: ../../adr/0040-uuidv7-identifiers.md
+[ADR-0076 (postgres-state-dynamodb-eventlog)]: ../../adr/0076-postgres-state-dynamodb-eventlog.md

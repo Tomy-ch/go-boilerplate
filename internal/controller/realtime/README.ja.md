@@ -4,7 +4,7 @@
 
 - outbox relay や worker engine と同格の **consume 駆動 driving adapter**。新しい層ではなく、機構への
   もう 1 つの入口。fan-out の受信側にあたる
-  （[ADR-0073](../../../docs/adr/0073-sns-sqs-instance-fanout.ja.md)）: serve インスタンス自身の queue
+  （[ADR-0077](../../../docs/adr/0077-sns-sqs-instance-fanout.ja.md)）: serve インスタンス自身の queue
   （`realtime.InstanceSubscription`）をここで drain し、すべての通知を接続側へ渡す。
 - engine が担うのは **loop と batch ごとの coalescing と待機制御だけ**。wakeup が*何を意味するか* —
   どの接続を起こし、どれを閉じるか — は sink の責務であり、`controller/stream` の connection registry が

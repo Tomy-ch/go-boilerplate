@@ -19,7 +19,7 @@ const (
 	MaxSerializedBytes = 64 * 1024
 
 	// EventLogRetention は、event を replay できる期間です。store はこの期間を過ぎた item を掃除してよく、
-	// usecase は OccurredAt がこの期間より古い位置への cursor を失効と判定します（ADR-0072）。
+	// usecase は OccurredAt がこの期間より古い位置への cursor を失効と判定します（ADR-0076）。
 	EventLogRetention = 7 * 24 * time.Hour
 )
 

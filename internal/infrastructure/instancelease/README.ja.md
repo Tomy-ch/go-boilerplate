@@ -1,7 +1,7 @@
 # infrastructure/instancelease
 
 instance lease の seam（`internal/usecase/boundary/realtime.InstanceLeaseStore`）— serve instance が crash した後に
-fan-out の resource を回収できるよう持つ生存記録（[ADR-0073](../../../docs/adr/0073-sns-sqs-instance-fanout.ja.md)）—
+fan-out の resource を回収できるよう持つ生存記録（[ADR-0077](../../../docs/adr/0077-sns-sqs-instance-fanout.ja.md)）—
 を実装する adapter 群です。lock でも leader election でもありません。
 
 |パス|役割|

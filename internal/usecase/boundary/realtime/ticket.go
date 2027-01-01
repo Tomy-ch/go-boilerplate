@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// TicketHash は、ticket の生値を一方向 hash した保存形です。生値そのものは保存しません（ADR-0074）。
+// TicketHash は、ticket の生値を一方向 hash した保存形です。生値そのものは保存しません（ADR-0078）。
 type TicketHash string
 
 // StreamTicket は、subject が destination へ接続してよいことの記録です。

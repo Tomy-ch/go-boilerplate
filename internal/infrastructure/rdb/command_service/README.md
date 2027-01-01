@@ -18,10 +18,10 @@ which owns two rules this package cannot be understood without:
   invariant that already exists, and returns that same domain sentinel.
 
 The decision records behind them are
-[ADR-0032 (lightweight-cqrs)](../../../../docs/adr/0032-lightweight-cqrs.md) and
-[ADR-0034 (commandservice-atomicity-criterion)](../../../../docs/adr/0034-commandservice-atomicity-criterion.md);
+[ADR-0034 (lightweight-cqrs)](../../../../docs/adr/0034-lightweight-cqrs.md) and
+[ADR-0036 (commandservice-atomicity-criterion)](../../../../docs/adr/0036-commandservice-atomicity-criterion.md);
 write ordering follows
-[ADR-0036 (ordered-pessimistic-row-locks)](../../../../docs/adr/0036-ordered-pessimistic-row-locks.md).
+[ADR-0039 (ordered-pessimistic-row-locks)](../../../../docs/adr/0039-ordered-pessimistic-row-locks.md).
 
 ## Placement
 

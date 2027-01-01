@@ -380,7 +380,7 @@ var (
 				"openapi/components/parameters/idempotency/IdempotencyKeyRequiredParam.yaml",
 
 				// 販促クーポンの一括発行。受給者を識別子で名指しできない書き込みの実例なので、
-				// クーポン集約と生死を共にする（ADR-0114 の branch 3b）。
+				// クーポン集約と生死を共にする（ADR-0037 の branch 3b）。
 				"internal/infrastructure/rdb/command_service/coupon",
 				"internal/controller/handler/v1/coupons",
 				"internal/integration/v1_coupons_bulk_issue_test.go",
@@ -571,7 +571,7 @@ var (
 			name: "outboxBroker",
 			description: "outbox を SQS 互換 broker へ向ける配線のみ削除する（engine / seam / SQS adapter 本体・ローカル broker・config は " +
 				"object storage と同様に core に残す）。詳細と ADR 根拠は internal/infrastructure/publisher/README.md と " +
-				"ADR-0053 (broker-sdk-isolation-measured-as-coupling) を参照。",
+				"ADR-0056 (broker-sdk-isolation-measured-as-coupling) を参照。",
 			residues: []string{"newQueueConfig"},
 			paths: []string{
 				"internal/infrastructure/publisher/queue_config.go",

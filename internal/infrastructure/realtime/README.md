@@ -1,6 +1,6 @@
 # infrastructure/realtime
 
-Adapters for the fan-out substrate of Realtime Delivery ([ADR-0073](../../../docs/adr/0073-sns-sqs-instance-fanout.md)):
+Adapters for the fan-out substrate of Realtime Delivery ([ADR-0077](../../../docs/adr/0077-sns-sqs-instance-fanout.md)):
 the publish side that appends an event to the EventLog and then wakes every serve instance, and the
 receive side that owns one instance's queue and subscription for the lifetime of that instance.
 
@@ -20,7 +20,7 @@ port above speaks of an instance subscription, notifications carrying an opaque 
 |`aws/attributes.go`|`AttributesBuilder` — the attribute set an instance queue is created with; the production builder (`NewQueueAttributes(QueueAttributesInput{TopicARN, DLQARN})`) returns all of them|
 |`aws/topic.go`|`EnsureTopic` — idempotent `CreateTopic` returning the ARN, for `realtime-init` and the contract tests (never at application start)|
 |`aws/policy.go`|The queue access policy: `sqs:SendMessage` from `sns.amazonaws.com` only when `aws:SourceArn` is the wakeup topic|
-|`aws/message.go`|The wire form: the wakeup body `{eventId, streamId, sequence}` fixed by ADR-0073, the revocation body `{subject, destination}`, and the `type` message attribute that separates them|
+|`aws/message.go`|The wire form: the wakeup body `{eventId, streamId, sequence}` fixed by ADR-0077, the revocation body `{subject, destination}`, and the `type` message attribute that separates them|
 |`local/attributes.go`|The emulator's attribute set — only what GoAWS accepts (see below)|
 |`testkit/`|Clients and a per-run topic for the contract tests; ARNs are always taken from API responses, never assembled|
 
@@ -54,11 +54,11 @@ The topic, the queue prefix and the (optional) DLQ are deployment-dependent and 
 
 ## Error classification
 
-The publisher is an outbox publisher, so its errors are what the relay's dead-letter rule ([ADR-0058](../../../docs/adr/0058-outbox-dead-on-permanent-error.md)) reads:
+The publisher is an outbox publisher, so its errors are what the relay's dead-letter rule ([ADR-0062](../../../docs/adr/0062-outbox-dead-on-permanent-error.md)) reads:
 
 | failure | class | effect |
 | --- | --- | --- |
-| payload not a `DeliveryEvent`, invalid or oversized envelope, wakeup that cannot be encoded, `eventId` ≠ outbox `message_id` (`ErrEventIDMismatch`) | `apperror.ErrPermanent` | the row is marked dead and its stream halts at the head (ordering chain, [ADR-0072](../../../docs/adr/0072-postgres-state-dynamodb-eventlog.md)) |
+| payload not a `DeliveryEvent`, invalid or oversized envelope, wakeup that cannot be encoded, `eventId` ≠ outbox `message_id` (`ErrEventIDMismatch`) | `apperror.ErrPermanent` | the row is marked dead and its stream halts at the head (ordering chain, [ADR-0076](../../../docs/adr/0076-postgres-state-dynamodb-eventlog.md)) |
 | `realtime.ErrSequenceConflict` (a different event already at that position) | `ErrPermanent` | same — retrying cannot make the position free |
 | EventLog unreachable / SNS `Publish` failed | `ErrRetryable` (+ `ErrUnavailable`) | `next_attempt_at` advances; the retry re-appends idempotently (same `eventId` ⇒ success) and publishes again — a second wakeup, which is harmless |
 

@@ -26,9 +26,9 @@
 利用開始日時はその対称にあたる。
 
 **値引き額の計算と適用範囲の判定はこの集約が持つ。** どちらも「このクーポンは何をするか」の問いで、
-1 枚について閉じている。丸めは `DiscountFor` の 1 箇所だけで起きる（[ADR-0038](../../adr/0038-two-scale-quantity-model.md)）。
+1 枚について閉じている。丸めは `DiscountFor` の 1 箇所だけで起きる（[ADR-0041](../../adr/0041-two-scale-quantity-model.md)）。
 
-`id` は UUIDv7（[ADR-0037](../../adr/0037-uuidv7-identifiers.md)）で、生成は usecase 層（廃番では
+`id` は UUIDv7（[ADR-0040](../../adr/0040-uuidv7-identifiers.md)）で、生成は usecase 層（廃番では
 CommandService）が行いドメインへ渡す。有効期限も時刻境界から供給された値を受け取る。
 
 ## Entity
@@ -127,7 +127,7 @@ fields:
     どちらも同じだからである。
 
     **値引き額の丸めはここが唯一の点。** 対象小計は価格スケールのまま合算し、差し引く額を求めてから
-    一度だけ切り捨てる（ADR-0038）。事前確認と購入確定の双方がこのメソッドを通るため、見せた額と
+    一度だけ切り捨てる（ADR-0041）。事前確認と購入確定の双方がこのメソッドを通るため、見せた額と
     引かれる額が同じ規則で決まる。明細ごとに丸めないので端数の落ちも起きない。
 
     **値引き上限は丸めたあとに効かせる。** 上限は決済スケール（セント）の額に対する条件なので、
@@ -289,8 +289,8 @@ fields:
 
 **述語で決まる一括発行は Repository に持たない。** 発行対象が述語でしか決まらず件数に上限も無いため、
 集約を 1 件ずつ構築して書く形に分解できない。その書き込みは CommandService が担う
-（判定基準は [ADR-0034](../../adr/0034-commandservice-atomicity-criterion.md) と
-[ADR-0114](../../adr/0114-predicate-defined-set-writes-on-commandservice.md)、実例は
+（判定基準は [ADR-0036](../../adr/0036-commandservice-atomicity-criterion.md) と
+[ADR-0037](../../adr/0037-predicate-defined-set-writes-on-commandservice.md)、実例は
 [`docs/spec/usecase/product.md`](../usecase/product.md) の廃番と
 [`docs/spec/usecase/coupon.md`](../usecase/coupon.md) の販促一括発行）。
 **受給者を識別子で名指しできる発行はこの限りではない** — 名指しできる行は分解できるので Repository に載る。

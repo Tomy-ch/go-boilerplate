@@ -23,13 +23,13 @@ flowchart TD
 
 ## 行動後に修正する
 
-決定できる性質は機械的に失敗させる。`depguard` と architecture test は層境界を、generator と drift check は派生成果物を、対象を絞った lint は workflow と文書の規約を保護する。読解を要する判断は [ADR-0097](../adr/0097-multi-model-adversarial-review.md) の finder-to-verifier で独立 review に残す。
+決定できる性質は機械的に失敗させる。`depguard` と architecture test は層境界を、generator と drift check は派生成果物を、対象を絞った lint は workflow と文書の規約を保護する。読解を要する判断は [ADR-0103](../adr/0103-multi-model-adversarial-review.md) の finder-to-verifier で独立 review に残す。
 
 ## escalation と負荷を考慮した検証
 
 承認済みの決定を変える、アーキテクチャ境界を跨ぐ、または既存 check から再浮上しない事柄は escalation する。既存機構が同じ状態を確実に報告するだけなら、永続的な task を作らない。
 
-重い check は、開いている worktree の数によらず CI が走らせる。host が飽和すると失敗が信頼できなくなるためである。local hook が持つのは、push で取り返しがつかなくなるものだけとする（[ADR-0089 (local-hooks-irreversible-only)](../adr/0089-local-hooks-irreversible-only.md)）。load band が決めるのは、人が手で走らせた check の CPU の割合と優先度だけである。band が委ねるのは自動フォーマットだけで、`ci-first` のとき CI に任せる。いずれも検証を省略する許可ではない。権威ある check は remote で実行する。
+重い check は、開いている worktree の数によらず CI が走らせる。host が飽和すると失敗が信頼できなくなるためである。local hook が持つのは、push で取り返しがつかなくなるものだけとする（[ADR-0093 (local-hooks-irreversible-only)](../adr/0093-local-hooks-irreversible-only.md)）。load band が決めるのは、人が手で走らせた check の CPU の割合と優先度だけである。band が委ねるのは自動フォーマットだけで、`ci-first` のとき CI に任せる。いずれも検証を省略する許可ではない。権威ある check は remote で実行する。
 
 ## 人間が送ったことに意味が依存するシグナル
 

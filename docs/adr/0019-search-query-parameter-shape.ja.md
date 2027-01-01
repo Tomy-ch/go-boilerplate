@@ -44,7 +44,7 @@ OpenAPI はクエリ配列の直列化を `style` と `explode` の組で複数�
 
 規則 1 が安く済むのは規則 2 があるからである。配列の要素が必ず ASCII の code か enum のメンバーであるため、区切り文字の衝突も UTF-8 の膨張も配列には届かず、名前を繰り返すコストは `maxItems` で抑え込まれる。
 
-フィルタがどの識別子を受けるかは [ADR-0031 (master-data-via-migration)](0031-master-data-via-migration.ja.md) が別途決めている。クライアントが送るのはマスタ行の `code` であり、UUID でも表示名でもない。日本語のテキストがそもそも絞り込みパラメータに載らないのは、この決定によるものである。
+フィルタがどの識別子を受けるかは [ADR-0032 (master-data-via-migration)](0032-master-data-via-migration.ja.md) が別途決めている。クライアントが送るのはマスタ行の `code` であり、UUID でも表示名でもない。日本語のテキストがそもそも絞り込みパラメータに載らないのは、この決定によるものである。
 
 ## 影響
 
@@ -81,5 +81,5 @@ OpenAPI はクエリ配列の直列化を `style` と `explode` の組で複数�
 ## 補足
 
 - 規約と実例: [`openapi/components/parameters/README.ja.md`](../../openapi/components/parameters/README.ja.md)
-- マスタデータ絞り込みの識別子の選択: [ADR-0031 (master-data-via-migration)](0031-master-data-via-migration.ja.md)
+- マスタデータ絞り込みの識別子の選択: [ADR-0032 (master-data-via-migration)](0032-master-data-via-migration.ja.md)
 - 上記のランタイム強制は [ADR-0016 (spec-driven-request-validation)](0016-spec-driven-request-validation.ja.md)、境界値をどの層が所有するかは [ADR-0018 (boundary-value-ownership)](0018-boundary-value-ownership.ja.md)

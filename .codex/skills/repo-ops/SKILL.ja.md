@@ -233,7 +233,7 @@ commit-msg フックは `node_tool_runner` 経由で `make commitlint COMMIT_MSG
 | commit-msg | `make commitlint COMMIT_MSG_FILE={1}` |
 | pre-push | `make secret-scan`、`make secret-scan-push`／`.github/workflows/**`・`.github/actions/**`・`.github/actions-pin.toml` → `make pin-actions-check`／`.github/workflows/**`・`.github/egress.toml`・egress のツール → `make egress-check` |
 
-フックは公開後に取り消せない問題を止める。生成物の検査は CI で実行する（ADR-0089 (local-hooks-irreversible-only)）。
+フックは公開後に取り消せない問題を止める。生成物の検査は CI で実行する（ADR-0093 (local-hooks-irreversible-only)）。
 
 pre-push フックは有効にしておく。フックの失敗原因を解消してから push を再試行する。変更と無関係に見える場合は、まず古いツールランナーのイメージ（§9）と今回の変更に含まれないローカルファイル（§6）を確認する。
 
@@ -358,7 +358,7 @@ backend ごとに決めており、影響範囲からではありません。定
 `scripts/toolchain/tool-cooldown/main.go`（`aqua:` / `ubi:` / `github:` 用の `releaseWindowDays` と、`go:` /
 `npm:` / `pypi:` / `pipx:` 用の `registryWindowDays`）と `scripts/toolchain/go-cooldown/main.go` の
 `defaultWindowDays` が持ち、根拠は
-[ADR-0094](../../../docs/adr/0095-malicious-package-detection-via-cooldown.ja.md) と
+[ADR-0098](../../../docs/adr/0099-malicious-package-detection-via-cooldown.ja.md) と
 `docs/design/security.md` の Dependencies 節にあります。どこかに引用された数字（ここを含む）を
 信じず、定数を読んでください。言語ランタイムは同じ ADR によりすべての窓の対象外です。
 

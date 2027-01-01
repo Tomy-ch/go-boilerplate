@@ -40,7 +40,7 @@ type Repository interface {
 	// 終わるまで待機したうえで最新の状態を取得します。
 	//
 	// 配布期間・停止・上限では絞りません（理由は docs/spec/domain/campaign.md の
-	// Repository Methods > LockByCode と ADR-0036 (ordered-pessimistic-row-locks) の決定 5 を参照）。
+	// Repository Methods > LockByCode と ADR-0039 (ordered-pessimistic-row-locks) の決定 5 を参照）。
 	LockByCode(ctx context.Context, code Code) (*Campaign, error)
 	// LockByID は、停止のために ID からキャンペーンを取得します。
 	// 絞り込みを置かない理由は [Repository.LockByCode] と同じです。

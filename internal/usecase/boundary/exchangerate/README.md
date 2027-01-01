@@ -17,7 +17,7 @@ type Rate struct {
 ```
 
 `Value` is an exact `pkg/decimal.Decimal`, not a `float64`: the rate is a multiplier on the
-money path and a float would corrupt it at ingest ([ADR-0038 (two-scale-quantity-model)](../../../../docs/adr/0038-two-scale-quantity-model.md)).
+money path and a float would corrupt it at ingest ([ADR-0041 (two-scale-quantity-model)](../../../../docs/adr/0041-two-scale-quantity-model.md)).
 
 ## Why Abstract?
 

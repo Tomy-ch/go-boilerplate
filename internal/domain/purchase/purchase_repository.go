@@ -11,7 +11,7 @@ import (
 // 状態遷移の Update 系（UpdatePaid / UpdateShipped / UpdateDelivered / UpdateCancelled）は、
 // いずれも LockByCode で取得・検証済みの対象に対し、渡された ctx のトランザクション内で実行します。
 //
-//nolint:interfacebloat // 集約の永続化契約は 1 本に保つ（ADR-0032 (lightweight-cqrs)）。呼び出し側ごとに分割すると同一集約の契約が複数箇所へ散る
+//nolint:interfacebloat // 集約の永続化契約は 1 本に保つ（ADR-0034 (lightweight-cqrs)）。呼び出し側ごとに分割すると同一集約の契約が複数箇所へ散る
 type Repository interface {
 	// Create は、購入を新規登録します。p が保持する明細も併せて登録します。
 	// 在庫の増減（作成時の減算と、UpdateCancelled によるキャンセル時の復元の双方）は商品集約の

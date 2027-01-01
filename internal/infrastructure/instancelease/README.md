@@ -2,7 +2,7 @@
 
 Adapters that implement the instance-lease seam (`internal/usecase/boundary/realtime.InstanceLeaseStore`)
 — the liveness record a serve instance keeps so that its fan-out resources can be reclaimed after a
-crash ([ADR-0073](../../../docs/adr/0073-sns-sqs-instance-fanout.md)). Not a lock, not a leader election.
+crash ([ADR-0077](../../../docs/adr/0077-sns-sqs-instance-fanout.md)). Not a lock, not a leader election.
 
 |Path|Role|
 |---|---|

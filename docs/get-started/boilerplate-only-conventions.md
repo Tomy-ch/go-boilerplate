@@ -127,7 +127,7 @@ rule, never the illustration.
 `command_service` sub-module of `persistenceModule` (`internal/di/module/persistence.go`) has no
 registration. The sample purchase feature used to occupy it, and no longer does: its target rows are
 named by identity, so they can be locked and the write decomposes into Repository calls — which is
-the answer [ADR-0034 (commandservice-atomicity-criterion)](../adr/0034-commandservice-atomicity-criterion.md)
+the answer [ADR-0036 (commandservice-atomicity-criterion)](../adr/0036-commandservice-atomicity-criterion.md)
 gives, not a gap.
 
 The eligibility bar is therefore read from that ADR's worked instances rather than from a live
@@ -163,7 +163,7 @@ exists, so the reason is gone and the stopping point is no longer justified by i
 
 ### Setup scripts: why the pure-module split is a rule, not a convention
 
-[ADR-0086 (scripts-in-go)](../adr/0086-scripts-in-go.md) states the general form: every tool keeps its
+[ADR-0090 (scripts-in-go)](../adr/0090-scripts-in-go.md) states the general form: every tool keeps its
 decision logic apart from file access and exit codes, with tests next to it, because a gate whose
 failure mode is to inspect nothing and still exit `0` can be pinned by a test and by nothing else. The
 one-time setup scripts under `scripts/setup/` are what turned that from a convention into a rule, and
@@ -180,7 +180,7 @@ with them, so those tests protect this repository's own CI rather than the one c
 
 **This premise does not transfer.** In a project built from the template the setup scripts have
 already run — there is no stranger holding no context, and no CI whose coverage stops at the moment
-of use. What survives is the general rule in ADR-0086 (scripts-in-go), which stands on the gate failure mode alone.
+of use. What survives is the general rule in ADR-0090 (scripts-in-go), which stands on the gate failure mode alone.
 
 ### Why the domain Module rules stop at the mechanical floor
 
@@ -225,7 +225,7 @@ Each of these is a value the setup replaces, not an argument a document makes.
 ### CI Gate passes without reading the results
 
 A project built from the template gets a required `ci-gate` that waits for the declared checks, as
-[ADR-0116 (declared-ci-gate)](../adr/0116-declared-ci-gate.md) decided. **Here the job passes at once.** Many pull requests are open at the
+[ADR-0102 (declared-ci-gate)](../adr/0102-declared-ci-gate.md) decided. **Here the job passes at once.** Many pull requests are open at the
 same time in this repository, and each waiting gate holds a runner that another check could use.
 
 The decision moves to whoever merges: `make ci-verdict PR=<number>` applies the rules of the gate

@@ -4,7 +4,7 @@ package architest
 //
 // domain パッケージが他の domain パッケージを import してよいのは次の 2 つだけ:
 //
-//  1. internal/domain/lexicon 配下（集約横断で共有する業務 VO。ADR-0039）
+//  1. internal/domain/lexicon 配下（集約横断で共有する業務 VO。ADR-0042）
 //  2. 自分の集約の internal/ 配下（sub-entity。他集約からは Go 自身が到達を塞ぐ）
 //
 // この規約が lint ではなくここに居るのは、depguard が importer を files でしか見られず

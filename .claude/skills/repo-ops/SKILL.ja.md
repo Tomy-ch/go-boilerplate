@@ -241,7 +241,7 @@ pin を上げてはならない。
 | commit-msg | `make commitlint COMMIT_MSG_FILE={1}` |
 | pre-push | `make secret-scan`・`make secret-scan-push`／`.github/workflows/**`・`.github/actions/**`・`.github/actions-pin.toml` → `make pin-actions-check`／`.github/workflows/**`・`.github/egress.toml`・egress のツール → `make egress-check` |
 
-フックが持つのは、push した後では直すのが手遅れになるものだけで、ほかの検査はすべて CI で走る（ADR-0089 (local-hooks-irreversible-only)）。CI の失敗を push の前に知りたいときは、その検査の `make` ターゲットを手で走らせる。
+フックが持つのは、push した後では直すのが手遅れになるものだけで、ほかの検査はすべて CI で走る（ADR-0093 (local-hooks-irreversible-only)）。CI の失敗を push の前に知りたいときは、その検査の `make` ターゲットを手で走らせる。
 
 **`--no-verify` で push しない。** 4 つのフックはどれも、後のコミットでは取り返せないものを守っている。だから赤いフックは直すのであって、飛ばさない。原因が自分の変更と無関係に見えるときは、まずツールランナーのイメージが古い線（§9）と、自分が追加していないファイルの線（§6）を消す。自分の変更と無関係な理由で赤い CI の検査は、push を止めない。原因は別途つぶし、変更のほうを歪めない。
 
@@ -364,7 +364,7 @@ backend ごとに決めており、影響範囲からではありません。定
 `scripts/toolchain/tool-cooldown/main.go`（`aqua:` / `ubi:` / `github:` 用の `releaseWindowDays` と、`go:` /
 `npm:` / `pypi:` / `pipx:` 用の `registryWindowDays`）と `scripts/toolchain/go-cooldown/main.go` の
 `defaultWindowDays` が持ち、根拠は
-[ADR-0094](../../../docs/adr/0095-malicious-package-detection-via-cooldown.ja.md) と
+[ADR-0098](../../../docs/adr/0099-malicious-package-detection-via-cooldown.ja.md) と
 `docs/design/security.md` の Dependencies 節にあります。どこかに引用された数字（ここを含む）を
 信じず、定数を読んでください。言語ランタイムは同じ ADR によりすべての窓の対象外です。
 

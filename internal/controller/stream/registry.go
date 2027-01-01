@@ -106,7 +106,7 @@ func (r *Registry) Stream(c *echo.Context, req StreamRequest) error {
 	defer r.unregister(ctx, conn)
 
 	// 索引へ載せた直後に ticket を検証し直します。索引より前に動かさないこと
-	// （README「What happens on connect」step 5 / ADR-0074）。
+	// （README「What happens on connect」step 5 / ADR-0078）。
 	if req.Revalidate != nil {
 		if err := req.Revalidate(ctx); err != nil {
 			// 索引に載った後に断るので、閉じる理由をここで確定させます。置かないと

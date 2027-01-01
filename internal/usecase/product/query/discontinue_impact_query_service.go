@@ -22,7 +22,7 @@ type DiscontinueImpactReadModel struct {
 
 // DiscontinueImpactQueryService は、廃番の影響の集約跨ぎ read 投影を提供する QueryService です。
 // カート・ユーザー・購入をまたぐ件数の投影であり、どの集約も再構成しないため読み取り側に置きます
-// （ADR-0032 (lightweight-cqrs)）。
+// （ADR-0034 (lightweight-cqrs)）。
 type DiscontinueImpactQueryService interface {
 	// EstimateDiscontinueImpact は、商品を廃番にした場合の影響を件数で返します。
 	//

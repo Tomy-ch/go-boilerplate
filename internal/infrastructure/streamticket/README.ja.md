@@ -1,7 +1,7 @@
 # infrastructure/streamticket
 
 stream ticket の seam（`internal/usecase/boundary/realtime.StreamTicketStore`）— client が stream を開くときに提示する、
-hash で保存される短命の credential（[ADR-0074](../../../docs/adr/0074-query-ticket-stream-authentication.ja.md)）— を
+hash で保存される短命の credential（[ADR-0078](../../../docs/adr/0078-query-ticket-stream-authentication.ja.md)）— を
 実装する adapter 群です。
 
 |パス|役割|

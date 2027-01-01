@@ -497,7 +497,7 @@ OSV ゲートの深刻度は advisory 自身の評価を使い、無ければ os
 
 <!-- boilerplate-only:end -->
 gate が捕まえないものと、この仕組みにした理由は
-[ADR-0116 (declared-ci-gate)](../../docs/adr/0116-declared-ci-gate.ja.md) にあります。
+[ADR-0102 (declared-ci-gate)](../../docs/adr/0102-declared-ci-gate.ja.md) にあります。
 
 `make required-check-lint` は、各 ruleset の必須チェックが、`pull_request` にフィルタがなく、
 `opened`・`synchronize`・`reopened`・`edited` を挙げたワークフロー内のちょうど1つのジョブから
@@ -552,7 +552,7 @@ SARIF アップロードと sticky な PR コメントはどちらも切って�
 
 #### ランナーのハードニング
 
-このディレクトリのうちステップを持つ全ジョブは、`bullfrogsec/bullfrog` を先頭に置いています。`trufflehog` 以外は `egress-policy: block` で動き、許可ドメインと名前解決をジョブごとに制限します（`dns-policy: allowed-domains-only`）。これらのジョブは、ランナーホストからの未許可の外向き接続を遮断します。決定の記録とベンダーについて受け入れた限界は [ADR-0093](../../docs/adr/0093-multi-layer-security-scanning.ja.md) の決定 3 にあり、Docker bridge の実測した限界は下に記します。
+このディレクトリのうちステップを持つ全ジョブは、`bullfrogsec/bullfrog` を先頭に置いています。`trufflehog` 以外は `egress-policy: block` で動き、許可ドメインと名前解決をジョブごとに制限します（`dns-policy: allowed-domains-only`）。これらのジョブは、ランナーホストからの未許可の外向き接続を遮断します。決定の記録とベンダーについて受け入れた限界は [ADR-0097](../../docs/adr/0097-multi-layer-security-scanning.ja.md) の決定 3 にあり、Docker bridge の実測した限界は下に記します。
 
 このステップは**全ジョブにインラインのまま置きます**。これは好みではなく制約です。ローカルの composite action（`uses: ./.github/actions/*`）はリポジトリが checkout 済みでなければ解決できず、bullfrog は checkout の**前**に走る必要があります。checkout 自体が外向き通信であり、それを守るのが目的だからです。括り出せば、塞ごうとしている窓がそのまま開きます。この案は繰り返し再提案されますが、答えは「検討して見送った」ではなく「そもそも成立しない」です。
 

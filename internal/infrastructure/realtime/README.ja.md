@@ -1,6 +1,6 @@
 # infrastructure/realtime
 
-Realtime Delivery の fan-out 基盤（[ADR-0073](../../../docs/adr/0073-sns-sqs-instance-fanout.ja.md)）の
+Realtime Delivery の fan-out 基盤（[ADR-0077](../../../docs/adr/0077-sns-sqs-instance-fanout.ja.md)）の
 adapter 群です。event を EventLog へ append してから全 serve インスタンスを起こす publish 側と、1 つの
 インスタンスの queue と subscription をそのインスタンスが生きている間だけ所有する receive 側を持ちます。
 
@@ -20,7 +20,7 @@ subscription・不透明な receipt を伴う通知・wakeup・revocation だけ
 |`aws/attributes.go`|`AttributesBuilder` — インスタンス queue を作るときの属性集合。production の builder（`NewQueueAttributes(QueueAttributesInput{TopicARN, DLQARN})`）は全部を返す|
 |`aws/topic.go`|`EnsureTopic` — ARN を返す冪等な `CreateTopic`。`realtime-init` と contract test 用（アプリケーションの起動時には決して呼ばない）|
 |`aws/policy.go`|queue の access policy: `aws:SourceArn` が wakeup topic のときに限り `sns.amazonaws.com` からの `sqs:SendMessage` を許可する|
-|`aws/message.go`|wire 形式: ADR-0073 が定める wakeup の body `{eventId, streamId, sequence}`、revocation の body `{subject, destination}`、および両者を分ける `type` message attribute|
+|`aws/message.go`|wire 形式: ADR-0077 が定める wakeup の body `{eventId, streamId, sequence}`、revocation の body `{subject, destination}`、および両者を分ける `type` message attribute|
 |`local/attributes.go`|emulator 用の属性集合 — GoAWS が受け付けるものだけ（後述）|
 |`testkit/`|contract test 用のクライアントと実行ごとの topic。ARN は常に API 応答から取り、組み立てない|
 
@@ -54,11 +54,11 @@ queue が消えても残り得るので、識別子を残します）、`ErrRece
 ## エラーの分類
 
 publisher は outbox publisher なので、そのエラーは relay の dead-letter 規則
-（[ADR-0058](../../../docs/adr/0058-outbox-dead-on-permanent-error.ja.md)）が読むものです。
+（[ADR-0062](../../../docs/adr/0062-outbox-dead-on-permanent-error.ja.md)）が読むものです。
 
 | 失敗 | 分類 | 効果 |
 | --- | --- | --- |
-| payload が `DeliveryEvent` でない、封筒が不正または大きすぎる、wakeup を組み立てられない、`eventId` ≠ outbox の `message_id`（`ErrEventIDMismatch`） | `apperror.ErrPermanent` | 行は dead になり、その stream は先頭で止まる（ordering chain、[ADR-0072](../../../docs/adr/0072-postgres-state-dynamodb-eventlog.ja.md)） |
+| payload が `DeliveryEvent` でない、封筒が不正または大きすぎる、wakeup を組み立てられない、`eventId` ≠ outbox の `message_id`（`ErrEventIDMismatch`） | `apperror.ErrPermanent` | 行は dead になり、その stream は先頭で止まる（ordering chain、[ADR-0076](../../../docs/adr/0076-postgres-state-dynamodb-eventlog.ja.md)） |
 | `realtime.ErrSequenceConflict`（その位置に別の event が既にある） | `ErrPermanent` | 同上 — retry してもその位置は空かない |
 | EventLog に到達できない / SNS の `Publish` が失敗 | `ErrRetryable`（+ `ErrUnavailable`） | `next_attempt_at` が先へ進む。retry は冪等に再 append し（同じ `eventId` なら成功）改めて publish する — wakeup が 2 度出るが無害 |
 

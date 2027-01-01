@@ -11,7 +11,7 @@ This skill audits every pinned tool version against upstream latest, with a **su
 The audit surface is **every** declaration site, because a tool that is not read is a tool that never gets upgraded:
 
 - `mise.toml` and `mise.tool.toml` `[tools]` — the host / shared declarations and the `tool` profile (Docker tool-runner and CI) declarations. Both are mise config, and the same key may be declared in each.
-- `python/*.in` — the PyPI tools, whose resolved trees are hash-pinned in `python/*.txt` ([ADR-0084 (mise-ssot-drift-gate)](../../../docs/adr/0084-mise-ssot-drift-gate.md)). Bumping one of these is a two-file change: the pin, then `make py-lock`.
+- `python/*.in` — the PyPI tools, whose resolved trees are hash-pinned in `python/*.txt` ([ADR-0088 (mise-ssot-drift-gate)](../../../docs/adr/0088-mise-ssot-drift-gate.md)). Bumping one of these is a two-file change: the pin, then `make py-lock`.
 
 A Japanese reference translation is available at `SKILL.ja.md` in the same directory (not loaded as a skill; for human reference only).
 
@@ -88,7 +88,7 @@ For each tool, fetch:
 - **Latest stable version** (skip pre-release tags: `-rc`, `-beta`, `-alpha`, `-pre`, `-dev`, etc.)
 - **Release date** (ISO 8601 timestamp)
 
-The `go` / `node` / `python` language runtimes are **exempt from the publication cooldown** under [ADR-0095](../../../docs/adr/0095-malicious-package-detection-via-cooldown.md): a runtime is never classified `pending` on age. Still record its release date and its compatibility risk (runtimes are governed by the separate wait-for-LTS policy instead). The exemption covers the version literal only — the Docker base-image digest a runtime bump moves stays gated by `images-pin` (step 8).
+The `go` / `node` / `python` language runtimes are **exempt from the publication cooldown** under [ADR-0099](../../../docs/adr/0099-malicious-package-detection-via-cooldown.md): a runtime is never classified `pending` on age. Still record its release date and its compatibility risk (runtimes are governed by the separate wait-for-LTS policy instead). The exemption covers the version literal only — the Docker base-image digest a runtime bump moves stays gated by `images-pin` (step 8).
 
 Prefer the `gh` CLI (it handles `GITHUB_TOKEN` automatically and raises the rate limit). For non-GitHub endpoints, use `curl -fsSL`.
 
@@ -160,7 +160,7 @@ For each approved declaration in either mise file:
 - Locate the exact line in the approved declaring file (`mise.toml` or `mise.tool.toml`); change only the file the approval named, even when the same key is also declared in the other
 - Replace the version literal only — preserve the original key (`aqua:owner/repo` / `go:path/to/module` / short name) and the original `v`-prefix convention if any
 - Do not reorder keys, do not touch unrelated keys, do not touch the `[settings]` table
-- **Never record why a pin sits below latest, and delete such a note when you meet one.** A note naming the upstream latest and its age restates a policy [ADR-0095](../../../docs/adr/0095-malicious-package-detection-via-cooldown.md) already states and `tool-cooldown` already enforces, and both of its facts rot: the age is wrong tomorrow, the named latest at the next upstream release. `make tool-cooldown-outdated` answers the same question every time without going stale, and against this repository's own window rather than upstream latest alone. What survives is a constraint that does not depend on a version — why a backend was chosen over another, a floor and the thing that requires it — and those stay.
+- **Never record why a pin sits below latest, and delete such a note when you meet one.** A note naming the upstream latest and its age restates a policy [ADR-0099](../../../docs/adr/0099-malicious-package-detection-via-cooldown.md) already states and `tool-cooldown` already enforces, and both of its facts rot: the age is wrong tomorrow, the named latest at the next upstream release. `make tool-cooldown-outdated` answers the same question every time without going stale, and against this repository's own window rather than upstream latest alone. What survives is a constraint that does not depend on a version — why a backend was chosen over another, a floor and the thing that requires it — and those stay.
 
 After computing all approved changes, write each affected mise file **once** (atomic single-pass write per file). Read the file → apply all replacements in memory → write.
 

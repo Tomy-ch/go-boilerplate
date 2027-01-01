@@ -155,7 +155,7 @@ func TestBuildCreated(t *testing.T) {
 			assert.Equal(t, 158900, decoded.TotalAmount)
 			// 購読側が snapshot だけで合計を組み立て直せることを固定する。
 			// 直前のリテラル群から算術的に導けるので単独で赤くなることは無いが、
-			// ADR-0113 が「内訳を運ぶ snapshot は算術を全項非 0 で固定する」を規約に
+			// ADR-0058 が「内訳を運ぶ snapshot は算術を全項非 0 で固定する」を規約に
 			// しているため、規約を満たしている証拠としてここに置く。
 			assert.Equal(t,
 				decoded.TotalAmount,

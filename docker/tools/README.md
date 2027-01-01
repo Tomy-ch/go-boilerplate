@@ -58,7 +58,7 @@ Tools for OpenAPI document processing, linting and the TypeScript scripts:
 mise installs `uv`, which then installs each Python tool from its own lockfile
 ([`python/sqlfluff.txt`](../../python/sqlfluff.txt) / [`python/graphify.txt`](../../python/graphify.txt))
 with `--require-hashes`, so the whole transitive tree is version- and hash-pinned
-(see [ADR-0084 (mise-ssot-drift-gate)](../../docs/adr/0084-mise-ssot-drift-gate.md)).
+(see [ADR-0088 (mise-ssot-drift-gate)](../../docs/adr/0088-mise-ssot-drift-gate.md)).
 
 graphify is here for reproducibility rather than speed. Its semantic extraction is driven by a
 prompt that ships with the tool, and the cache namespace is a fingerprint of that prompt

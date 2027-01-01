@@ -22,7 +22,7 @@ An implementation may classify a failure it returns with `apperror.ErrPermanent`
 (a retry cannot change the outcome) or `apperror.ErrRetryable` (it might). The relay
 dead-letters an entry on the former and keeps retrying on the latter; an error carrying
 neither classification is treated as retryable, so a publisher that cannot tell never
-costs a message (see [ADR-0058](../../../../docs/adr/0058-outbox-dead-on-permanent-error.md)).
+costs a message (see [ADR-0062](../../../../docs/adr/0062-outbox-dead-on-permanent-error.md)).
 
 ## Why Abstract?
 

@@ -66,7 +66,7 @@ operation も、保護された TLS 接続を使う認証済みの BFF のため
 リクエストは handler の前で拒否される。provider を持たない handler は 503 を返す。
 
 ユーザーの資格情報の検証とアカウントの保護は provider が担う。リクエスト数の制限は、デプロイの edge が
-fleet 全体に対して適用する（[ADR-0108](../adr/0108-no-in-app-rate-limiter.ja.md)）。GBP は BFF の資格情報を検証し、
+fleet 全体に対して適用する（[ADR-0115](../adr/0115-no-in-app-rate-limiter.ja.md)）。GBP は BFF の資格情報を検証し、
 adapter が設定されている場合は continuation のライフサイクルを所有し、provider の結果を正規化する。challenge は、
 認証済みの BFF とログイン試行に結び付いた 1 回限りの continuation を持つ。BFF はこの値をサーバー側に保持し、
 公開するのは入力の種類だけである。未知の challenge と、結果が確定しない上流の応答は、その試行を終わらせる。
@@ -112,7 +112,7 @@ GBP は provider を呼ぶ前に、BFF ごとの試行 ID を予約する。ID �
 - **ストリームには第二の authenticator が存在する。** 長寿命の SSE 接続は `EventSource` 経由では
   `Authorization` ヘッダを運べないため、Realtime Delivery はクエリパラメータとして渡す短命・単一目的の
   **stream ticket** でこれを認証し、JWT とは別の security scheme として登録する
-  （[ADR-0074 (query-ticket-stream-authentication)](../adr/0074-query-ticket-stream-authentication.ja.md)、
+  （[ADR-0078 (query-ticket-stream-authentication)](../adr/0078-query-ticket-stream-authentication.ja.md)、
   [realtime-delivery.ja.md §2.4](realtime-delivery.ja.md#24-ticket-の-lifecycle)）。これは JWT を提示する
   もう1つの手段ではない — このフィーチャーはまず上記の通常のトークン経路で subject を宛先へ認可し、その
   あとで初めて ticket を要求する。したがって認可はここで決まったままであり、ticket はその判断をヘッダを

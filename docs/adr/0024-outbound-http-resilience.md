@@ -82,13 +82,13 @@ exposed in the substrate's public API.
 **The retry verdict is the one exception, and the substrate exports it rather than leaving it to
 be re-derived.** A caller that must tell a permanent failure from a transient one — the outbox
 relay deciding whether a row is dead-lettered
-([ADR-0058](0058-outbox-dead-on-permanent-error.md)) is the case this repository has — cannot
+([ADR-0062](0062-outbox-dead-on-permanent-error.md)) is the case this repository has — cannot
 get that from the sentinels alone. An outcome the substrate knows to be deterministic keeps the
 sentinel its HTTP meaning demands, so a response exceeding `MaxResponseBytes` arrives as
 `ErrUnavailable` beside the 503s that *should* be retried, and an unfollowed redirect does the
 same. `RetryableOutcome` is therefore public: it is the single place that distinction lives. The
 outbox publisher departs from it for one outcome, a destination the egress guard refused, which
-it sends again later ([ADR-0058](0058-outbox-dead-on-permanent-error.md)). This does not re-open
+it sends again later ([ADR-0062](0062-outbox-dead-on-permanent-error.md)). This does not re-open
 status interpretation to callers — the verdict is a boolean and the status stays inside — and
 the alternative is worse than the exception, because a caller rebuilding the status table would
 be maintaining a second copy of a rule that is incomplete without what the substrate knows about

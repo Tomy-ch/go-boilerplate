@@ -4,7 +4,7 @@
 
 - A **consume-driven driving adapter**, on par with the outbox relay and the worker engine — another
   entry point into the mechanism, not a new layer. It is the receive half of the fan-out
-  ([ADR-0073](../../../docs/adr/0073-sns-sqs-instance-fanout.md)): the serve instance's own queue
+  ([ADR-0077](../../../docs/adr/0077-sns-sqs-instance-fanout.md)): the serve instance's own queue
   (`realtime.InstanceSubscription`) is drained here and every notification is handed to the connection
   side.
 - The engine owns only the **loop, the per-batch coalescing and the wait control**. What a wakeup

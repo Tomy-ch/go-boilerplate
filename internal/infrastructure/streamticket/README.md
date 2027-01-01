@@ -2,7 +2,7 @@
 
 Adapters that implement the stream-ticket seam (`internal/usecase/boundary/realtime.StreamTicketStore`)
 — the hashed, short-lived credential a client presents to open a stream
-([ADR-0074](../../../docs/adr/0074-query-ticket-stream-authentication.md)).
+([ADR-0078](../../../docs/adr/0078-query-ticket-stream-authentication.md)).
 
 |Path|Role|
 |---|---|

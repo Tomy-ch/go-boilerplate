@@ -32,7 +32,7 @@ type SweepResult struct {
 }
 
 // OrphanSweeper は、死んだ instance が残した受信先を回収する seam です。回収は引き受けを条件付きで
-// 取った主体だけが行い、同時に走った掃除役のうち 1 つだけが 1 つの instance を回収します（ADR-0073）。
+// 取った主体だけが行い、同時に走った掃除役のうち 1 つだけが 1 つの instance を回収します（ADR-0077）。
 type OrphanSweeper interface {
 	// Sweep は、回収できる lease をすべて処理して内訳を返します。1 件の失敗では止まらず、
 	// 最後にまとめて返します。次の lease に進む前に ctx が終わっていれば、残りには手を付けずに、
@@ -61,7 +61,7 @@ func NewOrphanSweeper(
 
 // Sweep は、期限切れが安全余裕を過ぎた lease を引き受けてから、受信先を片付け、lease を閉じます。
 // 順序が固定なのは、lease が受信先を辿る唯一の索引だからです。先に lease を閉じると、片付けに失敗した
-// 受信先を誰も見つけられなくなります（docs/design/realtime-delivery.md §2.5 / ADR-0073）。
+// 受信先を誰も見つけられなくなります（docs/design/realtime-delivery.md §2.5 / ADR-0077）。
 func (s *orphanSweeper) Sweep(ctx context.Context) (SweepResult, error) {
 	ctx, endSpan := s.tracer.Start(ctx)
 	defer endSpan()

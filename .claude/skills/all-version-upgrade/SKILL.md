@@ -16,7 +16,7 @@ write. Every user-facing question, plan, and report is in Japanese. Every questi
 ## Authority and scope
 
 Before planning, read `AGENTS.md`, `docs/rules.md`, `docs/design/security.md`,
-`docs/adr/0095-malicious-package-detection-via-cooldown.md`, the `SKILL.md` of every owner skill
+`docs/adr/0099-malicious-package-detection-via-cooldown.md`, the `SKILL.md` of every owner skill
 named below, and the current declarations. Work in a feature worktree cut from the live numeric release base
 `make -s base-branch` resolves (or the existing PR's `baseRefName`). `base-branch` is one of the
 output-only exceptions to the `ai-<target>` rule, so call it bare; invoke every other make target as
@@ -66,7 +66,7 @@ the inherited state rather than only the diff, and one consolidated decision can
 Read each actual cooldown source: the pnpm workspace settings and `.github/pnpm-cooldown-bypass.toml`,
 the Go module gate and its dated bypass, the tool backend gate (`make ai-tool-cooldown-gate BASE=origin/<approved-base>`) and
 `.github/tool-cooldown-bypass.toml`, and the minimum ages in `.makefiles/docker/pin.mk` /
-`.makefiles/github/pin.mk`. ADR-0095 exempts the `go`, `node`, and `python` **language runtimes** from
+`.makefiles/github/pin.mk`. ADR-0099 exempts the `go`, `node`, and `python` **language runtimes** from
 publication cooldown; their dependencies and image digests stay gated. Dependabot's delay only governs
 when it opens PRs and is not this skill's adoption window.
 

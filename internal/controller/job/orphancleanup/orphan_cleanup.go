@@ -1,6 +1,6 @@
 // Package orphancleanup は、死んだ serve instance が残した Realtime の受信先（queue と subscription）と
 // その lease を回収する one-shot ジョブを提供します。外部スケジューラ（k8s CronJob / cron）が
-// `cmd job orphan-cleanup` をワンショット起動する想定で、アプリケーション内では起動しません（ADR-0109）。
+// `cmd job orphan-cleanup` をワンショット起動する想定で、アプリケーション内では起動しません（ADR-0116）。
 package orphancleanup
 
 import (

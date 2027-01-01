@@ -202,7 +202,7 @@ func (c *Campaign) IsDistributing(now time.Time) bool { return c.checkDistributi
 // Aggregate consistency と docs/spec/domain/campaign.md の Claim を参照）。
 //
 // 呼び出す前にキャンペーン行の排他ロックを取ること。ここが守る上限は「読んで判断して書く」形であり、
-// ロックを条件の評価より後に取ると直列化されません（ADR-0036 (ordered-pessimistic-row-locks) の決定 2）。
+// ロックを条件の評価より後に取ると直列化されません（ADR-0039 (ordered-pessimistic-row-locks) の決定 2）。
 func (c *Campaign) Claim(params ClaimParams) (*Claim, error) {
 	if params.ClaimedByUser < 0 {
 		return nil, xerrors.Wrap(ErrInvalidClaimedByUser, "claimedByUser must not be negative")

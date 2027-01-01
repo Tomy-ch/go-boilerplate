@@ -24,7 +24,7 @@ stateDiagram-v2
     [*] --> pending: Emit (業務 tx 内)
     pending --> published: relay ClaimPending (FOR UPDATE SKIP LOCKED) + publish 成功
     pending --> pending: 一時失敗, next_attempt_at 以降の poll で再送
-    pending --> dead: 恒久失敗（エラー分類。ADR-0058）
+    pending --> dead: 恒久失敗（エラー分類。ADR-0062）
     published --> [*]: SweepPublished (GC) でエントリ削除
     dead --> pending: ReplayDead
 ```
@@ -79,7 +79,7 @@ stateDiagram-v2
   `batchSize <= 0` は `DefaultBatchSize`（100）にフォールバックします。
   `RelayResult` は `Claimed` と `Published` を報告します。
   - **publish 失敗はトランザクションを巻き戻しません**。次に何が起きるかは失敗の分類で
-    決まり、試行回数では決まりません（[ADR-0058](../../../docs/adr/0058-outbox-dead-on-permanent-error.md)）:
+    決まり、試行回数では決まりません（[ADR-0062](../../../docs/adr/0062-outbox-dead-on-permanent-error.md)）:
     恒久失敗（`apperror.ErrPermanent`）は理由を記録してエントリを `dead` にマークし、
     トランザクションの確定後に `Metrics.IncDead` を計上して warning をログ出力します。それ以外は — 分類を一切
     持たないエラーも含めて — エントリを `pending` のまま残し、次に claim してよい時刻を

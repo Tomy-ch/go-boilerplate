@@ -26,15 +26,16 @@ wrong rows.
 
 ## Decision
 
-Use **GORM Gen** to generate the models and the DAO, and allow only the forms that a
-**type-level checker in this repository** accepts (`make go-dao-typecheck-ci`, run in CI).
+Use **GORM** for database access and **GORM Gen** to generate the models and the DAO.
+Allow only the forms that a **type-level checker in this repository** accepts
+(`make go-dao-typecheck-ci`, run in CI).
 The DAO is not to be used without the checker. The accepted forms, and the few rules the
 checker cannot see, are listed in
 [`internal/infrastructure/rdb/README.md`](../../internal/infrastructure/rdb/README.md#dao).
 These rules carry the decision:
 
 - **The DAO does not start transactions.** Usecases set the boundary through `tx.Manager`
-  ([ADR-0035](0035-transaction-retry-idempotent-callers.md)). The driver turns off the
+  ([ADR-0038](0038-transaction-retry-idempotent-callers.md)). The driver turns off the
   transactions GORM opens by itself and its nested savepoints. Explicit transaction calls
   still exist in GORM; the checker rejects them in the code it checks.
 - **A Repository must never cross its aggregate boundary.** This applies even to deliberate
@@ -60,10 +61,6 @@ These rules carry the decision:
   each of them on a database built by the migrations, without executing it. It also checks what
   comes back: the same column names as the struct that receives them, one column for a single
   value, or none for `Exec`.
-- **What GORM Gen lacks is added as a small general function.** It lives in `daoexpr`, is
-  written for PostgreSQL and not for this system, and is added together with the first query
-  that uses it. The checker checks the SQL and the arguments of a function that returns an
-  expression, and lists what a function that returns a clause may write.
 - **A missing row is translated like any other database error.** `gorm.ErrRecordNotFound`
   becomes the application's not-found error, unless a missing row means something else to the
   operation, such as a version conflict.
@@ -71,9 +68,23 @@ These rules carry the decision:
 GORM and the DAO are imported only under `internal/infrastructure/rdb/`, which `depguard`
 enforces.
 
+### Adoption rationale and upstream maintenance
+
+GORM is a widely used Go ORM and handles query execution and association loading. GORM Gen adds
+schema-derived models, typed column references, and a typed DAO. A lead maintainer of GORM is
+also part of the [GORM Gen maintenance team](https://github.com/go-gorm/gen#maintainers).
+Changes to Gen matter here when they affect schema inspection, the generated API, or compatibility
+with Go and GORM. A long interval between Gen releases is acceptable while DAO regeneration,
+the checker, and database tests pass with the versions in use.
+
+If upstream maintenance ends and the pinned version needs a fix, the MIT-licensed Gen code can
+be maintained locally. Keep the original copyright and license notices and preserve the generated
+API where practical. The work covers the generator and the runtime layer behind the typed DAO.
+Keeping GORM as the execution layer limits the code this project would need to maintain.
+
 ### Exception to the library selection policy
 
-[ADR-0081](0081-library-selection-policy.md) asks for one responsibility per dependency.
+[ADR-0085](0085-library-selection-policy.md) asks for one responsibility per dependency.
 GORM Gen does not meet it. The DAO it generates imports `gorm.io/gen` and
 `gorm.io/plugin/dbresolver`, so neither is limited to generation time, and `gorm.io/gen`
 brings in the MySQL driver and `golang.org/x/tools`. This repository connects to one
@@ -91,7 +102,7 @@ Its price is accepted with it: these modules are dependencies of the generated D
 a vulnerability reported against one of them has to be handled even where the affected
 function is not used. That has
 already happened once, with `filippo.io/edwards25519`, which the MySQL driver requires.
-[ADR-0082](0082-bridge-instrumentation-exceptions.md) does not cover this case; it is about
+[ADR-0086](0086-bridge-instrumentation-exceptions.md) does not cover this case; it is about
 instrumentation between two upstreams.
 
 ## Consequences
@@ -128,10 +139,10 @@ instrumentation between two upstreams.
 
 ### Reject all association loading
 
-The original ban on `Preload` prevented a Repository from following a chain of associations
-into another aggregate, whether deliberately or by accident. When fetching children in a separate query, callers
-had to collect parent IDs and group the children by hand even within one aggregate. Typed associations let GORM
-assemble the result. Ordinary `Preload` still issues a separate query for the children.
+A blanket ban removes one way to cross aggregate boundaries through association paths.
+Within an aggregate, typed associations let GORM assemble the parent and its children.
+Ordinary `Preload` retrieves children in a separate query and groups them by parent.
+Review each association path against the caller's responsibilities and the aggregate boundary.
 
 ### Generate only associations approved for a caller
 
@@ -141,36 +152,30 @@ the domain and the purpose of the operation determine which paths the caller may
 
 ### sqlc
 
-The position this decision replaces. It generates typed functions from SQL files, adds almost
-nothing at run time, and rejects an unknown column at generation time. It was dropped because
-the shape of a statement cannot be composed at run time: a search that needs several shapes
-repeats each condition in all of them ([ADR-0026](0026-sql-schema-generated-queries.md)).
+[sqlc](https://docs.sqlc.dev/en/latest/howto/generate.html) generates typed functions from SQL
+files, adds little runtime machinery, and detects unknown columns during generation. These
+properties suit queries whose SQL is known at build time. Its generated functions use
+SQL defined ahead of time. A search whose optional filters require different statement shapes
+may repeat shared predicates across query definitions ([ADR-0026](0026-sql-schema-generated-queries.md)).
 
 ### GORM without generated code
 
 Rejected: columns are not typed, and models are written by hand beside a schema they can
 drift from.
 
+### Jet
+
+Jet generates typed column references and exposes SQL clauses as Go methods. Adopting it would
+also put SQL statement construction and result mapping under the same upstream as generation.
+If that upstream stopped maintenance, this project would have a broader set of components
+to maintain or replace. The GORM and GORM Gen combination keeps query execution and association
+loading in the widely used GORM core. [Jet documentation](https://github.com/go-jet/jet)
+
 ### GORM Gen without a checker
 
 Rejected: the mistakes described in *Context* compile. So does a single condition passed to
 `field.Or`, which can join the conditions before it with `OR` instead of `AND` and return rows
 that must stay hidden.
-
-### Functions for CTEs and `DISTINCT ON`
-
-Not added: the queries that used them in this repository return the same rows when written
-with a subquery or a join, and each such function is one more form the
-checker has to know. Add one when a query cannot be rewritten to return the same result, or
-when the rewritten one is too slow on realistic data. `LATERAL` is there for the second reason:
-the query that reads the first child of each row on a page was slower without it when a row
-had many children, because the plan ran the subquery twice for each row.
-
-### An extension library for GORM clauses
-
-Rejected: `gorm-extra-clause-plugin` adds CTEs and `UNION`, but accepts SQL as strings, which
-the checker exists to keep out, and turns a value of an unexpected type into an empty `UNION`
-without an error.
 
 ### Ent
 
@@ -181,8 +186,9 @@ source of the schema.
 
 - Checker: `scripts/lint/dao-typecheck/`. Generator:
   `internal/infrastructure/rdb/dao/generator/`.
+- PostgreSQL extensions to the typed DAO: [ADR-0028 (typed-postgresql-dao-extensions)](0028-typed-postgresql-dao-extensions.md).
 - Generated code is not edited by hand: Generated Code Rules in
   [`docs/rules.md`](../rules.md#generated-code-rules).
 - After updating GORM, GORM Gen, the dialect, pgx or the query tracer, run the checker, the
-  DAO drift check ([ADR-0092](0092-generated-artifact-drift-gate.md)) and the database tests,
+  DAO drift check ([ADR-0096](0096-generated-artifact-drift-gate.md)) and the database tests,
   even when no other file changed.

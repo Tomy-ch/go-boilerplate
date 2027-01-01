@@ -44,7 +44,7 @@ type ProductAmountRankingItem struct {
 	// Example: b1d4e0f2-3c5a-4b6d-8e7f-1a2b3c4d5e6f
 	ProductId openapi_types.UUID `json:"productId"`
 
-	// SalesAmount 集計期間内の売上金額（明細の単価 × 数量の総和、キャンセル済みの購入を除く）。 価格スケールの正確な decimal 文字列で、決済スケール（セント整数）へは丸めません （丸めは決済確定の 1 箇所のみ・ADR-0038）。順位はこの正確な値で決まります。
+	// SalesAmount 集計期間内の売上金額（明細の単価 × 数量の総和、キャンセル済みの購入を除く）。 価格スケールの正確な decimal 文字列で、決済スケール（セント整数）へは丸めません （丸めは決済確定の 1 箇所のみ・ADR-0041）。順位はこの正確な値で決まります。
 	//
 	// Example: 839.58
 	SalesAmount string `json:"salesAmount"`

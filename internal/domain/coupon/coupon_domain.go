@@ -175,7 +175,7 @@ func (c *Coupon) IsHeldBy(userID uuid.UUID) bool { return c.userID == userID }
 // 最低購入金額が見るのは購入の小計で、値引き上限は丸めたあとの額に効きます
 // （根拠は docs/spec/domain/coupon.md の Behavior Methods > DiscountFor）。
 //
-// 丸めはこのメソッドでのみ行います（[Discount.Apply] は丸めません。ADR-0038 (two-scale-quantity-model)）。
+// 丸めはこのメソッドでのみ行います（[Discount.Apply] は丸めません。ADR-0041 (two-scale-quantity-model)）。
 func (c *Coupon) DiscountFor(lines []Line) (int, error) {
 	subtotal := decimal.FromInt(0)
 	eligible := decimal.FromInt(0)

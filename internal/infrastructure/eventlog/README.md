@@ -1,7 +1,7 @@
 # infrastructure/eventlog
 
 Adapters that implement the EventLog seam (`internal/usecase/boundary/realtime.EventLogStore`) —
-the bounded replay store of Realtime Delivery ([ADR-0072](../../../docs/adr/0072-postgres-state-dynamodb-eventlog.md)).
+the bounded replay store of Realtime Delivery ([ADR-0076](../../../docs/adr/0076-postgres-state-dynamodb-eventlog.md)).
 
 ## Role
 

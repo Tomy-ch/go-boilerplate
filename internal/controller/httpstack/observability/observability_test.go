@@ -95,7 +95,7 @@ func TestMiddleware_Integration(t *testing.T) {
 		})
 
 		t.Run("span属性にqueryの値を載せない", func(t *testing.T) { //nolint:paralleltest // otel の global provider を差し替えるため
-			// 秘匿すべき資格情報（stream ticket）は query で運ばれる（ADR-0074）。ミドルウェアが記録する span 属性は
+			// 秘匿すべき資格情報（stream ticket）は query で運ばれる（ADR-0078）。ミドルウェアが記録する span 属性は
 			// url.path までで url.query を持たないことを、属性名の許可リストではなく値の全走査で固定する
 			// （upstream が属性を増やしても、生値が現れた時点で落ちる）。
 			recorded := obs.InstallRecordingTracerProvider(t)

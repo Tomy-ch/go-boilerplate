@@ -2,7 +2,7 @@
 
 > 商品ランキングは購入明細・購入・商品の複数集約を横断する集計投影であり、domain Repository
 > ではなく QueryService 経路（`internal/usecase/product/ranking/query.ProductRankingQueryService`）
-> に委譲する（ADR-0032 (lightweight-cqrs) 軽量CQRS / `docs/rules.md` の Repository / QueryService 境界に準拠）。
+> に委譲する（ADR-0034 (lightweight-cqrs) 軽量CQRS / `docs/rules.md` の Repository / QueryService 境界に準拠）。
 > 集計の意味論（GROUP BY 合算 / JOIN / キャンセル除外 / tiebreak 安定）は infra QS の実 DB テストで担保する。
 
 ## Overview
@@ -17,7 +17,7 @@ read source となる。金額軸だけ認証を要求するのは、販売数�
 
 QueryService の集計結果（`QuantityRankingResult` / `AmountRankingResult`）は usecase 内で軸ごとの出力 DTO へ写像してから返す（DTO Boundary）。
 
-売上金額は**価格スケールの正確な decimal** で返し、決済スケール（セント整数）へは丸めない。ADR-0038 (two-scale-quantity-model) が丸めを「正確な量が決済される値になる 1 箇所」に限っており、参照系の集計はその 1 箇所ではないため。同じ判断は `GET /v1/users/me/purchases/summary` の `ItemsTotal` が先行している。丸めると順位の根拠が表示値と食い違い、同額へ潰れた 2 商品の並びが説明できなくなる副作用もある。
+売上金額は**価格スケールの正確な decimal** で返し、決済スケール（セント整数）へは丸めない。ADR-0041 (two-scale-quantity-model) が丸めを「正確な量が決済される値になる 1 箇所」に限っており、参照系の集計はその 1 箇所ではないため。同じ判断は `GET /v1/users/me/purchases/summary` の `ItemsTotal` が先行している。丸めると順位の根拠が表示値と食い違い、同額へ潰れた 2 商品の並びが説明できなくなる副作用もある。
 
 ## Interface
 

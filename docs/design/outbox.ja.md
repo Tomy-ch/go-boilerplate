@@ -1,6 +1,6 @@
 # Outbox サブシステム設計リファレンス
 
-本書は transactional outbox サブシステムの **役割論・状態遷移・実装箇所・integrator が書く箇所・用語** を、実装を精査して 1 枚にまとめた参照資料です。各パッケージの概要は README、採用判断は outbox ADR（[ADR-0054](../adr/0054-transactional-outbox.ja.md) 以降）、バランス型の relay を出荷しハードニングは運用で得た事実に委ねる決定（多層ハードニングの設計図込み）は [ADR-0111](../adr/0111-outbox-relay-hardening-delegated.ja.md) を参照。
+本書は transactional outbox サブシステムの **役割論・状態遷移・実装箇所・integrator が書く箇所・用語** を、実装を精査して 1 枚にまとめた参照資料です。各パッケージの概要は README、採用判断は outbox ADR（[ADR-0057](../adr/0057-transactional-outbox.ja.md) 以降）、バランス型の relay を出荷しハードニングは運用で得た事実に委ねる決定（多層ハードニングの設計図込み）は [ADR-0118](../adr/0118-outbox-relay-hardening-delegated.ja.md) を参照。
 
 ---
 
@@ -33,9 +33,9 @@ transactional outbox は **dual-write 異常の排除** のために存在しま
 
 - **dual-write 回避**: `Emit` はドメイン変更と同じ `tx.Manager.Do` の **中で** 呼ばれるため、業務 tx が巻き戻れば outbox 行も破棄される — lost も phantom も起きない。
 - **at-least-once / retry-by-poll**: publish 失敗は巻き戻さない。恒久失敗でなければ、行は `pending` のまま `next_attempt_at` が先へ進み、*その時刻以降の poll が retry 本体*。よって transport 層 retry は二重化を避けるため無効（`MaxAttempts=1`）。
-- **dead は回数でなく種別で決まる**: 行が `dead` になるのは publisher が失敗を恒久的と分類したときだけ（[ADR-0058](../adr/0058-outbox-dead-on-permanent-error.md)）。一時失敗は上限 60 秒の指数バックオフで再試行し続け、dead にはならない。下流障害の代償は遅延であって、手作業で replay する滞留ではない。egress ガードが拒否した宛先も、ここでは一時失敗とする。DNS の答えや設定は、行に触らずに直せるからである。そのため宛先が直るまで行は待ち続け、`outbox.lag_seconds` で気づく。
+- **dead は回数でなく種別で決まる**: 行が `dead` になるのは publisher が失敗を恒久的と分類したときだけ（[ADR-0062](../adr/0062-outbox-dead-on-permanent-error.md)）。一時失敗は上限 60 秒の指数バックオフで再試行し続け、dead にはならない。下流障害の代償は遅延であって、手作業で replay する滞留ではない。egress ガードが拒否した宛先も、ここでは一時失敗とする。DNS の答えや設定は、行に触らずに直せるからである。そのため宛先が直るまで行は待ち続け、`outbox.lag_seconds` で気づく。
 - **チャネル隔離**: 各行は `delivery_channel` を持ち、relay プロセスはちょうど 1 チャネルを捌く。claim も失敗時の進行もチャネルをまたがないため、あるチャネルの停止が別のチャネルを止めない。
-- **ストリーム内の順序**: 行は `ordering_key`（ストリーム）と `ordering_sequence`（位置）を持てる。claim 述語は同一キーの先行 sequence が未 publish の間その行を選ばないため、consumer から見える範囲は穴の無い連続 prefix になる（[ADR-0072](../adr/0072-postgres-state-dynamodb-eventlog.md)）。順序キーを持たない行は影響を受けない。
+- **ストリーム内の順序**: 行は `ordering_key`（ストリーム）と `ordering_sequence`（位置）を持てる。claim 述語は同一キーの先行 sequence が未 publish の間その行を選ばないため、consumer から見える範囲は穴の無い連続 prefix になる（[ADR-0076](../adr/0076-postgres-state-dynamodb-eventlog.md)）。順序キーを持たない行は影響を受けない。
 - **多インスタンス安全**: `ClaimPending` は `FOR UPDATE SKIP LOCKED` を用い、claim→publish→mark 全体を 1 tx で回すため、行ロックは送出が確定するまで保持される — 2 つの relay が同一行を publish しない。
 - **受信側冪等**: 各行は INSERT 時採番の安定 `message_id` を持ち、HTTP `Idempotency-Key` として伝搬。送出側 at-least-once を受信側 dedup で実効 exactly-once 化する。
 - **trace 継続**: `Emit` は現在 span の `traceparent` を `headers` へ capture し、publisher が再生するため受信側が起点 trace に繋がる。
@@ -62,7 +62,7 @@ stateDiagram-v2
     end note
     note right of Dead
       replay されるまで終端。種別は publisher（apperror.ErrPermanent）が決め、
-      試行回数では決まらない（ADR-0058）。outbox.dead カウンタで顕在化し、
+      試行回数では決まらない（ADR-0062）。outbox.dead カウンタで顕在化し、
       CLI replay サブコマンドで回復する。
     end note
 ```
@@ -221,7 +221,7 @@ sequenceDiagram
 
 > **Evans からの逸脱 — この面に公開言語が無い。** 同期 HTTP 面には存在する。OpenAPI は、別リポジトリの
 > 利用者がこのリポジトリのツールチェーン無しで読める解決済み契約としてコミットされ、drift gate が
-> 鮮度を保証している。非同期面には無い。[ADR-0057](../adr/0057-message-id-idempotency-propagation.md)
+> 鮮度を保証している。非同期面には無い。[ADR-0061](../adr/0061-message-id-idempotency-propagation.md)
 > が定めているのは*転送*規約（`Idempotency-Key`）であって言語ではない。イベント payload のスキーマも
 > `event_type` の語彙も、ここでは定義も公開もされていないため、受信側は両方をこのリポジトリのソースを
 > 読んで知ることになる。この非対称は、下記②が payload と `event_type` を integrator に委ねている限りに
@@ -249,7 +249,7 @@ flowchart LR
 | ④ | `ENDPOINT_OUTBOX`（必須。空/不正 URL は relay が起動拒否）+ 任意の `OUTBOX_POLL_INTERVAL` / `OUTBOX_ERROR_BACKOFF` / `OUTBOX_BATCH_SIZE` | `env/` & IaC | `OutboxConfig` 既定値 |
 | ⑤ | `cmd outbox-relay --channel=<channel>` を常駐プロセスとして、使用する配送チャネルごとに 1 つ起動（SIGTERM まで常駐・stop で drain） | デプロイ / IaC | `cmd/outbox_relay.go` |
 | ⑥ | `cmd job outbox-gc [--batch-size=N]` をスケジュール（k8s CronJob / cron）し retention 超過の `published` 行を剪定 | スケジューラ | `controller/job/outboxgc` |
-| ⑦ | `outbox.dead`・チャネル別の `outbox.lag_seconds`（旧来の試行回数の歯止めを置き換える経過時間 alert。[ADR-0058](../adr/0058-outbox-dead-on-permanent-error.md)）・`outbox.blocked_streams` で alert し `outbox-relay replay [--message-id=<uuid>]` で `dead` 行を回復。egress ガードが拒否した宛先など、`pending` 行の滞留に replay は要らない。DNS の答えか設定を直せば、次の試行で配送される | runbook | `cmd outbox-relay replay` |
+| ⑦ | `outbox.dead`・チャネル別の `outbox.lag_seconds`（旧来の試行回数の歯止めを置き換える経過時間 alert。[ADR-0062](../adr/0062-outbox-dead-on-permanent-error.md)）・`outbox.blocked_streams` で alert し `outbox-relay replay [--message-id=<uuid>]` で `dead` 行を回復。egress ガードが拒否した宛先など、`pending` 行の滞留に replay は要らない。DNS の答えか設定を直せば、次の試行で配送される | runbook | `cmd outbox-relay replay` |
 
 > relay・GC・replay は共有 infra 結線を再利用し、非標準 HTTP publisher profile を持つのは常駐 relay プロセスだけ。GC job は main server の job group に在るため `cmd job outbox-gc` は同一バイナリから使える — 単独では走らない。
 
@@ -266,7 +266,7 @@ flowchart LR
 
 `TestOutboxPayloadParity` が宣言とコードを双方向で突き合わせるため、集約にフィールドが増えたとき
 `snapshot` payload が黙って取り残されることは無くなる
-（[ADR-0113](../adr/0113-outbox-payload-kinds-and-parity-declaration.md)）。
+（[ADR-0058](../adr/0058-outbox-payload-kinds-and-parity-declaration.md)）。
 
 内訳を運ぶ `snapshot`（購読側が足し合わせることを期待される金額など）は、さらに算術を自分の単体テストで
 固定する。全項を非 0 にすること。フィールド単位の対応が示すのは項目が在ることまでで、
@@ -290,7 +290,7 @@ flowchart LR
 | **ordering key / ordering sequence** | 行が属するストリームと、その中の位置（順序を持たないチャネルではいずれも `NULL`）。 |
 | **head-of-line blocking** | ストリームの順序を保つ claim 規則: 同一 ordering key の先行 sequence が未 publish の間、その行は claim できない。 |
 | **blocked stream** | 先頭行が `dead` になり、後続が claim されなくなったストリーム。`outbox.blocked_streams` で計上し、先頭を replay して復旧する。 |
-| **dead** | publisher が恒久失敗と分類した行（[ADR-0058](../adr/0058-outbox-dead-on-permanent-error.md)）。運用者が replay するまで終端。`outbox.dead` で計上。 |
+| **dead** | publisher が恒久失敗と分類した行（[ADR-0062](../adr/0062-outbox-dead-on-permanent-error.md)）。運用者が replay するまで終端。`outbox.dead` で計上。 |
 | **replay** | `dead` 行を `pending` へ戻す（`attempts=0`・`last_error=NULL`・`next_attempt_at=NOW`）。`ReplayUsecase` / `outbox-relay replay [--message-id]`。 |
 | **GC（SweepPublished）** | `Retention`（`DefaultRetention = 7d`）より古い `published` 行を `DefaultGCBatchSize = 10000` 件ずつ削除。`cmd job outbox-gc` で実行。 |
 | **message_id** | 行ごとの安定 UUID（INSERT 時採番）。受信側 dedup 用に HTTP `Idempotency-Key` として伝搬。 |

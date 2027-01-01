@@ -32,7 +32,7 @@ WHERE ordering_key IS NOT NULL AND status <> 'published';
 CREATE UNIQUE INDEX outbox_ordering_unique_idx ON outbox (ordering_key, ordering_sequence)
 WHERE ordering_key IS NOT NULL;
 
--- ストリームのシーケンス採番元（採番機構は ADR-0072）。
+-- ストリームのシーケンス採番元（採番機構は ADR-0076）。
 CREATE TABLE IF NOT EXISTS realtime_stream_sequences (
     stream_id TEXT NOT NULL,
     last_sequence BIGINT NOT NULL,

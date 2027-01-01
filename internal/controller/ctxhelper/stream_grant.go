@@ -60,7 +60,7 @@ func RequireStreamGrant(ctx context.Context) (rt.StreamGrant, error) {
 //
 // 接続の確立は「ticket 検証 →（外部 I/O）→ 接続の索引へ登録」の 2 段階で、その間に届いた失効通知は
 // まだ索引に無い接続を取りこぼす。登録の直後にもう一度検証できれば、検証が無効化より後なら拒否され、
-// 前なら登録も無効化より前なので後続の失効通知が拾える（ADR-0074 の「in-service の失効は即時」）。
+// 前なら登録も無効化より前なので後続の失効通知が拾える（ADR-0078 の「in-service の失効は即時」）。
 func SetStreamRevalidator(ctx context.Context, revalidate func(ctx context.Context) error) bool {
 	slot, ok := ctx.Value(streamGrantSlotKey{}).(*streamGrantSlot)
 	if !ok {

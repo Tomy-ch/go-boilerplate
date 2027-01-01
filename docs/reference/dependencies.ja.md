@@ -5,9 +5,9 @@
 参照であり、不変の記録ではありません。
 
 - 依存採用の**ポリシー**（一責務 = 一関心）は決定であり ADR です:
-  [`ADR-0081`](../adr/0081-library-selection-policy.ja.md)。
+  [`ADR-0085`](../adr/0085-library-selection-policy.ja.md)。
 - 2 つの上流にまたがる **bridge / instrumentation** ライブラリは、そのポリシーの
-  境界のある例外として受容します: [`ADR-0082`](../adr/0082-bridge-instrumentation-exceptions.ja.md)。
+  境界のある例外として受容します: [`ADR-0086`](../adr/0086-bridge-instrumentation-exceptions.ja.md)。
 
 > この表は `go.mod`（`require` ブロックの非 indirect エントリ）と同期を保つこと。以下の
 > バージョンはスナップショットであり正ではありません（正は `go.mod`）。
@@ -28,11 +28,11 @@
 | Database | `jackc/pgx/v5` | PostgreSQL ドライバ |
 | Database | `golang-migrate/migrate/v4` | スキーママイグレーション実行 |
 | Errors / utils | `cockroachdb/errors` | スタックトレース付きエラーラップ |
-| Errors / utils | `google/uuid` | UUID 生成（UUIDv7、[ADR-0037](../adr/0037-uuidv7-identifiers.ja.md) 参照） |
+| Errors / utils | `google/uuid` | UUID 生成（UUIDv7、[ADR-0040](../adr/0040-uuidv7-identifiers.ja.md) 参照） |
 | Errors / utils | `golang.org/x/sync` | 並行プリミティブ（errgroup など） |
 | Errors / utils | `shopspring/decimal` | 金額のための正確な十進演算 |
 | Errors / utils | `gopkg.in/yaml.v3` | YAML パース |
-| DI / logging / CLI | `go.uber.org/fx` | DI コンテナ（[ADR-0040](../adr/0040-uber-fx-di.ja.md) 参照） |
+| DI / logging / CLI | `go.uber.org/fx` | DI コンテナ（[ADR-0043](../adr/0043-uber-fx-di.ja.md) 参照） |
 | DI / logging / CLI | `go.uber.org/zap` | 構造化ロギング |
 | DI / logging / CLI | `spf13/cobra` | CLI コマンドフレームワーク |
 | Testing | `go.uber.org/mock` | モック生成ランタイム |
@@ -41,7 +41,7 @@
 | Storage | `aws/aws-sdk-go-v2/service/s3` | S3 互換オブジェクトストレージのクライアント（ローカルは Garage） |
 | Realtime Delivery | `aws/aws-sdk-go-v2/service/dynamodb` | EventLog / StreamTicket / InstanceLease の store の DynamoDB クライアント（ローカルは DynamoDB Local） |
 | Realtime Delivery | `aws/aws-sdk-go-v2/service/sns` | instance fan-out（`infrastructure/realtime`: wakeup / revocation の publish、instance ごとの subscription）と `scripts/app/realtime-smoke` のための SNS クライアント |
-| Messaging / worker, Realtime Delivery | `aws/aws-sdk-go-v2/service/sqs` | SQS クライアント。pull-ack worker のアダプタ（配線は削除可能なサンプル群からのみ — [ADR-0053](../adr/0053-broker-sdk-isolation-measured-as-coupling.ja.md) 参照）と、Realtime Delivery の fan-out における instance ごとの queue（`infrastructure/realtime`） |
+| Messaging / worker, Realtime Delivery | `aws/aws-sdk-go-v2/service/sqs` | SQS クライアント。pull-ack worker のアダプタ（配線は削除可能なサンプル群からのみ — [ADR-0056](../adr/0056-broker-sdk-isolation-measured-as-coupling.ja.md) 参照）と、Realtime Delivery の fan-out における instance ごとの queue（`infrastructure/realtime`） |
 | Metrics exposition | `prometheus/client_golang` | Prometheus 形式メトリクスエンドポイント + カスタムコレクタ |
 | Metrics exposition | `prometheus/client_model` | Prometheus メトリクスデータモデル（共有型） |
 | Observability (otel core) | `go.opentelemetry.io/otel`（+ `trace` / `metric`） | OpenTelemetry API |
@@ -56,12 +56,12 @@
 otel core グループには pre-v1.0（`v0.x`）モジュール（OTLP ログエクスポータと `sdk/log`）が
 含まれますが、いずれも**単一**の上流（OpenTelemetry 自体）に結合しており 2 つではないため、
 ポリシー内で例外扱いしません。OTLP エクスポータは `contrib/exporters/autoexport` ではなく
-typed な `OBS_*` config から明示的に構築されます（[ADR-0075](../adr/0075-config-driven-observability-gating.ja.md) 参照）。
+typed な `OBS_*` config から明示的に構築されます（[ADR-0079](../adr/0079-config-driven-observability-gating.ja.md) 参照）。
 
 ## bridge / instrumentation 例外
 
 以下は**独立にバージョニングされる 2 つの上流**（フレームワーク/ライブラリ × OpenTelemetry）に
-またがるため「一関心・一上流」から外れ、[ADR-0082](../adr/0082-bridge-instrumentation-exceptions.ja.md)
+またがるため「一関心・一上流」から外れ、[ADR-0086](../adr/0086-bridge-instrumentation-exceptions.ja.md)
 に基づき境界のある例外として受容します。
 
 | ライブラリ | 結合 | 役割 |
@@ -78,5 +78,5 @@ typed な `OBS_*` config から明示的に構築されます（[ADR-0075](../ad
 
 - 以前この依存表は `docs/decisions.md` にインラインでしたが、ドリフトしていました
   （`net/http/otelhttp` 計装と `otel/sdk/log` SDK が欠落）。**目録**（本ファイル）を
-  **ポリシー**（[ADR-0081](../adr/0081-library-selection-policy.ja.md)）から分離した理由がこれで、
+  **ポリシー**（[ADR-0085](../adr/0085-library-selection-policy.ja.md)）から分離した理由がこれで、
   不変の決定が `go.mod` を追う一覧を抱えなくて済むようになりました。

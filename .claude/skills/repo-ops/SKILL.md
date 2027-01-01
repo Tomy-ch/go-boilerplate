@@ -345,7 +345,7 @@ bump a pin in `mise.toml` to make this symptom go away.
 | pre-push | `make secret-scan`, `make secret-scan-push`; `.github/workflows/**`, `.github/actions/**`, `.github/actions-pin.toml` → `make pin-actions-check`; `.github/workflows/**`, `.github/egress.toml` and the egress tool → `make egress-check` |
 
 The hooks hold only what is too late to fix once it is pushed; every other check runs in CI
-(ADR-0089 (local-hooks-irreversible-only)). To see a CI failure before pushing, run that check's `make`
+(ADR-0093 (local-hooks-irreversible-only)). To see a CI failure before pushing, run that check's `make`
 target by hand.
 
 **Do not push with `--no-verify`.** All four hooks guard something a later commit cannot take back, so a
@@ -520,7 +520,7 @@ declaration is yours to correct.
 revokes a bad publish — not from blast radius. `scripts/toolchain/tool-cooldown/main.go` holds both constants
 (`releaseWindowDays` for `aqua:` / `ubi:` / `github:`, `registryWindowDays` for `go:` / `npm:` /
 `pypi:` / `pipx:`), `scripts/toolchain/go-cooldown/main.go` holds `defaultWindowDays`, and the reasoning is
-[ADR-0094](../../../docs/adr/0095-malicious-package-detection-via-cooldown.md) plus the Dependencies
+[ADR-0098](../../../docs/adr/0099-malicious-package-detection-via-cooldown.md) plus the Dependencies
 section of `docs/design/security.md`. Read the constants rather than trusting a number quoted
 anywhere — including here. Language runtimes are outside every window by the same ADR.
 

@@ -96,7 +96,7 @@ func (s *commandService) purgeDependents(ctx context.Context, ids []uuid.UUID) e
 	return nil
 }
 
-// purgeCarts は、カートを ID の順にロックしてから消し、消した件数を返します（ADR-0036）。ユーザーの行はロックしません。
+// purgeCarts は、カートを ID の順にロックしてから消し、消した件数を返します（ADR-0039）。ユーザーの行はロックしません。
 func (s *commandService) purgeCarts(ctx context.Context, ids []uuid.UUID) (int64, error) {
 	q := query.Use(driver.Gorm(ctx, s.db))
 	c := q.Cart.As("c")

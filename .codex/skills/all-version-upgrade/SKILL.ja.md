@@ -6,7 +6,7 @@
 
 ## 権限と対象範囲
 
-計画前に `AGENTS.md`、`docs/rules.md`、`docs/design/security.md`、ADR-0095、担当スキル、現在の宣言を読む。出力を得る例外コマンド `make -s base-branch` で origin の最新の数値順 release 系列を解決し、専用 feature worktree を作る。その他の CLI と `ai-<target>` の規則に従う。冷却期間は実際のゲートと lockfile 設定を正とする。ホストへのツール導入や冷却ポリシーの変更を自発的に行わない。
+計画前に `AGENTS.md`、`docs/rules.md`、`docs/design/security.md`、ADR-0099、担当スキル、現在の宣言を読む。出力を得る例外コマンド `make -s base-branch` で origin の最新の数値順 release 系列を解決し、専用 feature worktree を作る。その他の CLI と `ai-<target>` の規則に従う。冷却期間は実際のゲートと lockfile 設定を正とする。ホストへのツール導入や冷却ポリシーの変更を自発的に行わない。
 
 承認済みの対象に限り、`mise.toml`、`mise.tool.toml`、`python/*.in` と生成される `python/*.txt`、`go.mod` / `go.sum` / `vendor/`、各 `package.json` / `pnpm-lock.yaml` と正確な例外に必要な `pnpm-workspace.yaml`、Dockerfile / Compose の image 参照と `docker/images-pin.toml`、外部 Action のタグコメントと `.github/actions-pin.toml` を変更できる。担当スキルの範囲はさらに狭い。生成ソース、Python のハッシュ lock、SHA/digest lock を手で編集しない。`AGENTS.md` と既存 migration は変更しない。バージョン更新を通すためだけにアプリの挙動、workflow 入力、コンテナ設定を変えず、別の判断として提示する。
 
@@ -26,7 +26,7 @@
 
 各直接 pin について、上流の最新安定版と公開日時、および適用可能な冷却期間を満たす最新安定版を調べる。プレリリースを除外し、文字列順ではなく数値で比較し、ダウングレードしない。日付がない、または registry 照会に失敗した場合は未解決として据え置く。Actions は release 日と解決先 commit 日の新しい方、複数 platform image は pinner の最も保守的な config `created` 日を使う。SHA/digest は実際に解決して記録する。可変タグだけでは早期採用を承認できない。この時点で**変更しないファイルも含む**全 Go・pnpm・Python・image lockfile の既知の脆弱性を棚卸しし、差分だけでなくベースラインを計画に含める。
 
-実際の冷却期間の根拠として、pnpm workspace と期限付き bypass、Go モジュールのゲートと期限付き bypass、ツールの backend ゲート、Actions/image の pinner を読む。ADR-0095 により言語ランタイムの `go`、`node`、`python` 自体は公開後の冷却期間が免除される。依存パッケージと image digest は免除されない。Dependabot の遅延は PR 作成時期を制御するもので、このスキルの採用期間ではない。
+実際の冷却期間の根拠として、pnpm workspace と期限付き bypass、Go モジュールのゲートと期限付き bypass、ツールの backend ゲート、Actions/image の pinner を読む。ADR-0099 により言語ランタイムの `go`、`node`、`python` 自体は公開後の冷却期間が免除される。依存パッケージと image digest は免除されない。Dependabot の遅延は PR 作成時期を制御するもので、このスキルの採用期間ではない。
 
 ## 2. 分類し、新しい候補のトリアージ希望を聞く
 

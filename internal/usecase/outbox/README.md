@@ -24,7 +24,7 @@ stateDiagram-v2
     [*] --> pending: Emit (in business tx)
     pending --> published: relay ClaimPending (FOR UPDATE SKIP LOCKED), publish ok
     pending --> pending: transient publish failure, retried once next_attempt_at passes
-    pending --> dead: permanent publish failure (error classification, ADR-0058)
+    pending --> dead: permanent publish failure (error classification, ADR-0062)
     published --> [*]: SweepPublished (GC), entry deleted
     dead --> pending: ReplayDead
 ```
@@ -81,7 +81,7 @@ touches `dead`, and replay never touches `published`.
   already sent can be sent again when a later failure rolls the batch back. `batchSize <= 0`
   falls back to `DefaultBatchSize` (100). `RelayResult` reports `Claimed` and `Published`.
   - A **publish failure does not roll back the transaction**. What happens next is
-    decided by the failure's class, never by a try count ([ADR-0058](../../../docs/adr/0058-outbox-dead-on-permanent-error.md)):
+    decided by the failure's class, never by a try count ([ADR-0062](../../../docs/adr/0062-outbox-dead-on-permanent-error.md)):
     a permanent failure (`apperror.ErrPermanent`) records the reason, marks the entry
     `dead`, and, once the transaction has committed, counts `Metrics.IncDead` and logs a
     warning; anything else — including an

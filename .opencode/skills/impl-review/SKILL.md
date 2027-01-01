@@ -13,7 +13,7 @@ description: >-
 
 Review source without editing it. Review the implementation only, under the
 Review Phase Protocol in `AGENTS.md`. Do not invoke the peer test review or the
-comment pass. Keep the [finder-verifier structure](../../../docs/adr/0097-multi-model-adversarial-review.md)
+comment pass. Keep the [finder-verifier structure](../../../docs/adr/0103-multi-model-adversarial-review.md)
 and use the repository's current rules as the evidence for findings.
 
 ## Confirm scope and model
