@@ -304,16 +304,13 @@ func (r *repository) FindDeletedBefore(ctx context.Context, cutoff time.Time, af
 	}
 
 	q := query.Use(driver.Gorm(ctx, r.db))
-	var rows []struct {
-		ID uuid.UUID `gorm:"column:id"`
-	}
-	err := q.User.WithContext(driver.WithQueryName(ctx, "user.find_deleted_before")).
+	rows, err := q.User.WithContext(driver.WithQueryName(ctx, "user.find_deleted_before")).
 		Select(q.User.ID).
 		Where(q.User.DeletedAt.IsNotNull(), q.User.DeletedAt.Lt(cutoff)).
 		Where(idAfter(q, afterID)...).
 		Order(q.User.ID).
 		Limit(int(limit)).
-		Scan(&rows)
+		Find()
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
