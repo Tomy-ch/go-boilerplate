@@ -11,10 +11,19 @@ description: >-
 
 # Implementation review
 
-Review source without editing it. Review the implementation only, under the
-Review Phase Protocol in `AGENTS.md`. Do not invoke the peer test review or the
-comment pass. Keep the [finder-verifier structure](../../../docs/adr/0097-multi-model-adversarial-review.md)
-and use the repository's current rules as the evidence for findings.
+Execute the complete [Claude implementation review](../../../.claude/skills/impl-review/SKILL.md)
+as the default, including its precedence rules, report, posting procedure, and
+checklist. Read it directly rather than loading the same skill ID. Replace
+Claude's confirmation, invocation, and agent mechanics as described below.
+Review source without editing it. Do not invoke peer reviews or the comment pass.
+
+If a caller explicitly requests the Codex workflow or supplies its resolved
+difficulty and profiles, execute the complete
+[Codex implementation review](../../../.codex/skills/impl-review/SKILL.md)
+instead. Apply its [model routing](../../../.codex/skills/impl-issue/references/model-routing.md),
+including both finder families when required and the separate verifier profile.
+Record requested and actual profiles as that procedure requires. Do not apply
+the default Claude model selection to a Codex-profile run.
 
 ## Confirm scope and model
 
@@ -23,8 +32,9 @@ and use the repository's current rules as the evidence for findings.
    existing PR's base; use `make base-branch` only if there is no PR. Distinguish
    that case from a GitHub lookup failure. Never substitute the default branch.
    Confirm the comparison basis for specific paths.
-2. Identify the actual implementer model from context or ask the user when
-   unclear. List available models, recommend a different one, and have the user
+2. For the default Claude procedure, identify the actual implementer model
+   from context or ask the user when unclear. List available models, recommend
+   a different one, and have the user
    choose or approve the exact `provider/model` ID. Resolve the ID against the
    available models and compare model identities without variants.
 3. Launch the `impl-review-worker` OpenCode subagent with the selected model
@@ -75,7 +85,9 @@ Use this checkout's configured local mock provider for authentication; see the
 read-only requests and trace lookup.
 
 Check success, applicable validation/not-found cases, and anonymous rejection
-for protected operations. A changed shared schema requires testing every
+for protected operations. For an ownership finding, use a second seeded local
+subject to verify that it cannot access the first subject's resource, as the
+source procedure requires. A changed shared schema requires testing every
 consuming operation. For approved mutations, verify the resulting state and
 clean up the fixtures. Ask before any destructive DB setup or request that
 cannot be restored without rebuilding the database. Correlate at least one

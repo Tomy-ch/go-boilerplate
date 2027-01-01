@@ -1,19 +1,38 @@
 ---
 name: full-verify
 description: >-
-  Audit the whole repository's architecture and implementation with read-only
-  OpenCode workers. Save resumable findings under tmp/skills/reviews/.
-  Use for whole-repository verification independently of a diff.
+  Audit the whole repository's architecture and implementation independently
+  of a diff. Run the shared resumable background runner by default or use
+  read-only OpenCode workers for an inline review under tmp/skills/reviews/.
 ---
 
 # Full repository verification
 
-The main session manages the run and writes artifacts; `workflow-reader`
-subagents only read. Use the existing
+Execute the [complete source procedure](../../../.claude/skills/full-verify/SKILL.md).
+Use the [Codex procedure](../../../.codex/skills/full-verify/SKILL.md) if the
+caller selected it. Both use the shared repository background runner.
+
+## Default background run
+
+Preserve the source's one-time Pass 0 confirmation, then use its Background
+Launch step and bundled runner with the confirmed arguments. In OpenCode,
+use the shell tool's persistent background execution for the runner (without
+a redundant shell `&`), preserving the source's log redirection and selected
+output path. The shared runner invokes `claude -p` for its read-only passes;
+require the existing CLI and runner prerequisites before launch. Report the
+launch and progress paths, and keep its `run.log`, `run.err`, timeout,
+rate-limit retry, resume, and aggregation semantics. Do not silently switch
+to inline mode if the runner is unavailable. Use the same runner's
+`--detect-only` path for its inventory without a review.
+
+## In-session fast-path
+
+Follow the source's inline pass order and completion conditions. The main
+session manages the run and writes artifacts; `workflow-reader` subagents only
+read. Use the existing
 [architecture rubric](../../../.claude/skills/full-verify/prompts/verify-arch.md)
 and [implementation rubric](../../../.claude/skills/full-verify/prompts/verify-impl.md).
-This workflow does not launch an external Claude CLI or retry on a timer.
-Incomplete work can be resumed in another OpenCode session.
+Only the shared background runner performs timed retries and stays resident.
 
 1. Confirm the review basis once. Read canonical architecture, rules, README,
    and other design documents. If none exist, ask for intent; record the
@@ -31,13 +50,12 @@ Incomplete work can be resumed in another OpenCode session.
    a dirty-tree status alone is not a snapshot. Keep each unit ID unique and
    a safe filename component. Record a tree and design-document list; supply
    import and signature inventories when available and label them best-effort.
-   `--detect-only` stops after writing the inventory.
 3. On resume, compare the stored unit list, basis, and reviewed working-tree
    content with the current snapshot. Resume only matching completed artifacts
    from this run; use a new output directory if these changed or provenance
-   cannot be established. For `--inline`, stay in the current session until
-   the review is done. Otherwise let the native subagent results drive each
-   batch; never launch a background process just to wait.
+   cannot be established. Stay in the current session until the inline review
+   is done. Preserve the source's ability to resume interrupted output through
+   the background runner when the inputs and output layout match.
 4. Send one `workflow-reader` the architecture rubric, snapshot and structure
    paths. Supply the rubric's placeholders from those values. Save its
    successful result to `architecture.md`. Then send one fresh worker per

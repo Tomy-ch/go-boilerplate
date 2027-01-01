@@ -1,31 +1,36 @@
 ---
 name: tool-map
 description: >-
-  Inventory this repository's OpenCode, Claude Code, and Codex skills, compare
-  their definitions, and map their dependencies. Use to find which skills exist,
-  where OpenCode loads them from, or which skills call one another.
+  Inventory this repository's OpenCode, Claude Code, and Codex commands, skills,
+  and agents, compare their definitions, and map their dependencies. Use to
+  find which tools exist, where OpenCode loads them from, or what calls what.
 ---
 
 # Map project skills
 
-1. Read the request for scope and output. Default to all three project skill
-   directories and an inline report in Japanese. Read only repository files.
-2. Enumerate skill entries in `.opencode/skills/`, `.claude/skills/`, and
-   `.codex/skills/`. For OpenCode sources, use root-level Markdown files and
-   nested files named exactly `SKILL.md` and derive the ID from the file or its
-   parent directory, respectively. In Claude and Codex inventories, identify
-   untracked local entries separately. Skip translations and supporting files
-   as inventory entries.
-3. Group by ID and show the path in each environment and the definition OpenCode
-   resolves. If the session can read its registered-skill list, use that to
-   verify the effective path for repository IDs. Show when a project definition
-   is shadowed without inspecting definitions outside the checkout. Otherwise,
-   label resolution as inferred from project paths and configuration. Claude
-   and OpenCode directories are automatically searched; `.codex/skills/` is not.
-4. If the user asks how workflows connect or requests a dependency map, read
-   the relevant bodies and record actual skill calls as Mermaid edges. Keep
-   definitions with the same ID distinct when their calls differ; distinguish
-   missing project targets from confirmed external dependencies.
-5. Report counts by environment, an ID/path table, and any requested graph.
-   Write only when the user requests a file and use the authorized output path.
-   Do not edit any inventoried definition.
+Execute Steps 1–7 and the checklist from the
+[Claude procedure](../../../.claude/skills/tool-map/SKILL.md), retaining
+`--lang`, `--output`, `--output-path`, and `--include`. For a Codex-only
+inventory use the [Codex procedure](../../../.codex/skills/tool-map/SKILL.md)
+with the same input, output, and validation contract.
+
+- Use the OpenCode question tool for unresolved inputs before scanning. Use
+  glob and read in place of the source discovery commands.
+- Unless the user narrows the environments, enumerate all three project
+  directories for each requested entry type. Apply the source entry rules to
+  Claude and Codex. In `.opencode/commands/` and `.opencode/agents/`, read
+  project Markdown definitions; include project JSONC definitions of those
+  types as well. For `.opencode/skills/`, accept top-level Markdown definitions
+  and nested files named exactly `SKILL.md`. Exclude translations and support
+  files in every environment. Report missing directories as zero and identify
+  untracked local entries separately.
+- Use the original metadata and dependency rules. Qualify Mermaid IDs by
+  environment and entry type so namesakes are distinct; preserve isolated
+  entries, explicit cross-references, and broken-edge notes. Include the
+  source's four report sections, including the graph, with per-environment
+  counts and paths. Identify the project skill definition OpenCode resolves
+  using its registered list where available; otherwise label resolution as
+  inferred. Do not inspect global or plugin definitions to resolve shadows.
+- For file output use the source's Markdown-fix/lint loop with
+  `make ai-md-fix` and `make ai-md-lint`. Account for repository-wide formatter
+  changes as Step 7 requires. Inline output does not write or lint a file.

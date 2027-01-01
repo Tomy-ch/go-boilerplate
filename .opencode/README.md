@@ -9,8 +9,9 @@ because duplicate IDs would replace the already-discovered definitions.
 
 - [`opencode.jsonc`](opencode.jsonc) denies direct edits to agent instructions,
   generated artifacts, and the protected Make files. It denies the listed
-  destructive Git and Make operations, asks for most shell commands and access
-  outside the checkout, and permits routine Git inspection. OpenCode checks
+  destructive Git and Make operations, asks for unlisted shell commands and
+  access outside the checkout, and permits routine Git inspection, worktree
+  creation, and branch switching. OpenCode checks
   paths and commands it recognizes; these rules are not a host filesystem
   sandbox. `AGENTS.md` still governs other operations and approvals.
   Use the built-in read and grep tools for source inspection. For shell
@@ -23,6 +24,11 @@ because duplicate IDs would replace the already-discovered definitions.
   Keep the separate workflow approvals in `commit` and `submit-pr`.
   Use `sh .codex/scripts/gh-read.sh api-get <path>` for preapproved REST reads.
   The wrapper fixes the method to `GET` and excludes sensitive endpoints.
+  Credential-display commands and direct reads of local secret files covered
+  by the policy are denied. Use the built-in read tool for the tracked
+  `env/.env*` configuration templates. Shell readers with arbitrary file
+  arguments are not preapproved. Git clean is allowed only in its exact
+  dry-run forms; destructive forms remain denied.
 - The [repository plugin](plugins/repository/index.js) reports branch, checkout
   type, vendor, and DB-slot status to the model on prompts. It reuses the
   read-only [environment check](../.claude/scripts/session-start-env.sh).
@@ -36,8 +42,11 @@ because duplicate IDs would replace the already-discovered definitions.
   or deleting the session closes it. An idle turn, UI disconnect, and automatic
   compaction are not work boundaries. A missed event can leave an unclosed window.
   Existing `marks.sh` calls and Git hooks use `OPENCODE_SESSION_ID` to attach
-  phase marks to the active window. OpenCode records phase marks; it does not
-  export transcripts or automatically submit feedback to GitHub.
+  phase marks to the active window. For a concrete skill, documentation, tool,
+  or workflow finding, use the local feedback-note procedure in
+  [CODEX.md](../CODEX.md), with the same checkable evidence and publication
+  constraints. OpenCode does not export transcripts or invoke the GitHub
+  sender automatically.
 
 Run `make ai-opencode-check` for permission examples, local Markdown references,
 plugin hooks, shell syntax, and diff whitespace. Use `make ai-<target>` for
@@ -60,11 +69,11 @@ Keep OpenCode-specific definitions here only where the workflow actually differs
 
 | Skill | OpenCode-specific behavior |
 | --- | --- |
-| [`tool-map`](skills/tool-map/SKILL.md) | Compare the three project directories and show which definitions OpenCode resolves. |
-| [`manage-skill`](skills/manage-skill/SKILL.md) | Author OpenCode overrides and verify their discovery. |
+| [`tool-map`](skills/tool-map/SKILL.md) | Inventory project commands, skills, and agents and compare what OpenCode resolves. |
+| [`manage-skill`](skills/manage-skill/SKILL.md) | Author OpenCode overrides and verify discovery and real invocation. |
 | [`impl-review`](skills/impl-review/SKILL.md) | Run separate finder and verifier sessions with an approved model through the read-only [`impl-review-worker`](agents/impl-review-worker.md). |
 | [`test-review`](skills/test-review/SKILL.md) | Run the five test lenses and independent verification without Claude's reviewer tools. |
-| [`full-verify`](skills/full-verify/SKILL.md) | Save resumable whole-repository review results from read-only OpenCode subagents. |
+| [`full-verify`](skills/full-verify/SKILL.md) | Use the shared resumable background runner or read-only OpenCode subagents for inline review. |
 | [`sync-ai`](skills/sync-ai/SKILL.md) | Port one skill to OpenCode through the native authoring workflow. |
 | [`cluster-bootstrap`](skills/cluster-bootstrap/SKILL.md), [`cluster-lead`](skills/cluster-lead/SKILL.md), [`cluster-worker`](skills/cluster-worker/SKILL.md) | Use OpenCode sessions in isolated worktrees with explicit owner authorization. |
 
