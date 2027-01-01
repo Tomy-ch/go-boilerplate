@@ -1631,7 +1631,14 @@ func Test_repository_Update(t *testing.T) {
 			// 2 件目は、存在しない商品の外部キー違反で失敗する。
 			missing := domaincart.SetItemAttributes{ItemID: mustNewUUID(t), ProductID: mustNewUUID(t), Quantity: 1}
 			require.NoError(t, target.SetItem(missing, baseTime.Add(time.Minute)))
-			err := newTxManager(t, testDB).Do(t.Context(), func(ctx context.Context) error { return repo.Update(ctx, target) })
+			err := newTxManager(t, testDB).Do(t.Context(), func(ctx context.Context) error {
+				updateErr := repo.Update(ctx, target)
+				require.ErrorIs(t, updateErr, apperror.ErrInvalidArgument)
+				var pgErr *pgconn.PgError
+				require.ErrorAs(t, updateErr, &pgErr)
+				assert.Equal(t, "cart_items_product_id_foreign", pgErr.ConstraintName)
+				return updateErr
+			})
 
 			require.ErrorIs(t, err, apperror.ErrInvalidArgument)
 			got, err := repo.LockByID(t.Context(), target.ID())
