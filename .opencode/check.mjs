@@ -27,6 +27,11 @@ for (const [command, expected] of [
   ["git diff --stat", "allow"],
   ["git diff --no-ext-diff --no-textconv --stat", "allow"],
   ["git diff --no-ext-diff --no-textconv --name-status", "allow"],
+  ["git diff --no-ext-diff --no-textconv --stat -- .opencode", "allow"],
+  ["git diff --no-ext-diff --no-textconv --name-status -- .opencode", "allow"],
+  ["git diff --cached --no-ext-diff --no-textconv --stat -- .opencode", "allow"],
+  ["git diff --cached --no-ext-diff --no-textconv --name-status -- .opencode", "allow"],
+  ["git diff --cached --no-ext-diff --no-textconv --stat --output=example -- .opencode", "ask"],
   ["git diff --stat --output=example", "ask"],
   ["git diff --no-ext-diff --no-textconv origin/release/v3.0.0...HEAD --name-status", "allow"],
   ["git diff --no-ext-diff --no-textconv origin/release/v3.0.0...HEAD --name-status -- .claude .codex AGENTS.md CLAUDE.md CODEX.md", "allow"],
@@ -51,10 +56,27 @@ for (const [command, expected] of [
   ["make ai-secret-scan", "allow"],
   ["git diff --cached --raw --no-abbrev", "allow"],
   ["git diff --cached --check", "allow"],
+  ["git diff --cached --check -- .opencode", "allow"],
   ["git --no-optional-locks status --short --branch", "allow"],
   ["git diff --check", "allow"],
   ["git check-ignore tmp/example", "allow"],
   ["git check-ignore -- .opencode/opencode.jsonc", "allow"],
+  ["git for-each-ref --contains HEAD --count=1 refs/remotes/origin/release/v3.0.0", "allow"],
+  ["git for-each-ref --contains HEAD --format='%(refname)' refs/remotes/origin", "allow"],
+  ["git for-each-ref --contains HEAD --format='%(refname)' -- refs/remotes/origin/release/v3.0.0", "allow"],
+  ["git for-each-ref --contains HEAD --format='%(refname)' -- refs/heads/example", "ask"],
+  ["test ! -e .gobp-db-slot", "allow"],
+  ["test ! -L .gobp-db-slot", "allow"],
+  ["test ! -e tmp/closed-loop", "allow"],
+  ["test ! -L tmp/closed-loop", "allow"],
+  ["test -d vendor", "allow"],
+  ["test -f .opencode/skills/cluster-worker/SKILL.md", "allow"],
+  ["lsof -a -d cwd +D /tmp/opencode-smoke-example -Fn", "ask"],
+  ["ps -A -o pid=,comm=", "allow"],
+  ["ps -A -o pid=,args=", "ask"],
+  ["sh .opencode/archive-cluster-record.sh", "allow"],
+  ["sh .opencode/archive-cluster-record.sh arbitrary", "ask"],
+  ["cp -n tmp/cluster-record.md /tmp/opencode-worktree-records/example-worker/cluster-record.md", "ask"],
   ["opencode --help", "allow"],
   ["opencode --version", "allow"],
   ["opencode debug --help", "allow"],
@@ -71,7 +93,7 @@ for (const [command, expected] of [
   ["sh .agents/closed-loop/marks.sh --worker-start", "allow"],
   ["sh .agents/closed-loop/marks.sh --worker-start extra", "ask"],
   ["gh pr view 2660 --json state", "allow"],
-  ["sh .codex/scripts/gh-read.sh api-get 'repos/CompBaseline/go-boilerplate/code-scanning/alerts?ref=refs/pull/2660/merge&state=open'", "allow"],
+  ["sh .codex/scripts/gh-read.sh api-get 'repos/example-org/example-repo/code-scanning/alerts?ref=refs/pull/123/merge&state=open'", "allow"],
   ["gh api --method DELETE repos/example/example", "deny"],
   ["gh api -X DELETE repos/example/example", "deny"],
   ["gh auth status", "allow"],
@@ -87,6 +109,21 @@ for (const [command, expected] of [
   ["jq . example.json", "ask"],
   ["head -40", "allow"],
   ["tail -85", "allow"],
+  ["tail -45", "allow"],
+  ["tail -65", "allow"],
+  ["tail -65 .env.local", "ask"],
+  ["jq length", "allow"],
+  ["jq length .env.local", "ask"],
+  ["sh -n .opencode/archive-cluster-record.sh", "allow"],
+  ["sh -n -- .opencode/archive-cluster-record.sh", "allow"],
+  ["sh -- .opencode/example.sh", "ask"],
+  ["shellcheck .opencode/archive-cluster-record.sh", "allow"],
+  ["shellcheck -x .opencode/archive-cluster-record.sh", "ask"],
+  [
+    `gh api graphql -f query='query { repository(owner:"example-org", name:"example-repo") { pullRequest(number:123) { reviewThreads(first:100) { nodes { isResolved } pageInfo { hasNextPage } } } } }' --jq '.data.repository.pullRequest.reviewThreads | {unresolved:([.nodes[] | select(.isResolved|not)] | length),hasNextPage:.pageInfo.hasNextPage}'`,
+    "ask",
+  ],
+  ["gh api graphql -f query='query { viewer { login } }'", "ask"],
   ["gh pr checks 2660", "allow"],
   ["gh run view 123 --log-failed", "allow"],
   ["gh pr create --draft", "allow"],
@@ -120,6 +157,22 @@ for (const [command, expected] of [
   const effect = denied(`shell:${command}`) ? "deny" : config.permissions.findLast((rule) =>
     rule.action === "shell" && matches(rule.resource, command))?.effect;
   assert.equal(effect, expected, command);
+}
+
+for (const [action, resource, expected] of [
+  ["external_directory", "~/.agents/COMMAND.md", "allow"],
+  ["external_directory", "~/.local/share/opencode/log/opencode.log", "allow"],
+  ["external_directory", "~/.config/example", "ask"],
+  ["external_directory", "~", "ask"],
+  ["read", "~/.agents/COMMAND.md", "allow"],
+  ["read", "~/.agents/other.md", "ask"],
+  ["read", "~/.local/share/opencode/log/opencode.log", "ask"],
+  ["read", "~/.config/example", undefined],
+  ["edit", "~/.agents/COMMAND.md", "ask"],
+  ["edit", "~/.local/share/opencode/log/opencode.log", "ask"],
+]) {
+  assert.equal(config.permissions.findLast((rule) =>
+    rule.action === action && matches(rule.resource, resource))?.effect, expected, `${action}:${resource}`);
 }
 
 for (const resource of [

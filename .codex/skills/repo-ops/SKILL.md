@@ -1,7 +1,7 @@
 ---
 name: repo-ops
 description: >-
-  Operational runbook for this repository's recurring, easy-to-trip-on gotchas around the two-layer docker compose setup, the shared Postgres + worktree slot ring, generated artifacts, the dockerized tool runners, and the local/CI gates (lefthook hooks + GitHub Actions). Read-only knowledge skill — it names the exact command; it does not silently mutate state. Use it for a symptom: 「schema.gen.sql が diff る / gen-*-artifacts-check が落ちる」「docker compose ps に何も出ない / 5432 が既に使われている」「git が docs/portal や mock を permission denied」「gen-query が DB に繋がらず落ちる / 2 つの checkout がスキーマ生成で競合する」「slot 取得後にテストが別 DB を見る」「新しい worktree で make dev-up しても API が上がらない / air が inconsistent vendoring で落ちる」「触っていないのに hook や CI が落ちる（secret-scan / sample-removal-check / pin-images-check / migration 番号 / sync-versions）」「env/.env が勝手に汚れる」「ローカルの golangci-lint が CI と食い違う」「commitlint / orval が not found」「per-env イメージのビルド」「どのドキュメントが正本か分からない / grep が対訳・生成物に埋もれる」. Do NOT use it for a goal with no symptom behind it (`how-to`) or to explain how something works (`repo-truth`).
+  Operational runbook for this repository's recurring, easy-to-trip-on gotchas around the two-layer docker compose setup, the shared Postgres + worktree slot ring, generated artifacts, the dockerized tool runners, and the local/CI gates (lefthook hooks + GitHub Actions). Read-only knowledge skill — it names the exact command; it does not silently mutate state. Use it for a symptom: 「schema.gen.sql が diff る / gen-*-artifacts-check が落ちる」「docker compose ps に何も出ない / 5432 が既に使われている」「git が docs/portal や mock を permission denied」「gen-query が DB に繋がらず落ちる / 2 つの checkout がスキーマ生成で競合する」「slot 取得後にテストが別 DB を見る」「新しい worktree で make dev-up しても API が上がらない / air が inconsistent vendoring で落ちる」「触っていないのに hook や CI が落ちる（secret-scan / sample-removal-check / pin-images-check / migration 番号 / sync-versions）」「env/.env が勝手に汚れる」「ローカルの golangci-lint が CI と食い違う」「commitlint / orval が not found」「per-env イメージのビルド」「どのドキュメントが正本か分からない / grep が対訳・生成物に埋もれる」「GitHub の確認や設定で Chrome が開く」. Do NOT use it for a goal with no symptom behind it (`how-to`) or to explain how something works (`repo-truth`).
 ---
 
 # Repo Ops Runbook
@@ -29,7 +29,7 @@ Three facts explain almost everything below:
 
 | | |
 | --- | --- |
-| **Owns** | The index from known operational symptoms to their corrective procedures (§1–21), plus the location of the authoritative source for a question (§0) |
+| **Owns** | The index from known operational symptoms to their corrective procedures (§1–22), plus the location of the authoritative source for a question (§0) |
 | **Never** | Invent a procedure absent from the index / declare a procedure "undefined" / make design decisions / stand in for execution approval |
 | **Starts when** | A symptom, failed gate, or unexpected behavior is presented |
 | **Stops when** | The symptom is absent from the index (route to `how-to` / `repo-truth`), sources conflict, or the request exceeds the permitted scope |
@@ -65,6 +65,7 @@ Three facts explain almost everything below:
 | Cannot tell which document decides an answer / `grep` drowns in mirrors and generated copies | §0 → `repo-truth` |
 | Conflicts after taking the base in, or markers inside a generated artifact / pin lockfile | §21 → `resolve-merge` |
 | `gen-*-artifacts-check` fails after a merge, in files the branch never touched | §21 → `resolve-merge` |
+| GitHub inspection or configuration opens Chrome | §22 |
 
 **When a skill owns the fix, the index names it and the section stops at that boundary.** The
 section retains the diagnosis — what the symptom means, why the gate fired, and what would be
@@ -559,6 +560,22 @@ fails in someone else's pull request.
 from the whole migration set, so two branches can each add a migration without a textual conflict and
 still leave both stale. Hand the operation to `resolve-merge`: use the pull request's `baseRefName`,
 merge rather than rebase, and pass the base explicitly during a hotfix.
+
+## 22. GitHub inspection or configuration opens Chrome
+
+1. Start in the terminal. Specify the target repository and use the dedicated `gh` subcommand
+   when available, such as `gh pr view`, `gh run view`, or `gh variable set` for an authorized
+   Actions variable change.
+2. If there is no dedicated read command, use `sh .codex/scripts/gh-read.sh api-get <path>`
+   for a permitted REST GET or `sh .codex/scripts/gh-read.sh graphql-query <query>` for a
+   permitted read-only GraphQL query. Check authentication with
+   `sh .codex/scripts/gh-read.sh auth-status` if needed.
+3. For a settings change, read the current state, use the authorized command for that operation,
+   and verify the result by reading it back. If no permitted command covers an API write,
+   report the method, endpoint, and intended change for scoped approval. Follow
+   `.codex/rules/github.rules` for API permissions.
+4. Use Chrome only for a required UI-only step. Diagnose CLI authentication and permission
+   errors in the terminal and report any remaining blocker.
 
 <!-- sample-api:begin -->
 ## 99. `sample-removal-check` fails in CI
