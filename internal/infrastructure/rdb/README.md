@@ -242,7 +242,7 @@ or the DAO, which golangci-lint checks. On top of the forms the tool allows, cod
   conditions does not fill. No subquery inside either side locks rows. `rows` uses no column of the outer table and selects a
   column that does not allow `NULL`. Use one `Union` in a query, not in a subquery or in a file that ends a query with `Count`
   or has or uses a function that builds conditions or an order. End the query with `Scan` into a slice of structs whose field
-  is tagged with the name that the `Select` of the outer side gives the column. The order is not set.
+  is tagged with the outer `Select` column name, or into `[]uuid.UUID` when both columns are non-nullable UUIDs. The order is not set.
 - To insert one row with a value that a query selects, pass `daoexpr.ValueFrom(column, rows)` to `Clauses`. `rows` has only one
   `Select`, of one column of the same database type, and a `Where` that finds at most one row. It uses no column of the
   inserted table. Write the one row as a literal with field names in `Create`, and neither
