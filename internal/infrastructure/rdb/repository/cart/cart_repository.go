@@ -53,7 +53,7 @@ func (r *repository) FindBySessionToken(ctx context.Context, token cart.SessionT
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
-	return rowToCart(row, row.Items)
+	return rowToCart(row)
 }
 
 // FindGuestCartRef は、トークンに対応するカートの ID と有効期限を取得します。
@@ -85,7 +85,7 @@ func (r *repository) FindByOwnerID(ctx context.Context, userID uuid.UUID) (*cart
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
-	return rowToCart(row, row.Items)
+	return rowToCart(row)
 }
 
 // LockByID は、カート行を悲観ロック（FOR UPDATE）して明細込みで再構築して返します。
@@ -103,7 +103,7 @@ func (r *repository) LockByID(ctx context.Context, id uuid.UUID) (*cart.Cart, er
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
-	return rowToCart(row, row.Items)
+	return rowToCart(row)
 }
 
 // LockByIDs は、カート行を ID 昇順にまとめて悲観ロック（FOR UPDATE）し、明細込みで再構築して返します。
@@ -125,7 +125,7 @@ func (r *repository) LockByIDs(ctx context.Context, ids []uuid.UUID) (cart.Carts
 
 	carts := make(cart.Carts, len(rows))
 	for i, row := range rows {
-		entity, rerr := rowToCart(row, row.Items)
+		entity, rerr := rowToCart(row)
 		if rerr != nil {
 			return nil, rerr
 		}
@@ -134,9 +134,8 @@ func (r *repository) LockByIDs(ctx context.Context, ids []uuid.UUID) (cart.Carts
 	return carts, nil
 }
 
-// CreateOwnerIfAbsent は、所有者のカートが無ければ空のカートを 1 件登録し、確定した行を返します。
-// 一意インデックスが単一文の中で裁定するため、既にある場合も一意制約違反を上げず、既存の行が返ります。
-// 明細は書きません（作るのは空のカートだけです）。
+// CreateOwnerIfAbsent は、所有者のカートが無ければ空のカートを登録し、確定したカートを明細込みで返します。
+// 既にある場合はそのカートを返します。明細は書き込みません。
 // 返るカートの行は tx の終わりまでロックされるため、呼び出し側は LockByID を重ねずに更新できます。
 func (r *repository) CreateOwnerIfAbsent(ctx context.Context, c *cart.Cart) (*cart.Cart, error) {
 	ctx, endSpan := r.tracer.Start(ctx)
@@ -146,7 +145,18 @@ func (r *repository) CreateOwnerIfAbsent(ctx context.Context, c *cart.Cart) (*ca
 	if err != nil {
 		return nil, err
 	}
-	return r.reconstruct(ctx, row)
+
+	q := query.Use(driver.Gorm(ctx, r.db))
+	items, err := q.CartItem.WithContext(driver.WithQueryName(ctx, "cart.find_items")).
+		Where(q.CartItem.CartID.Eq(row.ID)).
+		Order(q.CartItem.AddedAt, q.CartItem.ID).
+		Find()
+	if err != nil {
+		return nil, pgerror.NormalizeError(err)
+	}
+
+	row.Items = items
+	return rowToCart(row)
 }
 
 // EnsureOwnerCartID は、所有者のカートを確保し、確定した ID を返します。
@@ -330,22 +340,8 @@ func (r *repository) ensureOwnerCartRow(ctx context.Context, c *cart.Cart) (*mod
 	return row, nil
 }
 
-// reconstruct は、カート行と明細行から集約を再構築します。
-func (r *repository) reconstruct(ctx context.Context, row *model.Cart) (*cart.Cart, error) {
-	q := query.Use(driver.Gorm(ctx, r.db))
-	itemRows, err := q.CartItem.WithContext(driver.WithQueryName(ctx, "cart.find_items")).
-		Where(q.CartItem.CartID.Eq(row.ID)).
-		Order(q.CartItem.AddedAt, q.CartItem.ID).
-		Find()
-	if err != nil {
-		return nil, pgerror.NormalizeError(err)
-	}
-
-	return rowToCart(row, itemRows)
-}
-
-func rowToCart(row *model.Cart, itemRows []*model.CartItem) (*cart.Cart, error) {
-	items, err := toCartItems(itemRows)
+func rowToCart(row *model.Cart) (*cart.Cart, error) {
+	items, err := toCartItems(row.Items)
 	if err != nil {
 		return nil, err
 	}
