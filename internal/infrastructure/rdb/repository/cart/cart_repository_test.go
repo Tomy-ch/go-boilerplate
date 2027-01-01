@@ -1248,6 +1248,54 @@ func Test_repository_Update(t *testing.T) {
 			})
 		})
 
+		t.Run("既存と新規の明細を1文で保存し不要な明細を削除する", func(t *testing.T) {
+			t.Parallel()
+
+			testkit.HoldSuiteSerialization(t, testDB)
+			var queries []testkit.ObservedQuery
+			db := testkit.NewObservedTestDB(t, func(q testkit.ObservedQuery) { queries = append(queries, q) })
+			observedRepo := New(db, observability.NewNoopTracerFactory(t))
+			err := newTxManager(t, db).Do(t.Context(), func(ctx context.Context) error {
+				kept := insertProduct(ctx, t, db, "c5000000-0000-4000-8000-000000000051")
+				removed := insertProduct(ctx, t, db, "c5000000-0000-4000-8000-000000000052")
+				added := insertProduct(ctx, t, db, "c5000000-0000-4000-8000-000000000053")
+				c := newGuestCart(t, "upbatch")
+				keptID := mustNewUUID(t)
+				require.NoError(t, c.SetItem(domaincart.SetItemAttributes{ItemID: keptID, ProductID: kept, Quantity: 1}, baseTime))
+				require.NoError(t, c.SetItem(domaincart.SetItemAttributes{ItemID: mustNewUUID(t), ProductID: removed, Quantity: 2}, baseTime))
+				require.NoError(t, observedRepo.Create(ctx, c))
+
+				changedAt := baseTime.Add(time.Minute)
+				addedID := mustNewUUID(t)
+				require.NoError(t, c.SetItem(domaincart.SetItemAttributes{ItemID: mustNewUUID(t), ProductID: kept, Quantity: 3}, changedAt))
+				require.NoError(t, c.RemoveItem(removed))
+				require.NoError(t, c.SetItem(domaincart.SetItemAttributes{ItemID: addedID, ProductID: added, Quantity: 4}, changedAt))
+
+				queries = nil
+				require.NoError(t, observedRepo.Update(ctx, c))
+				assert.Equal(t, []testkit.ObservedQuery{
+					{Name: "cart.update", Status: "success"},
+					{Name: "cart.upsert_item", Status: "success"},
+					{Name: "cart.delete_items_except", Status: "success"},
+				}, queries)
+
+				result, err := observedRepo.FindBySessionToken(ctx, *c.SessionToken())
+				require.NoError(t, err)
+				items := result.Items()
+				require.Len(t, items, 2)
+				assert.Equal(t, keptID, items[0].ID())
+				assert.Equal(t, kept, items[0].ProductID())
+				assert.Equal(t, 3, items[0].Quantity())
+				assert.Equal(t, baseTime, items[0].AddedAt().UTC())
+				assert.Equal(t, addedID, items[1].ID())
+				assert.Equal(t, added, items[1].ProductID())
+				assert.Equal(t, 4, items[1].Quantity())
+				assert.Equal(t, changedAt, items[1].AddedAt().UTC())
+				return errRollbackRaceTx
+			})
+			require.ErrorIs(t, err, errRollbackRaceTx)
+		})
+
 		t.Run("明細の置換で追加日時を保持する", func(t *testing.T) {
 			t.Parallel()
 

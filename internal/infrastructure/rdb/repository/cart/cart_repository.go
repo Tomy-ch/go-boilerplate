@@ -216,13 +216,26 @@ func (r *repository) Update(ctx context.Context, c *cart.Cart) error {
 	}
 
 	items := c.Items()
+	rows := make([]*model.CartItem, len(items))
 	productIDs := make([]uuid.UUID, len(items))
 	for i, item := range items {
-		quantity, cerr := safecast.IntToInt32(item.Quantity())
-		if cerr != nil {
-			return xerrors.Wrap(cerr, "invalid cart item quantity")
+		quantity, err := safecast.IntToInt32(item.Quantity())
+		if err != nil {
+			return xerrors.Wrap(err, "invalid cart item quantity")
 		}
-		uerr := q.CartItem.WithContext(driver.WithQueryName(ctx, "cart.upsert_item")).
+		rows[i] = &model.CartItem{
+			ID:            item.ID(),
+			CartID:        c.ID(),
+			ProductID:     item.ProductID(),
+			Quantity:      quantity,
+			LastSeenPrice: lastSeenPriceValue(item),
+			AddedAt:       item.AddedAt(),
+		}
+		productIDs[i] = item.ProductID()
+	}
+
+	if len(productIDs) > 0 {
+		err := q.CartItem.WithContext(driver.WithQueryName(ctx, "cart.upsert_item")).
 			Omit(q.CartItem.CreatedAt, q.CartItem.UpdatedAt).
 			Clauses(clause.OnConflict{
 				OnConstraint: "cart_items_cart_id_product_id_unique",
@@ -232,21 +245,10 @@ func (r *repository) Update(ctx context.Context, c *cart.Cart) error {
 					"updated_at":      field.NewTime("", "").Now(),
 				}),
 			}).
-			Create(&model.CartItem{
-				ID:            item.ID(),
-				CartID:        c.ID(),
-				ProductID:     item.ProductID(),
-				Quantity:      quantity,
-				LastSeenPrice: lastSeenPriceValue(item),
-				AddedAt:       item.AddedAt(),
-			})
-		if uerr != nil {
-			return pgerror.NormalizeError(uerr)
+			Create(rows...)
+		if err != nil {
+			return pgerror.NormalizeError(err)
 		}
-		productIDs[i] = item.ProductID()
-	}
-
-	if len(productIDs) > 0 {
 		_, derr := q.CartItem.WithContext(driver.WithQueryName(ctx, "cart.delete_items_except")).
 			Where(q.CartItem.CartID.Eq(c.ID()), q.CartItem.ProductID.NotIn(productIDs...)).
 			Delete()
