@@ -441,6 +441,50 @@ func TestDatabaseConfig_PingTimeout(t *testing.T) {
 	})
 }
 
+func TestDatabaseConfig_ExplainEnabled(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("指定しなければ無効", func(t *testing.T) {
+			t.Parallel()
+
+			cfg := buildConfig(mockLoader(t), nil)
+			assert.False(t, NewDatabaseConfig(cfg).ExplainEnabled())
+		})
+
+		t.Run("設定された有効フラグを返す", func(t *testing.T) {
+			t.Parallel()
+
+			loader := mockLoader(t)
+			loader.Database.ExplainEnabled = true
+			cfg := buildConfig(loader, nil)
+			assert.True(t, NewDatabaseConfig(cfg).ExplainEnabled())
+		})
+	})
+}
+
+func TestDatabaseConfig_ExplainUntil(t *testing.T) {
+	t.Parallel()
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("期限が指定されていなければ空を返す", func(t *testing.T) {
+			t.Parallel()
+			cfg := buildConfig(mockLoader(t), nil)
+			assert.Empty(t, NewDatabaseConfig(cfg).ExplainUntil())
+		})
+
+		t.Run("設定された期限を返す", func(t *testing.T) {
+			t.Parallel()
+			loader := mockLoader(t)
+			loader.Database.ExplainUntil = "2027-01-02T00:00:00Z"
+			assert.Equal(t, loader.Database.ExplainUntil, NewDatabaseConfig(buildConfig(loader, nil)).ExplainUntil())
+		})
+	})
+}
+
 func TestDatabaseConfig_SlowQueryWarnThreshold(t *testing.T) {
 	t.Parallel()
 	t.Run("正常系", func(t *testing.T) {

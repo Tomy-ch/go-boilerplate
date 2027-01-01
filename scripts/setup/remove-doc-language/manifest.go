@@ -690,7 +690,7 @@ func docReplacements() []replacement {
 		),
 		forFile(gitleaksIgnore, anyLanguage,
 			drop(envReadmeJaKey+"258\n"),
-			drop(envReadmeJaKey+"259\n"),
+			drop(envReadmeJaKey+"261\n"),
 			drop(envReadmeJaKey+"217\n"),
 			drop(envReadmeJaKey+"219\n"),
 			drop(envReadmeJaKey+"245\n"),
@@ -701,8 +701,8 @@ func docReplacements() []replacement {
 				envReadmeKey+"259",
 			),
 			swap(
-				envReadmeKey+"261",
-				envReadmeKey+"260",
+				envReadmeKey+"263",
+				envReadmeKey+"262",
 			),
 			swap(
 				envReadmeKey+"219",
@@ -715,8 +715,8 @@ func docReplacements() []replacement {
 				envReadmeKey+"257",
 			),
 			swap(
-				envReadmeKey+"261",
-				envReadmeKey+"258",
+				envReadmeKey+"263",
+				envReadmeKey+"260",
 			),
 			swap(
 				envReadmeKey+"219",

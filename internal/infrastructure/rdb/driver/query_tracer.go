@@ -30,6 +30,7 @@ type queryLogData struct {
 	args         []any
 	start        time.Time
 	parentSpanID string
+	backendPID   uint32
 }
 
 // queryTracer は、span(otelpgx) に加え、正常終了(Info)・スロー(Warn)・エラー(Error)のログを
@@ -69,11 +70,16 @@ func (t *queryTracer) TraceQueryStart(
 ) context.Context {
 	parentSpanID := observability.SpanIDFromContext(ctx)
 	ctx = t.Tracer.TraceQueryStart(ctx, conn, data)
+	var backendPID uint32
+	if conn != nil && conn.PgConn().CustomData()[explainConnectionKey] == true {
+		backendPID = conn.PgConn().PID()
+	}
 	return context.WithValue(ctx, queryLogKey{}, queryLogData{
 		sql:          data.SQL,
 		args:         withoutResultFormats(data.Args),
 		start:        time.Now(),
 		parentSpanID: parentSpanID,
+		backendPID:   backendPID,
 	})
 }
 
@@ -176,7 +182,7 @@ func (t *queryTracer) endFields(
 		args = nil
 	}
 
-	return t.lf.BuildSQLEndFields(logging.SQLFieldsEndInput{
+	fields := t.lf.BuildSQLEndFields(logging.SQLFieldsEndInput{
 		Layer:        queryTracerLayer,
 		PkgName:      queryTracerPkg,
 		EventAt:      time.Now(),
@@ -186,4 +192,8 @@ func (t *queryTracer) endFields(
 		Err:          err,
 		ParentSpanID: ld.parentSpanID,
 	})
+	if ld.backendPID != 0 {
+		fields = append(fields, logging.Int("db_backend_pid", int(ld.backendPID)))
+	}
+	return fields
 }

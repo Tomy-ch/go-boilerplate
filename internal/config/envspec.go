@@ -208,6 +208,8 @@ type databaseEnv struct {
 	SSLMode                string        `env:"SSL_MODE,required"`
 	PingTimeout            time.Duration `env:"PING_TIMEOUT,required"`
 	SlowQueryWarnThreshold time.Duration `env:"SLOW_QUERY_WARN_THRESHOLD" envDefault:"500ms"`
+	ExplainEnabled         bool          `env:"EXPLAIN_ENABLED"           envDefault:"false"`
+	ExplainUntil           string        `env:"EXPLAIN_UNTIL"             envDefault:""`
 	StatementTimeout       time.Duration `env:"STATEMENT_TIMEOUT"         envDefault:"30s"`
 	LockTimeout            time.Duration `env:"LOCK_TIMEOUT"              envDefault:"10s"`
 	TxMaxRetries           int           `env:"TX_MAX_RETRIES"            envDefault:"3"`

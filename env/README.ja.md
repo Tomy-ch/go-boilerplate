@@ -110,6 +110,8 @@ PostgreSQL への接続には、アプリケーションもマイグレーショ
 |DB_SSL_MODE|SSL設定|string|disable|本番はrequire推奨。Injected at deploy time — `dev` / `stg` / `prd` はデプロイ時に注入|
 |DB_PING_TIMEOUT|接続確認タイムアウト|duration|5s|Per-environment value — `local` は DB が同一の compose サービスにあり、ping が遅いことは起動不全を意味するため、早く落として顕在化させる `5s`。`ci` / `dast` は 1 つのインスタンスへ多数のテストプロセスが同時にプールを張るため、順番待ちしているだけの接続を「DB が落ちている」と読み違えないよう、その競合を吸収するマージンとして意図的に置いた `30s`（他のタイムアウトから導出した値ではない）。`dev` 以降はネットワーク越しのマネージド DB で一時的な遅延がありうるため `10s`|
 |DB_SLOW_QUERY_WARN_THRESHOLD|遅延クエリ警告閾値|duration|500ms|Code default `500ms`。observability連携|
+|DB_EXPLAIN_ENABLED|PostgreSQL の実行計画を記録する|bool|false|Code default `false`。[実行計画の診断](../internal/infrastructure/rdb/driver/README.md#query-plans)向けに設定したインスタンスで有効にする|
+|DB_EXPLAIN_UNTIL|実行計画の記録を終了する RFC 3339 形式の時刻|string||Code default は空。`prd` で診断を有効にするときは必須。現在から1時間以内の絶対時刻を指定する。診断中の計画記録には `DB_SLOW_QUERY_WARN_THRESHOLD` を使う|
 |DB_STATEMENT_TIMEOUT|SQL 文ごとの実行時間上限（`statement_timeout`）|duration|30s|Code default `30s`。ctx を無視する query への SQL 層 backstop。0 は設定を送らず、DB かロールの既定に従う。負の値と 1ms 未満の端数では起動に失敗する|
 |DB_LOCK_TIMEOUT|ロック獲得待ちの上限（`lock_timeout`）|duration|10s|Code default `10s`。長時間ロック待ちへの backstop。0 は設定を送らず、DB かロールの既定に従う。負の値と 1ms 未満の端数では起動に失敗する|
 |DB_TX_MAX_RETRIES|serialization failure / deadlock 時に tx を実行する最大回数。最初の 1 回を含む|int|3|Code default `3`。`1` でリトライ無効。`0` 以下は既定値を使う|
