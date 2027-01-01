@@ -22,8 +22,6 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-const purchaseNotFoundMessage = "purchase not found"
-
 type repository struct {
 	db     driver.DatabaseDriver
 	tracer observability.LayerTracer
@@ -91,28 +89,23 @@ func (r *repository) FindByID(ctx context.Context, id uuid.UUID) (*purchase.Purc
 	return rowToPurchase(row)
 }
 
-// LockByCode は、購入コードで引いた購入行のみ悲観ロックし、その後に読み直した内容を明細込みで再構築して返します。
+// LockByCode は、購入コードで特定した購入行だけを悲観ロックし、明細込みで再構築して返します。
 // 存在しない場合は NotFound を返します。
 func (r *repository) LockByCode(ctx context.Context, code string) (*purchase.Purchase, error) {
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
 	q := query.Use(driver.Gorm(ctx, r.db))
-	rows, err := q.Purchase.WithContext(driver.WithQueryName(ctx, "purchase.lock_by_code")).
-		Select(q.Purchase.ID).
+	row, err := q.Purchase.WithContext(driver.WithQueryName(ctx, "purchase.lock_by_code")).
+		Preload(q.Purchase.Status, q.Purchase.Details.Order(q.PurchaseDetail.ID)).
 		Where(q.Purchase.Code.Eq(code)).
 		Clauses(clause.Locking{Strength: "UPDATE"}).
-		Find()
+		Take()
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
-	if len(rows) == 0 {
-		return nil, xerrors.Wrap(apperror.ErrNotFound, purchaseNotFoundMessage)
-	}
 
-	// 状態のマスタとの結合を、ロックの文に含めてはならない。ロックを待つ間に status_id が変わると、
-	// PostgreSQL は待つ前に読んだマスタの行で結合を判定し直し、購入が在るのに 0 行を返す。
-	return r.FindByID(ctx, rows[0].ID)
+	return rowToPurchase(row)
 }
 
 // UpdatePaid は、購入の状態更新（status_id / paid_at）を渡された tx 内で実行します。

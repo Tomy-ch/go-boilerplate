@@ -505,6 +505,34 @@ func Test_repository_LockByCode(t *testing.T) {
 				assert.Equal(t, paidAt.UTC(), got.PaidAt().UTC())
 			})
 		})
+
+		t.Run("ロックした購入を読み直さずに状態と明細を3文で取得する", func(t *testing.T) {
+			t.Parallel()
+
+			testkit.HoldSuiteSerialization(t, testDB)
+			var queries []testkit.ObservedQuery
+			db := testkit.NewObservedTestDB(t, func(q testkit.ObservedQuery) { queries = append(queries, q) })
+			observedRepo := New(db, observability.NewNoopTracerFactory(t))
+
+			err := newTxManager(t, db).Do(t.Context(), func(ctx context.Context) error {
+				id, code, productID := insertPurchaseWithDetail(ctx, t, db, "f1000000-0000-4000-8000-000000000002")
+
+				queries = nil
+				got, err := observedRepo.LockByCode(ctx, code)
+				require.NoError(t, err)
+				assert.Equal(t, id, got.ID())
+				assert.Equal(t, domainpurchase.StatusUnprocessed.Code(), got.StatusCode())
+				require.Len(t, got.Details(), 1)
+				assert.Equal(t, productID, got.Details()[0].ProductID())
+				assert.Equal(t, []testkit.ObservedQuery{
+					{Name: "purchase.lock_by_code", Status: "success"},
+					{Name: "purchase.lock_by_code", Status: "success"},
+					{Name: "purchase.lock_by_code", Status: "success"},
+				}, queries)
+				return errRollbackTx
+			})
+			require.ErrorIs(t, err, errRollbackTx)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
