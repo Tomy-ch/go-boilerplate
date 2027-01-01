@@ -352,6 +352,26 @@ func Test_repository_FindDetailByID(t *testing.T) {
 			assert.True(t, pgerror.IsLockNotAvailable(err))
 		})
 
+		t.Run("明細の単価が負値なら詳細を返さずErrInternalを返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				productID := mustParse(t, "ef000000-0000-4000-8000-000000000008")
+				insertProductRow(ctx, t, testDB, productID, 20)
+				purchaseID := purchasefixture.InsertPurchase(ctx, t, testDB, purchasefixture.Purchase{
+					SubtotalAmount: 160000, TaxAmount: 16000, ShippingFee: 500, TotalAmount: 176500,
+				})
+				detailID := purchasefixture.InsertPurchaseDetail(ctx, t, testDB, purchasefixture.PurchaseDetail{
+					PurchaseID: purchaseID, ProductID: productID, Quantity: 2, UnitPrice: decimal.FromInt(80000),
+				})
+				makeUnitPriceNegative(ctx, t, testDB, detailID)
+
+				got, err := repo.FindDetailByID(ctx, purchaseID)
+				require.ErrorIs(t, err, apperror.ErrInternal)
+				assert.Nil(t, got)
+			})
+		})
+
 		t.Run("存在しないIDの場合はNotFoundを返す", func(t *testing.T) {
 			t.Parallel()
 
@@ -1317,10 +1337,17 @@ func Test_repository_loadPurchaseWithDetails(t *testing.T) {
 				insertStoredPurchase(ctx, t, db, other, newStoredPurchase(t, "details-other"), otherDetail)
 
 				queries = nil
-				row, details, err := repo.loadPurchaseWithDetails(ctx, target)
+				row, err := repo.loadPurchaseWithDetails(ctx, target)
 				require.NoError(t, err)
 				assert.Equal(t, target, row.ID)
-				assert.Equal(t, []storedDetail{first, second}, snapshotDetails(details))
+				details := make([]storedDetail, len(row.Details))
+				for i, detail := range row.Details {
+					details[i] = storedDetail{
+						ID: detail.ID, ProductID: detail.ProductID,
+						Quantity: int(detail.Quantity), UnitPrice: detail.UnitPrice.String(),
+					}
+				}
+				assert.Equal(t, []storedDetail{first, second}, details)
 				assertPurchaseReadQueries(t, queries)
 				return errRollbackTx
 			})

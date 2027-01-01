@@ -341,7 +341,7 @@ func Test_checker_scanUUIDs(t *testing.T) {
 		t.Parallel()
 
 		t.Run("UUID 列をスライスへ直接受け取る", produces(ids+outbox("Select(q.Outbox.MessageID).Scan(&projectedIDs)"), ""))
-		t.Run("重複を除いた UUID 列を受け取る", produces(ids+outbox("Distinct(q.Outbox.MessageID).Scan(&projectedIDs)"), ""))
+		t.Run("Distinct で選ぶ UUID 列を受け取れる", produces(ids+outbox("Distinct(q.Outbox.MessageID).Scan(&projectedIDs)"), ""))
 		t.Run("UNION の UUID 列を受け取る", produces(ids+outbox(
 			"Select(q.Outbox.MessageID).Where(q.Outbox.ID.Eq(1)).Clauses(daoexpr.Union(q.IdempotencyKey.WithContext(ctx)."+
 				"Select(q.IdempotencyKey.ID).Where(q.IdempotencyKey.Scope.Eq(name)))).Scan(&projectedIDs)",
@@ -351,11 +351,26 @@ func Test_checker_scanUUIDs(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("選択列が無いと UUID スライスへ受け取れない", produces(ids+outbox("Scan(&projectedIDs)"), ruleScan))
 		t.Run("UUID 以外の列を受け取る", produces(ids+outbox("Select(q.Outbox.ID).Scan(&projectedIDs)"), ruleScan))
 		t.Run("2 列を受け取る", produces(ids+outbox("Select(q.Outbox.MessageID,q.Outbox.ID).Scan(&projectedIDs)"), ruleScan))
 		t.Run("LEFT JOIN の UUID 列を受け取る", produces(ids+outbox(
 			"LeftJoin(q.IdempotencyKey,q.IdempotencyKey.ID.EqCol(q.Outbox.MessageID)).Select(q.IdempotencyKey.ID).Scan(&projectedIDs)",
 		), ruleScan))
+		t.Run("NULL を許す UUID 列を受け取れない", func(t *testing.T) {
+			t.Parallel()
+
+			c, expressions := newChecker(t, "&[]uuid.UUID{}", "q.Outbox.MessageID")
+			dest, selection := expressions[0], expressions[1]
+			original := c.columnRef(selection)
+			require.NotNil(t, original)
+			nullable := *original
+			nullable.model = types.NewPointer(original.model)
+			c.op.selected = []selected{{at: selection, col: &nullable}}
+
+			require.True(t, c.scanUUIDs(dest))
+			assert.Equal(t, []string{ruleScan}, c.rules())
+		})
 		t.Run("スライスを値で渡す", produces(ids+outbox("Select(q.Outbox.MessageID).Scan(projectedIDs)"), ruleScan))
 	})
 }

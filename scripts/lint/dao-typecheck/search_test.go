@@ -548,14 +548,17 @@ func Test_checker_countWithNotExists(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("先行行が存在しない行を数える", produces(earlier+"_, "+outbox(exclusion+"Count()"), ""))
-		t.Run("同じファイルの Find でも先行行が存在しない行を読める", produces(earlier+count+"\n_, "+outbox(exclusion+"Find()"), ""))
+		t.Run("相関した NOT EXISTS を条件とする Count を許す", produces(earlier+"_, "+outbox(exclusion+"Count()"), ""))
+		t.Run("Count を使うファイルでも Find の NOT EXISTS を許す", produces(earlier+count+"\n_, "+outbox(exclusion+"Find()"), ""))
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
 		t.Run("列の比較を直接否定して数えない", produces("_, "+outbox("Not(q.Outbox.ID.Eq(1)).Count()"), ruleMethod))
+		t.Run("Not に条件を2件渡して数えない", produces(earlier+"_, "+outbox(
+			strings.TrimSuffix(exclusion, ").")+", q.Outbox.ID.Eq(1)).Count()",
+		), ruleMethod))
 		t.Run("否定した副問い合わせを削除条件に使わない", produces(earlier+count+"\n_, "+outbox(exclusion+"Delete()"), ruleMethod))
 		t.Run("検索の副問い合わせでは Not を使わない", produces(earlier+count+"\n_, "+outbox(
 			`Where(gen.Exists(q.RealtimeStreamSequence.WithContext(ctx).Not(gen.Exists(earlier.WithContext(ctx).Where(earlier.ID.EqCol(q.Outbox.ID)))))).Find()`), ruleMethod))
