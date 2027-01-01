@@ -1523,14 +1523,15 @@ func Test_toFeedReadModel(t *testing.T) {
 			statusID := mustParseUUID(t, "e3000000-0000-4000-8000-0000000000a1")
 			orderedAt := time.Date(2026, time.July, 1, 12, 0, 0, 0, time.UTC)
 
+			purchase := model.Purchase{
+				ID:          id,
+				Code:        "feed-code-1",
+				TotalAmount: 176500,
+				OrderedAt:   orderedAt,
+				StatusID:    statusID,
+			}
 			item := toFeedReadModel(feedRow{
-				Purchase: model.Purchase{
-					ID:          id,
-					Code:        "feed-code-1",
-					TotalAmount: 176500,
-					OrderedAt:   orderedAt,
-					StatusID:    statusID,
-				},
+				Purchase:      purchase,
 				StatusCode:    statusUnprocessedCode,
 				StatusName:    statusUnprocessedName,
 				FirstItemName: "ワイヤレスイヤホン",
@@ -1570,12 +1571,13 @@ func Test_toFeedReadModels(t *testing.T) {
 			t.Parallel()
 
 			orderedAt := time.Date(2026, time.July, 1, 12, 0, 0, 0, time.UTC)
+			purchase := model.Purchase{
+				Code:        "feed-code-1",
+				TotalAmount: 176500,
+				OrderedAt:   orderedAt,
+			}
 			row := feedRow{
-				Purchase: model.Purchase{
-					Code:        "feed-code-1",
-					TotalAmount: 176500,
-					OrderedAt:   orderedAt,
-				},
+				Purchase:      purchase,
 				StatusCode:    statusUnprocessedCode,
 				StatusName:    statusUnprocessedName,
 				FirstItemName: defaultProductName,
