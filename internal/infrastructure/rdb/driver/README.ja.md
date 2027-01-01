@@ -62,6 +62,35 @@ context を共有します）。さらに `pgxpool` はプール生成の直後�
 到達不能なのではなく順番待ちで予算を使い切ることがあります。この形の負荷では失敗を「DB が落ちている」と
 読まず、`DBCONN_MIN_CONNS` / `DB_PING_TIMEOUT` を環境ごとに調整してください（`env/README.md` 参照）。
 
+### クエリの実行計画
+
+`DB_EXPLAIN_ENABLED=true` を指定すると、そのインスタンスのプールを通る SQL の
+実行計画を記録します。GORM の `Preload` が別に発行する SQL も対象です。既定値は `false` です。
+
+本番で診断用インスタンスを起動するときは、`DB_EXPLAIN_UNTIL` に現在から1時間以内の
+RFC 3339 形式の終了時刻を指定します。期限がある場合、PostgreSQL は
+`DB_SLOW_QUERY_WARN_THRESHOLD` 以上の SQL の計画を記録します。閾値の既定値は
+`500ms` で、ミリ秒単位の正整数が必要です。計測負荷を抑えるため、計画ノード単位の
+時間計測は無効にします。期限後、プールは診断用の接続を貸し出さなくなります。
+すでに貸し出した接続で実行中の処理やトランザクションは、診断が有効なまま終わることがあります。
+期限を過ぎて再起動した場合は診断が無効な状態で起動します。
+`local`、`ci`、`test`、`dev`、`stg` で終了時刻を省略すると、所要時間にかかわらず計画を記録します。
+
+診断用の接続で [`auto_explain`](https://www.postgresql.org/docs/18/auto-explain.html) が
+事前にロードされるよう PostgreSQL を設定します。接続ロールには
+`auto_explain.log_min_duration`、`log_analyze`、`log_buffers`、`log_parameter_max_length`、
+`log_format`、`log_level` と、期限付きの接続では `log_timing` の設定権限も必要です。
+モジュールがロードされていない場合や PostgreSQL が設定を拒否した場合は、診断用接続の確立に失敗します。
+診断期間外の接続では、サーバー側の実行計画ログを既定で無効にしてください。
+
+PostgreSQL のサーバーログに JSON の計画、全体の実行時間、実測行数、バッファ使用量が出ます。
+トレースから探す場合、`trace_id` または `span_id` でアプリのクエリログを見つけ、
+`db_backend_pid` とクエリ終了時刻で同じ DB インスタンスのログを照合します。
+テキストログの場合、PostgreSQL の
+[`log_line_prefix`](https://www.postgresql.org/docs/18/runtime-config-logging.html#GUC-LOG-LINE-PREFIX) に
+PID と時刻を含めてください。バインドパラメーターの一覧を無効にしても計画に SQL テキストや
+述語の値が含まれる場合があるため、ログの閲覧権限を制限してください。
+
 ## DatabaseDriver
 
 `DatabaseDriver` は `pgxpool.Pool` を抽象化したインターフェースです。

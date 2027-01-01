@@ -83,6 +83,10 @@ func openPool(
 	// SQL 層の backstop。ctx を無視する runaway query / 長時間ロック待ちを Postgres 側で打ち切る。
 	applyDBTimeouts(poolCfg, dbCfg.StatementTimeout(), dbCfg.LockTimeout())
 
+	if dbCfg.ExplainEnabled() {
+		configureExplainPool(poolCfg, dbCfg.ExplainUntil(), dbCfg.SlowQueryWarnThreshold())
+	}
+
 	if tracer != nil {
 		poolCfg.ConnConfig.Tracer = tracer
 	}

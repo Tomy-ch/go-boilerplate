@@ -415,6 +415,15 @@ func Test_validateConfig(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("本番環境で実行計画の終了時刻がなければ拒否する", func(t *testing.T) {
+			t.Parallel()
+			cfg := mockLoader(t)
+			cfg.App.Env = EnvProduction
+			cfg.Database.ExplainEnabled = true
+
+			require.ErrorContains(t, validateConfig(cfg), "DB_EXPLAIN_UNTIL")
+		})
+
 		t.Run("アプリケーション設定でエラーが発生する場合、エラーが返されること", func(t *testing.T) {
 			t.Parallel()
 			cfg := mockLoader(t)
@@ -469,6 +478,37 @@ func Test_validateConfig(t *testing.T) {
 			require.ErrorIs(t, err, ErrInvalidMetricsPortRange)
 		})
 	})
+}
+
+func Test_validateExplainConfig(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	for _, tc := range []struct {
+		name      string
+		enabled   bool
+		until     time.Time
+		threshold time.Duration
+		wantError string
+	}{
+		{name: "無効なら終了時刻なしで起動できる"},
+		{name: "期限付きで起動できる", enabled: true, until: now.Add(30 * time.Minute), threshold: time.Millisecond},
+		{name: "期限後も起動できる", enabled: true, until: now.Add(-time.Minute), threshold: time.Millisecond},
+		{name: "許容時間を超えた期限を拒否する", enabled: true, until: now.Add(2 * time.Hour), threshold: time.Millisecond, wantError: "DB_EXPLAIN_UNTIL"},
+		{name: "閾値なしでの有効化を拒否する", enabled: true, until: now.Add(30 * time.Minute), wantError: "DB_SLOW_QUERY_WARN_THRESHOLD"},
+		{name: "ミリ秒未満の端数を拒否する", enabled: true, until: now.Add(30 * time.Minute), threshold: 1500 * time.Microsecond, wantError: "DB_SLOW_QUERY_WARN_THRESHOLD"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			err := validateExplainConfig(EnvProduction, databaseEnv{
+				ExplainEnabled: tc.enabled, ExplainUntil: tc.until, SlowQueryWarnThreshold: tc.threshold,
+			})
+			if tc.wantError != "" {
+				require.ErrorContains(t, err, tc.wantError)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
 }
 
 //nolint:paralleltest // embeddedAppEnv パッケージ変数を操作するため並列化不可

@@ -630,6 +630,16 @@ func Test_queryTracer_endFields(t *testing.T) {
 			// マスク時は args を nil にするため args_count フィールドが 1 つ減る。
 			assert.Len(t, masked, len(plain)-1)
 		})
+
+		t.Run("実行計画を記録する接続のPIDをログに含める", func(t *testing.T) {
+			t.Parallel()
+			qt, _ := newTestQueryTracer(t)
+			assert.NotContains(t, qt.endFields(ld, time.Millisecond, nil), logging.Int("db_backend_pid", 123))
+
+			withPID := ld
+			withPID.backendPID = 123
+			assert.Contains(t, qt.endFields(withPID, time.Millisecond, nil), logging.Int("db_backend_pid", 123))
+		})
 	})
 }
 

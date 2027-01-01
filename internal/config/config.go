@@ -2,6 +2,7 @@
 package config
 
 import (
+	"math"
 	"net"
 	"net/netip"
 	"net/url"
@@ -9,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"go-boilerplate/pkg/xerrors"
 
 	"github.com/caarlos0/env/v11"
 )
@@ -99,6 +102,9 @@ func validateConfig(cfg Loader) error {
 	}
 
 	if err := validateDatabaseConfig(cfg.Database); err != nil {
+		return err
+	}
+	if err := validateExplainConfig(cfg.App.Env, cfg.Database); err != nil {
 		return err
 	}
 
@@ -217,6 +223,29 @@ func ValidateUploadBodyLimit(srvCfg ServerConfig, objCfg ObjectStorageConfig) er
 func validateUploadBodyLimit(bodyLimitMB int, maxUploadBytes int64) error {
 	if int64(bodyLimitMB)*BytesPerMB <= maxUploadBytes {
 		return ErrBodyLimitBelowMaxUploadBytes
+	}
+	return nil
+}
+
+func validateExplainConfig(appEnv string, dbCfg databaseEnv) error {
+	if !dbCfg.ExplainEnabled {
+		return nil
+	}
+	if !slices.Contains([]string{EnvLocal, EnvCI, EnvTest, EnvDevelopment, EnvStaging, EnvProduction}, appEnv) {
+		return xerrors.Wrap(errInvalidConfig, "DB_EXPLAIN_ENABLED is not supported in this APP_ENV")
+	}
+	if dbCfg.ExplainUntil.IsZero() {
+		if appEnv == EnvProduction {
+			return xerrors.Wrap(errInvalidConfig, "DB_EXPLAIN_UNTIL is required when DB_EXPLAIN_ENABLED is true in prd")
+		}
+		return nil
+	}
+	if time.Until(dbCfg.ExplainUntil) > time.Hour {
+		return xerrors.Wrap(errInvalidConfig, "DB_EXPLAIN_UNTIL must be no more than one hour ahead")
+	}
+	threshold := dbCfg.SlowQueryWarnThreshold
+	if threshold < time.Millisecond || threshold > math.MaxInt32*time.Millisecond || threshold%time.Millisecond != 0 {
+		return xerrors.Wrap(errInvalidConfig, "DB_SLOW_QUERY_WARN_THRESHOLD must be a whole number of milliseconds in [1, 2147483647] in timed explain mode")
 	}
 	return nil
 }

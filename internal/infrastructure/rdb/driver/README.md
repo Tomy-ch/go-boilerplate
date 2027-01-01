@@ -65,6 +65,37 @@ on a database that is actually unreachable. Tune `DBCONN_MIN_CONNS` / `DB_PING_T
 environment for that shape of load rather than reading the failure as a broken database
 (see `env/README.md`).
 
+### Query plans
+
+Set `DB_EXPLAIN_ENABLED=true` to record plans for statements executed through the
+instance's pool, including the separate queries issued by GORM `Preload`. The flag
+defaults to `false`.
+
+For a production incident, set `DB_EXPLAIN_UNTIL` to an RFC 3339 time at most one hour
+ahead when starting the diagnostic instance. When this deadline is set, PostgreSQL logs
+queries at or above `DB_SLOW_QUERY_WARN_THRESHOLD` (default `500ms`, positive whole
+milliseconds required). Node timing is disabled to limit instrumentation overhead.
+After the deadline, the pool stops lending diagnostic connections. Queries on a connection
+already checked out, including work in an open transaction, can finish with diagnostics
+still active. A restart with an elapsed deadline starts with diagnostics off.
+In `local`, `ci`, `test`, `dev`, and `stg`, leaving the deadline unset records plans
+at all durations.
+
+Provision PostgreSQL to preload [`auto_explain`](https://www.postgresql.org/docs/18/auto-explain.html)
+for the diagnostic connections. The connecting role needs permission to set
+`auto_explain.log_min_duration`, `log_analyze`, `log_buffers`, `log_parameter_max_length`,
+`log_format`, `log_level`, and `log_timing` in timed sessions. An active diagnostic
+connection fails to open when the module is missing or PostgreSQL refuses its settings.
+Keep the server's default plan logging off for sessions outside this window.
+
+The PostgreSQL server log contains the JSON plan, total execution time, actual rows, and
+buffer usage. To find a plan from a trace, find its application query log by `trace_id`
+or `span_id`, then match `db_backend_pid` and the query completion time in the same DB
+instance's logs. For text logs, keep PID and timestamp in PostgreSQL's
+[`log_line_prefix`](https://www.postgresql.org/docs/18/runtime-config-logging.html#GUC-LOG-LINE-PREFIX).
+Keep access to these logs restricted. Plans can contain SQL text or predicate values even
+with the separate bind parameter list disabled.
+
 ## DatabaseDriver
 
 `DatabaseDriver` is an interface that abstracts `pgxpool.Pool`.
