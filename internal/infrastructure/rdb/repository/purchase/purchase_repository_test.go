@@ -2,6 +2,7 @@ package purchase
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -534,15 +535,23 @@ func Test_repository_LockByCode(t *testing.T) {
 				assert.Equal(t, []storedDetail{first, second}, snapshotDetails(got.Details()))
 				entries := observed.FilterMessage("DB query completed").All()
 				require.Len(t, entries, 3)
-				rootSQL := entries[0].ContextMap()[logging.RawQueryKey]
-				assert.Contains(t, rootSQL, `FROM "purchases"`)
+				tableName := func(sql string) string {
+					_, sources, found := strings.Cut(sql, " FROM ")
+					require.True(t, found, "取得元の表が見つからない SQL: %s", sql)
+					fields := strings.Fields(sources)
+					require.NotEmpty(t, fields)
+					return strings.Trim(fields[0], `"`)
+				}
+				rootSQL, _ := entries[0].ContextMap()[logging.RawQueryKey].(string)
+				assert.Equal(t, model.TableNamePurchase, tableName(rootSQL))
 				assert.Contains(t, rootSQL, "FOR UPDATE")
 				firstRelatedSQL, _ := entries[1].ContextMap()[logging.RawQueryKey].(string)
 				secondRelatedSQL, _ := entries[2].ContextMap()[logging.RawQueryKey].(string)
-				relatedSQL := firstRelatedSQL + "\n" + secondRelatedSQL
-				assert.Contains(t, relatedSQL, `FROM "purchase_details"`)
-				assert.Contains(t, relatedSQL, `FROM "purchase_statuses"`)
-				assert.NotContains(t, relatedSQL, `"purchases"`)
+				assert.ElementsMatch(t,
+					[]string{model.TableNamePurchaseDetail, model.TableNamePurchaseStatus},
+					[]string{tableName(firstRelatedSQL), tableName(secondRelatedSQL)},
+				)
+				assert.NotContains(t, firstRelatedSQL+"\n"+secondRelatedSQL, `"purchases"`)
 				return errRollbackTx
 			})
 			require.ErrorIs(t, err, errRollbackTx)
