@@ -339,21 +339,15 @@ func (r *repository) FindUserIDsWithPurchases(ctx context.Context, userIDs []uui
 	defer endSpan()
 
 	q := query.Use(driver.Gorm(ctx, r.db))
-	var rows []struct {
-		UserID uuid.UUID `gorm:"column:user_id"`
-	}
+	ids := make([]uuid.UUID, 0)
 	err := q.Purchase.WithContext(driver.WithQueryName(ctx, "purchase.find_user_ids_with_purchases")).
 		Distinct(q.Purchase.UserID).
 		Where(daoexpr.EqAny(q.Purchase.UserID, userIDs)).
-		Scan(&rows)
+		Scan(&ids)
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
 
-	ids := make([]uuid.UUID, len(rows))
-	for i, row := range rows {
-		ids[i] = row.UserID
-	}
 	return ids, nil
 }
 

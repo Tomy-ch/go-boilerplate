@@ -183,6 +183,8 @@ DAO の使い方は `make go-dao-typecheck-ci` が検査します。GORM と DAO
 - 結合した列に独自の投影が必要なときは、`Select` で選び（必要なら英字・数字・`_` で 63 文字までの定数の `As` で名付け）、同じ列と型だけを持ち、タグが `gorm:"column:..."` だけの構造体へ
   `Scan(&rows)` の形で読む。
   `ALL` を受け取るには、生成されたモデルを、公開された名前のまま埋め込む。
+- ID だけを取得するときは、NULL にならない UUID 列を 1 つ `Select` または `Distinct` し、
+  `[]uuid.UUID` に `Scan(&ids)` で受ける。両側の列が `Union` の条件を満たせば、`Union` でも使える。
 - 重複を除いて読むときは、`Select` の代わりに 1 つの `Distinct` に列を書き、`Scan` で終える。ほかには `Join` と `Where` だけを使い、
   副問い合わせでは使わない。
 - 件数と合計は、`列.Count().As(名前)`・`列.Distinct().Count().As(名前)`・`列.Sum().As(名前)` を `Select` で選び、`Scan` で、

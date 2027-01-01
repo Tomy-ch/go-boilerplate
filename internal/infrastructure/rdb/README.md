@@ -213,6 +213,8 @@ or the DAO, which golangci-lint checks. On top of the forms the tool allows, cod
 - When the query needs a custom projection of joined columns, `Select` them, naming a column with a constant `As` of up to 63 letters, digits and
   `_` where needed, and `Scan(&rows)` into a struct that has exactly those columns, with the same types and only a `gorm:"column:..."` tag. Embed the
   generated model under its exported name to receive `ALL`.
+- For an ID-only projection, `Select` or `Distinct` one UUID column that cannot be NULL and use
+  `Scan(&ids)` with `[]uuid.UUID`. This also works with `Union` when both columns meet its rules.
 - To read rows without duplicates, name the columns in one `Distinct` in place of `Select`, and end the query with `Scan`. Use
   only `Join` and `Where` with it, and not in a subquery.
 - To count or add up, `Select` `column.Count().As(name)`, `column.Distinct().Count().As(name)` or

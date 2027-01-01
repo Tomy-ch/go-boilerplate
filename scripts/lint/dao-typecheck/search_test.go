@@ -559,8 +559,8 @@ func Test_checker_countWithNotExists(t *testing.T) {
 		t.Run("否定した副問い合わせを削除条件に使わない", produces(earlier+count+"\n_, "+outbox(exclusion+"Delete()"), ruleMethod))
 		t.Run("検索の副問い合わせでは Not を使わない", produces(earlier+count+"\n_, "+outbox(
 			`Where(gen.Exists(q.RealtimeStreamSequence.WithContext(ctx).Not(gen.Exists(earlier.WithContext(ctx).Where(earlier.ID.EqCol(q.Outbox.ID)))))).Find()`), ruleMethod))
-		t.Run("否定して絞った結果を Distinct で受けない", produces(earlier+count+"\nvar ids []struct { ID int64 `gorm:\"column:id\"` }\n"+
-			outbox("Distinct(q.Outbox.ID)."+exclusion+"Scan(&ids)"), ruleDistinct))
+		t.Run("否定して絞った結果を Distinct で受けない", produces(earlier+count+"\nvar projectedIDs []struct { ID int64 `gorm:\"column:id\"` }\n"+
+			outbox("Distinct(q.Outbox.ID)."+exclusion+"Scan(&projectedIDs)"), ruleDistinct))
 	})
 }
 

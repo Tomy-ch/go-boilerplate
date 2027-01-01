@@ -307,7 +307,9 @@ func (c *checker) selectStep(call *ast.CallExpr, name *ast.Ident, t *table) bool
 		c.omits(call.Args, t)
 		return true
 	case scanMethod:
-		c.scan(call.Args[0])
+		if !c.scanUUIDs(call.Args[0]) {
+			c.scan(call.Args[0])
+		}
 		return true
 	}
 	return false

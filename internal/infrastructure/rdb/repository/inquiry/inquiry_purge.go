@@ -16,22 +16,16 @@ func (r *repository) FindUserIDsWithInquiries(ctx context.Context, userIDs []uui
 	defer endSpan()
 
 	q := query.Use(driver.Gorm(ctx, r.db))
-	var rows []struct {
-		UserID uuid.UUID `gorm:"column:user_id"`
-	}
+	ids := make([]uuid.UUID, 0)
 	err := q.Inquiry.WithContext(driver.WithQueryName(ctx, "inquiry.find_user_ids_with_inquiries")).
 		Select(q.Inquiry.UserID).
 		Where(daoexpr.EqAny(q.Inquiry.UserID, userIDs)).
 		Clauses(daoexpr.Union(q.InquiryMessage.WithContext(ctx).
 			Select(q.InquiryMessage.AuthorSubjectID).
 			Where(daoexpr.EqAny(q.InquiryMessage.AuthorSubjectID, userIDs)))).
-		Scan(&rows)
+		Scan(&ids)
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
-	}
-	ids := make([]uuid.UUID, len(rows))
-	for i, row := range rows {
-		ids[i] = row.UserID
 	}
 	return ids, nil
 }
