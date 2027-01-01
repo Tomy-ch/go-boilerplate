@@ -1524,11 +1524,13 @@ func Test_toFeedReadModel(t *testing.T) {
 			orderedAt := time.Date(2026, time.July, 1, 12, 0, 0, 0, time.UTC)
 
 			item := toFeedReadModel(feedRow{
-				ID:            id,
-				Code:          "feed-code-1",
-				TotalAmount:   176500,
-				OrderedAt:     orderedAt,
-				StatusID:      statusID,
+				Purchase: model.Purchase{
+					ID:          id,
+					Code:        "feed-code-1",
+					TotalAmount: 176500,
+					OrderedAt:   orderedAt,
+					StatusID:    statusID,
+				},
 				StatusCode:    statusUnprocessedCode,
 				StatusName:    statusUnprocessedName,
 				FirstItemName: "ワイヤレスイヤホン",
@@ -1569,9 +1571,11 @@ func Test_toFeedReadModels(t *testing.T) {
 
 			orderedAt := time.Date(2026, time.July, 1, 12, 0, 0, 0, time.UTC)
 			row := feedRow{
-				Code:          "feed-code-1",
-				TotalAmount:   176500,
-				OrderedAt:     orderedAt,
+				Purchase: model.Purchase{
+					Code:        "feed-code-1",
+					TotalAmount: 176500,
+					OrderedAt:   orderedAt,
+				},
 				StatusCode:    statusUnprocessedCode,
 				StatusName:    statusUnprocessedName,
 				FirstItemName: defaultProductName,

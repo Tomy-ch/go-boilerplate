@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"go-boilerplate/internal/apperror"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
 	daoquery "go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/daoexpr"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
@@ -26,15 +27,12 @@ type (
 	}
 
 	feedRow struct {
-		ID            uuid.UUID `gorm:"column:id"`
-		Code          string    `gorm:"column:code"`
-		TotalAmount   int64     `gorm:"column:total_amount"`
-		OrderedAt     time.Time `gorm:"column:ordered_at"`
-		StatusID      uuid.UUID `gorm:"column:status_id"`
-		StatusCode    int16     `gorm:"column:status_code"`
-		StatusName    string    `gorm:"column:status_name"`
-		FirstItemName string    `gorm:"column:first_item_name"`
-		ItemCount     int64     `gorm:"column:item_count"`
+		model.Purchase
+
+		StatusCode    int16  `gorm:"column:status_code"`
+		StatusName    string `gorm:"column:status_name"`
+		FirstItemName string `gorm:"column:first_item_name"`
+		ItemCount     int64  `gorm:"column:item_count"`
 	}
 )
 
@@ -85,8 +83,7 @@ func (s *service) find(ctx context.Context, userID *uuid.UUID, params query.List
 	err := p.WithContext(driver.WithQueryName(ctx, "purchase_feed.find")).
 		Clauses(daoexpr.JoinLateral(d.WithContext(ctx).Select(d.ALL).Where(d.PurchaseID.EqCol(p.ID)).Order(d.ID).Limit(1), first)).
 		Select(
-			p.ID, p.Code, p.TotalAmount, p.OrderedAt,
-			ps.ID.As("status_id"), ps.Code.As("status_code"), ps.Name.As("status_name"),
+			p.ALL, ps.Code.As("status_code"), ps.Name.As("status_name"),
 			q.Product.Name.As("first_item_name"), item.ID.Count().As("item_count"),
 		).
 		Join(ps, p.StatusID.EqCol(ps.ID)).

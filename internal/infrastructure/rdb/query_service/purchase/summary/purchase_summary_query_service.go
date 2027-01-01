@@ -5,6 +5,7 @@ import (
 	"context"
 	"time"
 
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
 	daoquery "go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/daoexpr"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
@@ -25,11 +26,10 @@ type (
 	}
 
 	statusSummaryRow struct {
-		StatusID      uuid.UUID `gorm:"column:status_id"`
-		StatusCode    int16     `gorm:"column:status_code"`
-		StatusName    string    `gorm:"column:status_name"`
-		PurchaseCount int64     `gorm:"column:purchase_count"`
-		TotalAmount   int64     `gorm:"column:total_amount"`
+		model.PurchaseStatus
+
+		PurchaseCount int64 `gorm:"column:purchase_count"`
+		TotalAmount   int64 `gorm:"column:total_amount"`
 	}
 
 	itemsTotalRow struct {
@@ -67,7 +67,7 @@ func (s *service) SummarizeByUserID(
 	q := daoquery.Use(driver.Gorm(ctx, s.db))
 	err := q.Purchase.WithContext(driver.WithQueryName(ctx, "purchase_summary.summarize_by_user_id")).
 		Select(
-			q.PurchaseStatus.ID.As("status_id"), q.PurchaseStatus.Code.As("status_code"), q.PurchaseStatus.Name.As("status_name"),
+			q.PurchaseStatus.ALL,
 			q.Purchase.ID.Count().As("purchase_count"), daoexpr.SumBigint(q.Purchase.TotalAmount).As("total_amount"),
 		).
 		Join(q.PurchaseStatus, q.Purchase.StatusID.EqCol(q.PurchaseStatus.ID)).
@@ -83,9 +83,9 @@ func (s *service) SummarizeByUserID(
 	results := make([]query.PurchaseStatusSummaryReadModel, len(rows))
 	for i, row := range rows {
 		results[i] = query.PurchaseStatusSummaryReadModel{
-			StatusID:    row.StatusID,
-			StatusCode:  int(row.StatusCode),
-			StatusName:  row.StatusName,
+			StatusID:    row.ID,
+			StatusCode:  int(row.Code),
+			StatusName:  row.Name,
 			Count:       row.PurchaseCount,
 			TotalAmount: row.TotalAmount,
 		}
