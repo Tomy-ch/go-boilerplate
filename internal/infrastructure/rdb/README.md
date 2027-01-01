@@ -213,6 +213,8 @@ or the DAO, which golangci-lint checks. On top of the forms the tool allows, cod
 - When the query needs a custom projection of joined columns, `Select` them, naming a column with a constant `As` of up to 63 letters, digits and
   `_` where needed, and `Scan(&rows)` into a struct that has exactly those columns, with the same types and only a `gorm:"column:..."` tag. Embed the
   generated model under its exported name to receive `ALL`.
+- For an ID-only projection, `Select` or `Distinct` one UUID column that cannot be NULL and use
+  `Scan(&ids)` with `[]uuid.UUID`. This also works with `Union` when both columns meet its rules.
 - To read rows without duplicates, name the columns in one `Distinct` in place of `Select`, and end the query with `Scan`. Use
   only `Join` and `Where` with it, and not in a subquery.
 - To count or add up, `Select` `column.Count().As(name)`, `column.Distinct().Count().As(name)` or
@@ -240,7 +242,7 @@ or the DAO, which golangci-lint checks. On top of the forms the tool allows, cod
   conditions does not fill. No subquery inside either side locks rows. `rows` uses no column of the outer table and selects a
   column that does not allow `NULL`. Use one `Union` in a query, not in a subquery or in a file that ends a query with `Count`
   or has or uses a function that builds conditions or an order. End the query with `Scan` into a slice of structs whose field
-  is tagged with the name that the `Select` of the outer side gives the column. The order is not set.
+  is tagged with the outer `Select` column name, or into `[]uuid.UUID` when both columns are non-nullable UUIDs. The order is not set.
 - To insert one row with a value that a query selects, pass `daoexpr.ValueFrom(column, rows)` to `Clauses`. `rows` has only one
   `Select`, of one column of the same database type, and a `Where` that finds at most one row. It uses no column of the
   inserted table. Write the one row as a literal with field names in `Create`, and neither
@@ -295,7 +297,7 @@ order and every lock. The rules for each form are in [dao](#dao).
 |A `WITH` that chooses the rows to update or delete|The same `In`, in the `Where` of the `UpdateSimple` or `Delete`, with the order, the limit and the row lock of the original inside the subquery, which uses no column of the outer row. That order decides which rows are chosen and locked first, not the order of the writes. Add no lock that the original does not have|
 |`INNER JOIN LATERAL ... ON TRUE`|`Clauses(daoexpr.JoinLateral(rows, alias))`. Only to read, and without a row lock. An outer row with no match is dropped, so it does not replace a `LEFT JOIN LATERAL`|
 |`DISTINCT ON`, to read the first row of each group|From a table that has one row for each group, `daoexpr.JoinLateral` with the same conditions, an `Order` that also settles ties, and `Limit(1)`. Order the result in the outer query. `DISTINCT ON` puts `NULL` keys in one group; a join with `=` matches none of them|
-|`DISTINCT ON`, to count or choose the first rows|`.Not(gen.Exists(...))` with a subquery that looks for an earlier row of the same group. Put the same conditions on both sides, and check ties and `NULL` in the group and the order. To count them, use `Select(id.Count().As(name))` on the primary key with `Scan`, since a count of the group key leaves out `NULL`. The tool refuses `Not` in a file that ends a query with `Count()`, or that has or uses a function that builds conditions or an order|
+|`DISTINCT ON`, to count or choose the first rows|`.Not(gen.Exists(...))` with a subquery that looks for an earlier row of the same group. Put the same conditions on both sides, and check ties and `NULL` in the group and the order. To count the retained rows, use `Count()` with `Where`, `Join`, or a single `gen.Exists(...)` per `Not` call. In files that use `Count()` or declare or call a function that builds conditions or an order, `Not` requires a single `gen.Exists(...)` in a top-level read|
 |`= ANY(list)`|`daoexpr.EqAny`. An empty or nil list matches no row|
 |`<> ALL(list)`|`daoexpr.NotEqAll`. An empty list matches every row, `NULL` included, so do not use it in a write; the tool does not check that. A nil list matches none|
 |`COUNT(*) FILTER (WHERE column IS NOT NULL)`|`column.Count()`|

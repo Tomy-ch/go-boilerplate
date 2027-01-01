@@ -420,7 +420,7 @@ func Test_checker_searchStep(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("Not は許さず、Count は許し、ほかは扱わない", func(t *testing.T) {
+		t.Run("引数のない Not は拒否し、Count は許し、ほかは扱わない", func(t *testing.T) {
 			t.Parallel()
 			c, _ := newSearcher(t)
 			got := make([]bool, 0, 8)
@@ -535,6 +535,45 @@ func Test_checker_finishAlias(t *testing.T) {
 			assert.Equal(t, ruleAlias, c.violations[0].Rule)
 			assert.Contains(t, c.violations[0].Message, "重なる: A__Bbbb")
 		})
+	})
+}
+
+func Test_checker_countWithNotExists(t *testing.T) {
+	t.Parallel()
+
+	const earlier = `earlier := q.Outbox.As("earlier")` + "\n"
+	const exclusion = `Not(gen.Exists(earlier.WithContext(ctx).Select(earlier.ID).Where(earlier.OrderingKey.EqCol(q.Outbox.OrderingKey)))).`
+	count := "_, " + outbox("Count()")
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("相関した NOT EXISTS を条件とする Count を許す", produces(earlier+"_, "+outbox(exclusion+"Count()"), ""))
+		t.Run("Count を使うファイルでも Find の NOT EXISTS を許す", produces(earlier+count+"\n_, "+outbox(exclusion+"Find()"), ""))
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("列の比較を直接否定して数えない", produces("_, "+outbox("Not(q.Outbox.ID.Eq(1)).Count()"), ruleMethod))
+		t.Run("Not に条件を2件渡して数えない", produces(earlier+"_, "+outbox(
+			strings.TrimSuffix(exclusion, ").")+", q.Outbox.ID.Eq(1)).Count()",
+		), ruleMethod))
+		t.Run("否定した副問い合わせを削除条件に使わない", produces(earlier+count+"\n_, "+outbox(exclusion+"Delete()"), ruleMethod))
+		t.Run(
+			"検索の副問い合わせでは Not を使わない",
+			produces(earlier+count+"\n_, "+outbox(
+				`Where(gen.Exists(q.RealtimeStreamSequence.WithContext(ctx).Not(gen.Exists(earlier.WithContext(ctx).Where(earlier.ID.EqCol(q.Outbox.ID)))))).Find()`,
+			), ruleMethod),
+		)
+		t.Run(
+			"否定して絞った結果を Distinct で受けない",
+			produces(
+				earlier+count+"\nvar projectedIDs []struct { ID int64 `gorm:\"column:id\"` }\n"+
+					outbox("Distinct(q.Outbox.ID)."+exclusion+"Scan(&projectedIDs)"),
+				ruleDistinct,
+			),
+		)
 	})
 }
 

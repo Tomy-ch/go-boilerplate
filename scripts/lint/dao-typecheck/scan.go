@@ -97,6 +97,22 @@ func (c *checker) scan(dest ast.Expr) {
 	}
 }
 
+func (c *checker) scanUUIDs(dest ast.Expr) bool {
+	list, _ := deref(c.typeOf(dest)).Underlying().(*types.Slice)
+	if list == nil || !isNamed(list.Elem(), "go-boilerplate/pkg/uuid", "UUID") {
+		return false
+	}
+	c.walk(dest)
+	if pointee(dest) != ast.Unparen(dest) && len(c.op.selected) == 1 {
+		s := c.op.selected[0]
+		if s.col != nil && s.result == nil && s.col.db == "uuid" && types.Identical(list.Elem(), c.received(s)) {
+			return true
+		}
+	}
+	c.report(dest.Pos(), ruleScan, "選んだ列が NULL にならない UUID 1 件でないか、受け取る先が並びのアドレスでない")
+	return true
+}
+
 func (c *checker) fits(field *types.Var, tag string, s selected) bool {
 	if s.col == nil {
 		return field.Embedded() && field.Exported() && tag == "" && !c.fromLeft(s.at) && types.Identical(field.Type(), s.table.row)

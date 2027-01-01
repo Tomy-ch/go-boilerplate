@@ -279,7 +279,7 @@ func (c *checker) appended(s *ast.AssignStmt, out types.Object) []ast.Expr {
 func (c *checker) searchStep(call *ast.CallExpr, name string) (bool, bool) {
 	switch {
 	case name == "Not":
-		return true, false
+		return true, c.op.outer == nil && !call.Ellipsis.IsValid() && len(call.Args) == 1 && c.exists(call.Args[0])
 	case name == countMethod:
 		return true, true
 	case (name == "Where" || name == "Order") && call.Ellipsis.IsValid():
@@ -334,7 +334,7 @@ func (c *checker) finish(name *ast.Ident) {
 	if c.op.hasPart && !slices.Contains(partEnders, name.Name) {
 		c.report(name.Pos(), rulePart, "部品の関数を使う操作の終わりに使えないメソッド: "+name.Name)
 	}
-	if name.Name == countMethod && slices.ContainsFunc(c.op.steps, func(s string) bool { return !slices.Contains(countable, s) }) {
+	if name.Name == countMethod && slices.ContainsFunc(c.op.steps, func(s string) bool { return s != "Not" && !slices.Contains(countable, s) }) {
 		c.report(name.Pos(), ruleCount, "Count の前に、件数を変え得るメソッドがある")
 	}
 	if slices.Contains(c.op.steps, "Offset") && (!slices.Contains([]string{"Find", scanMethod}, name.Name) ||
@@ -349,6 +349,9 @@ func (c *checker) finish(name *ast.Ident) {
 	c.finishByColumn(name)
 	c.finishAlias(name.Pos(), name.Name)
 	reads := slices.Contains(readers, name.Name)
+	if c.search && !reads && slices.Contains(c.op.steps, "Not") {
+		c.report(name.Pos(), ruleMethod, "検索の Not(gen.Exists(...)) は読み取りに限る")
+	}
 	if !reads && len(c.op.open) > 0 {
 		c.report(c.op.open[0].Pos(), ruleEmpty, "書き込みの行を選ぶ副問い合わせが、空になり得る部品の関数を使っているか、外側の列を使わない Exists で、行を絞らない")
 	}

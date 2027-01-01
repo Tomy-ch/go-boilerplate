@@ -1339,15 +1339,11 @@ func Test_rowToProduct(t *testing.T) {
 				LockVersion:           3,
 				CreatedAt:             testCreatedAt,
 			}
-			images := []domainproduct.Image{
-				domainproduct.NewImage(
-					uuidtestkit.NewTestFromSalt(t, "row_image"),
-					domainproduct.ImageAttributes{ImagePath: "products/earphone.png", DisplaySort: 1},
-				),
-			}
+			imageID := uuidtestkit.NewTestFromSalt(t, "row_image")
+			row.Images = []*model.ProductImage{{ID: imageID, ProductID: id, ImagePath: "products/earphone.png", DisplaySort: 1}}
 			row.Status = &model.ProductStatus{Name: "在庫あり"}
 			row.Category = &model.ProductCategory{Name: "電子機器"}
-			got, err := rowToProduct(&row, images)
+			got, err := rowToProduct(&row)
 			require.NoError(t, err)
 			assert.Equal(t, id, got.ID())
 			assert.Equal(t, "商品", got.Name())
@@ -1363,14 +1359,33 @@ func Test_rowToProduct(t *testing.T) {
 			assert.Equal(t, publishedAt, *got.PublishedAt())
 			require.NotNil(t, got.Description())
 			assert.Equal(t, "説明", *got.Description())
-			require.Len(t, got.Images(), 1)
-			assert.Equal(t, "products/earphone.png", got.Images()[0].ImagePath())
+			images := got.Images()
+			require.Len(t, images, 1)
+			assert.Equal(t, imageID, images[0].ID())
+			assert.Equal(t, "products/earphone.png", images[0].ImagePath())
+			assert.Equal(t, 1, images[0].DisplaySort())
 			assert.Equal(t, 3, got.Version())
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("カテゴリだけが欠けていればErrInternalを返す", func(t *testing.T) {
+			t.Parallel()
+			row := productsRow(t, id)
+			row.Status = &model.ProductStatus{Name: "在庫あり"}
+			_, err := rowToProduct(&row)
+			require.ErrorIs(t, err, apperror.ErrInternal)
+		})
+
+		t.Run("状態だけが欠けていればErrInternalを返す", func(t *testing.T) {
+			t.Parallel()
+			row := productsRow(t, id)
+			row.Category = &model.ProductCategory{Name: "電子機器"}
+			_, err := rowToProduct(&row)
+			require.ErrorIs(t, err, apperror.ErrInternal)
+		})
 
 		t.Run("不変条件違反(価格が負数)はデータ不整合としてErrInternalへ正規化される", func(t *testing.T) {
 			t.Parallel()
@@ -1386,7 +1401,7 @@ func Test_rowToProduct(t *testing.T) {
 			}
 			row.Status = &model.ProductStatus{Name: "在庫あり"}
 			row.Category = &model.ProductCategory{Name: "電子機器"}
-			got, err := rowToProduct(&row, nil)
+			got, err := rowToProduct(&row)
 			assert.Nil(t, got)
 			require.ErrorIs(t, err, apperror.ErrInternal)
 		})
@@ -1405,7 +1420,7 @@ func Test_rowToProduct(t *testing.T) {
 			}
 			row.Status = &model.ProductStatus{Name: ""}
 			row.Category = &model.ProductCategory{Name: "電子機器"}
-			got, err := rowToProduct(&row, nil)
+			got, err := rowToProduct(&row)
 			assert.Nil(t, got)
 			require.ErrorIs(t, err, apperror.ErrInternal)
 		})
@@ -1424,7 +1439,7 @@ func Test_rowToProduct(t *testing.T) {
 			}
 			row.Status = &model.ProductStatus{Name: "在庫あり"}
 			row.Category = &model.ProductCategory{Name: ""}
-			got, err := rowToProduct(&row, nil)
+			got, err := rowToProduct(&row)
 			assert.Nil(t, got)
 			require.ErrorIs(t, err, apperror.ErrInternal)
 		})
@@ -1444,7 +1459,7 @@ func Test_rowToProduct(t *testing.T) {
 			}
 			row.Status = &model.ProductStatus{Name: "在庫あり"}
 			row.Category = &model.ProductCategory{Name: "電子機器"}
-			got, err := rowToProduct(&row, nil)
+			got, err := rowToProduct(&row)
 			assert.Nil(t, got)
 			require.ErrorIs(t, err, apperror.ErrInternal)
 			require.NotErrorIs(t, err, domainproduct.ErrInvalidVersion)

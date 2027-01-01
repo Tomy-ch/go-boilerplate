@@ -5,6 +5,7 @@ import (
 	"context"
 	"time"
 
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
 	daoquery "go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/daoexpr"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
@@ -12,7 +13,6 @@ import (
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/dashboard/query"
 	"go-boilerplate/internal/usecase/tools/timewindow"
-	"go-boilerplate/pkg/uuid"
 
 	"gorm.io/gen"
 )
@@ -28,10 +28,9 @@ type salesRow struct {
 }
 
 type purchaseStatusCountRow struct {
-	StatusID      uuid.UUID `gorm:"column:status_id"`
-	StatusCode    int16     `gorm:"column:status_code"`
-	StatusName    string    `gorm:"column:status_name"`
-	PurchaseCount int64     `gorm:"column:purchase_count"`
+	model.PurchaseStatus
+
+	PurchaseCount int64 `gorm:"column:purchase_count"`
 }
 
 // New は、admin ダッシュボード横断集計クエリサービスの RDB 実装を生成して返します。
@@ -76,7 +75,7 @@ func (s *service) CountPurchasesByStatus(
 	q := daoquery.Use(driver.Gorm(ctx, s.db))
 	err := q.Purchase.WithContext(driver.WithQueryName(ctx, "dashboard.count_purchases_by_status")).
 		Select(
-			q.PurchaseStatus.ID.As("status_id"), q.PurchaseStatus.Code.As("status_code"), q.PurchaseStatus.Name.As("status_name"),
+			q.PurchaseStatus.ALL,
 			q.Purchase.ID.Count().As("purchase_count"),
 		).
 		Join(q.PurchaseStatus, q.Purchase.StatusID.EqCol(q.PurchaseStatus.ID)).
@@ -91,9 +90,9 @@ func (s *service) CountPurchasesByStatus(
 	results := make([]query.PurchaseStatusCountResult, len(rows))
 	for i, row := range rows {
 		results[i] = query.PurchaseStatusCountResult{
-			StatusID:   row.StatusID,
-			StatusCode: int(row.StatusCode),
-			StatusName: row.StatusName,
+			StatusID:   row.ID,
+			StatusCode: int(row.Code),
+			StatusName: row.Name,
 			Count:      row.PurchaseCount,
 		}
 	}

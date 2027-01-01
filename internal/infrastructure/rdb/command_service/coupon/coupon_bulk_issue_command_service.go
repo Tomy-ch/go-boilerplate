@@ -14,16 +14,10 @@ import (
 	"go-boilerplate/pkg/uuid"
 )
 
-type (
-	commandService struct {
-		db     driver.DatabaseDriver
-		tracer observability.LayerTracer
-	}
-
-	recipientRow struct {
-		ID uuid.UUID `gorm:"column:id"`
-	}
-)
+type commandService struct {
+	db     driver.DatabaseDriver
+	tracer observability.LayerTracer
+}
 
 // New は、販促クーポン一括発行のコマンドサービスの RDB 実装を生成して返します。
 func New(
@@ -48,7 +42,7 @@ func (s *commandService) IssuePromotionalCoupons(
 	defer endSpan()
 
 	q := query.Use(driver.Gorm(ctx, s.db))
-	var recipients []recipientRow
+	var recipients []uuid.UUID
 	err := q.User.WithContext(driver.WithQueryName(ctx, "coupon.find_bulk_issue_recipients")).
 		Select(q.User.ID).
 		Where(q.User.DeletedAt.IsNull()).
@@ -61,14 +55,14 @@ func (s *commandService) IssuePromotionalCoupons(
 	}
 
 	coupons := make(coupon.Coupons, len(recipients))
-	for i, recipient := range recipients {
+	for i, recipientID := range recipients {
 		id, ierr := uuid.New()
 		if ierr != nil {
 			return command.IssuePromotionalCouponsResult{}, ierr
 		}
 
 		issuedCoupon, cerr := coupon.New(id, coupon.Attributes{
-			UserID:    recipient.ID,
+			UserID:    recipientID,
 			Discount:  params.Discount,
 			Scope:     params.Scope,
 			ExpiresAt: params.ExpiresAt,

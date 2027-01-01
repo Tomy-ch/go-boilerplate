@@ -13,15 +13,13 @@ import (
 	"go-boilerplate/internal/usecase/product/query"
 	"go-boilerplate/pkg/safecast"
 	"go-boilerplate/pkg/uuid"
+
+	"gorm.io/gen"
 )
 
 type discontinueImpactService struct {
 	db     driver.DatabaseDriver
 	tracer observability.LayerTracer
-}
-
-type inProgressCount struct {
-	Purchases int64 `gorm:"column:purchase_count"`
 }
 
 type affectedCounts struct {
@@ -73,13 +71,13 @@ func (s *discontinueImpactService) EstimateDiscontinueImpact(
 		codes[i] = converted
 	}
 
-	var inProgress inProgressCount
-	err = q.Purchase.WithContext(driver.WithQueryName(ctx, "discontinue_impact.count_in_progress_purchases")).
-		Select(q.Purchase.ID.Distinct().Count().As("purchase_count")).
-		Join(q.PurchaseDetail, q.Purchase.ID.EqCol(q.PurchaseDetail.PurchaseID)).
+	inProgress, err := q.Purchase.WithContext(driver.WithQueryName(ctx, "discontinue_impact.count_in_progress_purchases")).
 		Join(q.PurchaseStatus, q.Purchase.StatusID.EqCol(q.PurchaseStatus.ID)).
-		Where(q.PurchaseDetail.ProductID.Eq(productID), daoexpr.NotEqAll(q.PurchaseStatus.Code, codes)).
-		Scan(&inProgress)
+		Where(daoexpr.NotEqAll(q.PurchaseStatus.Code, codes)).
+		Where(gen.Exists(q.PurchaseDetail.WithContext(ctx).
+			Select(q.PurchaseDetail.ID).
+			Where(q.PurchaseDetail.PurchaseID.EqCol(q.Purchase.ID), q.PurchaseDetail.ProductID.Eq(productID)))).
+		Count()
 	if err != nil {
 		return query.DiscontinueImpactReadModel{}, pgerror.NormalizeError(err)
 	}
@@ -87,6 +85,6 @@ func (s *discontinueImpactService) EstimateDiscontinueImpact(
 	return query.DiscontinueImpactReadModel{
 		AffectedCartCount:       affected.Carts,
 		AffectedUserCount:       affected.Users,
-		InProgressPurchaseCount: inProgress.Purchases,
+		InProgressPurchaseCount: inProgress,
 	}, nil
 }
