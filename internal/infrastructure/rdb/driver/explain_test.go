@@ -124,7 +124,11 @@ func Test_configureExplainPool(t *testing.T) {
 			require.NoError(t, err)
 			defer func() { require.NoError(t, conn.Close(t.Context())) }()
 			var loaded bool
-			require.NoError(t, conn.QueryRow(t.Context(), "SELECT EXISTS (SELECT FROM pg_catalog.pg_settings WHERE name = 'auto_explain.log_min_duration')").Scan(&loaded))
+			require.NoError(
+				t,
+				conn.QueryRow(t.Context(), "SELECT EXISTS (SELECT FROM pg_catalog.pg_settings WHERE name = 'auto_explain.log_min_duration')").
+					Scan(&loaded),
+			)
 			if loaded {
 				t.Skip("PostgreSQL が auto_explain を事前ロードしているため、未ロードの接続を検証できない")
 			}

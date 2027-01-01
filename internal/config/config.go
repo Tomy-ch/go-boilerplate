@@ -253,7 +253,10 @@ func validateExplainConfig(appEnv string, dbCfg databaseEnv, now time.Time) erro
 	}
 	threshold := dbCfg.SlowQueryWarnThreshold
 	if threshold < time.Millisecond || threshold > math.MaxInt32*time.Millisecond || threshold%time.Millisecond != 0 {
-		return xerrors.Wrap(errInvalidConfig, "DB_SLOW_QUERY_WARN_THRESHOLD must be a whole number of milliseconds in [1, 2147483647] in timed explain mode")
+		return xerrors.Wrap(
+			errInvalidConfig,
+			"DB_SLOW_QUERY_WARN_THRESHOLD must be a whole number of milliseconds in [1, 2147483647] in timed explain mode",
+		)
 	}
 	return nil
 }
