@@ -37,10 +37,11 @@ type (
 	}
 
 	itemSummaryRow struct {
-		CategoryName string          `gorm:"column:category_name"`
-		ProductID    uuid.UUID       `gorm:"column:product_id"`
-		ProductName  string          `gorm:"column:product_name"`
-		ItemsTotal   decimal.Decimal `gorm:"column:items_total"`
+		model.ProductCategory
+
+		ProductID   uuid.UUID       `gorm:"column:product_id"`
+		ProductName string          `gorm:"column:product_name"`
+		ItemsTotal  decimal.Decimal `gorm:"column:items_total"`
 	}
 )
 
@@ -127,7 +128,7 @@ func (s *service) SummarizeItemsByProductByUserID(
 	q := daoquery.Use(driver.Gorm(ctx, s.db))
 	err := q.PurchaseDetail.WithContext(driver.WithQueryName(ctx, "purchase_summary.summarize_items_by_product")).
 		Select(
-			q.ProductCategory.Name.As("category_name"), q.Product.ID.As("product_id"), q.Product.Name.As("product_name"),
+			q.ProductCategory.ALL, q.Product.ID.As("product_id"), q.Product.Name.As("product_name"),
 			daoexpr.SumProduct(q.PurchaseDetail.UnitPrice, q.PurchaseDetail.Quantity).As("items_total"),
 		).
 		Join(q.Purchase, q.PurchaseDetail.PurchaseID.EqCol(q.Purchase.ID)).
@@ -145,7 +146,7 @@ func (s *service) SummarizeItemsByProductByUserID(
 	results := make([]query.PurchaseItemSummaryReadModel, len(rows))
 	for i, row := range rows {
 		results[i] = query.PurchaseItemSummaryReadModel{
-			CategoryName: row.CategoryName,
+			CategoryName: row.Name,
 			ProductID:    row.ProductID,
 			ProductName:  row.ProductName,
 			ItemsTotal:   row.ItemsTotal,
