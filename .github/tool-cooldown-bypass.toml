@@ -14,8 +14,5 @@
 #
 # 期限切れは宣言が変わらなくても訪れるので、回収はスケジュール実行が担う。
 
-"hadolint@2.17.0" = { expires = 2027-01-02, issue = 1905, reason = "供給網トリアージ LOW。公開者は継続。Linux の amd64 と arm64 の配布物を公式のタグコミットの署名と照合。Dockerfile の検査改善と XML 出力ライブラリ変更に対応" }
-
-"aqua:anchore/grype@0.124.0" = { expires = 2027-01-01, issue = 2391, reason = "先行採用を承認。公開タグ間で依存更新と Docker 配布変更を確認。現行 CI は既知の不具合条件の --vex を使わない" }
 "aqua:google/osv-scanner@2.8.1" = { expires = 2027-01-06, issue = 2391, reason = "先行採用を承認。公開タグ間で OSV-SCALIBR の更新を確認。2.8.0 の Apple M5 での起動不良を修正した版を採用" }
 "aqua:trufflesecurity/trufflehog@3.101.0" = { expires = 2027-01-06, issue = 2391, reason = "先行採用を承認。公開タグ間で新しい検出器とサービスへの資格情報検証を確認。Homebrew と Void Linux で採用済み" }
