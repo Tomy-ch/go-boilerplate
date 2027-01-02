@@ -1,0 +1,20 @@
+type: object
+additionalProperties: false
+required: [status, challenge, continuation, expiresAt]
+properties:
+  status:
+    type: string
+    enum: [challenge]
+  challenge:
+    type: string
+    enum: [totp]
+    description: 設定済みの認証アプリから 6 桁のコードを入力します。
+  continuation:
+    type: string
+    minLength: 16
+    maxLength: 256
+    description: GBP が発行した単回使用の継続値。BFF のサーバー側でだけ保持します。
+  expiresAt:
+    type: string
+    format: date-time
+    description: 試行開始から 3 分と上流側の期限のうち、早い方を超えない時刻。

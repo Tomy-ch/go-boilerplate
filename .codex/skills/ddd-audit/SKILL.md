@@ -1,12 +1,19 @@
 ---
 name: ddd-audit
 description: >-
-  Audit this repository's documented DDD interpretation against Eric Evans's original pattern language, and reconcile the layer-1 ledger at `.agents/ddd-audit/pattern-ledger.yaml` with its ADR and README corpus. Use when checking whether a DDD pattern such as Aggregate, Value Object, Repository, Factory, Specification, Bounded Context, Anticorruption Layer, Ubiquitous Language, or Domain Event has been interpreted, after changing an ADR or domain README, when the DDD ledger may be stale, or when onboarding a reviewer without Evans context. Japanese triggers apply too — 「DDD 原義と照らして」「Evans 的に正しいか」「この概念は解釈済みか」「台帳を更新して」. Audit one pattern per `ddd-origin-auditor` instance because an interpretation can be distributed across the corpus, verify every `差異あり` finding independently, and write only approved ledger entries. Emit `差異なし`, `差異あり`, or `逸脱宣言あり`; never decide whether a divergence from Evans is intentional. Do NOT use for Go architecture checks (`arch-check`), domain-type quality, README-to-code drift (`back-prop`), or feature-spec validation.
+  Audit this repository's documented DDD interpretation against Eric Evans's original pattern language, and reconcile the layer-1 ledger at `.agents/ddd-audit/pattern-ledger.yaml` with its ADR and README corpus. Emits `差異なし`, `差異あり`, or `逸脱宣言あり`, and never decides whether a divergence from Evans is intentional. Use when checking whether a DDD pattern such as Aggregate, Value Object, Repository, Factory, Specification, Bounded Context, Anticorruption Layer, Ubiquitous Language, or Domain Event has been interpreted, after changing an ADR or domain README, when the DDD ledger may be stale, or when onboarding a reviewer without Evans context — 「DDD 原義と照らして」「Evans 的に正しいか」「この概念は解釈済みか」「台帳を更新して」. Do NOT use for Go architecture checks (`arch-check`), domain-type quality, README-to-code drift (`back-prop`), or feature-spec validation.
 ---
 
-Japanese reference translation: [`SKILL.ja.md`](SKILL.ja.md).
-
 # DDD Audit
+
+## Contract
+
+| | |
+| --- | --- |
+| **Owns** | 層2（ADR / README）を層1（Evans 原義）に照らす判定と、パターン台帳の同期 |
+| **Never** | 裁定（差異が意図か見落としかの決定）/ コードの監査 / 層3 の代替 |
+| **Starts when** | 原義照合、パターン解釈の有無、台帳の陳腐化が問われたとき |
+| **Stops when** | 差異が意図的な設計選択か否かの判断に達したとき（人間へ） |
 
 Audit layer 2, the repository's documented interpretation of DDD, against layer 1, Evans's
 pattern language recorded in the ledger. Do not audit layer 3 enforcement in code; CI and

@@ -1,7 +1,5 @@
 # Version Handler (`internal/controller/handler/version`)
 
-English | [日本語](README.ja.md)
-
 ## Role
 
 `version` exposes the build-information endpoint **`GET /version`**.
@@ -17,8 +15,8 @@ reports static build/identity facts and never touches the database.
 
 This is a permanent handler that follows the standard pattern documented in the
 [parent handler guide](../README.md): a `server` struct built by `BindHandler`
-through `gen.NewStrictHandler` / `gen.RegisterHandlers`, with a tracer span
-wrapping the handler body.
+through `gen.NewStrictHandler` / `gen.RegisterHandlers`, with the
+observability middleware running the operation in a span.
 
 ```go
 func BindHandler(
@@ -26,16 +24,16 @@ func BindHandler(
     tf observability.TracerFactory,
     loc *time.Location,
     bi system.BuildInfo,
-    ac *config.ApplicationConfig,
+    ac config.ApplicationConfig,
 )
 ```
 
 - `bi system.BuildInfo` provides the `ldflags`-injected `Version()`,
   `Revision()`, and `BuildDate()` values.
-- `ac *config.ApplicationConfig` provides the running `Env()` and `Name()`.
+- `ac config.ApplicationConfig` provides the running `Env()` and `Name()`.
 - `loc *time.Location` is the location used to render the build date.
 - `tf observability.TracerFactory` yields the controller-layer
-  `LayerTracer`.
+  `LayerTracer` for the observability middleware.
 
 `BindHandler` is wired in the controller DI module
 ([`internal/di/module/controller.go`](../../../di/module/controller.go)) with
@@ -58,9 +56,3 @@ func BindHandler(
 injected build date is not a valid RFC 3339 UTC value, the handler returns an
 error wrapping `apperror.ErrInternal` (`invalid build date`) — a broken build,
 not a client error.
-
-## Note
-
-This handler has no downstream usecase call: since it does not propagate the
-re-bound `ctx`, it starts the span with `_, endSpan := s.tracer.Start(ctx)` per
-the parent guide's exception for probe-style handlers.

@@ -3,7 +3,10 @@ package module
 import (
 	"go-boilerplate/internal/di/server/hook"
 	"go-boilerplate/internal/observability"
+	otelhttpclient "go-boilerplate/internal/observability/httpclient"
+	otelmetrics "go-boilerplate/internal/observability/metrics"
 	"go-boilerplate/internal/observability/metrics/buildinfo"
+	"go-boilerplate/internal/observability/provider"
 
 	"go.uber.org/fx"
 )
@@ -12,20 +15,20 @@ import (
 func ObservabilityModule() fx.Option {
 	return fx.Module("observability",
 		fx.Provide(
-			observability.NewResource,
-			observability.NewTracerProvider,
-			observability.NewMeterProvider,
-			observability.NewLoggerProvider,
-			observability.ProvideTracerProvider,
-			observability.ProvideMeterProvider,
-			observability.NewProviderShutdowner,
+			provider.NewResource,
+			provider.NewTracerProvider,
+			provider.NewMeterProvider,
+			provider.NewLoggerProvider,
+			provider.ProvideTracerProvider,
+			provider.ProvideMeterProvider,
+			provider.NewProviderShutdowner,
 			observability.NewTracerFactory,
-			observability.NewLogCore,
+			provider.NewLogCore,
 			observability.NewTraceExtractor,
 			observability.NewPgxTracer,
 			observability.NewTextMapPropagator,
-			observability.NewHTTPClientTransport,
-			observability.NewHTTPClientMetrics,
+			otelhttpclient.NewHTTPClientTransport,
+			otelmetrics.NewHTTPClientMetrics,
 			provideOutboundHTTPClient,
 			buildinfo.NewCollector,
 		),

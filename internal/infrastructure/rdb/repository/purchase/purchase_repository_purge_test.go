@@ -2,10 +2,12 @@ package purchase
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
+	"go-boilerplate/internal/infrastructure/rdb/repository/purchase/purchasefixture"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/pkg/uuid"
@@ -15,14 +17,11 @@ import (
 )
 
 // insertPurchaseForUser は、指定ユーザーの購入を 1 件挿入するヘルパーです（明細は伴いません）。
-func insertPurchaseForUser(ctx context.Context, t *testing.T, db driver.DBTX, userID uuid.UUID, seed string) {
+func insertPurchaseForUser(ctx context.Context, t *testing.T, db driver.DatabaseDriver, userID uuid.UUID, seed string) {
 	t.Helper()
-	_, err := db.Exec(ctx,
-		"INSERT INTO purchases (id, code, user_id, status_id, subtotal_amount, tax_amount, shipping_fee, total_amount) "+
-			"VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
-		mustParse(t, seed), "purge-code-"+seed, userID, mustParse(t, seedUnprocessedSID), 1000, 100, 0, 1100,
-	)
-	require.NoError(t, err)
+	purchasefixture.InsertPurchase(ctx, t, db, purchasefixture.Purchase{
+		ID: mustParse(t, seed), UserID: userID, SubtotalAmount: 1000, TaxAmount: 100, TotalAmount: 1100,
+	})
 }
 
 func Test_repository_FindUserIDsWithPurchases(t *testing.T) {
@@ -39,17 +38,67 @@ func Test_repository_FindUserIDsWithPurchases(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("購入を持つユーザーが複数いれば、終端の状態の購入だけの人も含めて全員を返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				purchasefixture.ClearPurchases(ctx, t, testDB)
+				active, finished := mustParse(t, seedUserID), mustParse(t, seedUserWithoutPurchaseID)
+				insertPurchaseForUser(ctx, t, testDB, active, "dd000000-0000-4000-8000-000000000005")
+				row := newStoredPurchase(t, "purge-finished")
+				row.UserID, row.StatusID = finished, mustParse(t, seedCanceledID)
+				insertStoredPurchase(ctx, t, testDB, mustParse(t, "dd000000-0000-4000-8000-000000000006"), row)
+
+				got, err := repo.FindUserIDsWithPurchases(ctx, []uuid.UUID{active, finished})
+
+				require.NoError(t, err)
+				assert.ElementsMatch(t, []uuid.UUID{active, finished}, got)
+			})
+		})
+
+		t.Run("IDの一覧が空でもnilでも誰も返さない", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				insertPurchaseForUser(ctx, t, testDB, mustParse(t, seedUserID), "dd000000-0000-4000-8000-000000000004")
+
+				forEmpty, err := repo.FindUserIDsWithPurchases(ctx, []uuid.UUID{})
+				require.NoError(t, err)
+				forNil, err := repo.FindUserIDsWithPurchases(ctx, nil)
+				require.NoError(t, err)
+
+				assert.Empty(t, forEmpty)
+				assert.Empty(t, forNil)
+			})
+		})
+
 		t.Run("購入を持つユーザーIDだけを返す", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				clearSeededPurchases(ctx, t, drv)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				withPurchase := mustParse(t, seedUserID)
 				withoutPurchase := mustParse(t, seedUserWithoutPurchaseID)
-				insertPurchaseForUser(ctx, t, drv, withPurchase, "dd000000-0000-4000-8000-000000000001")
+				insertPurchaseForUser(ctx, t, testDB, withPurchase, "dd000000-0000-4000-8000-000000000001")
 
 				got, err := repo.FindUserIDsWithPurchases(ctx, []uuid.UUID{withPurchase, withoutPurchase})
+				require.NoError(t, err)
+
+				assert.Equal(t, []uuid.UUID{withPurchase}, got)
+			})
+		})
+
+		t.Run("引数の上限の65535個を超えるIDを渡しても、購入を持つユーザーIDだけを返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				purchasefixture.ClearPurchases(ctx, t, testDB)
+				withPurchase := mustParse(t, seedUserID)
+				insertPurchaseForUser(ctx, t, testDB, withPurchase, "dd000000-0000-4000-8000-000000000007")
+
+				got, err := repo.FindUserIDsWithPurchases(
+					ctx, slices.Repeat([]uuid.UUID{withPurchase, mustParse(t, seedUserWithoutPurchaseID)}, 32768),
+				)
 				require.NoError(t, err)
 
 				assert.Equal(t, []uuid.UUID{withPurchase}, got)
@@ -60,11 +109,10 @@ func Test_repository_FindUserIDsWithPurchases(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				drv := driver.New(ctx, testDB)
-				clearSeededPurchases(ctx, t, drv)
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 				withPurchase := mustParse(t, seedUserID)
-				insertPurchaseForUser(ctx, t, drv, withPurchase, "dd000000-0000-4000-8000-000000000002")
-				insertPurchaseForUser(ctx, t, drv, withPurchase, "dd000000-0000-4000-8000-000000000003")
+				insertPurchaseForUser(ctx, t, testDB, withPurchase, "dd000000-0000-4000-8000-000000000002")
+				insertPurchaseForUser(ctx, t, testDB, withPurchase, "dd000000-0000-4000-8000-000000000003")
 
 				got, err := repo.FindUserIDsWithPurchases(ctx, []uuid.UUID{withPurchase})
 				require.NoError(t, err)
@@ -77,7 +125,7 @@ func Test_repository_FindUserIDsWithPurchases(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
-				clearSeededPurchases(ctx, t, driver.New(ctx, testDB))
+				purchasefixture.ClearPurchases(ctx, t, testDB)
 
 				got, err := repo.FindUserIDsWithPurchases(ctx, []uuid.UUID{mustParse(t, seedUserWithoutPurchaseID)})
 				require.NoError(t, err)

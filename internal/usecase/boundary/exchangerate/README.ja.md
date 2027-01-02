@@ -1,7 +1,5 @@
 # exchangerate
 
-[English](README.md) | 日本語
-
 外部為替レート取得サービスへの意味的 gateway として振る舞う `Gateway` インターフェースを提供します（DTO モードのサンプル）。
 
 ```go
@@ -18,7 +16,7 @@ type Rate struct {
 ```
 
 `Value` は `float64` ではなく正確な `pkg/decimal.Decimal` です。レートはマネー経路の乗数であり、
-float は取込時点で値を破壊するためです（[ADR-0038 (two-scale-quantity-model)](../../../../docs/adr/0038-two-scale-quantity-model.md)）。
+float は取込時点で値を破壊するためです（[ADR-0041 (two-scale-quantity-model)](../../../../docs/adr/0041-two-scale-quantity-model.md)）。
 
 ## なぜ抽象化するのか
 

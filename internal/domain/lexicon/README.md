@@ -1,7 +1,5 @@
 # lexicon
 
-English | [日本語](README.ja.md)
-
 The domain's shared **lexicon**: a deliberately small set of business-semantic value objects used by
 more than one aggregate. Other `internal/domain/**` packages may import `lexicon/`; `lexicon/` itself
 depends only on `pkg/**` and `internal/apperror`, never on an aggregate.
@@ -27,7 +25,7 @@ A value object that more than one aggregate speaks in belongs here.
 <!-- sample-api:end -->
 It cannot live in one aggregate (the
 others would have to reach in), and it cannot live in `pkg/` (which forbids business logic). So it
-lives here — see [ADR-0039 (domain-lexicon)](../../../docs/adr/0039-domain-lexicon.md).
+lives here — see [ADR-0042 (domain-lexicon)](../../../docs/adr/0042-domain-lexicon.md).
 
 ## Where a type goes
 
@@ -59,7 +57,7 @@ Add a package here **only when all** hold:
 
 ## Enforcement
 
-depguard (`maintain_a_sound_domain` in `.golangci-full.yaml`) denies `internal/domain/` for domain
+depguard (`maintain_a_sound_domain` in `.golangci.yaml`) denies `internal/domain/` for domain
 files but allows `internal/domain/lexicon`. So domain→lexicon is permitted while
 domain→other-aggregate is forbidden.
 
@@ -72,7 +70,7 @@ domain→other-aggregate is forbidden.
      書き方: `- <package> — <型> 値オブジェクト（<保証する不変条件>）。` の形で 1 語 1 行。 -->
 <!-- sample-api:begin -->
 - `money` — `Price` value object (non-negative price-scale decimal; owns minor-unit conversion).
-  The exact decimal container is `pkg/decimal` ([ADR-0038 (two-scale-quantity-model)](../../../docs/adr/0038-two-scale-quantity-model.md)).
+  The exact decimal container is `pkg/decimal` ([ADR-0041 (two-scale-quantity-model)](../../../docs/adr/0041-two-scale-quantity-model.md)).
 <!-- sample-api:end -->
 
 **サンプル撤去後、この節は空になります。** 器と入場基準だけが残り、最初の語を待ちます。

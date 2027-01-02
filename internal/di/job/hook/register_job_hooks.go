@@ -8,39 +8,39 @@ import (
 	"go-boilerplate/internal/config"
 
 	"go-boilerplate/internal/di/lifecycle"
-	"go-boilerplate/internal/di/shutdowner"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/usecase/boundary/job"
 )
 
 const loggerName = "job.Hooks"
 
-// RegisterJobHooks は、ジョブのライフサイクルフックを登録します。
-//
-// OnStop で実行 context がキャンセルされるため、`--timeout` 超過で cli が
-// app.Stop を呼ぶと実行中のジョブ（DB クエリ等）が中断されます。
+// StopGrace は、プロセスの停止の猶予のうち、ジョブの起動が使う部分です。
+type StopGrace interface {
+	// StopRequested は、停止を求められていれば、ジョブを開始せずに片付ける理由を返します。求められていなければ nil です。
+	StopRequested() error
+}
+
+// RegisterJobHooks は、起動時にジョブを開始し、停止時に実行 context をキャンセルして
+// 停止の猶予の範囲で完了を待つフックを登録します。開始の直前に停止を求められていれば、ジョブを開始せず、その理由を返します。
 func RegisterJobHooks(
 	reg lifecycle.Registrar,
-	sd shutdowner.Shutdowner,
 	runner job.Runner,
 	logger logging.Logger,
-	osCfg *config.OperatingSystemConfig,
+	osCfg config.OperatingSystemConfig,
 	state job.State,
+	grace StopGrace,
 ) {
 	lifecycle.SupervisedRunner{
-		Body: func(ctx context.Context) { runJobAndShutdown(ctx, sd, runner, logger, osCfg, state) },
+		OnStartAux: func(context.Context) error { return grace.StopRequested() },
+		Body:       func(ctx context.Context) { runSelectedJob(ctx, runner, logger, osCfg, state) },
 	}.Register(reg)
 }
 
-// runJobAndShutdown は、スナップショットしたジョブを実行し done に結果を送って停止を要求する。
-// ジョブ未設定時（done==nil）はログ出力のみ行って停止する。
-// jobCtx は [lifecycle.SupervisedRunner] が供給する実行 context。
-func runJobAndShutdown(
+func runSelectedJob(
 	jobCtx context.Context,
-	sd shutdowner.Shutdowner,
 	runner job.Runner,
 	logger logging.Logger,
-	osCfg *config.OperatingSystemConfig,
+	osCfg config.OperatingSystemConfig,
 	state job.State,
 ) {
 	name, args, done := state.Snapshot()
@@ -54,24 +54,10 @@ func runJobAndShutdown(
 			logging.String(logging.JobNameKey, name),
 			logging.Strings(logging.JobArgsKey, args),
 		)
-		shutdown(jobCtx, sd, logger)
 		return
 	}
 
 	defer close(done)
 
 	done <- runner.Run(jobCtx, name, args)
-
-	shutdown(jobCtx, sd, logger)
-}
-
-// shutdown は、ジョブ完了後のアプリ停止を要求し、失敗時はジョブ系のログ様式に合わせて記録します。
-func shutdown(ctx context.Context, sd shutdowner.Shutdowner, logger logging.Logger) {
-	if err := sd.Shutdown(); err != nil {
-		logger.Named(loggerName).Error(
-			ctx,
-			"failed to shutdown",
-			logging.Error(logging.JobErrorKey, err),
-		)
-	}
 }

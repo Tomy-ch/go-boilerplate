@@ -13,6 +13,7 @@ import (
 	mock_authz "go-boilerplate/internal/usecase/boundary/authz/mock"
 	mock_tx "go-boilerplate/internal/usecase/boundary/tx/mock"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
+	"go-boilerplate/pkg/xerrors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -79,7 +80,8 @@ func Test_usecase_UpdateProductStock(t *testing.T) {
 				func(_ context.Context, p *domainproduct.Product) (int, error) {
 					captured = p
 					return nextVersion, nil
-				})
+				},
+			)
 
 			actual, err := u.UpdateProductStock(context.Background(), &auth.Authn{}, entity.ID(),
 				UpdateProductStockParams{Delta: 10})
@@ -160,16 +162,18 @@ func Test_usecase_UpdateProductStock(t *testing.T) {
 		t.Run("認可が拒否された場合、権限エラー(403)を返しトランザクションを開始しない", func(t *testing.T) {
 			t.Parallel()
 
+			authn := newTestAuthn(t)
+			denied := xerrors.Wrap(authz.ErrForbidden, "denied")
 			u, deps := newStockTestUsecase(t)
 			deps.authorizer.EXPECT().
-				Authorize(gomock.Any(), gomock.Any(), authz.ActionProductStockUpdate, gomock.Any()).
-				Return(apperror.ErrPermissionDenied)
+				Authorize(gomock.Any(), authn, authz.ActionProductStockUpdate, authz.NewResource("product", nil)).
+				Return(denied)
 			deps.txm.EXPECT().Do(gomock.Any(), gomock.Any()).Times(0)
 
-			actual, err := u.UpdateProductStock(context.Background(), &auth.Authn{},
+			actual, err := u.UpdateProductStock(context.Background(), authn,
 				uuidtestkit.NewTestFromSalt(t, "stock_forbidden"), UpdateProductStockParams{Delta: 1})
-			require.ErrorIs(t, err, apperror.ErrPermissionDenied)
-			assert.Equal(t, ProductView{}, actual)
+			require.ErrorIs(t, err, denied)
+			assert.Empty(t, actual)
 		})
 
 		t.Run("対象商品が存在しない場合、ErrNotFound(404)を返し更新を実行しない", func(t *testing.T) {
@@ -202,6 +206,10 @@ func Test_usecase_UpdateProductStock(t *testing.T) {
 				UpdateProductStockParams{Delta: -(entity.Quantity() + 1)})
 			require.ErrorIs(t, err, apperror.ErrValidation)
 			assert.Equal(t, ProductView{}, actual)
+
+			meta, ok := apperror.MetaFrom(err)
+			require.True(t, ok)
+			assert.Equal(t, []string{domainproduct.FieldDelta}, meta.Details())
 		})
 
 		t.Run("在庫の更新に失敗した場合、エラーを返す", func(t *testing.T) {

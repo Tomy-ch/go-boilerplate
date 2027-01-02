@@ -1,0 +1,44 @@
+<module>/realtime realtime.catchup.lag_ms Histogram[float64] CumulativeTemporality unit="ms" desc="未読の wakeup の一群の、最初の受信から読み終わりまでの時間(ミリ秒)"
+  {} count=1 bounds=[0 5 10 25 50 75 100 250 500 750 1000 2500 5000 7500 10000] sum=30.5 min=30.5 max=30.5 buckets=[0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0]
+<module>/realtime realtime.cleanup.executions Sum[int64] monotonic=true CumulativeTemporality unit="" desc="orphan cleanup ジョブの実行回数"
+  {result=STRING:"ok"} value=1
+<module>/realtime realtime.cleanup.instances Sum[int64] monotonic=true CumulativeTemporality unit="" desc="orphan cleanup が扱った instance 数"
+  {outcome=STRING:"reclaimed"} value=2
+<module>/realtime realtime.connections.accepted Sum[int64] monotonic=true CumulativeTemporality unit="" desc="レスポンスを確定して配信を始めた接続数"
+  {} value=2
+<module>/realtime realtime.connections.active Sum[int64] monotonic=false CumulativeTemporality unit="" desc="この instance が索引に持っている SSE 接続数"
+  {} value=1
+<module>/realtime realtime.connections.closed Sum[int64] monotonic=true CumulativeTemporality unit="" desc="索引から外れた接続数"
+  {reason=STRING:"client_gone"} value=1
+<module>/realtime realtime.connections.duration_ms Histogram[float64] CumulativeTemporality unit="ms" desc="接続が索引に居た時間(ミリ秒)"
+  {} count=1 bounds=[0 5 10 25 50 75 100 250 500 750 1000 2500 5000 7500 10000] sum=1500.5 min=1500.5 max=1500.5 buckets=[0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0]
+<module>/realtime realtime.connections.reconnects Sum[int64] monotonic=true CumulativeTemporality unit="" desc="cursor を伴って張り直された接続数"
+  {} value=1
+<module>/realtime realtime.connections.rejected Sum[int64] monotonic=true CumulativeTemporality unit="" desc="確定せず 503 で断った接続数"
+  {reason=STRING:"capacity"} value=1
+<module>/realtime realtime.delivery.latency_ms Histogram[float64] CumulativeTemporality unit="ms" desc="event の発生から SSE へ書き終わるまでの時間(ミリ秒)"
+  {} count=1 bounds=[0 5 10 25 50 75 100 250 500 750 1000 2500 5000 7500 10000] sum=80.5 min=80.5 max=80.5 buckets=[0 0 0 0 0 0 1 0 0 0 0 0 0 0 0 0]
+<module>/realtime realtime.eventlog.appends Sum[int64] monotonic=true CumulativeTemporality unit="" desc="EventLog への追記回数"
+  {result=STRING:"ok"} value=1
+<module>/realtime realtime.eventlog.lag_ms Histogram[float64] CumulativeTemporality unit="ms" desc="outbox 行の作成から EventLog 追記までの時間(ミリ秒)"
+  {} count=1 bounds=[0 5 10 25 50 75 100 250 500 750 1000 2500 5000 7500 10000] sum=4.5 min=4.5 max=4.5 buckets=[0 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0]
+<module>/realtime realtime.lease.heartbeat_failures Sum[int64] monotonic=true CumulativeTemporality unit="" desc="instance lease の heartbeat に失敗した回数"
+  {} value=1
+<module>/realtime realtime.recovery.executions Sum[int64] monotonic=true CumulativeTemporality unit="" desc="消えた受信先を作り直した回数"
+  {result=STRING:"error"} value=1
+<module>/realtime realtime.replay.admission_timeouts Sum[int64] monotonic=true CumulativeTemporality unit="" desc="初回 replay の枠を待ち切れず諦めた回数"
+  {} value=1
+<module>/realtime realtime.replay.depth Histogram[int64] CumulativeTemporality unit="1" desc="1 回の読み進めで送出バッファに入れた event 数"
+  {trigger=STRING:"initial"} count=1 bounds=[0 5 10 25 50 75 100 250 500 750 1000 2500 5000 7500 10000] sum=4 min=4 max=4 buckets=[0 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0]
+<module>/realtime realtime.replay.events Sum[int64] monotonic=true CumulativeTemporality unit="" desc="読み進めて送出バッファに入れた event 数"
+  {trigger=STRING:"initial"} value=4
+<module>/realtime realtime.replay.executions Sum[int64] monotonic=true CumulativeTemporality unit="" desc="EventLog を読み進めた回数"
+  {trigger=STRING:"initial"} value=1
+<module>/realtime realtime.replay.failures Sum[int64] monotonic=true CumulativeTemporality unit="" desc="EventLog の読み取りに失敗した回数(接続の終了による取り消しを除く)"
+  {} value=1
+<module>/realtime realtime.replay.in_flight Sum[int64] monotonic=false CumulativeTemporality unit="" desc="同時に走っている読み進めの本数"
+  {} value=1
+<module>/realtime realtime.revocation_check.executions Sum[int64] monotonic=true CumulativeTemporality unit="" desc="開いている接続を失効の記録と照合した回数"
+  {result=STRING:"error"} value=1
+<module>/realtime realtime.wakeup.publish_failures Sum[int64] monotonic=true CumulativeTemporality unit="" desc="wakeup の publish に失敗した回数"
+  {} value=1

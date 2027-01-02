@@ -1,13 +1,25 @@
 # withdrawal-archive worker (sample)
 
-English | [日本語](README.ja.md)
-
 A worked example of the **consuming end** of the outbox path: a user withdraws, the outbox emits
 `user.withdrawn.v1` in the same transaction, the relay publishes it to the broker, and this worker
-consumes it and writes a withdrawal record to object storage.
+consumes it, revokes the user's access to the inquiry streams, and writes a withdrawal record to object
+storage. Both steps are one call to `withdrawal.Usecase.CompleteWithdrawal`.
 
 It is part of the removable sample set — `make setup-remove-sample-api` deletes this package and the
-two registration lines that reach it, leaving `provideWorkers()` empty again.
+wiring that exists only for it, leaving `WorkerModule()` with no worker registered.
+
+## Why it revokes on every delivery
+
+The API already revokes right after the withdrawal commits, but that attempt is best-effort: it is cut
+off after a few seconds and its failure does not fail the withdrawal. The event does not say whether it
+succeeded, so this worker always revokes again. Revoking twice is harmless.
+
+The two steps are independent. Each delivery attempts both even when one fails, and the message is
+redelivered until both succeed or the broker gives up on it.
+
+The worker therefore needs `REALTIME_TOPIC` and the Realtime DynamoDB / SNS settings, and fails to start
+when the topic is empty. The permissions it needs are listed under *Minimal IAM* in
+[realtime-delivery](../../../../docs/design/realtime-delivery.md).
 
 ## What it archives, and why that
 
@@ -25,6 +37,7 @@ physically deletes the user, and carries no personal data that would need purgin
 At-least-once delivery means this handler will sometimes run twice for one withdrawal. Rather than
 detect the repeat, **the operation is made idempotent**: the key is derived from the user ID alone and
 the body is the payload unmodified, so a second run overwrites the object with identical bytes.
+Revocation can be repeated too: it may extend the revocation record, and it sends the close notice again.
 
 That is why nothing here consults an idempotency store. The HTTP idempotency subsystem is built for
 replaying HTTP responses — its records carry method, path, and response status — and borrowing it
@@ -40,7 +53,9 @@ One queue carries every event the outbox emits, so the handler first checks the 
 attribute and returns success for anything else — the engine then acks it and the message leaves the
 queue. Treating a foreign event as a permanent failure would route every purchase event to the DLQ.
 A message with no `event_type` attribute at all is treated the same way, so messages published
-before the attribute existed do not fill the DLQ either.
+before the attribute existed do not fill the DLQ either. The cost is that a withdrawal event moved back
+from the DLQ without its `event_type` is acked with no access revoked and no archive written; see
+[Dead-letter / redrive](../../../infrastructure/queue/sqs/README.md#dead-letter--redrive).
 
 This works because the sample is the only consumer of `gobp-events`. A deployment with several
 consumers on one queue wants a subscription filter (or a queue per event type) instead, so that each
@@ -50,10 +65,10 @@ consumer only receives what it handles.
 
 | Situation | Classification | Effect |
 | --- | --- | --- |
-| Other / missing `event_type` | success | acked, no archive written |
+| Other / missing `event_type` | success | acked, nothing revoked or archived |
 | Payload cannot be decoded | `ErrPermanent` | routed to the DLQ, then acked |
-| Usecase rejects the input (`ErrValidation`) | `ErrPermanent` | routed to the DLQ, then acked |
-| Storage unavailable | unclassified | engine default (retryable) → redelivered with backoff |
+| Usecase rejects the input (`ErrInvalidWithdrawal`) | `ErrPermanent` | routed to the DLQ, then acked |
+| Revocation or storage fails, alone or together | unclassified | engine default (retryable) → redelivered with backoff |
 
 Note that the broker also has a redrive policy (`maxReceiveCount = 5` in
 `docker/elasticmq/elasticmq.conf`), so a message that keeps failing for a *retryable* reason still
@@ -100,7 +115,9 @@ same bytes. To see the DLQ path, send a body that is not valid JSON with an `eve
 
 > The queue is shared across every checkout and cannot be isolated per worktree
 > (see [`docs/maintenance/db-worktree-pool.md`](../../../../docs/maintenance/db-worktree-pool.md)).
-> Running this worker in two worktrees at once means either one may take the message.
+> Running this worker in two worktrees at once means either one may take the message. The one that takes
+> it revokes in its own Realtime tables and topic, so the withdrawing worktree gets no second revocation.
+> Run the worker only in the worktree you are checking.
 
 ## Structure
 
@@ -109,6 +126,6 @@ same bytes. To see the DLQ path, send a body that is not valid JSON with an `eve
 | `withdrawal_archive_worker.go` | `worker.Worker` — bundles name / consumer / handler / failure handler |
 | `withdrawal_archive_handler.go` | `worker.Handler` — selection, decoding, error classification |
 
-The broker adapters themselves are built in `internal/di/module/withdrawalarchive.go`, not here: the
+The broker adapters themselves are built and registered in `internal/di/module/withdrawalarchive.go`, not here: the
 controller layer must not import infrastructure, so this package never learns which broker it is
 consuming from.

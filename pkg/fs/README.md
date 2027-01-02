@@ -1,12 +1,10 @@
 # fs
 
-English | [日本語](README.ja.md)
-
 Provides a thin wrapper around filesystem operations so callers depend on an interface instead of `os` directly.
 
 ## Wraps
 
-- `os.ReadFile` / `os.WriteFile`
+- `os.ReadFile` / `os.WriteFile` / `os.MkdirAll`
 - `path/filepath.Glob`
 
 ## Notes

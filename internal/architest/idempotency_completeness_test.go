@@ -4,15 +4,10 @@ package architest
 
 import (
 	"fmt"
-	"io/fs"
-	"path/filepath"
 	"regexp"
-	"runtime"
 	"sort"
 	"strings"
 	"testing"
-
-	pkgfs "go-boilerplate/pkg/fs"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -40,26 +35,14 @@ func TestIdempotencyCompleteness(t *testing.T) {
 	wrapped := map[string]struct{}{} // idempotency.Run を呼ぶハンドラメソッド名
 	totalParamsSeen := 0             // 走査中に見た `<Op>Params struct` の総数（検出健全性の指標）
 
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-			return nil
-		}
-
-		src, readErr := pkgfs.OS{}.ReadFile(path)
-		if readErr != nil {
-			return readErr
-		}
-		lines := strings.Split(string(src), "\n")
+	err := walkFiles(root, isScannableGoFile, func(path string, content []byte) {
+		lines := strings.Split(string(content), "\n")
 
 		if strings.HasSuffix(path, ".gen.go") {
 			totalParamsSeen += collectMarkedParams(lines, path, marked)
 		} else {
 			collectRunWrapped(lines, wrapped)
 		}
-		return nil
 	})
 	require.NoError(t, err)
 
@@ -93,14 +76,6 @@ func collectUnwrappedOperations(marked map[string]string, wrapped map[string]str
 		violations = append(violations, fmt.Sprintf("%s（%s）", op, file))
 	}
 	return violations
-}
-
-// handlerRoot は、本テストファイルから見た internal/controller/handler の絶対パスを返します。
-func handlerRoot(t *testing.T) string {
-	t.Helper()
-	_, thisFile, _, ok := runtime.Caller(0)
-	require.True(t, ok)
-	return filepath.Join(filepath.Dir(thisFile), "..", "controller", "handler")
 }
 
 // collectMarkedParams は、`type <Op>Params struct {` ブロックが IdempotencyKey フィールドを
@@ -161,7 +136,8 @@ func Test_collectMarkedParams(t *testing.T) {
 		t.Run("IdempotencyKeyを持つParams構造体のOpを収集する", func(t *testing.T) {
 			t.Parallel()
 			lines := strings.Split(
-				"package gen\n\ntype CreateOrderParams struct {\n\tIdempotencyKey string\n}\n", "\n")
+				"package gen\n\ntype CreateOrderParams struct {\n\tIdempotencyKey string\n}\n", "\n",
+			)
 
 			marked := map[string]string{}
 			seen := collectMarkedParams(lines, "gen.go", marked)
@@ -173,7 +149,8 @@ func Test_collectMarkedParams(t *testing.T) {
 		t.Run("IdempotencyKeyを持たないParams構造体は件数だけ数えて収集しない", func(t *testing.T) {
 			t.Parallel()
 			lines := strings.Split(
-				"package gen\n\ntype ListOrdersParams struct {\n\tLimit int\n}\n", "\n")
+				"package gen\n\ntype ListOrdersParams struct {\n\tLimit int\n}\n", "\n",
+			)
 
 			marked := map[string]string{}
 			seen := collectMarkedParams(lines, "gen.go", marked)
@@ -187,7 +164,8 @@ func Test_collectMarkedParams(t *testing.T) {
 			lines := strings.Split(
 				"package gen\n\ntype CreateOrderParams struct {\n\tIdempotencyKey string\n}\n\n"+
 					"type ListOrdersParams struct {\n\tLimit int\n}\n\n"+
-					"type PayOrderParams struct {\n\tIdempotencyKey string\n}\n", "\n")
+					"type PayOrderParams struct {\n\tIdempotencyKey string\n}\n", "\n",
+			)
 
 			marked := map[string]string{}
 			seen := collectMarkedParams(lines, "gen.go", marked)
@@ -200,7 +178,8 @@ func Test_collectMarkedParams(t *testing.T) {
 			t.Parallel()
 			lines := strings.Split(
 				"package gen\n\ntype ListOrdersParams struct {\n\tLimit int\n}\n\n"+
-					"type CreateOrderParams struct {\n\tIdempotencyKey string\n}\n", "\n")
+					"type CreateOrderParams struct {\n\tIdempotencyKey string\n}\n", "\n",
+			)
 
 			marked := map[string]string{}
 			collectMarkedParams(lines, "gen.go", marked)
@@ -211,7 +190,8 @@ func Test_collectMarkedParams(t *testing.T) {
 		t.Run("Params以外の構造体は対象にしない", func(t *testing.T) {
 			t.Parallel()
 			lines := strings.Split(
-				"package gen\n\ntype CreateOrderRequest struct {\n\tIdempotencyKey string\n}\n", "\n")
+				"package gen\n\ntype CreateOrderRequest struct {\n\tIdempotencyKey string\n}\n", "\n",
+			)
 
 			marked := map[string]string{}
 			seen := collectMarkedParams(lines, "gen.go", marked)
@@ -232,7 +212,8 @@ func Test_collectRunWrapped(t *testing.T) {
 			t.Parallel()
 			lines := strings.Split(
 				"package handler\n\nfunc (s *server) CreateOrder(ctx context.Context) error {\n"+
-					"\treturn idempotency.Run(ctx, key, fn)\n}\n", "\n")
+					"\treturn idempotency.Run(ctx, key, fn)\n}\n", "\n",
+			)
 
 			wrapped := map[string]struct{}{}
 			collectRunWrapped(lines, wrapped)
@@ -244,7 +225,8 @@ func Test_collectRunWrapped(t *testing.T) {
 			t.Parallel()
 			lines := strings.Split(
 				"package handler\n\nfunc (s *server) ListOrders(ctx context.Context) error {\n"+
-					"\treturn s.uc.List(ctx)\n}\n", "\n")
+					"\treturn s.uc.List(ctx)\n}\n", "\n",
+			)
 
 			wrapped := map[string]struct{}{}
 			collectRunWrapped(lines, wrapped)
@@ -257,7 +239,8 @@ func Test_collectRunWrapped(t *testing.T) {
 			lines := strings.Split(
 				"package handler\n\nfunc (s *server) ListOrders(ctx context.Context) error {\n"+
 					"\treturn s.uc.List(ctx)\n}\n\n"+
-					"func helper() error {\n\treturn idempotency.Run(ctx, key, fn)\n}\n", "\n")
+					"func helper() error {\n\treturn idempotency.Run(ctx, key, fn)\n}\n", "\n",
+			)
 
 			wrapped := map[string]struct{}{}
 			collectRunWrapped(lines, wrapped)
@@ -270,7 +253,8 @@ func Test_collectRunWrapped(t *testing.T) {
 			lines := strings.Split(
 				"package handler\n\nfunc (s *server) CreateOrder(ctx context.Context) error {\n"+
 					"\treturn idempotency.Run(ctx, key, fn)\n}\n\n"+
-					"func (s *server) ListOrders(ctx context.Context) error {\n\treturn s.uc.List(ctx)\n}\n", "\n")
+					"func (s *server) ListOrders(ctx context.Context) error {\n\treturn s.uc.List(ctx)\n}\n", "\n",
+			)
 
 			wrapped := map[string]struct{}{}
 			collectRunWrapped(lines, wrapped)
@@ -290,7 +274,8 @@ func Test_collectUnwrappedOperations(t *testing.T) {
 			t.Parallel()
 
 			violations := collectUnwrappedOperations(
-				map[string]string{"CreateOrder": "gen.go"}, map[string]struct{}{})
+				map[string]string{"CreateOrder": "gen.go"}, map[string]struct{}{},
+			)
 
 			assert.Equal(t, []string{"CreateOrder（gen.go）"}, violations)
 		})
@@ -299,7 +284,8 @@ func Test_collectUnwrappedOperations(t *testing.T) {
 			t.Parallel()
 
 			violations := collectUnwrappedOperations(
-				map[string]string{"CreateOrder": "gen.go"}, map[string]struct{}{"CreateOrder": {}})
+				map[string]string{"CreateOrder": "gen.go"}, map[string]struct{}{"CreateOrder": {}},
+			)
 
 			assert.Empty(t, violations)
 		})

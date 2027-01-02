@@ -16,6 +16,7 @@ import (
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
+	"go-boilerplate/pkg/xerrors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -169,7 +170,8 @@ func Test_usecase_ListShippablePurchases(t *testing.T) {
 					capturedAction = action
 					capturedResource = resource
 					return nil
-				})
+				},
+			)
 			deps.repo.EXPECT().FindShippable(gomock.Any(), gomock.Any()).Return(domainpurchase.Purchases{}, nil)
 
 			_, err := u.ListShippablePurchases(context.Background(), &auth.Authn{}, ListShippablePurchasesParams{})
@@ -191,7 +193,8 @@ func Test_usecase_ListShippablePurchases(t *testing.T) {
 				func(_ context.Context, limit int32) (domainpurchase.Purchases, error) {
 					capturedLimit = limit
 					return domainpurchase.Purchases{}, nil
-				})
+				},
+			)
 
 			_, err := u.ListShippablePurchases(
 				context.Background(), &auth.Authn{}, ListShippablePurchasesParams{Limit: 0},
@@ -211,7 +214,8 @@ func Test_usecase_ListShippablePurchases(t *testing.T) {
 				func(_ context.Context, limit int32) (domainpurchase.Purchases, error) {
 					capturedLimit = limit
 					return domainpurchase.Purchases{}, nil
-				})
+				},
+			)
 
 			_, err := u.ListShippablePurchases(
 				context.Background(), &auth.Authn{}, ListShippablePurchasesParams{Limit: 1000},
@@ -251,14 +255,17 @@ func Test_usecase_ListShippablePurchases(t *testing.T) {
 		t.Run("認可が拒否された場合、ErrForbiddenを伝播しリポジトリを呼ばない", func(t *testing.T) {
 			t.Parallel()
 
+			authn := newTestAuthn(t)
+			denied := xerrors.Wrap(authz.ErrForbidden, "denied")
 			u, deps := newShippableTestUsecase(t)
-			deps.authorizer.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
-				Return(authz.ErrForbidden)
+			deps.authorizer.EXPECT().
+				Authorize(gomock.Any(), authn, authz.ActionPurchaseListShippable, authz.NewResource("purchase", nil)).
+				Return(denied)
 			deps.repo.EXPECT().FindShippable(gomock.Any(), gomock.Any()).Times(0)
 
-			actual, err := u.ListShippablePurchases(context.Background(), &auth.Authn{}, ListShippablePurchasesParams{})
-			require.ErrorIs(t, err, authz.ErrForbidden)
-			assert.Empty(t, actual.Groups)
+			actual, err := u.ListShippablePurchases(context.Background(), authn, ListShippablePurchasesParams{})
+			require.ErrorIs(t, err, denied)
+			assert.Empty(t, actual)
 		})
 
 		t.Run("リポジトリがエラーを返した場合、そのまま伝播する", func(t *testing.T) {

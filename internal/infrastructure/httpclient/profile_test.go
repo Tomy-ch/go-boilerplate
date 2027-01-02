@@ -68,6 +68,22 @@ func TestNewRegistryFromProfiles(t *testing.T) {
 			require.ErrorIs(t, err, httpclient.ErrDuplicateProfile)
 			assert.Nil(t, registry)
 		})
+
+		t.Run("BreakerConfigが範囲外のProfileがあるとDownstream名を含むエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			invalid := httpclient.DefaultProfile()
+			invalid.Breaker = httpclient.BreakerConfig{}
+
+			registry, err := httpclient.NewRegistryFromProfiles([]httpclient.DownstreamProfile{
+				{Name: "ok", Profile: httpclient.DefaultProfile()},
+				{Name: "broken", Profile: invalid},
+			})
+
+			require.ErrorIs(t, err, httpclient.ErrInvalidBreakerConfig)
+			require.ErrorContains(t, err, "broken")
+			assert.Nil(t, registry)
+		})
 	})
 }
 
@@ -139,7 +155,7 @@ func TestDefaultProfile(t *testing.T) {
 				RetryBudgetRatio:    0.1,
 				MaxResponseBytes:    4 << 20,
 				PropagateTrace:      true,
-				AllowPrivateNetwork: true,
+				AllowPrivateNetwork: false,
 				Breaker: httpclient.BreakerConfig{
 					FailureThreshold: 0.5,
 					MinRequests:      20,
@@ -147,6 +163,31 @@ func TestDefaultProfile(t *testing.T) {
 					HalfOpenProbes:   3,
 				},
 			}, httpclient.DefaultProfile())
+		})
+	})
+}
+
+func TestNewRegistry(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("登録済みキーは対応Profileを返す", func(t *testing.T) {
+			t.Parallel()
+
+			want := httpclient.DefaultProfile()
+			want.MaxAttempts = 99
+			registry := httpclient.NewRegistry(map[httpclient.Downstream]httpclient.Profile{"a": want})
+
+			assert.Equal(t, 99, registry.Profile("a").MaxAttempts)
+		})
+
+		t.Run("未登録キーはDefaultProfileにfallbackする", func(t *testing.T) {
+			t.Parallel()
+
+			registry := httpclient.NewRegistry(nil)
+			assert.Equal(t, httpclient.DefaultProfile(), registry.Profile("unknown"))
 		})
 	})
 }

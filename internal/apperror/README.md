@@ -1,7 +1,5 @@
 # app error
 
-English | [日本語](README.ja.md)
-
 The `apperror` package defines **application-wide error classifications independent of layers**.
 
 This package can be referenced from **all layers of Domain / Usecase / Controller / Infrastructure**,  
@@ -140,11 +138,11 @@ if meta, ok := apperror.MetaFrom(err); ok { ... meta.Code() / meta.Message() / m
 
 Rules:
 
-- **`Meta` never carries an HTTP status.** The status is resolved solely from the sentinel classification; to change the status, change the sentinel. This keeps the decision of [ADR-0047 (apperror-protocol-agnostic-errors)](../../docs/adr/0047-apperror-protocol-agnostic-errors.md) intact (see [ADR-0048 (error-metadata-code-message-details)](../../docs/adr/0048-error-metadata-code-message-details.md)).
+- **`Meta` never carries an HTTP status.** The status is resolved solely from the sentinel classification; to change the status, change the sentinel. This keeps the decision of [ADR-0050 (apperror-protocol-agnostic-errors)](../../docs/adr/0050-apperror-protocol-agnostic-errors.md) intact (see [ADR-0051 (error-metadata-code-message-details)](../../docs/adr/0051-error-metadata-code-message-details.md)).
 - Fields are unexported; `Meta` is built only via `NewMeta(code, details...)` (which defensively copies `details`). Everything is optional — empty values fall back to the controller's default `code` / `message` for the resolved status.
 - The user-facing message can be set only through the explicit, greppable `WithMessage` — its source of truth is the controller catalog, so **only the controller layer may call it**; Domain / Usecase set `code` / `details` only.
 - `Details` values are exposed verbatim in the API response. Put **public-safe identifiers only** (e.g., invalid field names) — never reason texts or raw input values. Reason texts belong in the wrapped error message, which stays log-only.
-- **`details` exposure is opt-in per endpoint and fail-closed.** Attaching `details` here is necessary but not sufficient: the client only receives them if the operation declares the `ErrorResponseWithDetails` schema in OpenAPI. The controller's `errorhandler` drops `details` from the wire for any non-opted-in operation (logs keep them). See [ADR-0049 (error-details-opt-in-gate)](../../docs/adr/0049-error-details-opt-in-gate.md).
+- **`details` exposure is opt-in per endpoint and fail-closed.** Attaching `details` here is necessary but not sufficient: the client only receives them if the operation declares the `ErrorResponseWithDetails` schema in OpenAPI. The controller's `errorhandler` drops `details` from the wire for any non-opted-in operation (logs keep them). See [ADR-0052 (error-details-opt-in-gate)](../../docs/adr/0052-error-details-opt-in-gate.md).
 - When `WithMeta` is applied multiple times in a chain, **the outermost one wins** (`MetaFrom` uses `xerrors.As`). Re-wrapping is the intended way for an upper layer to override.
 - `WithMeta` decorates, it does not classify: `xerrors.Is` / `IsAppError` still see the wrapped sentinel(s), including all branches of a `xerrors.Join`.
 
@@ -237,6 +235,7 @@ When adding, document the following in README:
 | `ErrUnsupportedMediaType` | Unsupported Content-Type / media format | 415 Unsupported Media Type |
 | `ErrPayloadTooLarge` | Request payload exceeds the allowed size | 413 Payload Too Large |
 | `ErrTooManyRequests` | Too many requests (request throttling, upstream API throttling propagation, etc.) | 429 Too Many Requests |
+| `ErrGone` | The target is gone for good; re-requesting cannot recover it without re-fetching the canonical state (e.g. resuming from a position outside the retention window) | 410 Gone |
 | `ErrCanceled` | Client cancelled / disconnected the request | 499 Client Closed Request |
 | `ErrInternal` | Unexpected internal error | 500 Internal Server Error |
 | `ErrUnimplemented` | Not implemented / unsupported feature | 501 Not Implemented |

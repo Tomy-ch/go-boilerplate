@@ -94,9 +94,11 @@ func (g *gateway) Lookup(ctx context.Context, postalCode string) ([]*boundary.Ca
 
 	var body zipcloudResponse
 	if uerr := json.Unmarshal(resp.Body, &body); uerr != nil {
+		g.client.RecordInvalidResponse(ctx, downstream)
 		return nil, xerrors.Wrap(apperror.ErrUnavailable, "invalid address lookup response: "+uerr.Error())
 	}
 	if body.Status != zipcloudSuccessStatus {
+		g.client.RecordInvalidResponse(ctx, downstream)
 		msg := ""
 		if body.Message != nil {
 			msg = *body.Message

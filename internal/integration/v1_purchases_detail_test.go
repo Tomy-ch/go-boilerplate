@@ -68,7 +68,15 @@ func TestV1PurchasesDetail_Integration(t *testing.T) {
 			tf := observability.NewNoopTracerFactory(t)
 
 			uc := mock_purchaseuc.NewMockUsecase(ctrl)
-			uc.EXPECT().GetPurchaseDetail(gomock.Any(), gomock.Any(), gomock.Any()).Return(detailViewFixture(t), nil)
+			view := detailViewFixture(t)
+			view.AppliedCoupon = &purchaseuc.AppliedCouponView{
+				ID:                uuidtestkit.NewTestFromSalt(t, "detail_int_coupon"),
+				DiscountKind:      "rate",
+				DiscountValue:     decimaltestkit.MustParse(t, "0.10"),
+				DiscountMaxAmount: new(int64(17000)),
+				ScopeKind:         "all",
+			}
+			uc.EXPECT().GetPurchaseDetail(gomock.Any(), gomock.Any(), gomock.Any()).Return(view, nil)
 
 			purchasesdetail.BindHandler(e, tf, uc)
 
@@ -89,6 +97,8 @@ func TestV1PurchasesDetail_Integration(t *testing.T) {
 			assert.EqualValues(t, 2, body.Details[0].Quantity)
 			require.NotNil(t, body.PaidAt)
 			assert.Nil(t, body.CanceledAt)
+			require.NotNil(t, body.AppliedCoupon)
+			assert.Equal(t, new(int64(17000)), body.AppliedCoupon.Discount.MaxAmount)
 		})
 
 		t.Run("認証主体のuserIDと購入IDがUsecaseへバインドされる", func(t *testing.T) {

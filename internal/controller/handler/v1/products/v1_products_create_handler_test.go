@@ -6,10 +6,10 @@ import (
 	"time"
 
 	"go-boilerplate/internal/apperror"
+	"go-boilerplate/internal/controller/handler/testkit/testauth"
 	"go-boilerplate/internal/controller/handler/v1/products/gen"
 	"go-boilerplate/internal/usecase/boundary/auth"
 	productuc "go-boilerplate/internal/usecase/product"
-	"go-boilerplate/pkg/ptr"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 
 	"github.com/stretchr/testify/assert"
@@ -23,14 +23,14 @@ func newPostProductsRequest(t *testing.T) gen.PostProductsRequestObject {
 	return gen.PostProductsRequestObject{
 		Body: &gen.ProductsPostRequest{
 			Name:                  "ワイヤレスイヤホン",
-			Description:           ptr.To("<p>ノイズキャンセリング対応</p>"),
+			Description:           new("<p>ノイズキャンセリング対応</p>"),
 			Price:                 "19.99",
 			Quantity:              100,
-			StockWarningThreshold: ptr.To(int32(10)),
+			StockWarningThreshold: new(int32(10)),
 			CategoryId:            uuidtestkit.NewTestFromSalt(t, "post_category").ToPrimitive(),
 			StatusId:              uuidtestkit.NewTestFromSalt(t, "post_status").ToPrimitive(),
-			PublishedAt:           ptr.To(time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)),
-			Images: ptr.To([]gen.ProductImageInput{
+			PublishedAt:           new(time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)),
+			Images: new([]gen.ProductImageInput{
 				{ImagePath: "products/earphone.png", DisplaySort: 1},
 				{ImagePath: "products/earphone-sub.png", DisplaySort: 2},
 			}),
@@ -67,7 +67,7 @@ func Test_server_PostProducts(t *testing.T) {
 					return view, nil
 				})
 
-			resp, err := s.PostProducts(authnContext(t), newPostProductsRequest(t))
+			resp, err := s.PostProducts(testauth.MakeAvailableAuthn(context.Background(), t, "subject-1"), newPostProductsRequest(t))
 			require.NoError(t, err)
 
 			actual, ok := resp.(gen.PostProducts201JSONResponse)
@@ -98,7 +98,7 @@ func Test_server_PostProducts(t *testing.T) {
 				CreateProduct(gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(productuc.ProductView{}, apperror.ErrValidation)
 
-			resp, err := s.PostProducts(authnContext(t), newPostProductsRequest(t))
+			resp, err := s.PostProducts(testauth.MakeAvailableAuthn(context.Background(), t, "subject-1"), newPostProductsRequest(t))
 			assert.Nil(t, resp)
 			require.ErrorIs(t, err, apperror.ErrValidation)
 		})

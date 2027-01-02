@@ -15,10 +15,13 @@ import (
 	"go-boilerplate/internal/usecase/boundary/auth"
 	"go-boilerplate/internal/usecase/boundary/authz"
 	mock_authz "go-boilerplate/internal/usecase/boundary/authz/mock"
+	mock_clock "go-boilerplate/internal/usecase/boundary/clock/mock"
+	clocktestkit "go-boilerplate/internal/usecase/boundary/clock/testkit"
 	mock_tx "go-boilerplate/internal/usecase/boundary/tx/mock"
 	"go-boilerplate/pkg/patch"
-	"go-boilerplate/pkg/ptr"
+	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
+	"go-boilerplate/pkg/xerrors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -50,13 +53,13 @@ func newUpdateTarget(t *testing.T, version int) *domainproduct.Product {
 
 	p, err := domainproduct.Reconstruct(uuidtestkit.NewTestFromSalt(t, "update_product"), domainproduct.Attributes{
 		Name:                  "現行商品名",
-		Description:           ptr.To("現行説明"),
+		Description:           new("現行説明"),
 		Price:                 mustPrice(t, "10.5"),
 		Quantity:              5,
-		StockWarningThreshold: ptr.To(2),
+		StockWarningThreshold: new(2),
 		Status:                statusRef,
 		Category:              categoryRef,
-		PublishedAt:           ptr.To(updateBasePublishedAt),
+		PublishedAt:           new(updateBasePublishedAt),
 		Images: []domainproduct.Image{
 			domainproduct.NewImage(
 				uuidtestkit.NewTestFromSalt(t, "update_current_image"),
@@ -88,6 +91,7 @@ func newUpdateTestUsecase(t *testing.T) (*usecase, *updateTestDeps) {
 		statusRepo:   deps.statusRepo,
 		categoryRepo: deps.categoryRepo,
 		authorizer:   deps.authorizer,
+		clock:        clocktestkit.NewMockClock(t, testCreatedAt),
 	}
 
 	return u, deps
@@ -116,7 +120,8 @@ func Test_usecase_UpdateProduct(t *testing.T) {
 			func(_ context.Context, p *domainproduct.Product) (int, error) {
 				*captured = p
 				return nextVersion, nil
-			})
+			},
+		)
 	}
 
 	t.Run("正常系", func(t *testing.T) {
@@ -134,8 +139,8 @@ func Test_usecase_UpdateProduct(t *testing.T) {
 
 			actual, err := u.UpdateProduct(context.Background(), &auth.Authn{}, entity.ID(), UpdateProductParams{
 				Version:  currentVersion,
-				Name:     ptr.To("更新後商品名"),
-				Quantity: ptr.To(9),
+				Name:     new("更新後商品名"),
+				Quantity: new(9),
 			})
 			require.NoError(t, err)
 			require.NotNil(t, captured)
@@ -201,12 +206,12 @@ func Test_usecase_UpdateProduct(t *testing.T) {
 			publishedAt := updateBasePublishedAt.Add(24 * time.Hour)
 			actual, err := u.UpdateProduct(context.Background(), &auth.Authn{}, entity.ID(), UpdateProductParams{
 				Version:               currentVersion,
-				Price:                 ptr.To("29.95"),
+				Price:                 new("29.95"),
 				Description:           patch.Value("更新後説明"),
 				StockWarningThreshold: patch.Value(7),
 				PublishedAt:           patch.Value(publishedAt),
 				Images: patch.Value([]ProductImageParams{
-					{ImagePath: "products/updated.png", DisplaySort: 1},
+					{ImagePath: imageKeyAt(t, testCreatedAt, 1), DisplaySort: 1},
 				}),
 			})
 			require.NoError(t, err)
@@ -220,7 +225,7 @@ func Test_usecase_UpdateProduct(t *testing.T) {
 			require.NotNil(t, captured.PublishedAt())
 			assert.Equal(t, publishedAt, *captured.PublishedAt())
 			require.Len(t, captured.Images(), 1)
-			assert.Equal(t, "products/updated.png", captured.Images()[0].ImagePath())
+			assert.Equal(t, imageKeyAt(t, testCreatedAt, 1), captured.Images()[0].ImagePath())
 
 			assert.Equal(t, "29.95", actual.Price.String())
 		})
@@ -237,7 +242,7 @@ func Test_usecase_UpdateProduct(t *testing.T) {
 
 			actual, err := u.UpdateProduct(context.Background(), &auth.Authn{}, entity.ID(), UpdateProductParams{
 				Version: currentVersion,
-				Name:    ptr.To("更新後商品名"),
+				Name:    new("更新後商品名"),
 			})
 			require.NoError(t, err)
 			require.NotNil(t, captured)
@@ -246,6 +251,52 @@ func Test_usecase_UpdateProduct(t *testing.T) {
 			assert.Equal(t, "products/current.png", captured.Images()[0].ImagePath())
 			require.Len(t, actual.Images, 1)
 			assert.Equal(t, "products/current.png", actual.Images[0].Path)
+		})
+
+		t.Run("空の画像の集合を指定した場合、画像を全て取り除く", func(t *testing.T) {
+			t.Parallel()
+
+			u, deps := newUpdateTestUsecase(t)
+			entity := newUpdateTarget(t, currentVersion)
+			expectAuthorizedLoad(deps, entity)
+
+			var captured *domainproduct.Product
+			captureUpdate(deps, &captured)
+
+			_, err := u.UpdateProduct(context.Background(), &auth.Authn{}, entity.ID(), UpdateProductParams{
+				Version: currentVersion,
+				Images:  patch.Value([]ProductImageParams{}),
+			})
+
+			require.NoError(t, err)
+			require.NotNil(t, captured)
+			assert.Empty(t, captured.Images())
+		})
+
+		t.Run("期限を過ぎた現在の画像を残したまま、新しい画像を足せる", func(t *testing.T) {
+			t.Parallel()
+
+			u, deps := newUpdateTestUsecase(t)
+			entity := newUpdateTarget(t, currentVersion)
+			expectAuthorizedLoad(deps, entity)
+
+			var captured *domainproduct.Product
+			captureUpdate(deps, &captured)
+
+			added := imageKeyAt(t, testCreatedAt, 1)
+			_, err := u.UpdateProduct(context.Background(), &auth.Authn{}, entity.ID(), UpdateProductParams{
+				Version: currentVersion,
+				Images: patch.Value([]ProductImageParams{
+					{ImagePath: added, DisplaySort: 1},
+					{ImagePath: "products/current.png", DisplaySort: 2},
+				}),
+			})
+			require.NoError(t, err)
+			require.NotNil(t, captured)
+
+			require.Len(t, captured.Images(), 2)
+			assert.Equal(t, added, captured.Images()[0].ImagePath())
+			assert.Equal(t, "products/current.png", captured.Images()[1].ImagePath())
 		})
 
 		t.Run("statusIdが指定された場合、再解決した名称付き参照へ更新される", func(t *testing.T) {
@@ -289,7 +340,7 @@ func Test_usecase_UpdateProduct(t *testing.T) {
 
 			actual, err := u.UpdateProduct(context.Background(), &auth.Authn{}, entity.ID(), UpdateProductParams{
 				Version: currentVersion,
-				Name:    ptr.To("採番確認商品"),
+				Name:    new("採番確認商品"),
 			})
 			require.NoError(t, err)
 			require.NotNil(t, captured)
@@ -315,7 +366,7 @@ func Test_usecase_UpdateProduct(t *testing.T) {
 
 			_, err := u.UpdateProduct(context.Background(), &auth.Authn{}, entity.ID(), UpdateProductParams{
 				Version: currentVersion,
-				Name:    ptr.To("認可確認商品"),
+				Name:    new("認可確認商品"),
 			})
 			require.NoError(t, err)
 		})
@@ -338,16 +389,18 @@ func Test_usecase_UpdateProduct(t *testing.T) {
 		t.Run("認可が拒否された場合、権限エラー(403)を返す", func(t *testing.T) {
 			t.Parallel()
 
+			authn := newTestAuthn(t)
+			denied := xerrors.Wrap(authz.ErrForbidden, "denied")
 			u, deps := newUpdateTestUsecase(t)
 			deps.authorizer.EXPECT().
-				Authorize(gomock.Any(), gomock.Any(), authz.ActionProductUpdate, gomock.Any()).
-				Return(apperror.ErrPermissionDenied)
+				Authorize(gomock.Any(), authn, authz.ActionProductUpdate, authz.NewResource("product", nil)).
+				Return(denied)
 			deps.txm.EXPECT().Do(gomock.Any(), gomock.Any()).Times(0)
 
-			actual, err := u.UpdateProduct(context.Background(), &auth.Authn{},
+			actual, err := u.UpdateProduct(context.Background(), authn,
 				uuidtestkit.NewTestFromSalt(t, "update_forbidden"), UpdateProductParams{Version: currentVersion})
-			require.ErrorIs(t, err, apperror.ErrPermissionDenied)
-			assert.Equal(t, ProductView{}, actual)
+			require.ErrorIs(t, err, denied)
+			assert.Empty(t, actual)
 		})
 
 		t.Run("statusIdに対応するマスタが存在しない場合、整合性異常(500)を返し更新を実行しない", func(t *testing.T) {
@@ -378,7 +431,7 @@ func Test_usecase_UpdateProduct(t *testing.T) {
 			_, err := u.UpdateProduct(context.Background(), &auth.Authn{},
 				uuidtestkit.NewTestFromSalt(t, "update_invalid_price"), UpdateProductParams{
 					Version: currentVersion,
-					Price:   ptr.To("not-a-number"),
+					Price:   new("not-a-number"),
 				})
 			require.ErrorIs(t, err, apperror.ErrInvalidArgument)
 		})
@@ -395,9 +448,70 @@ func Test_usecase_UpdateProduct(t *testing.T) {
 			_, err := u.UpdateProduct(context.Background(), &auth.Authn{},
 				uuidtestkit.NewTestFromSalt(t, "update_negative_price"), UpdateProductParams{
 					Version: currentVersion,
-					Price:   ptr.To("-1"),
+					Price:   new("-1"),
 				})
 			require.ErrorIs(t, err, money.ErrNegativePrice)
+		})
+
+		t.Run("現在の商品に無い期限切れの画像を指定した場合、更新を実行せず検証エラー(422)を返す", func(t *testing.T) {
+			t.Parallel()
+
+			u, deps := newUpdateTestUsecase(t)
+			entity := newUpdateTarget(t, currentVersion)
+			expectAuthorizedLoad(deps, entity)
+			deps.repo.EXPECT().Update(gomock.Any(), gomock.Any()).Times(0)
+
+			_, err := u.UpdateProduct(context.Background(), &auth.Authn{}, entity.ID(), UpdateProductParams{
+				Version: currentVersion,
+				Images: patch.Value([]ProductImageParams{
+					{ImagePath: "products/current.png", DisplaySort: 1},
+					{ImagePath: imageKeyAt(t, testCreatedAt.Add(-23*time.Hour-time.Millisecond), 1), DisplaySort: 2},
+				}),
+			})
+
+			require.ErrorIs(t, err, apperror.ErrValidation)
+			meta, ok := apperror.MetaFrom(err)
+			require.True(t, ok)
+			assert.Equal(t, []string{domainproduct.FieldImages}, meta.Details())
+		})
+
+		t.Run("トランザクションの再試行までに画像の期限を過ぎた場合、再試行では更新しない", func(t *testing.T) {
+			t.Parallel()
+
+			u, deps := newUpdateTestUsecase(t)
+			deadline := testCreatedAt.Add(23 * time.Hour)
+			clk := mock_clock.NewMockClock(gomock.NewController(t))
+			gomock.InOrder(
+				clk.EXPECT().Now().Return(deadline),
+				clk.EXPECT().Now().Return(deadline.Add(time.Millisecond)),
+			)
+			u.clock = clk
+
+			entity := newUpdateTarget(t, currentVersion)
+			deps.authorizer.EXPECT().
+				Authorize(gomock.Any(), gomock.Any(), authz.ActionProductUpdate, gomock.Any()).
+				Return(nil)
+			deps.txm.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(
+				func(ctx context.Context, fn func(ctx context.Context) error) error {
+					require.NoError(t, fn(ctx))
+					return fn(ctx)
+				},
+			)
+			deps.repo.EXPECT().FindByID(gomock.Any(), entity.ID()).DoAndReturn(
+				func(context.Context, uuid.UUID) (*domainproduct.Product, error) {
+					return newUpdateTarget(t, currentVersion), nil
+				},
+			).Times(2)
+			deps.repo.EXPECT().Update(gomock.Any(), gomock.Any()).Return(nextVersion, nil)
+
+			_, err := u.UpdateProduct(context.Background(), &auth.Authn{}, entity.ID(), UpdateProductParams{
+				Version: currentVersion,
+				Images: patch.Value([]ProductImageParams{
+					{ImagePath: imageKeyAt(t, testCreatedAt, 1), DisplaySort: 1},
+				}),
+			})
+
+			require.ErrorIs(t, err, apperror.ErrValidation)
 		})
 
 		t.Run("対象が存在しない場合、NotFound(404)をそのまま伝播する", func(t *testing.T) {
@@ -427,11 +541,29 @@ func Test_usecase_UpdateProduct(t *testing.T) {
 
 			actual, err := u.UpdateProduct(context.Background(), &auth.Authn{}, entity.ID(), UpdateProductParams{
 				Version: currentVersion - 1,
-				Name:    ptr.To("競合商品名"),
+				Name:    new("競合商品名"),
 			})
 			require.ErrorIs(t, err, domainproduct.ErrVersionConflict)
 			assert.Equal(t, ProductView{}, actual)
 			assert.Equal(t, "現行商品名", entity.Name())
+		})
+
+		t.Run("要求バージョンの不一致と期限切れの画像が重なった場合、ErrVersionConflict(409)を優先する", func(t *testing.T) {
+			t.Parallel()
+
+			u, deps := newUpdateTestUsecase(t)
+			entity := newUpdateTarget(t, currentVersion)
+			expectAuthorizedLoad(deps, entity)
+			deps.repo.EXPECT().Update(gomock.Any(), gomock.Any()).Times(0)
+
+			_, err := u.UpdateProduct(context.Background(), &auth.Authn{}, entity.ID(), UpdateProductParams{
+				Version: currentVersion - 1,
+				Images: patch.Value([]ProductImageParams{
+					{ImagePath: imageKeyAt(t, testCreatedAt.Add(-48*time.Hour), 1), DisplaySort: 1},
+				}),
+			})
+
+			require.ErrorIs(t, err, domainproduct.ErrVersionConflict)
 		})
 
 		t.Run("更新後の値が不変条件に違反する場合、更新を実行せず検証エラー(422)を返す", func(t *testing.T) {
@@ -444,7 +576,7 @@ func Test_usecase_UpdateProduct(t *testing.T) {
 
 			_, err := u.UpdateProduct(context.Background(), &auth.Authn{}, entity.ID(), UpdateProductParams{
 				Version:  currentVersion,
-				Quantity: ptr.To(-1),
+				Quantity: new(-1),
 			})
 			require.ErrorIs(t, err, domainproduct.ErrInvalidQuantity)
 		})
@@ -459,7 +591,7 @@ func Test_usecase_UpdateProduct(t *testing.T) {
 
 			actual, err := u.UpdateProduct(context.Background(), &auth.Authn{}, entity.ID(), UpdateProductParams{
 				Version: currentVersion,
-				Name:    ptr.To("並行更新商品名"),
+				Name:    new("並行更新商品名"),
 			})
 			require.ErrorIs(t, err, domainproduct.ErrVersionConflict)
 			assert.Equal(t, ProductView{}, actual)
@@ -575,7 +707,7 @@ func Test_parseOptionalPrice(t *testing.T) {
 		t.Run("十進文字列をサブセント精度の価格へ解釈する", func(t *testing.T) {
 			t.Parallel()
 
-			actual, err := parseOptionalPrice(ptr.To("19.995"))
+			actual, err := parseOptionalPrice(new("19.995"))
 			require.NoError(t, err)
 			require.NotNil(t, actual)
 			assert.Equal(t, "19.995", actual.String())
@@ -584,7 +716,7 @@ func Test_parseOptionalPrice(t *testing.T) {
 		t.Run("ゼロを受理する", func(t *testing.T) {
 			t.Parallel()
 
-			actual, err := parseOptionalPrice(ptr.To("0"))
+			actual, err := parseOptionalPrice(new("0"))
 			require.NoError(t, err)
 			require.NotNil(t, actual)
 			assert.Equal(t, "0", actual.String())
@@ -597,7 +729,7 @@ func Test_parseOptionalPrice(t *testing.T) {
 		t.Run("数値として解釈できない場合、ErrInvalidArgument(400)を返す", func(t *testing.T) {
 			t.Parallel()
 
-			actual, err := parseOptionalPrice(ptr.To("not-a-number"))
+			actual, err := parseOptionalPrice(new("not-a-number"))
 			require.ErrorIs(t, err, apperror.ErrInvalidArgument)
 			assert.Nil(t, actual)
 		})
@@ -605,9 +737,12 @@ func Test_parseOptionalPrice(t *testing.T) {
 		t.Run("負値の場合、ErrNegativePrice(422)を返す", func(t *testing.T) {
 			t.Parallel()
 
-			actual, err := parseOptionalPrice(ptr.To("-0.01"))
+			actual, err := parseOptionalPrice(new("-0.01"))
 			require.ErrorIs(t, err, money.ErrNegativePrice)
 			assert.Nil(t, actual)
+			meta, ok := apperror.MetaFrom(err)
+			require.True(t, ok)
+			assert.Equal(t, []string{domainproduct.FieldPrice}, meta.Details())
 		})
 	})
 }

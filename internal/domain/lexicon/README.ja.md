@@ -1,7 +1,5 @@
 # lexicon
 
-[English](README.md) | 日本語
-
 ドメインが共有する**語彙**。複数の集約から使われる、業務意味論を持つ値オブジェクトを意図的に小さく
 保った集合です。他の `internal/domain/**` パッケージは `lexicon/` を import してよく、`lexicon/` 自身は
 `pkg/**` と `internal/apperror` にのみ依存し、集約には依存しません。
@@ -26,7 +24,7 @@
 <!-- sample-api:end -->
 どれか 1 つの集約には置けず（他が手を伸ばす
 ことになる）、`pkg/` にも置けません（業務ロジックを禁じているため）。だからここに置きます。
-[ADR-0039 (domain-lexicon)](../../../docs/adr/0039-domain-lexicon.md) を参照。
+[ADR-0042 (domain-lexicon)](../../../docs/adr/0042-domain-lexicon.md) を参照。
 
 ## 型をどこに置くか
 
@@ -54,7 +52,7 @@
 
 ## 強制
 
-depguard（`.golangci-full.yaml` の `maintain_a_sound_domain`）は domain ファイルに対して
+depguard（`.golangci.yaml` の `maintain_a_sound_domain`）は domain ファイルに対して
 `internal/domain/` を拒否しつつ `internal/domain/lexicon` を許可します。したがって domain→lexicon は
 許され、domain→他集約は禁止されます。
 
@@ -67,7 +65,7 @@ depguard（`.golangci-full.yaml` の `maintain_a_sound_domain`）は domain フ�
      書き方: `- <package> — <型> 値オブジェクト（<保証する不変条件>）。` の形で 1 語 1 行。 -->
 <!-- sample-api:begin -->
 - `money` — `Price` 値オブジェクト（非負の価格スケール十進数。最小単位変換を所有）。
-  正確な十進の器は `pkg/decimal`（[ADR-0038 (two-scale-quantity-model)](../../../docs/adr/0038-two-scale-quantity-model.md)）。
+  正確な十進の器は `pkg/decimal`（[ADR-0041 (two-scale-quantity-model)](../../../docs/adr/0041-two-scale-quantity-model.md)）。
 <!-- sample-api:end -->
 
 **サンプル撤去後、この節は空になります。** 器と入場基準だけが残り、最初の語を待ちます。

@@ -34,20 +34,20 @@ flowchart TB
 ### データベース変更手順
 
 1. 新しい migration ファイルを作成する  
-2. SQL クエリを追加または更新する  
-3. `sqlc` コードを再生成する  
-4. 必要に応じて repository 実装を更新する  
-5. 必要に応じて usecase を更新する  
+2. model と DAO を再生成する（`make gen-query`）  
+3. 必要に応じて Infrastructure のクエリを追加または更新する  
+4. 必要に応じて usecase を更新する  
 
 ```mermaid
 flowchart TB
-    Migration --> SQL["SQL query update"] --> Gen["sqlc generation"] --> Repo["Repository update"] --> Usecase["Usecase update"]
+    Migration --> Gen["DAO generation"] --> Query["Query update (Infrastructure)"] --> Usecase["Usecase update"]
 ```
 
 ### データベース変更時の注意
 
-- SQL ファイルは **契約（Contract）** として扱われます
-- `sqlc` によって生成されたコードを **手動で編集してはいけません**
+- SQL マイグレーションは**スキーマの契約（Contract）**です
+- 固定の SQL の定数と、その `fixed_sql.yaml` の項目は、**DAO でも `daoexpr` でも書けない文と、それらで書くと大事な点が変わる文の契約**です
+- 生成した model と DAO を **手動で編集してはいけません**
 
 ## ビジネスロジック変更フロー
 
@@ -81,13 +81,14 @@ make gen-api
 
 OpenAPI 定義からサーバインターフェースと型定義を生成します。
 
-## SQLコード生成
+## データベースのコード生成
 
 ```sh
 make gen-query
 ```
 
-`sqlc` を使用して SQL クエリから型安全な Go コードを生成します。
+マイグレーションから、GORM Gen の model と DAO、スキーマダンプ（`database/gen/schema.gen.sql`）、スキーマのページ
+（`docs/db-schema/index.html`）を生成します。すべてコミットします。
 
 ## 生成コードのルール
 
@@ -107,7 +108,7 @@ make gen-query
 |生成コード|ソース|
 |---|---|
 |API server code|OpenAPI specification|
-|SQL query bindings|SQL files|
+|model と DAO|SQL マイグレーション|
 
 ## 典型的な機能開発フロー
 
@@ -147,7 +148,7 @@ CI はアーキテクチャ整合性を維持する役割を持ちます。
 どちらの経路でもワークフロー自体は無条件です。AI 支援で生成したコードも、以下を守る必要があります。
 
 - OpenAPI-first ワークフロー
-- SQL-first データアクセス
+- SQL で定義するスキーマと、生成した型付きのデータアクセス
 - レイヤ分離ルール
 
 AIエージェントはコード生成前に、必ず以下のドキュメントを参照してください。

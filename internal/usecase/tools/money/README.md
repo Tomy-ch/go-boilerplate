@@ -1,7 +1,5 @@
 # money
 
-English | [日本語](README.ja.md)
-
 Provides the money-settlement **policy** for the Usecase tier. The exact arithmetic, rounding,
 and minor-unit scaling mechanism lives in [`pkg/decimal`](../../../../pkg/decimal/README.md);
 this package only chooses *which* minor-unit digit count and *which* rounding mode a settlement
@@ -19,6 +17,6 @@ amount is reduced to.
 
 - Rounding is centralized here so the policy cannot drift across call sites; callers never round.
 - The half-up method and the single-rounding-point rule are recorded in
-  [ADR-0038 (two-scale-quantity-model)](../../../../docs/adr/0038-two-scale-quantity-model.md); the concrete policy is stated with the feature that applies it.
+  [ADR-0041 (two-scale-quantity-model)](../../../../docs/adr/0041-two-scale-quantity-model.md); the concrete policy is stated with the feature that applies it.
 - The generic decimal mechanism is [`pkg/decimal`](../../../../pkg/decimal/README.md); this
   package holds only the policy (`minorUnitDigits`, half-up), no infrastructure dependency.

@@ -1,7 +1,7 @@
 ---
 name: scaffold-controller
 description: >-
-  Implement the controller (HTTP handler) layer for one feature, derived from OpenAPI gen + usecase Interface (lean A — no spec file). Reads the OpenAPI-generated `ServerInterface` at `internal/controller/handler/<path>/gen/server.gen.go` for operationIds, the target usecase Interface for available methods, and `internal/usecase/README.md` for naming convention. Derives the mapping operationId → usecase method via name-match heuristic. For any operationId without a derivable mapping, **halts with hand-off message** (user resolves: add usecase method, rename for convention, or accept hand-write). Reads `internal/controller/README.md` + `internal/controller/handler/README.md` (which carries the canonical reference snippet — `server` struct + `BindHandler` constructor + `gen.NewStrictHandler` + `gen.RegisterHandlers` pattern). Existing handler packages are secondary reference only; README wins on any drift. Invokes a test-perspective subagent (HTTP I/O conversion, validation paths, apperror→status mapping, middleware integration). Generates: `server` struct + `BindHandler(echo, tracerFactory, usecase)` constructor + one method per operationId matching `ServerInterface` (tracer span → request parse → usecase call → response conversion), plus a handler test file using `testkit/testecho` + `testkit/testassert`. Updates `internal/di/module/controller.go` with `fx.Invoke(<pkg>.BindHandler)`. Verifies with `make fix` + `make test`, then chains `scaffold-integration-test` as its final step to generate the feature's HTTP-boundary integration test under `internal/integration/`. Prerequisites: (1) OpenAPI YAML written and `make gen-api` run; (2) target usecase implemented + mock exists. Standalone-callable; chained from `scaffold-endpoint` runs as the fourth (last) scaffold step.
+  Implement the controller (HTTP handler) layer for one feature, derived from the OpenAPI-generated `ServerInterface` and the target usecase Interface (lean A — no spec file). It maps each operationId to a usecase method, halting with a hand-off message on any it cannot map, generates the handler, its constructor and test, registers it in the DI module, and chains `scaffold-integration-test`. Prerequisites: the OpenAPI YAML is written and `make gen-api` has run, and the target usecase is implemented with its mock. Use it when the domain, infra and usecase layers exist and the HTTP layer is what remains. Standalone-callable; the last scaffold step when chained from `scaffold-endpoint`. Do NOT use it to design the API contract itself (write the OpenAPI first) or to implement any other layer (`scaffold-domain` / `scaffold-infra-db` / `scaffold-usecase`).
 ---
 
 # Scaffold Controller
@@ -41,10 +41,6 @@ Do NOT use for:
 - `internal/controller/handler/<path>/<feature>_handler.go` — handler implementation
 - `internal/controller/handler/<path>/<feature>_handler_test.go` — Echo-based test
 - `internal/di/module/controller.go`: append `<pkg>.BindHandler` inside the existing `fx.Invoke(...)`
-
-**Triggers (via `make`)**:
-
-- `make fix` + `make test` — final verification
 
 **Never touches**:
 
@@ -144,10 +140,10 @@ Order:
 Implementation file conventions (per `internal/controller/handler/README.md` reference snippet — README is canonical):
 
 - `package <handler-package>` (lowercase)
-- `server` struct + `BindHandler(e, tf, uc)` constructor + `gen.RegisterHandlers(e, gen.NewStrictHandler(&server{...}, nil))` registration — follow the exact shape in the `internal/controller/handler/README.md` reference snippet (canonical; not restated here). Constructor name is `BindHandler`, NOT `New`.
+- `server` struct + `BindHandler(e, tf, uc)` constructor + `gen.RegisterHandlers(e, gen.NewStrictHandler(&server{...}, []gen.StrictMiddlewareFunc{...}))` registration with the observability middleware first. Then follow the exact shape in the `internal/controller/handler/README.md` reference snippet (canonical; not restated here). Constructor name is `BindHandler`, NOT `New`.
 - Each method:
   - Match the generated `ServerInterface` signature exactly
-  - Open the tracer span at the top (`s.tracer.Start(ctx)` / `defer endSpan()`), per the README reference snippet
+  - Observability `StrictMiddleware` registered in `BindHandler` opens the span.
   - Extract request from generated request type
   - Call mapped usecase method (resolved in Step 2)
   - Convert DTO → generated response type (1:1 field map per README reference snippet; complex conversions left as TODO)
@@ -163,18 +159,19 @@ Test file conventions:
 
 ## Step 6. Verify
 
-```sh
-make fix
-make test
+Build the packages you changed once. Leave formatting to /commit and CI, and leave lint, tests and coverage to CI. Fix a failed build within this skill's scope or report the failure and preserve the edits.
+
+```bash
+go build ./path/to/pkg/...
 ```
 
-Confirm handler package coverage. Handler tests target 100% (per project convention). On failure surface + TODO + FB.
+Review the handler tests against the implementation. Add cases for paths the tests miss to meet the handler's 100% coverage target.
 
-> **DI verification (runtime):** `go build` / `make test` do NOT construct the Fx graph — a missing provider, an unregistered `BindHandler`, or a mismatched constructor signature only fails at **app startup**, not at compile/test time. After the DI registration (`fx.Invoke(<pkg>.BindHandler)`), confirm the app actually boots: with `make serve` running, `air` rebuilds on save — verify the `api_server` logs reach `[Fx] RUNNING` ("http server started") with no Fx `provide` / `invoke` errors. Fresh-env caveat: the container builds in **vendor mode**, so run `make tidy-lib` (generates `vendor/`) first — otherwise it fails with `inconsistent vendoring` before Fx even runs.
+> **DI verification (runtime):** `go build` / `make go-test` do NOT construct the Fx graph — a missing provider, an unregistered `BindHandler`, or a mismatched constructor signature only fails at **app startup**, not at compile/test time. After the DI registration (`fx.Invoke(<pkg>.BindHandler)`), confirm the app actually boots: with `make dev-up` running, `air` rebuilds on save — verify the `api_server` logs reach `[Fx] RUNNING` ("http server started") with no Fx `provide` / `invoke` errors. Fresh-env caveat: the container builds in **vendor mode**, so run `make tidy-lib` (generates `vendor/`) first — otherwise it fails with `inconsistent vendoring` before Fx even runs.
 
 ## Step 7. Chain Integration Test
 
-Once the handler compiles and `make test` passes, invoke `scaffold-integration-test` (via the `Skill` tool) as the final step, passing the feature name + handler package path + usecase package in context so it skips its own identity `ask the user explicitly`. It generates the feature's HTTP-boundary test under `internal/integration/<feature>_test.go` (Router → Middleware → Handler → Presenter, usecase mocked).
+Once the handler compiles, invoke `scaffold-integration-test` (via the `Skill` tool) as the final step, passing the feature name + handler package path + usecase package in context so it skips its own identity `ask the user explicitly`. It generates the feature's HTTP-boundary test under `internal/integration/<feature>_test.go` (Router → Middleware → Handler → Presenter, usecase mocked).
 
 - If `internal/integration/<feature>_test.go` already exists, `scaffold-integration-test` aborts (hand back to manual editing) — surface that and continue to closing.
 - A failure inside `scaffold-integration-test` does NOT roll back the handler; surface its FB and let the user decide.
@@ -183,9 +180,10 @@ Once the handler compiles and `make test` passes, invoke `scaffold-integration-t
 ## Step 8. Closing
 
 ```text
-<Feature> controller 層を生成しました。<N> ファイル作成 + DI 1 行追加、make test OK、coverage <X>%。
+<Feature> controller 層を生成しました。<N> ファイル作成 + DI 1 行追加。
+コンパイルは確認しました。lint・テスト・カバレッジは CI で確認します。
 HTTP 境界 integration テストも internal/integration/<feature>_test.go に生成しました（scaffold-integration-test）。
-全層が揃いました — `make serve` + curl での実機ランタイム確認に進めます。
+全層が揃いました — `make dev-up` + curl での実機ランタイム確認に進めます。
 ```
 
 > **ランタイム curl 確認の位置づけ:** 認証（`security:`）・DI 配線・実 DB を通した curl + o11y の確認は、全層が揃う `scaffold-endpoint` の Phase 7（Integration Verification）が正式な実施場所。controller を**単独**で scaffold した場合も、下位層（usecase / domain / infra）と DI が既に存在していれば同様に curl 確認できる。下位層が未整備のうちは curl しても Fx が組み上がらず失敗するため、curl は全層が揃ってから行う。
@@ -235,7 +233,7 @@ Remains protected:
 - [ ] Implementation file written; method signatures match generated interface exactly
 - [ ] Test file written with testkit/testecho + testkit/testassert patterns
 - [ ] `internal/di/module/controller.go` updated with new `BindHandler` entry inside `fx.Invoke(...)`
-- [ ] `make fix` + `make test` run; coverage reported (or failure surfaced with TODO + FB)
+- [ ] Reported the build result and which checks are left to CI.
 - [ ] `scaffold-integration-test` chained as the final step (its skip-if-exists / failure surfaced, no rollback)
 - [ ] No commits / pushes
 - [ ] Final summary in Japanese

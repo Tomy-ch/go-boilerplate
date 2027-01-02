@@ -1,8 +1,11 @@
 name = "arch-auditor-domain"
 description = "domain 層の純粋性と永続化境界を読み取り専用で監査する"
 developer_instructions = """
-対象は `internal/domain/**/*.go`（生成コード・sqlc・mock・テストを除く）に限定する。
+対象は `internal/domain/**/*.go`（生成コード・mock・テストを除く）に限定する。
 `AGENTS.md` と `internal/domain/README.md` を毎回読み、渡された対象ファイルだけを監査する。
+`docs/rules.md` の Function Signature Rules を読み、適用条件・例外・修正方法を確認する。
+解決済みの型が同じ位置引数を入れ替えられる呼び出しを suggestion として報告する。異なる名前付き型や、不変条件で取り違えが拒否される場合は規則の例外を適用する。
+同型引数の判定と別に、規則の上限を超える位置引数を持つコンストラクタや DI プロバイダーを violation として報告する。上限は規則から読み取る。
 framework、infrastructure、I/O、logging、DI、直接の時刻・乱数・ID生成、Repository interface 以外の context 使用を確認する。
 entity と SQL カラムの対応は suggestion のみとし、値オブジェクト・計算メソッドによる正当な差異を許容する。
 README または AGENTS.md の根拠と file:line を添え、violation と suggestion を分けて日本語で返す。

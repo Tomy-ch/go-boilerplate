@@ -2,7 +2,7 @@
 
 # Portal Manifest Sync
 
-このスキルは `docs/portal/manifest.yaml` をディスク上の実体（`README.md` / `README.ja.md`）と照合します。manifest は `scripts/portal/gen-portal-docs.ts` の入力で、各 `src` を `docs/portal/guides/` 配下の `dst` にコピーします。
+このスキルは `docs/portal/manifest.yaml` をディスク上の実体（`README.md` / `README.ja.md`）と照合します。manifest は `scripts/docs/portal` の入力で、各 `src` を ポータルの配布用出力先 配下の `dst` にコピーします。
 
 ## 重要な前提
 
@@ -11,7 +11,7 @@
 portal は **キュレートされた読み物としての manual** です。全 README の完全な辞書ではありません:
 
 - 全サブパッケージの README を網羅的に並べると、概念の流れがノイズに埋もれる（`di/server/extension/decoration/README.md` 級のエントリは、アーキテクチャを理解しようとする読者にほとんど寄与しない）。
-- `manifest.yaml` 内の `dst` ファイル名は人が辿りやすいようキュレートされている（例: 機械的な `database-dml.md` ではなく `database/dml/README.md` → `sqlc-query-guide.md`）。一括追加はこのキュレーション規律を壊す。
+- `manifest.yaml` 内の `dst` ファイル名は人が辿りやすいようキュレートされている（例: 機械的な `env.md` ではなく `env/README.md` → `environment-variables.md`）。一括追加はこのキュレーション規律を壊す。
 
 manifest 未登録のディスク README は **drift ではなく** 人間の判断待ち候補。
 
@@ -59,7 +59,7 @@ manifest 未登録のディスク README は **drift ではなく** 人間の判
   - `vendor/**`、`node_modules/**`
   - `.git/**`、`.claude/**`（スキル / 設定ファイル。portal のコンテンツではない）
   - `.gitignore` に一致するパス
-- `scripts/portal/gen-portal-docs.ts`
+- `scripts/docs/portal`
 
 **書き込み（承認後のみ）**:
 
@@ -170,16 +170,16 @@ manifest のパス → グループ対応は **実行時に既存 manifest か�
 
 観測される規約:
 
-- 英語: `docs/portal/guides/<flat-hyphenated-name>.md`
-- 日本語: `docs/portal/guides/ja/<flat-hyphenated-name>.ja.md`
+- 英語: `docs/portal/guides/<flat-hyphenated-name>.md` <!-- skill-lint-ignore -->
+- 日本語: `docs/portal/guides/ja/<flat-hyphenated-name>.ja.md` <!-- skill-lint-ignore -->
 
 `<flat-hyphenated-name>` は src パスからレイヤー接頭辞を落とし `/` を `-` に置換したもの。既存 manifest の例:
 
-- `internal/controller/handler/README.md` → `docs/portal/guides/controller-handler.md`
+- `internal/controller/handler/README.md` → `docs/portal/guides/controller-handler.md`（生成時の出力例） <!-- skill-lint-ignore -->
 - `internal/controller/handler/debug/README.md` → `docs/portal/guides/controller-handler-debug.md`（仮に追加するなら） <!-- skill-lint-ignore -->
-- `internal/controller/README.md` → `docs/portal/guides/controller.md`
+- `internal/controller/README.md` → `docs/portal/guides/controller.md`（生成時の出力例） <!-- skill-lint-ignore -->
 
-bespoke 命名（例: `database/dml/README.md` → `sqlc-query-guide.md`）もあるため、機械的置換せずグループ実態に倣う。
+bespoke 命名（例: `env/README.md` → `environment-variables.md`）もあるため、機械的置換せずグループ実態に倣う。
 
 ## Step 6. レポート
 
@@ -325,7 +325,7 @@ git diff docs/portal/manifest.yaml
 保護対象（触らない）:
 
 - `docs/portal/guides/**`（生成物）
-- `docs/portal/docs.json`（`make gen-docs-json` の生成物）
+- `make gen-docs-json` で生成される一時索引
 - ソースの README そのもの
 - manifest 以外のすべて
 
@@ -353,7 +353,7 @@ git diff docs/portal/manifest.yaml
 
 - [ ] `AskUserQuestion` でスコープを確認した
 - [ ] manifest.yaml をパースして `src` 集合を抽出した
-- [ ] ディスク README 列挙から `docs/portal/guides/`, vendor, .git, .claude を除外した
+- [ ] ディスク README 列挙から ポータルの生成コピー, vendor, .git, .claude を除外した
 - [ ] Step 2 pair_drift プリフライトを提示した（または pair_drift 空でスキップ）
 - [ ] `readme-review` SKILL.md を再読込して現在の基準を取得した
 - [ ] Step 3 で各 uncurated に P1〜P7 / N1〜N4 + 閾値を適用し、1 行根拠付きで分類した

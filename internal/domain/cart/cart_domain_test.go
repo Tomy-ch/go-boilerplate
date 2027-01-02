@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/domain/lexicon/money"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 
@@ -28,7 +28,7 @@ func newTestOwnedCart(t *testing.T) *Cart {
 	t.Helper()
 	c, err := NewForOwner(
 		uuidtestkit.NewTestFromSalt(t, "cart"),
-		Attributes{OwnerID: ptr.To(uuidtestkit.NewTestFromSalt(t, "owner")), ExpiresAt: defaultExpiry},
+		Attributes{OwnerID: new(uuidtestkit.NewTestFromSalt(t, "owner")), ExpiresAt: defaultExpiry},
 	)
 	require.NoError(t, err)
 	return c
@@ -62,7 +62,7 @@ func TestNewForGuest(t *testing.T) {
 			require.NotNil(t, c.SessionToken())
 			assert.Equal(t, token.Value(), c.SessionToken().Value())
 			assert.Equal(t, defaultExpiry, c.ExpiresAt())
-			assert.True(t, c.IsEmpty())
+			assert.Empty(t, c.Items())
 		})
 	})
 
@@ -101,7 +101,7 @@ func TestNewForOwner(t *testing.T) {
 			require.NotNil(t, c.OwnerID())
 			assert.Equal(t, ownerID, *c.OwnerID())
 			assert.Nil(t, c.SessionToken())
-			assert.True(t, c.IsEmpty())
+			assert.Empty(t, c.Items())
 		})
 	})
 
@@ -110,7 +110,7 @@ func TestNewForOwner(t *testing.T) {
 
 		t.Run("IDが未設定ならErrInvalidIDを返す", func(t *testing.T) {
 			t.Parallel()
-			_, err := NewForOwner(uuid.UUID{}, Attributes{OwnerID: ptr.To(uuidtestkit.NewTestFromSalt(t, "owner")), ExpiresAt: defaultExpiry})
+			_, err := NewForOwner(uuid.UUID{}, Attributes{OwnerID: new(uuidtestkit.NewTestFromSalt(t, "owner")), ExpiresAt: defaultExpiry})
 			require.ErrorIs(t, err, ErrInvalidID)
 		})
 
@@ -124,7 +124,7 @@ func TestNewForOwner(t *testing.T) {
 			t.Parallel()
 			_, err := NewForOwner(
 				uuidtestkit.NewTestFromSalt(t, "cart"),
-				Attributes{OwnerID: ptr.To(uuidtestkit.NewTestFromSalt(t, "owner")), ExpiresAt: time.Time{}},
+				Attributes{OwnerID: new(uuidtestkit.NewTestFromSalt(t, "owner")), ExpiresAt: time.Time{}},
 			)
 			require.ErrorIs(t, err, ErrInvalidExpiresAt)
 		})
@@ -351,7 +351,7 @@ func Test_newCart(t *testing.T) {
 		t.Run("3つの入口が同じ検証を通る", func(t *testing.T) {
 			t.Parallel()
 			_, guestErr := NewForGuest(uuid.UUID{}, newTestSessionToken(t), defaultExpiry)
-			_, ownerErr := NewForOwner(uuid.UUID{}, Attributes{OwnerID: ptr.To(uuidtestkit.NewTestFromSalt(t, "owner")), ExpiresAt: defaultExpiry})
+			_, ownerErr := NewForOwner(uuid.UUID{}, Attributes{OwnerID: new(uuidtestkit.NewTestFromSalt(t, "owner")), ExpiresAt: defaultExpiry})
 			_, reconstructErr := Reconstruct(uuid.UUID{}, Attributes{ExpiresAt: defaultExpiry})
 
 			require.ErrorIs(t, guestErr, ErrInvalidID)
@@ -732,7 +732,7 @@ func TestCart_SetItem(t *testing.T) {
 				baseTime,
 			)
 			require.ErrorIs(t, err, ErrInvalidQuantity)
-			assert.True(t, c.IsEmpty())
+			assert.Empty(t, c.Items())
 		})
 
 		t.Run("数量が上限超過ならErrInvalidQuantityを返す", func(t *testing.T) {
@@ -785,6 +785,25 @@ func TestCart_SetItem(t *testing.T) {
 			require.ErrorIs(t, err, ErrTooManyItems)
 			assert.Len(t, c.Items(), maxItems)
 		})
+
+		t.Run("数量が範囲外の場合、quantity を名指しする", func(t *testing.T) {
+			t.Parallel()
+			c := newTestGuestCart(t)
+
+			err := c.SetItem(
+				SetItemAttributes{
+					ItemID:    uuidtestkit.NewTestFromSalt(t, "item_bad_quantity"),
+					ProductID: uuidtestkit.NewTestFromSalt(t, "product_bad_quantity"),
+					Quantity:  0,
+				},
+				baseTime,
+			)
+
+			require.ErrorIs(t, err, ErrInvalidQuantity)
+			meta, ok := apperror.MetaFrom(err)
+			require.True(t, ok)
+			assert.Equal(t, []string{FieldQuantity}, meta.Details())
+		})
 	})
 }
 
@@ -818,7 +837,7 @@ func TestCart_RemoveItem(t *testing.T) {
 			t.Parallel()
 			c := newTestGuestCart(t)
 			require.NoError(t, c.RemoveItem(uuidtestkit.NewTestFromSalt(t, "absent")))
-			assert.True(t, c.IsEmpty())
+			assert.Empty(t, c.Items())
 		})
 
 		t.Run("2回呼んでも結果は同じ", func(t *testing.T) {
@@ -833,7 +852,7 @@ func TestCart_RemoveItem(t *testing.T) {
 			require.NoError(t, c.RemoveItem(productID))
 			require.NoError(t, c.RemoveItem(productID))
 
-			assert.True(t, c.IsEmpty())
+			assert.Empty(t, c.Items())
 		})
 	})
 
@@ -870,7 +889,7 @@ func TestCart_Clear(t *testing.T) {
 
 			c.Clear()
 
-			assert.True(t, c.IsEmpty())
+			assert.Empty(t, c.Items())
 			assert.Equal(t, defaultExpiry, c.ExpiresAt())
 		})
 
@@ -878,7 +897,7 @@ func TestCart_Clear(t *testing.T) {
 			t.Parallel()
 			c := newTestGuestCart(t)
 			c.Clear()
-			assert.True(t, c.IsEmpty())
+			assert.Empty(t, c.Items())
 		})
 	})
 }
@@ -1230,36 +1249,6 @@ func TestCart_IsExpired(t *testing.T) {
 		t.Run("有効期限を1ナノ秒でも過ぎていれば期限切れ", func(t *testing.T) {
 			t.Parallel()
 			assert.True(t, newTestGuestCart(t).IsExpired(defaultExpiry.Add(time.Nanosecond)))
-		})
-	})
-}
-
-func TestCart_IsEmpty(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("明細が無ければtrueを返す", func(t *testing.T) {
-			t.Parallel()
-			assert.True(t, newTestGuestCart(t).IsEmpty())
-		})
-
-		t.Run("明細があればfalseを返す", func(t *testing.T) {
-			t.Parallel()
-			c := newTestGuestCart(t)
-			require.NoError(
-				t,
-				c.SetItem(
-					SetItemAttributes{
-						ItemID:    uuidtestkit.NewTestFromSalt(t, "item"),
-						ProductID: uuidtestkit.NewTestFromSalt(t, "product"),
-						Quantity:  1,
-					},
-					baseTime,
-				),
-			)
-			assert.False(t, c.IsEmpty())
 		})
 	})
 }

@@ -36,10 +36,6 @@
 - `internal/controller/handler/<path>/<feature>_handler_test.go` — Echo ベーステスト
 - `internal/di/module/controller.go`: 既存 `fx.Invoke(...)` 内に `<pkg>.BindHandler` 1 行追加
 
-**Triggers (via `make`)**:
-
-- `make fix` + `make test` — 最終検証
-
 **触らない**:
 
 - OpenAPI YAML（read-only）
@@ -138,10 +134,10 @@ Codex delegation を起動して controller 層 test 観点を実装前に列挙
 実装ファイル規約（`internal/controller/handler/README.md` の reference snippet 準拠 — README が canonical）:
 
 - `package <handler-package>`（lowercase）
-- `server` 構造体 + `BindHandler(e, tf, uc)` コンストラクタ + `gen.RegisterHandlers(e, gen.NewStrictHandler(&server{...}, nil))` の登録 — 形は `internal/controller/handler/README.md` の reference snippet に厳密に従う（canonical。ここでは再掲しない）。コンストラクタ名は `BindHandler` であり `New` ではない。
+- `server` 構造体 + `BindHandler(e, tf, uc)` コンストラクタ + `gen.RegisterHandlers(e, gen.NewStrictHandler(&server{...}, []gen.StrictMiddlewareFunc{...}))` の登録。観測用 `StrictMiddleware` はスライスの先頭に置く。 形は `internal/controller/handler/README.md` の reference snippet に厳密に従う（canonical。ここでは再掲しない）。コンストラクタ名は `BindHandler` であり `New` ではない。
 - 各 method:
   - 生成 `ServerInterface` signature と完全一致
-  - 冒頭で `ctx, endSpan := s.tracer.Start(ctx); defer endSpan()`（tracer span）
+  - スパンは `BindHandler` が登録する観測用 `StrictMiddleware` が開始する。
   - 生成 request 型から request 抽出
   - Step 2 で resolve した usecase method 呼び出し
   - DTO → 生成 response 型変換（README reference snippet に従う 1:1 フィールド map、複雑な変換は TODO 化）
@@ -157,18 +153,19 @@ Codex delegation を起動して controller 層 test 観点を実装前に列挙
 
 ## Step 6. 検証
 
-```sh
-make fix
-make test
+変更したパッケージを一度ビルドする。整形は /commit、lint・テスト・カバレッジは CI に委ねる。ビルドに失敗したら範囲内で直し、直せなければ編集を保って失敗を報告する。
+
+```bash
+go build ./path/to/pkg/...
 ```
 
-handler package coverage 確認。handler test は 100% target（project 規約）。失敗時は surface + TODO + FB。
+ハンドラーとテストを照合し、未検証の経路にテストを追加する。ハンドラーのカバレッジ目標は100%。
 
-> **DI 検証（runtime）:** `go build` / `make test` は Fx グラフを構築しない — provider 欠落・`BindHandler` の未登録・コンストラクタのシグネチャ不整合は、コンパイル/テストではなく**アプリ起動時**に初めて失敗する。DI 登録（`fx.Invoke(<pkg>.BindHandler)`）後はアプリが実際に起動するか確認する: `make serve` 稼働中なら保存で `air` が再ビルドするので、`api_server` のログが `[Fx] RUNNING`（"http server started"）に到達し、Fx の `provide` / `invoke` エラーが無いことを確認する。新規環境の注意: コンテナは **vendor モード**でビルドするため先に `make tidy-lib`（`vendor/` 生成）を実行する — 未生成だと Fx 実行前に `inconsistent vendoring` で失敗する。
+> **DI 検証（runtime）:** `go build` / `make go-test` は Fx グラフを構築しない — provider 欠落・`BindHandler` の未登録・コンストラクタのシグネチャ不整合は、コンパイル/テストではなく**アプリ起動時**に初めて失敗する。DI 登録（`fx.Invoke(<pkg>.BindHandler)`）後はアプリが実際に起動するか確認する: `make dev-up` で起動中なら保存で `air` が再ビルドするので、`api_server` のログが `[Fx] RUNNING`（"http server started"）に到達し、Fx の `provide` / `invoke` エラーが無いことを確認する。新規環境の注意: コンテナは **vendor モード**でビルドするため先に `make tidy-lib`（`vendor/` 生成）を実行する — 未生成だと Fx 実行前に `inconsistent vendoring` で失敗する。
 
 ## Step 7. integration テストを chain
 
-handler がコンパイル可能で `make test` が通ったら、最終ステップとして `scaffold-integration-test`（`Skill` ツール経由）を呼ぶ。feature 名 + handler パッケージパス + usecase パッケージを context で渡し、子側の identity `ask the user explicitly` を省略させる。これにより feature の HTTP 境界テスト `internal/integration/<feature>_test.go`（Router → Middleware → Handler → Presenter、usecase は mock）が生成される。
+ハンドラーがコンパイルできたら、最終ステップとして `scaffold-integration-test`（`Skill` ツール経由）を呼ぶ。feature 名 + handler パッケージパス + usecase パッケージを context で渡し、子側の identity `ask the user explicitly` を省略させる。これにより feature の HTTP 境界テスト `internal/integration/<feature>_test.go`（Router → Middleware → Handler → Presenter、usecase は mock）が生成される。
 
 - `internal/integration/<feature>_test.go` が既存なら `scaffold-integration-test` は中断（手動編集に委ねる）— surface してクロージングへ進む
 - `scaffold-integration-test` 内の失敗は handler を rollback しない。FB を surface し、ユーザー判断に委ねる
@@ -177,9 +174,10 @@ handler がコンパイル可能で `make test` が通ったら、最終ステ�
 ## Step 8. クロージング
 
 ```text
-<Feature> controller 層を生成しました。<N> ファイル作成 + DI 1 行追加、make test OK、coverage <X>%。
+<Feature> controller 層を生成しました。<N> ファイル作成 + DI 1 行追加。
+コンパイルは確認しました。lint・テスト・カバレッジは CI で確認します。
 HTTP 境界 integration テストも internal/integration/<feature>_test.go に生成しました（scaffold-integration-test）。
-全層が揃いました — `make serve` + curl での実機ランタイム確認に進めます。
+全層が揃いました — `make dev-up` + curl での実機ランタイム確認に進めます。
 ```
 
 > **ランタイム curl 確認の位置づけ:** 認証（`security:`）・DI 配線・実 DB を通した curl + o11y の確認は、全層が揃う `scaffold-endpoint` の Phase 7（Integration Verification）が正式な実施場所。controller を**単独**で scaffold した場合も、下位層（usecase / domain / infra）と DI が既に存在していれば同様に curl 確認できる。下位層が未整備のうちは curl しても Fx が組み上がらず失敗するため、curl は全層が揃ってから行う。
@@ -229,7 +227,7 @@ commit しない。
 - [ ] 実装ファイル書き込み; method signature が生成 interface と完全一致
 - [ ] テストファイル書き込み (testkit/testecho + testkit/testassert)
 - [ ] `internal/di/module/controller.go` 更新（新 `BindHandler` を `fx.Invoke(...)` 内に追加）
-- [ ] `make fix` + `make test` 実行; coverage 報告（or 失敗を TODO + FB surface）
+- [ ] 変更パッケージのビルド結果と、CI に委ねた項目を報告した。
 - [ ] `scaffold-integration-test` を最終ステップで chain（既存時 skip / 失敗を surface、rollback なし）
 - [ ] commit / push なし
 - [ ] 最終サマリ日本語

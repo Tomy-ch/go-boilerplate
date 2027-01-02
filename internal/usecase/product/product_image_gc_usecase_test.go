@@ -5,12 +5,20 @@ import (
 	"testing"
 	"time"
 
+	"go-boilerplate/internal/apperror"
+	mock_category "go-boilerplate/internal/domain/product/category/mock"
 	mock_product "go-boilerplate/internal/domain/product/mock"
+	mock_status "go-boilerplate/internal/domain/product/status/mock"
 	"go-boilerplate/internal/observability"
+	"go-boilerplate/internal/usecase/boundary/auth"
+	mock_authz "go-boilerplate/internal/usecase/boundary/authz/mock"
 	clocktest "go-boilerplate/internal/usecase/boundary/clock/testkit"
 	"go-boilerplate/internal/usecase/boundary/objectstorage"
 	mock_objectstorage "go-boilerplate/internal/usecase/boundary/objectstorage/mock"
+	mock_tx "go-boilerplate/internal/usecase/boundary/tx/mock"
+	mock_productquery "go-boilerplate/internal/usecase/product/query/mock"
 	"go-boilerplate/internal/usecase/testkit"
+	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -24,31 +32,31 @@ func TestNewImageGC(t *testing.T) {
 	tf := observability.NewNoopTracerFactory(t)
 
 	uc := NewImageGC(tf, clocktest.NewMockClock(t, time.Time{}),
-		mock_objectstorage.NewMockStorage(ctrl), mock_product.NewMockRepository(ctrl))
-	require.NotNil(t, uc)
+		mock_objectstorage.NewMockStorage(ctrl), mock_productquery.NewMockProductImageQueryService(ctrl))
+	assert.NotNil(t, uc)
 }
 
 func Test_imageGCUsecase_SweepOrphans(t *testing.T) {
 	t.Parallel()
 
 	now := time.Date(2026, time.June, 1, 12, 0, 0, 0, time.UTC)
-	grace := time.Hour
+	grace := 24 * time.Hour
 	cutoff := now.Add(-grace)
 
-	aged := cutoff.Add(-time.Minute) // 猶予期間を過ぎている
-	fresh := cutoff.Add(time.Minute) // 猶予期間内
+	aged := cutoff.Add(-time.Minute)
+	fresh := cutoff.Add(time.Minute)
 
 	newUsecase := func(t *testing.T, ctrl *gomock.Controller) (
-		*imageGCUsecase, *mock_objectstorage.MockStorage, *mock_product.MockRepository,
+		*imageGCUsecase, *mock_objectstorage.MockStorage, *mock_productquery.MockProductImageQueryService,
 	) {
 		t.Helper()
 		storage := mock_objectstorage.NewMockStorage(ctrl)
-		repo := mock_product.NewMockRepository(ctrl)
+		repo := mock_productquery.NewMockProductImageQueryService(ctrl)
 		return &imageGCUsecase{
-			tracer:      observability.NewNoopTracerFactory(t).Usecase(),
-			clock:       clocktest.NewMockClock(t, now),
-			storage:     storage,
-			productRepo: repo,
+			tracer:  observability.NewNoopTracerFactory(t).Usecase(),
+			clock:   clocktest.NewMockClock(t, now),
+			storage: storage,
+			images:  repo,
 		}, storage, repo
 	}
 
@@ -80,14 +88,15 @@ func Test_imageGCUsecase_SweepOrphans(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			uc, storage, repo := newUsecase(t, ctrl)
 
+			used, orphan := imageKeyAt(t, aged, 1), imageKeyAt(t, aged, 2)
 			storage.EXPECT().List(gomock.Any(), gomock.Any()).
 				Return(objectstorage.ListResult{Objects: []objectstorage.Object{
-					{Key: "products/used.png", ModifiedAt: aged},
-					{Key: "products/orphan.png", ModifiedAt: aged},
+					{Key: used, ModifiedAt: aged},
+					{Key: orphan, ModifiedAt: aged},
 				}}, nil)
-			repo.EXPECT().FilterExistingImagePaths(gomock.Any(), gomock.Any()).
-				Return([]string{"products/used.png"}, nil)
-			storage.EXPECT().Delete(gomock.Any(), []string{"products/orphan.png"}).Return(nil)
+			repo.EXPECT().FilterExistingImagePaths(gomock.Any(), []string{used, orphan}).
+				Return([]string{used}, nil)
+			storage.EXPECT().Delete(gomock.Any(), []string{orphan}).Return(nil)
 
 			got, err := uc.SweepOrphans(context.Background(), grace, 2, false)
 
@@ -131,6 +140,54 @@ func Test_imageGCUsecase_SweepOrphans(t *testing.T) {
 
 			require.NoError(t, err)
 			assert.Equal(t, ImageGCResult{}, got)
+		})
+
+		t.Run("照合の後と削除の後に始まった商品の作成は、回収する画像を参照できない", func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			uc, storage, repo := newUsecase(t, ctrl)
+			orphan := imageKeyAt(t, aged, 1)
+
+			statusID := uuidtestkit.NewTestFromSalt(t, "gc_race_status")
+			categoryID := uuidtestkit.NewTestFromSalt(t, "gc_race_category")
+			txm := mock_tx.NewMockManager(ctrl)
+			txm.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(runInTx).Times(2)
+			statusRepo := mock_status.NewMockRepository(ctrl)
+			statusRepo.EXPECT().FindByID(gomock.Any(), statusID).Return(mustStatus(t, statusID), nil).Times(2)
+			categoryRepo := mock_category.NewMockRepository(ctrl)
+			categoryRepo.EXPECT().FindByID(gomock.Any(), categoryID).Return(mustCategory(t, categoryID), nil).Times(2)
+			authorizer := mock_authz.NewMockAuthorizer(ctrl)
+			authorizer.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).Times(2)
+			products := mock_product.NewMockRepository(ctrl)
+			products.EXPECT().Create(gomock.Any(), gomock.Any()).Times(0)
+			creator := &usecase{
+				tracer: observability.NewMockUsecaseLayerTracer(t), txm: txm, repo: products,
+				categoryRepo: categoryRepo, statusRepo: statusRepo, authorizer: authorizer, clock: uc.clock,
+			}
+			createWithOrphan := func(ctx context.Context) error {
+				_, err := creator.CreateProduct(ctx, &auth.Authn{}, CreateProductParams{
+					Name: "回収する画像を使う商品", Price: "1", StatusID: statusID, CategoryID: categoryID,
+					Images: []ProductImageParams{{ImagePath: orphan, DisplaySort: 1}},
+				})
+				return err
+			}
+
+			storage.EXPECT().List(gomock.Any(), gomock.Any()).
+				Return(objectstorage.ListResult{Objects: []objectstorage.Object{{Key: orphan, ModifiedAt: aged}}}, nil)
+			lookup := repo.EXPECT().FilterExistingImagePaths(gomock.Any(), []string{orphan}).Return(nil, nil)
+			storage.EXPECT().Delete(gomock.Any(), []string{orphan}).After(lookup).DoAndReturn(
+				func(ctx context.Context, _ []string) error {
+					require.ErrorIs(t, createWithOrphan(ctx), apperror.ErrValidation)
+					return nil
+				},
+			)
+
+			got, err := uc.SweepOrphans(context.Background(), grace, 2, false)
+
+			require.NoError(t, err)
+			require.ErrorIs(t, createWithOrphan(context.Background()), apperror.ErrValidation)
+			assert.Equal(t, ImageGCResult{Deleted: 1, Scanned: 1}, got)
 		})
 
 		t.Run("接頭辞の異なるオブジェクトは照合も削除もしない", func(t *testing.T) {
@@ -197,22 +254,61 @@ func Test_imageGCUsecase_SweepOrphans(t *testing.T) {
 			assert.Equal(t, ImageGCResult{Deleted: 1, Scanned: 1}, got)
 		})
 
-		t.Run("graceが0以下なら既定の猶予期間で打ち切り時刻を決める", func(t *testing.T) {
+		t.Run("graceが0なら24時間で打ち切り時刻を決める", func(t *testing.T) {
 			t.Parallel()
 			ctrl := gomock.NewController(t)
 			uc, storage, repo := newUsecase(t, ctrl)
 
-			// 既定猶予期間の内側にある更新時刻を渡し、既定値が使われたことを削除されないことで示す。
 			storage.EXPECT().List(gomock.Any(), gomock.Any()).
 				Return(objectstorage.ListResult{Objects: []objectstorage.Object{
-					{Key: "products/x.png", ModifiedAt: now.Add(-DefaultImageGCGrace).Add(time.Minute)},
+					{Key: "products/old.png", ModifiedAt: now.Add(-25 * time.Hour)},
+					{Key: "products/young.png", ModifiedAt: now.Add(-23 * time.Hour)},
 				}}, nil)
-			repo.EXPECT().FilterExistingImagePaths(gomock.Any(), gomock.Any()).Times(0)
+			repo.EXPECT().FilterExistingImagePaths(gomock.Any(), []string{"products/old.png"}).Return(nil, nil)
+			storage.EXPECT().Delete(gomock.Any(), []string{"products/old.png"}).Return(nil)
 
 			got, err := uc.SweepOrphans(context.Background(), 0, 2, false)
 
 			require.NoError(t, err)
-			assert.Equal(t, ImageGCResult{}, got)
+			assert.Equal(t, ImageGCResult{Deleted: 1, Scanned: 1}, got)
+		})
+
+		t.Run("graceが負でも24時間で打ち切り時刻を決める", func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+			uc, storage, repo := newUsecase(t, ctrl)
+
+			storage.EXPECT().List(gomock.Any(), gomock.Any()).
+				Return(objectstorage.ListResult{Objects: []objectstorage.Object{
+					{Key: "products/old.png", ModifiedAt: now.Add(-25 * time.Hour)},
+					{Key: "products/young.png", ModifiedAt: now.Add(-23 * time.Hour)},
+				}}, nil)
+			repo.EXPECT().FilterExistingImagePaths(gomock.Any(), []string{"products/old.png"}).Return(nil, nil)
+			storage.EXPECT().Delete(gomock.Any(), []string{"products/old.png"}).Return(nil)
+
+			got, err := uc.SweepOrphans(context.Background(), -time.Hour, 2, false)
+
+			require.NoError(t, err)
+			assert.Equal(t, ImageGCResult{Deleted: 1, Scanned: 1}, got)
+		})
+
+		t.Run("graceが24時間より長ければ、指定した長さで打ち切り時刻を決める", func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+			uc, storage, repo := newUsecase(t, ctrl)
+
+			storage.EXPECT().List(gomock.Any(), gomock.Any()).
+				Return(objectstorage.ListResult{Objects: []objectstorage.Object{
+					{Key: "products/old.png", ModifiedAt: now.Add(-49 * time.Hour)},
+					{Key: "products/young.png", ModifiedAt: now.Add(-47 * time.Hour)},
+				}}, nil)
+			repo.EXPECT().FilterExistingImagePaths(gomock.Any(), []string{"products/old.png"}).Return(nil, nil)
+			storage.EXPECT().Delete(gomock.Any(), []string{"products/old.png"}).Return(nil)
+
+			got, err := uc.SweepOrphans(context.Background(), 48*time.Hour, 2, false)
+
+			require.NoError(t, err)
+			assert.Equal(t, ImageGCResult{Deleted: 1, Scanned: 1}, got)
 		})
 
 		t.Run("batchSizeが0以下なら既定のページ件数を使う", func(t *testing.T) {
@@ -267,6 +363,80 @@ func Test_imageGCUsecase_SweepOrphans(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		page := func(key, next string) objectstorage.ListResult {
+			return objectstorage.ListResult{
+				Objects:    []objectstorage.Object{{Key: key, ModifiedAt: aged}},
+				NextCursor: next,
+			}
+		}
+
+		t.Run("同じ位置が続けて返ったら、そのページを消さず、前のページまでの件数とエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+			uc, storage, repo := newUsecase(t, ctrl)
+
+			gomock.InOrder(
+				storage.EXPECT().List(gomock.Any(), objectstorage.ListQuery{Prefix: imageKeyPrefix, Limit: 1}).
+					Return(page("products/p1.png", "a"), nil),
+				repo.EXPECT().FilterExistingImagePaths(gomock.Any(), []string{"products/p1.png"}).Return(nil, nil),
+				storage.EXPECT().Delete(gomock.Any(), []string{"products/p1.png"}).Return(nil),
+				storage.EXPECT().List(gomock.Any(), objectstorage.ListQuery{Prefix: imageKeyPrefix, Cursor: "a", Limit: 1}).
+					Return(page("products/p2.png", "a"), nil),
+			)
+
+			got, err := uc.SweepOrphans(context.Background(), grace, 1, false)
+
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			assert.Equal(t, ImageGCResult{Deleted: 1, Scanned: 1}, got)
+		})
+
+		t.Run("前に使った位置へ戻ったら、dryRunでも前のページまでの件数とエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+			uc, storage, repo := newUsecase(t, ctrl)
+
+			gomock.InOrder(
+				storage.EXPECT().List(gomock.Any(), objectstorage.ListQuery{Prefix: imageKeyPrefix, Limit: 1}).
+					Return(page("products/p1.png", "a"), nil),
+				repo.EXPECT().FilterExistingImagePaths(gomock.Any(), []string{"products/p1.png"}).Return(nil, nil),
+				storage.EXPECT().List(gomock.Any(), objectstorage.ListQuery{Prefix: imageKeyPrefix, Cursor: "a", Limit: 1}).
+					Return(page("products/p2.png", "b"), nil),
+				repo.EXPECT().FilterExistingImagePaths(gomock.Any(), []string{"products/p2.png"}).
+					Return([]string{"products/p2.png"}, nil),
+				storage.EXPECT().List(gomock.Any(), objectstorage.ListQuery{Prefix: imageKeyPrefix, Cursor: "b", Limit: 1}).
+					Return(page("products/p3.png", "a"), nil),
+			)
+
+			got, err := uc.SweepOrphans(context.Background(), grace, 1, true)
+
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			assert.Equal(t, ImageGCResult{Deleted: 1, Scanned: 2}, got)
+		})
+
+		t.Run("graceが24時間より短ければ、列挙せず拒否する", func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+			uc, storage, _ := newUsecase(t, ctrl)
+			storage.EXPECT().List(gomock.Any(), gomock.Any()).Times(0)
+
+			got, err := uc.SweepOrphans(context.Background(), 24*time.Hour-time.Nanosecond, 2, false)
+
+			require.ErrorIs(t, err, apperror.ErrInvalidArgument)
+			assert.Equal(t, ImageGCResult{}, got)
+		})
+
+		t.Run("graceが24時間より短ければ、dryRunでも列挙せず拒否する", func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+			uc, storage, _ := newUsecase(t, ctrl)
+			storage.EXPECT().List(gomock.Any(), gomock.Any()).Times(0)
+
+			got, err := uc.SweepOrphans(context.Background(), 24*time.Hour-time.Nanosecond, 2, true)
+
+			require.ErrorIs(t, err, apperror.ErrInvalidArgument)
+			assert.Equal(t, ImageGCResult{}, got)
+		})
 
 		t.Run("列挙の失敗はゼロ値とエラーを返す", func(t *testing.T) {
 			t.Parallel()
@@ -353,16 +523,16 @@ func Test_imageGCUsecase_sweepPage(t *testing.T) {
 	aged := cutoff.Add(-time.Minute)
 
 	newUsecase := func(t *testing.T, ctrl *gomock.Controller) (
-		*imageGCUsecase, *mock_objectstorage.MockStorage, *mock_product.MockRepository,
+		*imageGCUsecase, *mock_objectstorage.MockStorage, *mock_productquery.MockProductImageQueryService,
 	) {
 		t.Helper()
 		storage := mock_objectstorage.NewMockStorage(ctrl)
-		repo := mock_product.NewMockRepository(ctrl)
+		repo := mock_productquery.NewMockProductImageQueryService(ctrl)
 		return &imageGCUsecase{
-			tracer:      observability.NewNoopTracerFactory(t).Usecase(),
-			clock:       clocktest.NewMockClock(t, cutoff),
-			storage:     storage,
-			productRepo: repo,
+			tracer:  observability.NewNoopTracerFactory(t).Usecase(),
+			clock:   clocktest.NewMockClock(t, cutoff),
+			storage: storage,
+			images:  repo,
 		}, storage, repo
 	}
 
@@ -378,7 +548,7 @@ func Test_imageGCUsecase_sweepPage(t *testing.T) {
 				List(gomock.Any(), objectstorage.ListQuery{Prefix: imageKeyPrefix, Cursor: "c1", Limit: 5}).
 				Return(objectstorage.ListResult{}, nil)
 
-			_, err := uc.sweepPage(context.Background(), cutoff, "c1", 5, false)
+			_, err := uc.sweepPage(context.Background(), cutoff, "c1", nil, 5, false)
 
 			require.NoError(t, err)
 		})
@@ -391,7 +561,7 @@ func Test_imageGCUsecase_sweepPage(t *testing.T) {
 			storage.EXPECT().List(gomock.Any(), gomock.Any()).
 				Return(objectstorage.ListResult{NextCursor: "c2"}, nil)
 
-			got, err := uc.sweepPage(context.Background(), cutoff, "", 5, false)
+			got, err := uc.sweepPage(context.Background(), cutoff, "", nil, 5, false)
 
 			require.NoError(t, err)
 			assert.Equal(t, "c2", got.nextCursor)
@@ -407,7 +577,7 @@ func Test_imageGCUsecase_sweepPage(t *testing.T) {
 			repo.EXPECT().FilterExistingImagePaths(gomock.Any(), gomock.Any()).Times(0)
 			storage.EXPECT().Delete(gomock.Any(), gomock.Any()).Times(0)
 
-			got, err := uc.sweepPage(context.Background(), cutoff, "", 5, false)
+			got, err := uc.sweepPage(context.Background(), cutoff, "", nil, 5, false)
 
 			require.NoError(t, err)
 			assert.Equal(t, imageGCPageResult{nextCursor: "c2"}, got)
@@ -430,7 +600,7 @@ func Test_imageGCUsecase_sweepPage(t *testing.T) {
 				Return([]string{"products/used.png"}, nil)
 			storage.EXPECT().Delete(gomock.Any(), []string{"products/orphan.png"}).Return(nil)
 
-			got, err := uc.sweepPage(context.Background(), cutoff, "", 5, false)
+			got, err := uc.sweepPage(context.Background(), cutoff, "", nil, 5, false)
 
 			require.NoError(t, err)
 			assert.Equal(t, imageGCPageResult{scanned: 2, deleted: 1}, got)
@@ -448,7 +618,7 @@ func Test_imageGCUsecase_sweepPage(t *testing.T) {
 			repo.EXPECT().FilterExistingImagePaths(gomock.Any(), gomock.Any()).Return(nil, nil)
 			storage.EXPECT().Delete(gomock.Any(), gomock.Any()).Times(0)
 
-			got, err := uc.sweepPage(context.Background(), cutoff, "", 5, true)
+			got, err := uc.sweepPage(context.Background(), cutoff, "", nil, 5, true)
 
 			require.NoError(t, err)
 			assert.Equal(t, imageGCPageResult{scanned: 1, deleted: 1}, got)
@@ -457,6 +627,46 @@ func Test_imageGCUsecase_sweepPage(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("更新時刻の分からない画像が混じれば、同じページのほかの画像も照合も削除もせずエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+			uc, storage, repo := newUsecase(t, ctrl)
+
+			storage.EXPECT().List(gomock.Any(), gomock.Any()).
+				Return(objectstorage.ListResult{
+					Objects:    []objectstorage.Object{{Key: "products/a.png", ModifiedAt: aged}, {Key: "products/undated.png"}},
+					NextCursor: "c1",
+				}, nil)
+			repo.EXPECT().FilterExistingImagePaths(gomock.Any(), gomock.Any()).Times(0)
+			storage.EXPECT().Delete(gomock.Any(), gomock.Any()).Times(0)
+
+			got, err := uc.sweepPage(context.Background(), cutoff, "", nil, 5, false)
+
+			require.ErrorIs(t, err, errImageListingUndated)
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			assert.Equal(t, imageGCPageResult{}, got)
+		})
+
+		t.Run("使用済みの位置が返ったら照合も削除もせずエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+			uc, storage, repo := newUsecase(t, ctrl)
+
+			storage.EXPECT().List(gomock.Any(), gomock.Any()).
+				Return(objectstorage.ListResult{
+					Objects:    []objectstorage.Object{{Key: "products/a.png", ModifiedAt: aged}},
+					NextCursor: "c1",
+				}, nil)
+			repo.EXPECT().FilterExistingImagePaths(gomock.Any(), gomock.Any()).Times(0)
+			storage.EXPECT().Delete(gomock.Any(), gomock.Any()).Times(0)
+
+			got, err := uc.sweepPage(context.Background(), cutoff, "c2", map[string]struct{}{"c1": {}, "c2": {}}, 5, false)
+
+			require.ErrorIs(t, err, errImageListingStalled)
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			assert.Equal(t, imageGCPageResult{}, got)
+		})
 
 		t.Run("参照照合の失敗では次カーソルも返さずゼロ値とエラーを返す", func(t *testing.T) {
 			t.Parallel()
@@ -474,7 +684,7 @@ func Test_imageGCUsecase_sweepPage(t *testing.T) {
 				Return(nil, testkit.ExpectedDBError())
 			storage.EXPECT().Delete(gomock.Any(), gomock.Any()).Times(0)
 
-			got, err := uc.sweepPage(context.Background(), cutoff, "", 5, false)
+			got, err := uc.sweepPage(context.Background(), cutoff, "", nil, 5, false)
 
 			require.ErrorIs(t, err, testkit.ExpectedDBError())
 			assert.Equal(t, imageGCPageResult{}, got)
@@ -492,7 +702,7 @@ func Test_imageGCUsecase_sweepPage(t *testing.T) {
 			repo.EXPECT().FilterExistingImagePaths(gomock.Any(), gomock.Any()).Return(nil, nil)
 			storage.EXPECT().Delete(gomock.Any(), gomock.Any()).Return(testkit.ExpectedDBError())
 
-			got, err := uc.sweepPage(context.Background(), cutoff, "", 5, false)
+			got, err := uc.sweepPage(context.Background(), cutoff, "", nil, 5, false)
 
 			require.ErrorIs(t, err, testkit.ExpectedDBError())
 			assert.Equal(t, imageGCPageResult{}, got)
@@ -524,6 +734,20 @@ func Test_agedImageKeys(t *testing.T) {
 				{Key: "products/edge.png", ModifiedAt: cutoff},
 			}, cutoff)
 			assert.Empty(t, got)
+		})
+
+		t.Run("更新時刻と採番時刻の両方が打ち切り時刻より古いキーだけを返す", func(t *testing.T) {
+			t.Parallel()
+			old, fresh := cutoff.Add(-time.Second), cutoff.Add(time.Second)
+			both := imageKeyAt(t, old, 1)
+			got := agedImageKeys([]objectstorage.Object{
+				{Key: both, ModifiedAt: old},
+				{Key: imageKeyAt(t, old, 2), ModifiedAt: fresh},
+				{Key: imageKeyAt(t, fresh, 3), ModifiedAt: old},
+				{Key: imageKeyAt(t, cutoff, 4), ModifiedAt: old},
+				{Key: imageKeyAt(t, fresh, 5), ModifiedAt: time.Time{}},
+			}, cutoff)
+			assert.Equal(t, []string{both}, got)
 		})
 
 		t.Run("対象が無ければ空を返す", func(t *testing.T) {

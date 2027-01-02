@@ -1,7 +1,5 @@
 # Controller Layer Handler (`internal/controller/handler`) Guide
 
-English | [日本語](README.ja.md)
-
 ## What is the Controller Layer
 
 In this project, the following are defined as the **Controller Layer**:
@@ -17,7 +15,7 @@ The Controller is the **input/output boundary of the application**.
 `internal/controller/handler` is the **server entry point (Controller layer)** started from CLI (Cobra).
 
 - Parsing input / lightweight validation (type / required checks)
-- Start/end span using Observability (LayerTracer)
+- Register the middleware that runs each operation in a span (see [Observability](#observability))
 - Call Usecase (Usecase layer)
   - Convert to **DTO/VO for input**
   - Convert DTO returned from Usecase → OpenAPI type
@@ -153,8 +151,7 @@ flowchart LR
 
 Request --> Parse
 Parse --> Validate
-Validate --> StartSpan
-StartSpan --> CallUsecase
+Validate --> CallUsecase
 CallUsecase --> DTO
 DTO --> Presenter
 Presenter --> Response
@@ -164,10 +161,9 @@ Handler responsibilities
 
 1. Parse request
 2. Lightweight validation
-3. Start trace span
-4. Call Usecase
-5. Convert DTO → Response
-6. Return response
+3. Call Usecase
+4. Convert DTO → Response
+5. Return response
 
 Handler **must not contain business logic**.
 
@@ -239,9 +235,11 @@ Generated code is output under `gen/`.
 3. Add generation comments at the top of the file
 
 ```go
-//go:generate oapi-codegen --include-tags=v1/<resource> --package=gen --generate=types -o ./gen/type.gen.go /app/openapi/openapi.gen.yaml
-//go:generate oapi-codegen --include-tags=v1/<resource> --package=gen --generate=echo5-server,strict-server -o ./gen/server.gen.go /app/openapi/openapi.gen.yaml
+//go:generate oapi-codegen --include-tags=v1/<resource> --package=gen --generate=types -o ./gen/type.gen.go ../../../../../openapi/openapi.gen.yaml
+//go:generate oapi-codegen --include-tags=v1/<resource> --package=gen --generate=echo5-server,strict-server -o ./gen/server.gen.go ../../../../../openapi/openapi.gen.yaml
 ```
+
+The spec path is relative to the package directory, because `go generate` runs each directive there. It gains one `../` per directory level below the repository root.
 
 1. Bundle/validate OpenAPI with swagger-cli and generate with oapi-codegen
    - Can be executed collectively with `make gen`
@@ -304,72 +302,31 @@ Registering a route by hand is therefore allowed only for an operation the spec 
 ```mermaid
 flowchart LR
 
-Handler --> LayerTracer
+StrictMiddleware --> LayerTracer
+StrictMiddleware --> Handler
 LayerTracer --> OpenTelemetry
 OpenTelemetry --> Exporter
 Exporter --> Grafana
 ```
 
-Controller does **not directly handle OpenTelemetry SDK**.
-
-What Controller does
-
-```go
-ctx, endSpan := tracer.Start(ctx)
-defer endSpan()
-```
-
-Tracer creation and configuration are **encapsulated in the observability layer**.
-
-### Observability (Tracing) Usage
-
-In this project, Controller does not directly use OpenTelemetry SDK,  
-but uses `observability.LayerTracer` to start/end spans.
-
-#### 1. Start and end span in Controller
-
-At the beginning of each handler, always write:
+A handler method writes no tracing code. `BindHandler` passes
+[`observabilitymw.StrictMiddleware`](../httpstack/observability/README.md) to the generated strict handler,
+and the middleware runs every operation of the package inside a span named
+`controller.<package>.<operation>`. The `ctx` the method receives already carries that span, so passing it
+on to the Usecase is enough to connect the trace.
 
 ```go
-ctx, endSpan := s.tracer.Start(ctx)
-defer endSpan()
+gen.RegisterHandlers(e, gen.NewStrictHandler(&server{uc: uc}, []gen.StrictMiddlewareFunc{
+    observabilitymw.StrictMiddleware[gen.StrictHandlerFunc](tf.Controller()),
+}))
 ```
 
-- `Start(ctx)` starts a span and associates trace_id/span_id with context
-- `endSpan()` ends the span
-- `defer endSpan()` ensures termination even on early return
+- Call `tf.Controller()` inside `BindHandler` itself: the tracer takes the package name of the function that calls it.
+- The generated code applies the slice in order, so **a later element wraps the earlier ones**. Observability comes first, which makes it the innermost: the span covers the handler method, and an `Idempotency-Key` that is rejected by the idempotency middleware leaves no Controller span.
+- When an operation of the package declares `Idempotency-Key`, add `idempotencymw.StrictMiddleware[gen.StrictHandlerFunc]()` after it.
 
-Point: Controller only knows start/end of span,  
-and does not touch OpenTelemetry SDK details.
-
-Exception: a handler that calls no downstream usecase (e.g. the liveness/health/version probes) has no use for the re-bound `ctx`, so it may write `_, endSpan := s.tracer.Start(ctx)` to avoid an unused-variable error while still recording the span.
-
-#### 2. Tracer DI (observability.LayerTracer)
-
-Controller receives `observability.LayerTracer` as dependency:
-
-```go
-type server struct {
-    tracer observability.LayerTracer
-    uc      item.Usecase
-}
-```
-
-In BindHandler, a controller-specific tracer is generated:
-
-```go
-func BindHandler(
-  e *echo.Echo, tf observability.TracerFactory, uc item.Usecase
-) {
-    gen.RegisterHandlers(e, gen.NewStrictHandler(&server{
-        tracer: tf.Controller(),
-        uc:     uc,
-    }, nil))
-}
-```
-
-Here, SDK instances are not directly used,  
-and observability layer hides tracer generation rules internally.
+`TestStrictMiddlewareRegistration` in `internal/architest` fails when a registration omits or misorders
+these middlewares, or when a handler package uses a tracer of its own.
 
 ## DI (Dependency Injection) Mechanism (Controller Layer)
 
@@ -383,8 +340,8 @@ flowchart TB
     Module["ControllerModule (fx.Module)"]
     Invoke["fx.Invoke(BindHandler...)"]
     Bind["BindHandler(echo, tracerFactory, usecase...)"]
-    Server["server{ tracer, usecase }"]
-    Register["oapi.RegisterHandlers(e, server)"]
+    Server["NewStrictHandler(server{ usecase }, middlewares)"]
+    Register["gen.RegisterHandlers(e, strictHandler)"]
 
     Module --> Invoke
     Invoke --> Bind
@@ -417,25 +374,23 @@ func BindHandler(
     tf observability.TracerFactory,
     uc item.Usecase,
 ) {
-    gen.RegisterHandlers(e, gen.NewStrictHandler(&server{
-        tracer: tf.Controller(),
-        uc:     uc,
-    }, nil))
+    gen.RegisterHandlers(e, gen.NewStrictHandler(&server{uc: uc}, []gen.StrictMiddlewareFunc{
+        observabilitymw.StrictMiddleware[gen.StrictHandlerFunc](tf.Controller()),
+    }))
 }
 ```
 
 Points:
 
 - `echo.Echo` is injected automatically
-- `TracerFactory` provides layer-specific tracer
+- `TracerFactory` provides the Controller-layer tracer for the observability middleware
 - `Usecase` is injected via interface
 
 ### Handler Struct Rules
 
 ```go
 type server struct {
-    tracer observability.LayerTracer
-    uc     item.Usecase
+    uc item.Usecase
 }
 ```
 
@@ -510,7 +465,7 @@ See [Dependency Rules](#dependency-rules) above.
 
 - Pass HTTP elements into Usecase
 - Pass raw paging values
-- Use sqlc types directly
+- Use GORM Gen models or DAO types directly
 - Return 404 for empty list
 - Override status manually
 - Logging handled by Zap middleware
@@ -528,7 +483,7 @@ Controller tests validate **HTTP boundary behavior**.
 |Infrastructure|not used|
 |Echo Router|real|
 |Presenter|real|
-|LayerTracer|mock / noop|
+|TracerFactory|noop (only `BindHandler` takes one)|
 
 ### Test Targets
 
@@ -596,13 +551,13 @@ flowchart TB
 
 ### Observability Test
 
-```go
-lt := observability.NewMockControllerLayerTracer(t)
-```
+A handler method is called without a tracer. A test of `BindHandler` passes a noop factory:
 
 ```go
 tf := observability.NewNoopTracerFactory(t)
 ```
+
+The span itself is verified where the middleware is (`httpstack/observability`).
 
 ### Test Policy
 
@@ -644,7 +599,10 @@ tf := observability.NewNoopTracerFactory(t)
 
 |Function|Description|
 |---|---|
-|`MakeAvailableAuthn`|Set authentication information (subject) in test context|
+|`MakeAvailableAuthn`|Set authentication information in test context; the internal UserID follows from the subject|
+|`MakeResolvedAuthn`|Set authentication information with an explicitly given internal UserID|
+
+How to choose between them: [testauth](testkit/testauth/README.md).
 
 ### testecho
 
@@ -691,14 +649,15 @@ rec := testecho.NewEchoTestClient(t, e).
 ## Reference Snippet
 
 ```go
-//go:generate oapi-codegen --include-tags=v1/items --package=gen --generate=types -o ./gen/type.gen.go /app/openapi/openapi.gen.yaml
-//go:generate oapi-codegen --include-tags=v1/items --package=gen --generate=echo5-server,strict-server -o ./gen/server.gen.go /app/openapi/openapi.gen.yaml
+//go:generate oapi-codegen --include-tags=v1/items --package=gen --generate=types -o ./gen/type.gen.go ../../../../../openapi/openapi.gen.yaml
+//go:generate oapi-codegen --include-tags=v1/items --package=gen --generate=echo5-server,strict-server -o ./gen/server.gen.go ../../../../../openapi/openapi.gen.yaml
 
 package items
 
 import (
     "context"
 
+    observabilitymw "go-boilerplate/internal/controller/httpstack/observability"
     "go-boilerplate/internal/observability"
     // import required packages
 
@@ -706,26 +665,20 @@ import (
 )
 
 type server struct {
-    tracer observability.LayerTracer
-    uc      item.Usecase
+    uc item.Usecase
 }
 
 // Register this in di/module/controller.go
 func BindHandler(
   e *echo.Echo, tf observability.TracerFactory, uc item.Usecase,
 ) {
-    gen.RegisterHandlers(e, gen.NewStrictHandler(&server{
-        tracer: tf.Controller(),
-        uc: uc,
-    }, nil))
+    gen.RegisterHandlers(e, gen.NewStrictHandler(&server{uc: uc}, []gen.StrictMiddlewareFunc{
+        observabilitymw.StrictMiddleware[gen.StrictHandlerFunc](tf.Controller()),
+    }))
 }
 
 // handler
 func (s *server) ListItems(ctx context.Context, request gen.ListItemsRequestObject) (gen.ListItemsResponseObject, error) {
-    // Start and end span
-    ctx, endSpan := s.tracer.Start(ctx)
-    defer endSpan()
-
     page, err := paging.NewPageFrom1Based(request.Params.Page, request.Params.PerPage)
     if err != nil {
         return nil, err
@@ -746,7 +699,7 @@ func (s *server) ListItems(ctx context.Context, request gen.ListItemsRequestObje
       items[i] = gen.ItemResponse{
         Name:  dto.Name,
         Email: types.Email(dto.Email),
-        Phone: ptr.To(dto.Phone),
+        Phone: new(dto.Phone),
       }
     }
 

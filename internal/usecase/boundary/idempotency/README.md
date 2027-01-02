@@ -1,7 +1,5 @@
 # idempotency
 
-English | [日本語](README.ja.md)
-
 Defines the `Store` persistence boundary for idempotency keys (claim / replay /
 409 / 422 decisions). Every method requires a `scope` (no id-only lookup, to
 prevent cross-boundary access).
@@ -18,10 +16,10 @@ type Store interface {
 ## Why Abstract?
 
 - Ensure testability of replay / conflict logic without a real database
-- Keep Usecase depending on a persistence port, not on sqlc or SQL details
+- Keep Usecase depending on a persistence port, not on GORM or SQL details
 - Allow mock substitution in tests for deterministic behavior
 - Express concurrency failures as a boundary sentinel (`ErrLockTimeout`, mapped to 409 by the usecase)
 
 ## Implementation
 
-`internal/infrastructure/rdb/system_cqrs/idempotency/` provides the concrete RDB implementation backed by sqlc-generated queries.
+`internal/infrastructure/rdb/system_cqrs/idempotency/` provides the concrete RDB implementation.

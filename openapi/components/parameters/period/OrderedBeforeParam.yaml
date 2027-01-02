@@ -9,4 +9,5 @@ required: false
 schema:
   type: string
   format: date-time
+  maxLength: 35
   example: "2026-08-01T00:00:00+09:00"

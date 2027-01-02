@@ -2,11 +2,11 @@
 
 # Scaffold Domain
 
-`docs/spec/<feature>/domain.md` を入力に、1 feature の domain 層を 1 パスで生成するスキル。entity / Repository IF / VO / constant / error / getter / test を生成する。
+`docs/spec/domain/<pkgpath>.md`（`<pkgpath>` は `internal/domain/` 以下のパッケージパス）を入力に、1 feature の domain 層を 1 パスで生成するスキル。entity / Repository IF / VO / constant / error / getter / test を生成する。
 
 ## 使うとき
 
-- `new-spec` または手書きで `domain.md` が完成し、検証も済んだ後
+- `new-spec` または手書きで domain spec が完成し、検証も済んだ後
 - `scaffold-endpoint` の最初のステップ（自動 chain）
 - domain 層だけを scaffold したい単独利用
 
@@ -20,7 +20,7 @@
 
 **読み込み（常時）**:
 
-- `docs/spec/<feature>/domain.md` — single source of truth
+- `docs/spec/domain/<pkgpath>.md` — single source of truth
 - `internal/domain/README.md` — layer 規約
 - 既存の sibling aggregate package 1〜2 件（`internal/domain/<sibling>/`）— 構造 template
 - `internal/domain/<aggregate>/` — 既存確認（あれば中断）
@@ -38,7 +38,6 @@
 **`make` トリガ**:
 
 - `make gen-api` — `internal/domain/<aggregate>/mock/` 配下に Repository mock 再生成
-- `make fix` + `make test` — 最終検証
 
 **触らない**:
 
@@ -48,10 +47,10 @@
 
 ## 最初のステップ: spec パス解決
 
-`AskUserQuestion` を起動直後に呼ぶ（`scaffold-endpoint` から呼ばれて context にある場合は除く）:
+`AskUserQuestion` を起動直後に呼ぶ（`scaffold-endpoint` から呼ばれて context にパッケージパスがある場合は除く）:
 
-- 質問: 「対象 feature 名 (kebab-case)」
-- フリーテキスト。`docs/spec/<feature>/domain.md` として解決
+- 質問: 「対象 domain パッケージパス（`internal/domain/` 以下。例: `cart`, `product/category`）」
+- フリーテキスト。`docs/spec/domain/<pkgpath>.md` として解決 — spec のツリーはパッケージのツリーを写すので、対象パッケージと spec パスは同じ 1 つの回答である
 
 スタンドアロン代替: `--spec=<path>` 引数で規約外パスを指定可能。
 
@@ -60,7 +59,7 @@ spec ファイルが無ければ中断し、`/new-spec` を案内する。
 
 ## Step 1. spec + README context 読み込み
 
-1. `docs/spec/<feature>/domain.md` を全文読み込み。YAML コードブロックを inventory にパース:
+1. `docs/spec/domain/<pkgpath>.md` を全文読み込み。YAML コードブロックを inventory にパース:
    - `entity`: package, struct, fields（name, type, required, min/max 等）
    - `cross_field_invariants`: 制約式リスト
    - `behavior_methods`: (name, signature, description) リスト
@@ -94,7 +93,7 @@ subagent が観点を返さない場合は最小デフォルトで継続し、us
 spec に**書かれていない**が convention で決まる要素を派生:
 
 - **Errors**: validation のある全フィールドに `ErrInvalid<Field>` を `error.go` に生成。VO には `ErrInvalid<VO>`。group root `errInvalid := xerrors.Wrap(apperror.ErrValidation, "invalid <aggregate>")` で包む
-- **Field identifiers + collect-all validation**: ユーザーが修正できる入力フィールド（クライアントが送信し修正可能なフィールド）ごとに、API リクエストのプロパティ名と一致する `Field<Name> = "<property>"` 定数を `constant.go` に生成し、入力フィールドの検証は失敗を**すべて**収集する形にする — 失敗フィールドごとに `xerrors.Wrap(ErrInvalid<Field>, msg)` と `Field<Name>` を append し、`return apperror.WithDetails(xerrors.Join(errs...), fields...)` — これにより API は不正フィールドを一度にすべて報告できる（`details`）。サーバ内部の不変条件（id・タイムスタンプ・パスワードハッシュ）は first-error return のまま: ユーザーが修正できる入力ではないため。正準の形は README の `Errors` 節、理由は ADR-0048 (error-metadata-code-message-details) にある。理由文はラップしたメッセージ側（ログ専用）に残し、識別子には決して入れない
+- **Field identifiers + collect-all validation**: ユーザーが修正できる入力フィールド（クライアントが送信し修正可能なフィールド）ごとに、API リクエストのプロパティ名と一致する `Field<Name> = "<property>"` 定数を `constant.go` に生成し、入力フィールドの検証は失敗を**すべて**収集する形にする — 失敗フィールドごとに `xerrors.Wrap(ErrInvalid<Field>, msg)` と `Field<Name>` を append し、`return apperror.WithDetails(xerrors.Join(errs...), fields...)` — これにより API は不正フィールドを一度にすべて報告できる（`details`）。サーバ内部の不変条件（id・タイムスタンプ・パスワードハッシュ）は first-error return のまま: ユーザーが修正できる入力ではないため。正準の形は README の `Errors` 節、理由は ADR-0051 (error-metadata-code-message-details) にある。理由文はラップしたメッセージ側（ログ専用）に残し、識別子には決して入れない
 - **Constants**: `min_length` / `max_length` 持つフィールドに `min<Field>Length` / `max<Field>Length`。`min` / `max` 数値フィールドに対応定数
 - **Getters**: 全 unexported field に `func (e *Entity) Field() T { return e.field }` を 1 行で生成。pointer は `return ptr.Copy(e.field)`
 - **ID validation**: `uuid.UUID` 型かつ `id` or `<x>ID` 名のフィールドに constructor で `if id.IsNil() { return nil, xerrors.Wrap(ErrInvalidID, "...") }`
@@ -131,14 +130,18 @@ make gen-api
 
 ## Step 7. 検証
 
-```sh
-make fix    # フォーマット
-make test   # コンパイル + テスト + カバレッジ
+テストと lint は、この skill の手順としては走らせない。手元で走らせてよい場合は `AGENTS.md` の「推奨コマンド」が決める。フォーマットは `/commit` と CI に任せる。テストの合否は CI が決め、カバレッジも CI が測る。
+
+書いたものがコンパイルできることは、触ったパッケージだけを対象に 1 回確かめる。`go vet` はテストのファイルの型も見る。どちらかが失敗したら、直してから先へ進む。この skill の範囲で直せなければ、報告して止まる。rollback はしない:
+
+```bash
+go build ./path/to/pkg/...
+go vet ./path/to/pkg/...
 ```
 
-`internal/domain/<aggregate>` のカバレッジ行を確認。domain テストはプロジェクト規約で 100% 必須。低下時は未テストブランチ（多くは invariant or VO factory パス）を特定し、テスト追記。
+domain テストはプロジェクト規約で 100% 必須。生成したコードをテストと突き合わせて読み、漏れている分岐（多くは invariant or VO factory パス）にテストを足す。
 
-`make test` 失敗時:
+手元で走らせたテストが失敗したとき:
 
 - 失敗を surface
 - 該当ファイルに TODO コメント書き込み
@@ -149,9 +152,12 @@ make test   # コンパイル + テスト + カバレッジ
 1 行サマリ:
 
 ```text
-<Aggregate> domain 層を生成しました。<N> ファイル作成、make test OK、coverage 100%。
+<Aggregate> domain 層を生成しました。<N> ファイル作成。
+コンパイルは確かめました。テストと lint は手元で走らせていません。合否と coverage は CI で確かめます。
 次は scaffold-infra-db で repository 実装、または scaffold-endpoint で残層を続行できます。
 ```
+
+手元で一部を走らせたときは、テストと lint の文を、走らせた範囲と結果に置き換える。
 
 commit しない。次の scaffold skill を起動しない。
 
@@ -180,7 +186,7 @@ commit しない。次の scaffold skill を起動しない。
 - ❌ 失敗時の自動 rollback（TODO + FB 使用）
 - ✅ ユーザー向け出力 / テストケース名は日本語（CLAUDE.md 出力ルール）
 - ✅ Step 3 の自動派生で spec を minimal に保つ
-- ✅ domain パッケージのカバレッジ 100% 到達（プロジェクト規約）
+- ✅ domain パッケージの全分岐にテストを書く（プロジェクト規約で 100%。測るのは CI）
 - ✅ `make gen-api` で mock 再生成
 
 ## チェックリスト
@@ -194,6 +200,8 @@ commit しない。次の scaffold skill を起動しない。
 - [ ] プラン表示 + `AskUserQuestion` 確認
 - [ ] 依存順序（constant → error → entity → repository → VO → tests）で書き込み
 - [ ] `make gen-api` 実行、mock ファイル存在確認
-- [ ] `make fix` + `make test` 実行、カバレッジ 100% 確認（または失敗時 TODO + FB）
+- [ ] 全分岐にテストがある
+- [ ] 触ったパッケージで `go build` と `go vet` が通った
+- [ ] テストと lint を手順として走らせていない。手元で走らせていないものを最終サマリに書いた
 - [ ] commit / push なし
 - [ ] 最終サマリは日本語

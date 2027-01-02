@@ -1,0 +1,4 @@
+interface:
+  display_name: "Graphify Code"
+  short_description: "グラフの鮮度を確認し、呼び出し元や影響範囲を調べる"
+  default_prompt: "$graphify-code を使い、呼び出し元や影響範囲を調べて。"

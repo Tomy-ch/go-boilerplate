@@ -6,7 +6,7 @@ import (
 	workercontroller "go-boilerplate/internal/controller/worker"
 	diworker "go-boilerplate/internal/di/worker"
 	"go-boilerplate/internal/di/worker/hook"
-	"go-boilerplate/internal/observability"
+	otelmetrics "go-boilerplate/internal/observability/metrics"
 	queuemetrics "go-boilerplate/internal/observability/metrics/queue"
 )
 
@@ -19,26 +19,20 @@ type queueStatsTargetsIn struct {
 
 // WorkerModule は、worker engine 関連の依存関係を提供する fx.Module です。
 // 既定では worker を 1 つも登録しません。
-func WorkerModule() fx.Option {
+// grace は、プロセスの停止の猶予です（[hook.StopGrace]）。
+func WorkerModule(grace hook.StopGrace) fx.Option {
 	return fx.Module("worker",
-		provideWorkers(
-			provideWithdrawalArchiveWorker, // sample-api:line
-		),
-		provideQueueStatsTargets(
-			// SQS など QueueStatsProvider を実装する adapter を使う worker のときだけ任意登録します。
-			provideWithdrawalArchiveQueueStats, // sample-api:line
-		),
+		fx.Supply(fx.Annotate(grace, fx.As(new(hook.StopGrace)))),
+		withdrawalArchiveRegistration(), // sample-api:line
 		fx.Provide(
-			observability.NewWorkerMetrics,
+			otelmetrics.NewWorkerMetrics,
 			diworker.ProvideEngine,
 			workercontroller.NewState,
 			provideQueueStatsCollector,
-			provideWithdrawalArchiveQueue, // sample-api:line
 		),
-		// 起動時に DrainTimeout < grace を検証する。違反時は app.Start が失敗する。
 		fx.Invoke(diworker.ValidateShutdownGrace),
 		fx.Invoke(hook.RegisterWorkerHooks),
-		// queue depth / DLQ 収集器を Prometheus レジストリへ登録する（対象が無ければ何も出さない）。
+		// queue depth / DLQ 収集器を Prometheus レジストリへ登録する。
 		fx.Invoke(queuemetrics.RegisterStatsCollector),
 	)
 }
@@ -50,29 +44,12 @@ func provideQueueStatsCollector(in queueStatsTargetsIn) *queuemetrics.StatsColle
 }
 
 // provideQueueStatsTargets は、QueueStatsTarget のコンストラクタ群を group へ登録します。
+// SQS など QueueStatsProvider を実装する adapter を使う worker のときだけ任意登録します。
 func provideQueueStatsTargets(constructors ...any) fx.Option {
-	opts := make([]fx.Option, len(constructors))
-	for i, c := range constructors {
-		opts[i] = fx.Provide(
-			fx.Annotate(
-				c,
-				fx.ResultTags(`group:"worker.queue_stats_targets"`),
-			),
-		)
-	}
-	return fx.Options(opts...)
+	return provideGroup("worker.queue_stats_targets", constructors...)
 }
 
 // provideWorkers は、worker のコンストラクタ群を worker グループへ登録します。
 func provideWorkers(constructors ...any) fx.Option {
-	opts := make([]fx.Option, len(constructors))
-	for i, c := range constructors {
-		opts[i] = fx.Provide(
-			fx.Annotate(
-				c,
-				fx.ResultTags(`group:"workers"`),
-			),
-		)
-	}
-	return fx.Options(opts...)
+	return provideGroup("workers", constructors...)
 }

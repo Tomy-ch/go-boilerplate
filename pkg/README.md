@@ -1,7 +1,5 @@
 # pkg
 
-English | [日本語](README.ja.md)
-
 `pkg/` is the directory for **shared utility packages** used across the entire application.
 
 ## Policy
@@ -38,7 +36,7 @@ under `internal/` as cross-cutting concerns. The domain layer may depend on
 - Must not contain business logic
 - Must not depend on `internal/` packages
 - Must not depend on infrastructure or framework-specific packages
-- Must not depend on other `pkg/` packages. Two exceptions are permitted, both enforced by depguard `independent_pkg` in `.golangci-full.yaml`: `pkg/xerrors` may be imported by any package, and a `testkit` sub-package may import its own parent (the rule's file pattern excludes `**/pkg/**/testkit/**.go`)
+- Must not depend on other `pkg/` packages. Two exceptions are permitted, both enforced by depguard `independent_pkg` in `.golangci.yaml`: `pkg/xerrors` may be imported by any package, and a `testkit` sub-package may import its own parent (the rule's file pattern excludes `**/pkg/**/testkit/**.go`)
 - Each package must have a single responsibility
 
 ### Doc comments must stay context-independent too
@@ -172,7 +170,6 @@ Pointer manipulation utilities using generics.
 
 |Function|Description|
 |---|---|
-|`To[T]`|Create a pointer from a value|
 |`Copy[T]`|Copy a pointer (nil-safe)|
 |`Map[T,U]`|Apply a function to the pointed-to value, preserving nil|
 |`Deref[T]`|Dereference a pointer, returning a fallback when nil|
@@ -234,11 +231,12 @@ Generates UUIDv7 and supports database integration (`sql.Scanner` / `driver.Valu
 |`NewTestFromSalt`|Generate deterministic UUID for testing|
 |`String`|Return string representation|
 |`IsNil`|Check if zero value|
+|`Time`|Return the generation time carried by a UUIDv7 (reports `false` for anything else)|
 |`Equal`|Compare UUIDs|
 |`EqualPtr`|Compare against a `*UUID` (nil-safe)|
 |`Bytes`|Return the raw `[16]byte`|
 |`ToPtr`|Return a pointer to the value|
-|`ToPrimitive` / `FromPrimitive`|Convert to / from `github.com/google/uuid` (e.g. sqlc integration)|
+|`ToPrimitive` / `FromPrimitive`|Convert to / from `github.com/google/uuid` (e.g. at the OpenAPI boundary)|
 |`MarshalJSON` / `UnmarshalJSON`|JSON string wire representation (rejects a non-string value; `null` is a no-op)|
 |`Scan` / `Value`|DB integration interface implementation|
 

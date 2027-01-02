@@ -23,6 +23,7 @@ type FailedRecord struct {
 
 // Fake は、worker.Consumer と worker.FailureHandler を実装する in-memory テストダブルです。
 // メッセージの投入・再配送・失敗注入と、Ack/Nack/Extend/Fail の呼び出し記録を提供します。
+// キャンセル済みの ctx で呼ぶと、記録も状態の変更もせずに ctx.Err() を返します。
 type Fake struct {
 	mu sync.Mutex
 
@@ -56,6 +57,10 @@ func NewFake() *Fake {
 func (f *Fake) Receive(ctx context.Context, limit int) ([]worker.Message, error) {
 	for {
 		f.mu.Lock()
+		if err := ctx.Err(); err != nil {
+			f.mu.Unlock()
+			return nil, err
+		}
 		if len(f.receiveErrs) > 0 {
 			err := f.receiveErrs[0]
 			f.receiveErrs = f.receiveErrs[1:]
@@ -89,27 +94,36 @@ func (f *Fake) Receive(ctx context.Context, limit int) ([]worker.Message, error)
 }
 
 // Ack は、メッセージを in-flight から除去し、記録します。
-func (f *Fake) Ack(_ context.Context, m worker.Message) error {
+func (f *Fake) Ack(ctx context.Context, m worker.Message) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	delete(f.inflight, m.ID)
 	f.acked = append(f.acked, m.ID)
 	return nil
 }
 
 // Nack は、メッセージを即時に再配送（キュー末尾へ戻す）し、記録します。
-func (f *Fake) Nack(_ context.Context, m worker.Message) error {
+func (f *Fake) Nack(ctx context.Context, m worker.Message) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	f.nackLocked(m)
 	return nil
 }
 
 // NackWithBackoff は、要求された遅延 d を記録したうえでメッセージを再配送します。
-// in-memory fake は実時間の遅延は模さず、d の記録のみ行います（テストで NackBackoffOf により検証）。
-func (f *Fake) NackWithBackoff(_ context.Context, m worker.Message, d time.Duration) error {
+// in-memory fake は実時間の遅延は模さず、d の記録のみ行います。
+func (f *Fake) NackWithBackoff(ctx context.Context, m worker.Message, d time.Duration) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	f.nackBackoffs[m.ID] = d
 	f.nackLocked(m)
 	return nil
@@ -117,17 +131,23 @@ func (f *Fake) NackWithBackoff(_ context.Context, m worker.Message, d time.Durat
 
 // Extend は、Extend の呼び出し回数を記録します（可視性の実時間延長は模さない）。
 // SetExtendErr でエラーが設定されている場合はそのエラーを返します。
-func (f *Fake) Extend(_ context.Context, m worker.Message, _ time.Duration) error {
+func (f *Fake) Extend(ctx context.Context, m worker.Message, _ time.Duration) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	f.extends[m.ID]++
 	return f.extendErr
 }
 
 // Fail は、FailureHandler としての退避を記録します。
-func (f *Fake) Fail(_ context.Context, m worker.Message, cause error) error {
+func (f *Fake) Fail(ctx context.Context, m worker.Message, cause error) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	f.failed = append(f.failed, FailedRecord{Message: m, Cause: cause})
 	return nil
 }

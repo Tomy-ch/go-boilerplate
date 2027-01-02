@@ -1,7 +1,5 @@
 # ドキュメント
 
-[English](index.md) | 日本語
-
 このディレクトリには、このプロジェクトのアーキテクチャおよび開発に関するドキュメントが含まれています。
 
 これらのドキュメントでは、このプロジェクトで採用されている **設計思想、アーキテクチャルール、開発フロー** を説明しています。
@@ -96,13 +94,14 @@ flowchart TB
     OpenAPI --> Gen["コード生成"] --> Handler["Handler 実装"] --> Usecase["Usecase 実装"]
 ```
 
-### SQL-first データアクセス
+### SQL で定義するスキーマと、生成したデータアクセス
 
-データアクセスは ORM ではなく **SQLを中心に設計**されています。
+スキーマを定義するのは **SQL マイグレーション**だけです。マイグレーション適用後のデータベースから model と型付きの DAO を
+生成し、クエリはその DAO を使って Go で書きます。
 
 ```mermaid
 flowchart TB
-    SQL --> Sqlc["sqlc"] --> Code["型安全なGoコード"]
+    Migration["SQL マイグレーション"] --> Gen["GORM Gen"] --> DAO["model と型付きの DAO"] --> Query["Go で書くクエリ"]
 ```
 
 ### 構造的安全性（Structural Safety）

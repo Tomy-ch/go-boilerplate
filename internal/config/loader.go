@@ -25,9 +25,9 @@ func Load() error {
 		return xerrors.Join(ErrFailedToLoadEnvFile, err)
 	}
 
-	kv, err := godotenv.Parse(bytes.NewReader(b))
+	kv, err := parseEnvFile(b)
 	if err != nil {
-		return xerrors.Join(ErrFailedToParseConfig, err)
+		return err
 	}
 
 	embeddedAppEnv = kv["APP_ENV"]
@@ -41,4 +41,14 @@ func Load() error {
 		}
 	}
 	return nil
+}
+
+// parseEnvFile は、env ファイルの内容をキーと値へ解析します。
+// 解析の元のエラーはファイルの内容を含むため、返すエラーからはたどれません。
+func parseEnvFile(content []byte) (map[string]string, error) {
+	kv, err := godotenv.Parse(bytes.NewReader(content))
+	if err != nil {
+		return nil, ErrFailedToParseEnvFile
+	}
+	return kv, nil
 }

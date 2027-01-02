@@ -1,7 +1,5 @@
 # ユーザー物理削除ジョブガイド (`internal/controller/job/userpurge`)
 
-[English](README.md) | 日本語
-
 ## オニオンアーキテクチャにおける役割
 
 - **ワンショットの物理削除エントリポイント**（Controller 層 / CLI driving adapter）。新しいアーキテクチャ層ではなく、Usecase 層への入口の一つです。
@@ -29,8 +27,8 @@
 
 1. Controller span を開始し（`tracer.Start`）、`defer` で終了します。
 2. args を保持期間・バッチサイズ・dry-run フラグにパースし、`purge.PurgeDeleted(...)` を呼びます。
-3. 成功時は削除件数を `logging.JobResultKey` に、スキップ件数を `logging.JobSkippedKey` に載せて **Info** でログ出力します。`--dry-run` ではメッセージが削除していないことを明示し、削除件数は「削除されるはずだった件数」になります。
-4. 失敗時は、伝播する前に同じ 2 つの件数を **Warn** でログ出力します（理由は [job/README.ja.md § GC / バッチジョブ](../README.ja.md) を参照）。エラー自体はそのまま返します（Runner / CLI に伝播し、exit code は呼び出し側が決定します。ジョブは `os.Exit()` を呼びません）。
+3. 成功時は削除件数を `logging.JobResultKey` に、スキップ件数を `logging.JobSkippedKey` に載せて **Info** でログ出力します。スキップ件数は、理由別の `job_skipped_with_purchases` と `job_skipped_with_inquiries` にも載せます。両方の理由に当てはまるユーザーは両方に数えるため、2 つの和は `logging.JobSkippedKey` を上回ることがあります。`--dry-run` ではメッセージが削除していないことを明示し、削除件数は「削除されるはずだった件数」になります。
+4. 失敗時は、伝播する前に同じ件数を **Warn** でログ出力します（理由は [job/README.ja.md § GC / バッチジョブ](../README.ja.md) を参照）。エラー自体はそのまま返します（Runner / CLI に伝播し、exit code は呼び出し側が決定します。ジョブは `os.Exit()` を呼びません）。
 
 ## Args
 
@@ -49,6 +47,6 @@
 
 ## 補足
 
-- 設計上べき等です。対象は経過時間の述語で決まるため、再実行しても既に条件を満たすユーザーを消すだけで、リトライは安全です。排他制御は持たず、多重起動の制御はスケジューラの関心事です（[ADR-0105 (scheduled-job-concurrency-delegated)](../../../../docs/adr/0105-scheduled-job-concurrency-delegated.md)）。
-- 購入を保持しているユーザーは削除**されず**、`logging.JobSkippedKey` に件数として計上されます。その判断は usecase の関心事で、本ジョブは関与しません。
+- 設計上べき等です。対象は経過時間の述語で決まるため、再実行しても既に条件を満たすユーザーを消すだけで、リトライは安全です。排他制御は持たず、多重起動の制御はスケジューラの関心事です（[ADR-0116 (scheduled-job-concurrency-delegated)](../../../../docs/adr/0116-scheduled-job-concurrency-delegated.md)）。
+- 購入を保持しているユーザーと、問い合わせを開始したか、問い合わせでメッセージを送ったユーザーは削除**されず**、`logging.JobSkippedKey` に件数として計上されます。その判断は usecase の関心事で、本ジョブは関与しません。
 - 保持期間・バッチ処理・スキップ規則はいずれも usecase の関心事で、本ジョブは CLI の文字列を型付きの値へ変換するだけです。

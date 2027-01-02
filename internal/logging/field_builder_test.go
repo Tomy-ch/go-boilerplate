@@ -20,7 +20,10 @@ func TestNewLogFields(t *testing.T) {
 		t.Run("生成したLogFieldBuilderが渡した設定を保持する", func(t *testing.T) {
 			t.Parallel()
 
-			cfg := config.MockConfigForTest(t)
+			cfg := config.MockConfigForTest(t, func(in *config.Loader) {
+				in.OS.Timezone = "America/New_York"
+				in.Observability.TargetStatusCodes = []int{418}
+			})
 			obsCfg := config.NewObservabilityConfig(cfg)
 			osCfg := config.NewOperatingSystemConfig(cfg)
 
@@ -29,8 +32,8 @@ func TestNewLogFields(t *testing.T) {
 
 			impl, ok := builder.(*logFieldBuilder)
 			require.True(t, ok)
-			assert.Same(t, obsCfg, impl.obsCfg)
-			assert.Same(t, osCfg, impl.osCfg)
+			assert.Equal(t, obsCfg, impl.obsCfg)
+			assert.Equal(t, osCfg, impl.osCfg)
 		})
 	})
 }
@@ -289,11 +292,12 @@ func Test_logFieldBuilder_BuildSQLEndFields(t *testing.T) {
 		t.Run("obsが無効な場合、parent_span_idが有効でも追加されない", func(t *testing.T) {
 			t.Parallel()
 
-			disabledCfg := config.MockConfigForTest(t)
+			disabledCfg := config.MockConfigForTest(t, func(in *config.Loader) {
+				in.Observability.TracesExporter = ""
+				in.Observability.MetricsExporter = ""
+				in.Observability.LogsExporter = ""
+			})
 			disabledObsCfg := config.NewObservabilityConfig(disabledCfg)
-			disabledObsCfg.SetObservabilityTracesExporter(t, "")
-			disabledObsCfg.SetObservabilityMetricsExporter(t, "")
-			disabledObsCfg.SetObservabilityLogsExporter(t, "")
 			require.False(t, disabledObsCfg.Enabled())
 
 			s := SQLFieldsEndInput{
@@ -318,7 +322,7 @@ func Test_logFieldBuilder_BuildSQLEndFields(t *testing.T) {
 func fieldKeys(fs []*Field) []string {
 	keys := make([]string, 0, len(fs))
 	for _, f := range fs {
-		keys = append(keys, f.key)
+		keys = append(keys, f.zf.Key)
 	}
 	return keys
 }

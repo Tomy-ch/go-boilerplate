@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -141,6 +142,26 @@ func TestApplyConfigurators(t *testing.T) {
 			assert.Equal(t, http.StatusNoContent, rec.Code)
 			assert.Equal(t, "yes", rec.Header().Get("X-Cfg"))
 		})
+
+		t.Run("適用のログのcallerはApplyConfiguratorsの呼び出し元を指す", func(t *testing.T) {
+			t.Parallel()
+
+			logger, logs := logging.NewObservedTestLoggerWithCaller(t)
+
+			cfgs := []SrvCfg{{Name: "cfg", Config: func(*echo.Echo) {}}}
+
+			_, file, line, ok := runtime.Caller(0)
+			require.True(t, ok)
+			ApplyConfigurators(echo.New(), logger, cfgs)
+
+			require.Equal(t, 2, logs.Len())
+			assert.Equal(t, map[string]any{"count": int64(1)}, logs.All()[0].ContextMap())
+			assert.Equal(t, map[string]any{"configurator": "cfg"}, logs.All()[1].ContextMap())
+			for _, entry := range logs.All() {
+				assert.Equal(t, file, entry.Caller.File)
+				assert.Equal(t, line+2, entry.Caller.Line)
+			}
+		})
 	})
 }
 
@@ -149,6 +170,26 @@ func TestApplyExtends(t *testing.T) {
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("PreとUseの適用のログのcallerは種別ごとの公開関数を指す", func(t *testing.T) {
+			t.Parallel()
+
+			logger, logs := logging.NewObservedTestLoggerWithCaller(t)
+			_, err := ApplyExtends(echo.New(), logger, ServerExtends{
+				PreList: []PreMiddleware{{Name: "pre", Priority: 1, Middleware: noopMiddleware}},
+				UseList: []UseMiddleware{{Name: "use", Priority: 1, Middleware: noopMiddleware}},
+			})
+			require.NoError(t, err)
+
+			callers := make([]string, 0, logs.Len())
+			for _, entry := range logs.FilterMessageSnippet("middleware").All() {
+				callers = append(callers, entry.Message+": "+entry.Caller.Function[strings.LastIndex(entry.Caller.Function, ".")+1:])
+			}
+			assert.Equal(t, []string{
+				"Applying pre middleware: ApplyPreMiddlewares", "Applying pre middleware: ApplyPreMiddlewares",
+				"Applying use middleware: ApplyUseMiddlewares", "Applying use middleware: ApplyUseMiddlewares",
+			}, callers)
+		})
 
 		t.Run("Pre/Use/Cfgが統合的に適用される", func(t *testing.T) {
 			t.Parallel()

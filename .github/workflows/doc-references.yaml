@@ -1,0 +1,22 @@
+name: Document References
+run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', github.event.pull_request.number, github.base_ref, github.event.action) || github.workflow }}
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: document-references-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  doc-references:
+    uses: ./.github/workflows/md-lint.yaml
+    with:
+      check: pull-request
+    permissions:
+      contents: read
+      pull-requests: write

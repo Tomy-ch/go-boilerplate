@@ -1,6 +1,6 @@
 # Domain Spec Format
 
-`docs/spec/<feature>/domain.md` の節構成と自動派生ルール。
+`docs/spec/domain/<pkgpath>.md` の節構成と自動派生ルール。`<pkgpath>` は `internal/domain/` 以下の Go パッケージパスで、Entity YAML の `package:` 宣言と一致する（入れ子パッケージも同じ: `internal/domain/<agg>/<sub>` の spec は `docs/spec/domain/<agg>/<sub>.md`）。
 
 ## 節構成
 
@@ -33,7 +33,7 @@ HTTP のワイヤ契約は依存方向に反するのでドメイン spec には
 | --- | --- |
 | Error 名（`ErrInvalid<Field>` 等） | Entity フィールド + cross-field invariants |
 | Constant 名（`min<Field>Length` / `max<Field>Length` 等） | Entity フィールドの min/max |
-| Field 識別子定数（`Field<Name>`）+ collect-all 検証 + `apperror.WithDetails` | ユーザーが修正できる入力フィールド（サーバ内部の不変条件は first-error のまま。ADR-0048 (error-metadata-code-message-details)） |
+| Field 識別子定数（`Field<Name>`）+ collect-all 検証 + `apperror.WithDetails` | ユーザーが修正できる入力フィールド（サーバ内部の不変条件は first-error のまま。ADR-0051 (error-metadata-code-message-details)） |
 | Getter | Entity フィールド（pointer 型は `ptr.Copy`） |
 | 単純な型検証 | Entity フィールドの type / required |
 | ID `IsNil` 検証 | Entity の `id` フィールド |

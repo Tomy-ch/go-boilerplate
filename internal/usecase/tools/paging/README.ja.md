@@ -1,7 +1,5 @@
 # paging
 
-[English](README.md) | 日本語
-
 ページネーションの共通値オブジェクトを提供します。2つの戦略を**いずれも妥当なアプリケーションポリシー**として提供します（ページネーションは domain のルールではなく usecase 層の関心事）。
 
 - **オフセット方式（`Page`）** — 1ベースの page/perPage を limit/offset に変換。単純で任意ページへのランダムアクセスが可能だが、深いページで `OFFSET` のスキャンが増えて劣化する。
@@ -61,7 +59,7 @@ limit := paging.NewLimit(req.Limit, topNLimitPolicy)
 ### オフセット方式
 
 ```go
-pg, err := paging.NewPageFrom1Based(ptr.To(2), ptr.To(20))
+pg, err := paging.NewPageFrom1Based(new(2), new(20))
 // pg.Limit() == 20, pg.Offset() == 20
 ```
 

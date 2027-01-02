@@ -2,15 +2,19 @@ package oapi
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/controller/ctxhelper"
+	"go-boilerplate/internal/controller/httpstack/bodylimit"
 	"go-boilerplate/internal/controller/httpstack/oapi/auth"
 	authbd "go-boilerplate/internal/usecase/boundary/auth"
 	mock_auth "go-boilerplate/internal/usecase/boundary/auth/mock"
+	rt "go-boilerplate/internal/usecase/boundary/realtime"
 	"go-boilerplate/pkg/xerrors"
 
 	"github.com/getkin/kin-openapi/openapi3"
@@ -60,6 +64,38 @@ components:
       scheme: bearer
 `
 
+// bodyTestSpec は、本文を受ける operation を、通常の経路とサインインの経路に 1 本ずつ持つ spec。
+const bodyTestSpec = `
+openapi: 3.0.3
+info:
+  title: body limit test
+  version: 1.0.0
+paths:
+  /messages:
+    post:
+      operationId: postMessages
+      security: []
+      requestBody: &body
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                text:
+                  type: string
+      responses: &responses
+        "200":
+          description: ok
+  /v1/sign-ins:
+    post:
+      operationId: postSignIns
+      security: []
+      requestBody: *body
+      responses: *responses
+`
+
 // authnStub は、Authenticate / Resolve の結果を宣言してから本物の authFunc を組み立てるための指定。
 type authnStub struct {
 	authenticateErr error
@@ -88,7 +124,9 @@ func newTestAuthFunc(t *testing.T, stub authnStub) openapi3filter.Authentication
 		resolver.EXPECT().Resolve(gomock.Any(), gomock.Any()).Return(authn, nil).AnyTimes()
 	}
 
-	return auth.NewAuthenticator(authenticator, resolver)
+	fn, err := auth.NewAuthenticator(authenticator, resolver, nil)
+	require.NoError(t, err)
+	return fn
 }
 
 // serveTestSpec は、合成 spec のミドルウェアへ 1 リクエスト通し、ステータスとハンドラ到達の有無を返す。
@@ -127,6 +165,31 @@ func serveTestSpec(t *testing.T, stub authnStub, path, authorization string) (in
 	return rec.Code, reached
 }
 
+// serveBodyWithoutLength は、上限 1MB の body limit の後ろにミドルウェアを置き、長さを知らせずに body を送る。
+// 返り値は、エラーから決まるステータスとハンドラ到達の有無。
+func serveBodyWithoutLength(t *testing.T, path, body string) (int, bool) {
+	t.Helper()
+
+	spec, err := openapi3.NewLoader().LoadFromData([]byte(bodyTestSpec))
+	require.NoError(t, err)
+
+	reached := false
+	handler := bodylimit.Middleware(1)(Middleware(spec, nil, nil)(func(c *echo.Context) error {
+		reached = true
+		return c.NoContent(http.StatusOK)
+	}))
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, io.NopCloser(strings.NewReader(body)))
+	require.Equal(t, int64(-1), req.ContentLength)
+	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+	rec := httptest.NewRecorder()
+
+	if herr := handler(echo.New().NewContext(req, rec)); herr != nil {
+		return echo.StatusCode(herr), reached
+	}
+	return rec.Code, reached
+}
+
 func TestMiddleware(t *testing.T) {
 	t.Parallel()
 
@@ -159,6 +222,37 @@ func TestMiddleware(t *testing.T) {
 			got, ok := ctxhelper.GetAuthn(c.Request().Context())
 			assert.True(t, ok)
 			assert.Equal(t, a.Subject(), got.Subject())
+		})
+
+		t.Run("StreamGrantスロットが仕込まれている", func(t *testing.T) {
+			t.Parallel()
+
+			spec, err := openapi3.NewLoader().LoadFromData([]byte(testSpec))
+			require.NoError(t, err)
+			mw := Middleware(spec, nil, nil)
+
+			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/public", nil)
+			rec := httptest.NewRecorder()
+			e := echo.New()
+			c := e.NewContext(req, rec)
+
+			grant := rt.StreamGrant{Subject: "s", Destination: "d"}
+			reached := false
+			handler := mw(func(c *echo.Context) error {
+				// 後段が見る request の context にスロットがあり、仕込まれた直後は未設定で、書き込めること。
+				reached = true
+				_, err := ctxhelper.RequireStreamGrant(c.Request().Context())
+				require.ErrorIs(t, err, ctxhelper.ErrStreamGrantMissing)
+				assert.True(t, ctxhelper.SetStreamGrant(c.Request().Context(), grant))
+				return nil
+			})
+
+			require.NoError(t, handler(c))
+			require.True(t, reached)
+
+			got, err := ctxhelper.RequireStreamGrant(c.Request().Context())
+			require.NoError(t, err)
+			assert.Equal(t, grant, got)
 		})
 
 		t.Run("完全公開のoperationは認証を要求しない", func(t *testing.T) {
@@ -201,10 +295,54 @@ func TestMiddleware(t *testing.T) {
 			assert.Equal(t, http.StatusOK, status)
 			assert.True(t, reached)
 		})
+
+		t.Run("長さを知らせない本文も、上限内なら到達する", func(t *testing.T) {
+			t.Parallel()
+
+			status, reached := serveBodyWithoutLength(t, "/messages", `{"text":"a"}`)
+			assert.Equal(t, http.StatusOK, status)
+			assert.True(t, reached)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("長さを知らせない本文が上限を超えたら413で拒否する", func(t *testing.T) {
+			t.Parallel()
+
+			status, reached := serveBodyWithoutLength(t, "/messages", `{"text":"`+strings.Repeat("a", 1_000_000)+`"}`)
+			assert.Equal(t, http.StatusRequestEntityTooLarge, status)
+			assert.False(t, reached)
+		})
+
+		t.Run("サインインでも、長さを知らせない本文が上限を超えたら413で拒否する", func(t *testing.T) {
+			t.Parallel()
+
+			status, reached := serveBodyWithoutLength(t, "/v1/sign-ins", `{"text":"`+strings.Repeat("a", 1_000_000)+`"}`)
+			assert.Equal(t, http.StatusRequestEntityTooLarge, status)
+			assert.False(t, reached)
+		})
+
+		t.Run("ハンドラが返したエラーは、原因に413を含んでいてもそのまま返す", func(t *testing.T) {
+			t.Parallel()
+
+			spec, err := openapi3.NewLoader().LoadFromData([]byte(testSpec))
+			require.NoError(t, err)
+			want := echo.NewHTTPError(http.StatusBadGateway, "upstream").Wrap(echo.ErrStatusRequestEntityTooLarge)
+			handler := Middleware(spec, nil, nil)(func(_ *echo.Context) error { return want })
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/public", nil)
+
+			assert.Same(t, want, handler(echo.New().NewContext(req, httptest.NewRecorder())))
+		})
+
+		t.Run("上限内でも、スキーマに合わない本文は400で拒否する", func(t *testing.T) {
+			t.Parallel()
+
+			status, reached := serveBodyWithoutLength(t, "/messages", `{}`)
+			assert.Equal(t, http.StatusBadRequest, status)
+			assert.False(t, reached)
+		})
 
 		t.Run("完全保護のoperationは無効なトークンを401で拒否する", func(t *testing.T) {
 			t.Parallel()
@@ -249,6 +387,48 @@ func TestMiddleware(t *testing.T) {
 			status, reached := serveTestSpec(t, stub, "/optional", "Bearer valid")
 			assert.Equal(t, http.StatusUnauthorized, status)
 			assert.False(t, reached)
+		})
+	})
+}
+
+func Test_restoreBodyLimitStatus(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("本文の上限による失敗は、原因を保った413にする", func(t *testing.T) {
+			t.Parallel()
+
+			cause := &openapi3filter.RequestError{Reason: "reading failed", Err: echo.ErrStatusRequestEntityTooLarge}
+			original := &echo.HTTPError{Code: http.StatusBadRequest, Message: "reading failed"}
+			var wrapped *echo.HTTPError
+			require.ErrorAs(t, original.Wrap(cause), &wrapped)
+
+			err := restoreBodyLimitStatus(nil, wrapped)
+
+			assert.Equal(t, http.StatusRequestEntityTooLarge, echo.StatusCode(err))
+			var got *openapi3filter.RequestError
+			require.ErrorAs(t, err, &got)
+			assert.Same(t, cause, got)
+		})
+
+		t.Run("原因に413を含む503は、そのまま返す", func(t *testing.T) {
+			t.Parallel()
+
+			var original *echo.HTTPError
+			require.ErrorAs(t, echo.NewHTTPError(http.StatusServiceUnavailable, "").
+				Wrap(echo.ErrStatusRequestEntityTooLarge), &original)
+
+			assert.Same(t, original, restoreBodyLimitStatus(nil, original))
+		})
+
+		t.Run("ほかの失敗は、そのまま返す", func(t *testing.T) {
+			t.Parallel()
+
+			original := echo.NewHTTPError(http.StatusBadRequest, "schema violation")
+
+			assert.Same(t, original, restoreBodyLimitStatus(nil, original))
 		})
 	})
 }

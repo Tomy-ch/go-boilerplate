@@ -6,6 +6,7 @@ import (
 
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/controller/ctxhelper"
+	"go-boilerplate/internal/controller/httpstack/redaction"
 	"go-boilerplate/internal/controller/server"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/pkg/xerrors"
@@ -21,14 +22,16 @@ const (
 	developmentStackSize = 10 << 10 // 10KB
 )
 
-// Middleware は、Echoフレームワークのミドルウェアで、パニックからのリカバリを行います。
+// Middleware は、ハンドラの panic から復帰し、スタック付きのログを残して、エラーを返すミドルウェアです。
 //
-// [middleware.RecoverWithConfig] は復帰した panic を [middleware.PanicStackError] へ包んで
-// 戻り値のエラーとして返すため、その外側でスタック付きのログを出し、
-// エラーハンドラへは包む前のエラーを渡します。
-func Middleware(z logging.Logger, lf logging.LogFieldBuilder, appCfg *config.ApplicationConfig) echo.MiddlewareFunc {
+// 返すエラーの文は [observability.PanicText] のもので、errors.Is と errors.As の判定は元のエラーに委ねます。
+// error 以外の値の panic は、echo がエラーに変換した後の型の名前になります。
+// http.ErrAbortHandler の panic からは復帰しません。
+func Middleware(
+	z logging.Logger, lf logging.LogFieldBuilder, appCfg config.ApplicationConfig, red redaction.Redactor,
+) echo.MiddlewareFunc {
 	recoverMW := middleware.RecoverWithConfig(newRecoverConfig(z, appCfg))
-	logPanic := newPanicLogFunc(z, lf)
+	logPanic := newPanicLogFunc(z, lf, red)
 
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		recovered := recoverMW(next)
@@ -39,14 +42,15 @@ func Middleware(z logging.Logger, lf logging.LogFieldBuilder, appCfg *config.App
 			if !xerrors.As(err, &pse) {
 				return err
 			}
-			logPanic(c, pse.Err, pse.Stack)
-			return pse.Err
+			panicked := &panicError{cause: pse.Err}
+			logPanic(c, panicked, pse.Stack)
+			return panicked
 		}
 	}
 }
 
 // newRecoverConfig は、環境設定に基づいてリカバリミドルウェアの設定を生成します。
-func newRecoverConfig(logger logging.Logger, appCfg *config.ApplicationConfig) middleware.RecoverConfig {
+func newRecoverConfig(logger logging.Logger, appCfg config.ApplicationConfig) middleware.RecoverConfig {
 	switch {
 	case appCfg.IsDevelopmentMode():
 		return developmentConfig()
@@ -63,9 +67,11 @@ func newRecoverConfig(logger logging.Logger, appCfg *config.ApplicationConfig) m
 }
 
 // newPanicLogFunc は、復帰したパニックのログ出力関数を生成します。
-func newPanicLogFunc(logger logging.Logger, lf logging.LogFieldBuilder) func(c *echo.Context, err error, stack []byte) {
+func newPanicLogFunc(
+	logger logging.Logger, lf logging.LogFieldBuilder, red redaction.Redactor,
+) func(c *echo.Context, err error, stack []byte) {
 	return func(c *echo.Context, err error, stack []byte) {
-		reqIn := server.BuildHTTPRequestLogInput(c, logging.EventTypePanic)
+		reqIn := server.BuildHTTPRequestLogInput(c, logging.EventTypePanic, red)
 		recoverFields := []*logging.Field{
 			logging.String(logging.InternalErrorKey, err.Error()),
 			logging.Strings(logging.InternalStackTraceKey, logging.SplitStackLines(string(stack))),

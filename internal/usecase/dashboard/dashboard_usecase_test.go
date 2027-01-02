@@ -53,6 +53,15 @@ func newUsecase(t *testing.T) (*usecase, deps) {
 	}, d
 }
 
+func newTestAuthn(t *testing.T) *auth.Authn {
+	t.Helper()
+	authn, err := auth.New("subject-1", auth.IssuerMock, nil, nil)
+	require.NoError(t, err)
+	resolved, err := authn.WithUserID(uuidtestkit.NewTestFromSalt(t, "authn_user"))
+	require.NoError(t, err)
+	return resolved
+}
+
 // expectAllQueries は、3 つの集計取得すべてにゼロ値を返させます。
 func expectAllQueries(d deps) {
 	d.qs.EXPECT().SummarizeSales(gomock.Any(), gomock.Any()).Return(query.SalesResult{}, nil)
@@ -148,12 +157,14 @@ func Test_usecase_GetDashboardSummary(t *testing.T) {
 				func(_ context.Context, w timewindow.Window) (query.SalesResult, error) {
 					salesWindow = w
 					return query.SalesResult{}, nil
-				})
+				},
+			)
 			d.qs.EXPECT().CountPurchasesByStatus(gomock.Any(), gomock.Any()).DoAndReturn(
 				func(_ context.Context, w timewindow.Window) ([]query.PurchaseStatusCountResult, error) {
 					statusWindow = w
 					return nil, nil
-				})
+				},
+			)
 			d.productRepo.EXPECT().Count(gomock.Any()).Return(product.Counts{}, nil)
 
 			_, err := u.GetDashboardSummary(context.Background(), &auth.Authn{}, window)
@@ -175,7 +186,8 @@ func Test_usecase_GetDashboardSummary(t *testing.T) {
 				func(_ context.Context, w timewindow.Window) (query.SalesResult, error) {
 					salesWindow = w
 					return query.SalesResult{}, nil
-				})
+				},
+			)
 			d.qs.EXPECT().CountPurchasesByStatus(gomock.Any(), gomock.Any()).Return(nil, nil)
 			d.productRepo.EXPECT().Count(gomock.Any()).Return(product.Counts{}, nil)
 
@@ -218,19 +230,22 @@ func Test_usecase_GetDashboardSummary(t *testing.T) {
 			require.ErrorIs(t, err, apperror.ErrUnauthenticated)
 		})
 
-		t.Run("管理者以外の場合、認可エラーを伝播し集計を実行しない", func(t *testing.T) {
+		t.Run("認可が拒否された場合、認可エラーを伝播し集計を実行しない", func(t *testing.T) {
 			t.Parallel()
 
+			authn := newTestAuthn(t)
+			denied := xerrors.Wrap(authz.ErrForbidden, "denied")
 			u, d := newUsecase(t)
 			d.authorizer.EXPECT().
-				Authorize(gomock.Any(), gomock.Any(), authz.ActionDashboardRead, gomock.Any()).
-				Return(apperror.ErrPermissionDenied)
+				Authorize(gomock.Any(), authn, authz.ActionDashboardRead, authz.NewResource("dashboard", nil)).
+				Return(denied)
 			d.qs.EXPECT().SummarizeSales(gomock.Any(), gomock.Any()).Times(0)
 			d.qs.EXPECT().CountPurchasesByStatus(gomock.Any(), gomock.Any()).Times(0)
 			d.productRepo.EXPECT().Count(gomock.Any()).Times(0)
 
-			_, err := u.GetDashboardSummary(context.Background(), &auth.Authn{}, timewindow.Window{})
-			require.ErrorIs(t, err, apperror.ErrPermissionDenied)
+			actual, err := u.GetDashboardSummary(context.Background(), authn, timewindow.Window{})
+			require.ErrorIs(t, err, denied)
+			assert.Empty(t, actual)
 		})
 
 		t.Run("売上集計のエラーをそのまま伝播する", func(t *testing.T) {

@@ -1,6 +1,7 @@
 ---
 name: sync-readme
-description: Update a specified canonical README so it matches the actual files and directories beneath its location. Detects drift between what the README documents and what exists on disk (missing files, renamed files, removed entries, outdated descriptions) and rewrites the README to reflect reality. For child directories that have their own README, includes only a short digest plus a reference link rather than recursing into their contents. After updating the canonical README, automatically chains into the `canonicalize-doc` skill to re-sync any sibling translation file. Confirms the target README path and update scope with the user via ask the user explicitly before writing.
+description: >-
+  Update a specified canonical README so it matches the actual files and directories beneath its location — missing files, renamed files, removed entries, outdated descriptions — and re-sync its sibling translation afterwards via `canonicalize-doc`. Use it when files were added, renamed or removed under a documented directory and its README no longer describes what is there. Do NOT use it to judge the README's prose quality (`readme-review` / `doc-reviewer`) or to fix README-to-code semantic drift (`back-prop`).
 ---
 
 # Sync README
@@ -59,7 +60,7 @@ Compare the README's documented entries against the actual entries:
 
 - Hidden files/dirs (`.git`, `.DS_Store`, `.gitkeep`, etc.) unless the README clearly documents them.
 - Build artifacts and ignored files (anything matched by `.gitignore` at or above the scope root).
-- Generated files (`**/*.gen.go`, `*.sql.go`, `*_mock.go`, `**/openapi.gen.yaml`, `vendor/`).
+- Generated files (`**/*.gen.go`, `*_mock.go`, `**/openapi.gen.yaml`, `vendor/`).
 - Nested directory internals when that directory has its own README.
 
 ## Repo Conventions
@@ -79,7 +80,7 @@ Per the "Exception: Skill Execution" clause in AGENTS.md, the normal AI Modifica
 The following remain protected even during skill execution:
 
 - `AGENTS.md`
-- Generated files (`**/*.gen.go`, `*.sql.go`, `*_mock.go`, `**/openapi.gen.yaml`, generated content under `docs/`)
+- Generated files (`**/*.gen.go`, `*_mock.go`, `**/openapi.gen.yaml`, generated content under `docs/`)
 - All other files and directories under the scope root (the skill reads them but never modifies them).
 
 ## Execution Steps

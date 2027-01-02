@@ -14,11 +14,11 @@ import (
 	domainproduct "go-boilerplate/internal/domain/product"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/boundary/auth"
+	"go-boilerplate/internal/usecase/idempotency"
 	productuc "go-boilerplate/internal/usecase/product"
 	mock_product "go-boilerplate/internal/usecase/product/mock"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
 	"go-boilerplate/pkg/patch"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 
@@ -43,12 +43,12 @@ func TestV1ProductsDetail_Integration(t *testing.T) {
 		return productuc.ProductView{
 			ID:          uuidtestkit.NewTestFromSalt(t, "integration_product_detail"),
 			Name:        "商品",
-			Description: ptr.To("説明"),
+			Description: new("説明"),
 			Price:       decimaltestkit.MustParse(t, "19.99"),
 			Quantity:    100,
 			StatusID:    uuidtestkit.NewTestFromSalt(t, "integration_detail_status"),
 			CategoryID:  uuidtestkit.NewTestFromSalt(t, "integration_detail_category"),
-			PublishedAt: ptr.To(time.Date(2026, time.January, 2, 0, 0, 0, 0, time.UTC)),
+			PublishedAt: new(time.Date(2026, time.January, 2, 0, 0, 0, 0, time.UTC)),
 			Images: []productuc.ProductImageItemView{
 				{Path: "products/integration_detail.png", DisplaySort: 1},
 			},
@@ -83,7 +83,7 @@ func TestV1ProductsDetail_Integration(t *testing.T) {
 			mockUC := mock_product.NewMockUsecase(ctrl)
 			mockUC.EXPECT().GetProduct(gomock.Any(), gomock.Any(), gomock.Any()).Return(sampleView(t), nil)
 
-			productsdetail.BindHandler(e, tf, mockUC)
+			productsdetail.BindHandler(e, tf, mockUC, idempotency.Deps{})
 
 			actual := StartServer(t, e).DoJSON(http.MethodGet, productDetailExistingPath, nil, nil)
 			assert.Equal(t, http.StatusOK, actual.StatusCode)
@@ -106,14 +106,14 @@ func TestV1ProductsDetail_Integration(t *testing.T) {
 				},
 			)
 
-			productsdetail.BindHandler(e, tf, mockUC)
+			productsdetail.BindHandler(e, tf, mockUC, idempotency.Deps{})
 
 			headers := availableAdmin(t, e)
 			body := &productsdetailgen.PatchProductsDetailJSONRequestBody{
 				Version:  1,
-				Name:     ptr.To("更新後の商品"),
-				Price:    ptr.To("29.99"),
-				Quantity: ptr.To(int32(50)),
+				Name:     new("更新後の商品"),
+				Price:    new("29.99"),
+				Quantity: new(int32(50)),
 			}
 
 			actual := StartServer(t, e).DoJSON(http.MethodPatch, productDetailExistingPath, body, headers)
@@ -145,12 +145,12 @@ func TestV1ProductsDetail_Integration(t *testing.T) {
 				},
 			)
 
-			productsdetail.BindHandler(e, tf, mockUC)
+			productsdetail.BindHandler(e, tf, mockUC, idempotency.Deps{})
 
 			headers := availableAdmin(t, e)
-			body := &productsdetailgen.PatchProductsDetailJSONRequestBody{
-				Version: 1,
-				Name:    ptr.To("名称のみ更新"),
+			body := map[string]any{
+				"version": 1,
+				"name":    "名称のみ更新",
 			}
 
 			actual := StartServer(t, e).DoJSON(http.MethodPatch, productDetailExistingPath, body, headers)
@@ -190,7 +190,7 @@ func TestV1ProductsDetail_Integration(t *testing.T) {
 				},
 			)
 
-			productsdetail.BindHandler(e, tf, mockUC)
+			productsdetail.BindHandler(e, tf, mockUC, idempotency.Deps{})
 
 			headers := availableAdmin(t, e)
 			body := &productsdetailgen.PatchProductsDetailJSONRequestBody{
@@ -226,7 +226,7 @@ func TestV1ProductsDetail_Integration(t *testing.T) {
 
 			publishedAt := time.Date(2026, time.March, 1, 12, 0, 0, 0, time.UTC)
 			published := updatedView(t)
-			published.PublishedAt = ptr.To(publishedAt)
+			published.PublishedAt = new(publishedAt)
 
 			var captured productuc.UpdateProductParams
 			mockUC := mock_product.NewMockUsecase(ctrl)
@@ -237,7 +237,7 @@ func TestV1ProductsDetail_Integration(t *testing.T) {
 				},
 			)
 
-			productsdetail.BindHandler(e, tf, mockUC)
+			productsdetail.BindHandler(e, tf, mockUC, idempotency.Deps{})
 
 			headers := availableAdmin(t, e)
 			body := &productsdetailgen.PatchProductsDetailJSONRequestBody{
@@ -273,7 +273,7 @@ func TestV1ProductsDetail_Integration(t *testing.T) {
 			mockUC := mock_product.NewMockUsecase(ctrl)
 			mockUC.EXPECT().GetProduct(gomock.Any(), gomock.Any(), gomock.Any()).Return(productuc.ProductView{}, apperror.ErrNotFound)
 
-			productsdetail.BindHandler(e, tf, mockUC)
+			productsdetail.BindHandler(e, tf, mockUC, idempotency.Deps{})
 
 			actual := StartServer(t, e).DoJSON(http.MethodGet, productDetailMissingPath, nil, nil)
 			AssertErrorResponse(t, actual, http.StatusNotFound)
@@ -304,7 +304,7 @@ func TestV1ProductsDetail_Integration(t *testing.T) {
 			mockUC := mock_product.NewMockUsecase(ctrl)
 			mockUC.EXPECT().GetProduct(gomock.Any(), gomock.Any(), gomock.Any()).Return(productuc.ProductView{}, apperror.ErrInternal)
 
-			productsdetail.BindHandler(e, tf, mockUC)
+			productsdetail.BindHandler(e, tf, mockUC, idempotency.Deps{})
 
 			actual := StartServer(t, e).DoJSON(http.MethodGet, productDetailMissingPath, nil, nil)
 			AssertErrorResponse(t, actual, http.StatusInternalServerError)
@@ -321,9 +321,9 @@ func TestV1ProductsDetail_Integration(t *testing.T) {
 			mockUC := mock_product.NewMockUsecase(ctrl)
 			mockUC.EXPECT().UpdateProduct(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
 
-			productsdetail.BindHandler(e, tf, mockUC)
+			productsdetail.BindHandler(e, tf, mockUC, idempotency.Deps{})
 
-			body := &productsdetailgen.PatchProductsDetailJSONRequestBody{Version: 1, Name: ptr.To("更新後の商品")}
+			body := &productsdetailgen.PatchProductsDetailJSONRequestBody{Version: 1, Name: new("更新後の商品")}
 			actual := StartServer(t, e).DoJSON(http.MethodPatch, productDetailExistingPath, body, nil)
 			AssertErrorResponse(t, actual, http.StatusUnauthorized)
 		})
@@ -335,7 +335,7 @@ func TestV1ProductsDetail_Integration(t *testing.T) {
 			UseAppErrorHandler(t, e)
 			mockUC := mock_product.NewMockUsecase(gomock.NewController(t))
 			mockUC.EXPECT().UpdateProduct(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
-			productsdetail.BindHandler(e, observability.NewNoopTracerFactory(t), mockUC)
+			productsdetail.BindHandler(e, observability.NewNoopTracerFactory(t), mockUC, idempotency.Deps{})
 			headers := availableAdmin(t, e)
 			useOpenAPIValidation(t, e)
 
@@ -377,10 +377,10 @@ func TestV1ProductsDetail_Integration(t *testing.T) {
 			mockUC.EXPECT().UpdateProduct(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(productuc.ProductView{}, apperror.ErrPermissionDenied)
 
-			productsdetail.BindHandler(e, tf, mockUC)
+			productsdetail.BindHandler(e, tf, mockUC, idempotency.Deps{})
 
 			headers := MakeAvailableUserID(t, e, uuidtestkit.NewTestFromSalt(t, "integration_detail_member"))
-			body := &productsdetailgen.PatchProductsDetailJSONRequestBody{Version: 1, Name: ptr.To("更新後の商品")}
+			body := &productsdetailgen.PatchProductsDetailJSONRequestBody{Version: 1, Name: new("更新後の商品")}
 			actual := StartServer(t, e).DoJSON(http.MethodPatch, productDetailExistingPath, body, headers)
 			AssertErrorResponse(t, actual, http.StatusForbidden)
 		})
@@ -397,10 +397,10 @@ func TestV1ProductsDetail_Integration(t *testing.T) {
 			mockUC.EXPECT().UpdateProduct(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(productuc.ProductView{}, apperror.ErrNotFound)
 
-			productsdetail.BindHandler(e, tf, mockUC)
+			productsdetail.BindHandler(e, tf, mockUC, idempotency.Deps{})
 
 			headers := availableAdmin(t, e)
-			body := &productsdetailgen.PatchProductsDetailJSONRequestBody{Version: 1, Name: ptr.To("更新後の商品")}
+			body := &productsdetailgen.PatchProductsDetailJSONRequestBody{Version: 1, Name: new("更新後の商品")}
 			actual := StartServer(t, e).DoJSON(http.MethodPatch, productDetailMissingPath, body, headers)
 			AssertErrorResponse(t, actual, http.StatusNotFound)
 		})
@@ -417,13 +417,13 @@ func TestV1ProductsDetail_Integration(t *testing.T) {
 			mockUC.EXPECT().UpdateProduct(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(productuc.ProductView{}, apperror.ErrValidation)
 
-			productsdetail.BindHandler(e, tf, mockUC)
+			productsdetail.BindHandler(e, tf, mockUC, idempotency.Deps{})
 
 			headers := availableAdmin(t, e)
 			body := &productsdetailgen.PatchProductsDetailJSONRequestBody{
 				Version:  1,
-				Price:    ptr.To("-1.00"),
-				Quantity: ptr.To(int32(-1)),
+				Price:    new("-1.00"),
+				Quantity: new(int32(-1)),
 			}
 			actual := StartServer(t, e).DoJSON(http.MethodPatch, productDetailExistingPath, body, headers)
 			AssertErrorResponse(t, actual, http.StatusUnprocessableEntity)
@@ -445,11 +445,11 @@ func TestV1ProductsDetail_Integration(t *testing.T) {
 					Return(productuc.ProductView{}, domainproduct.ErrVersionConflict),
 			)
 
-			productsdetail.BindHandler(e, tf, mockUC)
+			productsdetail.BindHandler(e, tf, mockUC, idempotency.Deps{})
 
 			headers := availableAdmin(t, e)
 			srv := StartServer(t, e)
-			staleBody := &productsdetailgen.PatchProductsDetailJSONRequestBody{Version: 1, Name: ptr.To("更新後の商品")}
+			staleBody := &productsdetailgen.PatchProductsDetailJSONRequestBody{Version: 1, Name: new("更新後の商品")}
 
 			first := srv.DoJSON(http.MethodPatch, productDetailExistingPath, staleBody, headers)
 			require.Equal(t, http.StatusOK, first.StatusCode)
@@ -476,7 +476,7 @@ func doNotFoundProductDetail(t *testing.T, path string) responsegen.ErrorRespons
 	mockUC := mock_product.NewMockUsecase(ctrl)
 	mockUC.EXPECT().GetProduct(gomock.Any(), gomock.Any(), gomock.Any()).Return(productuc.ProductView{}, apperror.ErrNotFound)
 
-	productsdetail.BindHandler(e, tf, mockUC)
+	productsdetail.BindHandler(e, tf, mockUC, idempotency.Deps{})
 
 	actual := StartServer(t, e).DoJSON(http.MethodGet, path, nil, nil)
 	return AssertErrorResponseBody(t, actual, http.StatusNotFound)

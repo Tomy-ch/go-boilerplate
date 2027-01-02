@@ -24,8 +24,8 @@ Key threat vectors specific to this application:
 
 **Cloud metadata service.** Cloud providers typically expose instance metadata (including
 temporary credentials) at `169.254.169.254` (link-local unicast). A URL like
-`http://169.254.254.169/latest/meta-data/iam/security-credentials/` would return credentials
-if reached. Standard HTTP libraries do not block this address.
+`http://169.254.169.254/latest/meta-data/iam/security-credentials/` would return credentials if
+reached. Standard HTTP libraries do not block this address.
 
 **DNS rebinding.** A DNS response may resolve a hostname to a private IP that was not
 intended. Blocking a hostname at URL-parse time is insufficient because the IP seen at
@@ -44,9 +44,9 @@ depth but does not prevent DNS rebinding and is not visible at the application l
 
 ## Decision
 
-All outbound HTTP transport runs through `internal/observability.HTTPClientTransport`, which
-wraps the base `*http.Transport` with a `net.Dialer` whose `ControlContext` is set to
-`guardedDialControl`. The guard runs **post-DNS at dial time** — it inspects the resolved IP
+All outbound HTTP transport runs through `internal/observability/httpclient.HTTPClientTransport`, which
+wraps the base `*http.Transport` with a `net.Dialer` whose `ControlContext` is set to the
+function that `guardedDialControl` returns. The guard runs **post-DNS at dial time** — it inspects the resolved IP
 address in the `address` argument passed by the kernel after name resolution, not the original
 hostname in the URL — which also prevents DNS rebinding attacks.
 
@@ -63,13 +63,14 @@ The guard enforces a two-tier blocking policy:
 
 **Always blocked (regardless of configuration):**
 
-- Link-local unicast and link-local multicast (`169.254.0.0/16`, `fe80::/10`) — cloud
-  metadata services and similar internal endpoints.
+- Link-local unicast (`169.254.0.0/16`, `fe80::/10`) and link-local multicast (`224.0.0.0/24`,
+  and IPv6 multicast addresses with scope 2, such as `ff02::/16`) — cloud metadata services and
+  similar internal endpoints.
 - Unspecified address (`0.0.0.0`, `::`) — not a valid destination.
-- Bogon / reserved ranges that are never legitimate public destinations: Future Use
-  (`240.0.0.0/4`), IETF Protocol Assignments (`192.0.0.0/24`), TEST-NET-1/2/3
-  (`192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`), Benchmarking (`198.18.0.0/15`),
-  IPv6 Documentation (`2001:db8::/32`).
+- Bogon / reserved ranges that are never legitimate public destinations: "This network"
+  (`0.0.0.0/8`), Future Use (`240.0.0.0/4`), IETF Protocol Assignments (`192.0.0.0/24`),
+  TEST-NET-1/2/3 (`192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`), Benchmarking
+  (`198.18.0.0/15`), IPv6 Documentation (`2001:db8::/32`).
 
 **Blocked by default, allow-listable per downstream:**
 
@@ -85,8 +86,14 @@ publisher) set `AllowPrivateNetwork = false` explicitly. The flag is propagated 
 `Profile` into a context value (`allowPrivateNetworkKey`) per attempt by the
 `httpclient.Client`, so each attempt's dial inherits the correct posture.
 
-In addition, redirects are not followed (`http.ErrUseLastResponse` on `CheckRedirect`),
-preventing redirect-based SSRF where a public endpoint redirects to a private IP.
+In addition, the `httpclient` substrate does not follow redirects (`http.ErrUseLastResponse` on
+`CheckRedirect`), preventing redirect-based SSRF where a public endpoint redirects to a private
+IP. The client handed to an external SDK follows 307 and 308 only, the statuses the AWS SDK's
+own client follows. A redirected request keeps the client's private-network setting, and a new
+connection to its target is checked at dial time. When it leaves the original host, the headers
+that carry AWS credentials or customer keys are removed, as the AWS SDK's own client does.
+`HTTPClientTransport` maintains separate connection pools for the two values of
+`AllowPrivateNetwork`, so requests with different settings never share a connection.
 
 The `HTTPClientTransport` also wraps the base transport with OpenTelemetry instrumentation
 (`otelhttp`) and a conditional trace-propagation filter, so the guard is wired in as part of
@@ -105,20 +112,25 @@ the single canonical transport used by all outbound calls (see
   can repeat.
 - Link-local (`169.254.x.x`) and bogon-reserved ranges are blocked unconditionally; no
   misconfiguration can re-enable them.
-- The `AllowPrivateNetwork` flag is per-downstream and defaults to `true` for internal
-  services, so internal-to-internal calls work without manual allowlisting.
-- No redirect-following prevents a second class of SSRF (redirect chains to internal IPs).
+- The `AllowPrivateNetwork` flag is per-downstream and defaults to `false`, so a downstream that
+  does not set it, or is not registered, is refused a new connection to a loopback, private, or
+  CGNAT address.
+- The substrate follows no redirect, which prevents a second class of SSRF (redirect chains to
+  internal IPs); where the SDK client follows one, a new connection to the target is checked.
 
 ### Negative Consequences
 
 - A new gateway that calls an internal service must remember to set `AllowPrivateNetwork =
   true` in its `DownstreamProfile`; forgetting causes dial failures against internal IPs.
 - The guard fires synchronously at dial time; a blocked dial results in an error that the
-  `httpclient` substrate normalises to `ErrInvalidArgument`. Callers must treat this case as a
-  configuration error rather than a transient failure.
-- Testing outbound calls against local test servers requires either the permissive dial
-  control (`permissiveDialControl`, available only in test builds) or setting
-  `AllowPrivateNetwork = true` in the test profile.
+  `httpclient` substrate normalises to `ErrUnavailable` and does not retry, even when the cause
+  is a transient wrong DNS answer. The AWS SDK does not retry it within one call either. That
+  verdict covers one call, not an outbox row: the row stays `pending` and is sent again after
+  its backoff ([ADR-0062](0062-outbox-dead-on-permanent-error.md)).
+- Testing outbound calls against local test servers requires either the permissive dial control
+  (`permissiveDialControl`, unexported, and handed to a transport only by a test helper that
+  takes `*testing.T`; an architecture test rejects a use of either from a file that is not test
+  support) or setting `AllowPrivateNetwork = true` in the test profile.
 - **The guard disables the environment-derived proxy** (`base.Proxy = nil`), because a proxy would
   make the dial land on the proxy's IP rather than the final destination and the check would inspect
   the wrong address. In an environment that blocks direct egress and mandates a forward proxy, this
@@ -145,10 +157,10 @@ intent; (c) defence in depth is better than a single control point.
 
 ### No redirect guard
 
-Allow `http.Client` to follow redirects (default behaviour). Rejected because a public HTTP
-endpoint may issue a 3xx redirect to a private IP, bypassing the dial guard for the initial
-request. Returning the last response (`http.ErrUseLastResponse`) forces the caller to decide
-whether to follow the redirect, keeping the decision at the application layer.
+Allow the substrate's `http.Client` to follow redirects (default behaviour). Rejected because a
+public HTTP endpoint may issue a 3xx redirect to a private IP, bypassing the dial guard for the
+initial request. Returning the last response (`http.ErrUseLastResponse`) forces the caller to
+decide whether to follow the redirect, keeping the decision at the application layer.
 
 ### Guarding the AWS credential chain
 
@@ -192,15 +204,18 @@ guard.
 
 ## Notes
 
-- Guard implementation: `internal/observability/http_client_transport.go`
+- Guard implementation: `internal/observability/httpclient/egress_guard.go`
   (`guardedDialControl`, `reservedPrefixes`, `cgnatPrefix`, `allowPrivateNetworkFromContext`).
 - Transport construction: `NewHTTPClientTransport` wires `guardedDialControl` into the base
   transport and wraps it with `otelhttp`.
 - Consumer that sets `AllowPrivateNetwork = false` for an external downstream:
   `internal/infrastructure/publisher/http_publisher.go` (`NewDownstreamProfile`).
 - Resilience substrate that propagates the `AllowPrivateNetwork` context flag per attempt:
-  `internal/infrastructure/httpclient/client.go` (`attempt`).
+  `internal/infrastructure/httpclient/attempt.go` (`attempt`).
+- Retry verdict for a refused destination: `RetryableOutcome` in
+  `internal/infrastructure/httpclient/retry.go`; for an outbox row delivered over HTTP,
+  `internal/infrastructure/publisher/classify.go`.
 - Related: [ADR-0024](0024-outbound-http-resilience.md) (resilience substrate that hosts
   this transport).
-- source: `internal/observability/http_client_transport.go`;
+- source: `internal/observability/httpclient/egress_guard.go`;
   `internal/infrastructure/httpclient/README.md` (§ "Design Policy", security defaults).

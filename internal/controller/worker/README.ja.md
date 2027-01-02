@@ -1,7 +1,5 @@
 # Worker エンジンガイド（`internal/controller/worker`）
 
-[English](README.md) | 日本語
-
 ## オニオンアーキテクチャでの役割
 
 - HTTP ハンドラと同格の **message-in driving adapter**。新しいアーキテクチャ層ではなく、**Usecase 層へのもう 1 つの入口**。
@@ -23,31 +21,29 @@
 
 | 機構 | 何を止めるか | 復帰 | プロセス |
 | --- | --- | --- | --- |
-| **Backoff** | 速度制御のみ（intake は止めない）。独立した状態ではなく Open の cooldown を `pkg/backoff` で指数的に伸ばす形で実現 | 自動 | 生存 |
+| **Backoff** | 速度制御のみ（intake は止めない）。独立した状態ではなく、`Receive` のエラー後の待機と、Open の cooldown を指数的に伸ばす形で実現（どちらも `pkg/backoff`） | 自動 | 生存 |
 | **Circuit Open** | 下流失敗の継続で **`Receive`（intake）を停止** | **自動**（Open→cooldown→Half-open→Closed） | 生存 |
 | **Fatal** | drain して **engine を停止** | 手動（再起動） | 終了 |
 
 - **Open↔Fatal の境界**：Retryable 失敗の継続はサーキットを段階的にエスカレート（Open→Half-open→Open ごとに cooldown 増分）。engine を落とす（Fatal）のは `Handler` が `apperror.ErrFatal` を返したとき（回復不能な設定不整合等）のみ。Circuit Open は一時的・自己回復、Fatal は終端。
+- **`Receive` のエラー後の待機**：poll loop は、サーキットが無効でも次の `Receive` の前に待つ。即時に失敗する broker へ高頻度で再試行しないため。待機は 100 ms から始まり、倍々で 1 s まで伸び、jitter は付けない。`Receive` がエラー無しで返れば、空の結果でも初回の長さに戻る。数えるのは連続した `Receive` のエラーだけで、handler の結果でも動くサーキットの失敗数とは独立。エラーでサーキットが Open になった回は、cooldown だけを待つ。停止要求と Fatal は、待機をすぐに終わらせる。
 - **Circuit（engine 全体）vs 再配送 backoff（per-message）**：circuit は poll loop 全体を絞る（キューからどれだけ引くか）。per-message の再配送遅延は **first-class な port capability** で、engine が backoff policy（`ReceiveCount` からの指数 + full jitter, `pkg/retry`）を持ち `Consumer.NackWithBackoff(ctx, m, d)` を呼び、adapter が native 機構（SQS `ChangeMessageVisibility` 等）で honor する。両者は別レイヤで併存：circuit は broker 非依存の intake backpressure、再配送 backoff は per-message かつ broker honor。
 
 ## 不変条件（受け入れ基準）
 
-engine は **in-memory fake**（`internal/usecase/boundary/worker/testkit` の `Fake` テストダブル）に対して完成し、実 broker 無しで全テストが green。テスト名は不変条件 ID A1–A7 / B1–B4 / C1（engine）＋ D1–D3（O11Y）にマップ。主なもの：
+engine は **in-memory fake**（`internal/usecase/boundary/worker/testkit` の `Fake` テストダブル）に対して完成し、実 broker 無しで全テストが green。
 
-- A1/A2：成功時のみ `Ack`、Retryable で `NackWithBackoff`（per-message 指数 + jitter）。
-- A5：Permanent → `FailureHandler` → `Ack`、Fatal → 停止。
-- A6：1 メッセージの panic を recover し engine を巻き込まない。
-- B1/B2/B3：同時数上限 / in-flight 上限 / `PartitionKey` 直列化。
-- B4：サーキットブレーカ（Open で intake 停止、Half-open で回復）。
-- SIGTERM/SIGINT で in-flight を drain、未完は `Ack` しない（再配送）。
-- D1–D3：traceparent 継続 / engine 所有 metric / 構造化ログ。
+各不変条件の番号・内容・実体は、[Worker の守りごと](../../../docs/design/worker.ja.md#5-worker-の守りごと) を参照。
+
+SIGTERM/SIGINT で受信を止め、未着手のものは（poll loop と同じ key の先行が終わった後に）遅延なしの `Nack` を試みる。処理中の Handle は `DrainTimeout` まで続けて確定させる。その後は新しい確定の呼び出しを始めず、確定していないものは再配送され得る。
 
 ## ファイル
 
-- `runner.go`（`Engine`：registry / `Run` / `Healthy`）、`run.go`（1 Run 単位の poll loop / dispatch / drain）。
-- `circuit.go`（3 状態ブレーカ、cooldown は `pkg/backoff`）、`classify.go`（error→分類）、`settings.go`（engine-core `Settings`）、`dispatch.go`（`PartitionKey` 直列化）、`state.go`（`worker.State` 実装）、`errors.go`（registry sentinel）、`telemetry.go`（O11Y。traceparent 継続／構造化ログのフィールド生成。engine 所有の metric 実体は `observability.WorkerMetrics`）。
+- `runner.go`（`Engine`：registry / `Run` / `Healthy`）、`run.go`（1 Run 単位の poll loop / drain）。
+- `process.go`（1 メッセージの dispatch と処理）、`extend.go`（保持中のメッセージの可視性延長）、`result.go`（処理結果に応じた `Ack` / `Nack` / dead-letter への退避）。
+- `circuit.go`（3 状態ブレーカ、cooldown は `pkg/backoff`）、`classify.go`（error→分類）、`settings.go`（engine-core `Settings`）、`dispatch.go`（`PartitionKey` 直列化）、`state.go`（`worker.State` 実装）、`errors.go`（registry sentinel）、`telemetry.go`（O11Y。traceparent 継続／構造化ログのフィールド生成。engine 所有の metric 実体は `otelmetrics.WorkerMetrics`）。
 
-SQS 参考 adapter（`internal/infrastructure/queue/sqs`）は**削除可能なサンプル群**の一部として配線してよい。broker SDK の分離はリンクではなく**結合**で測る。具体的な broker を名指すのは、その adapter のパッケージとそれを選ぶ配線だけである — E3（[ADR-0053 (broker-sdk-isolation-measured-as-coupling)](../../../docs/adr/0053-broker-sdk-isolation-measured-as-coupling.ja.md)）を参照。
+broker の adapter は**削除可能なサンプル群**の一部として配線してよい。broker SDK の分離はリンクではなく**結合**で測る。具体的な broker を名指すのは、その adapter のパッケージとそれを選ぶ配線だけである — [E3](../../../docs/design/worker.ja.md#5-worker-の守りごと) と [ADR-0056 (broker-sdk-isolation-measured-as-coupling)](../../../docs/adr/0056-broker-sdk-isolation-measured-as-coupling.ja.md) を参照。
 
 <!-- sample-api:begin -->
 [`withdrawalarchive/`](withdrawalarchive/README.ja.md) が同梱のサンプル worker であり、`docs/design/worker.md` §4 が integrator に求めるもの一式の実例にあたる。outbox が emit する退会イベントを消費し、サンプル一式と一緒に削除される。
@@ -55,6 +51,6 @@ SQS 参考 adapter（`internal/infrastructure/queue/sqs`）は**削除可能な�
 
 ## Config の clamp（安全な既定値であり、silent ではない）
 
-`Settings.normalize()`（`settings.go`）は、engine-core の範囲外値を起動失敗にするのではなく安全な既定値へ **clamp** する — 設定を誤った worker でも crash-loop せず動き続けるという回復性重視の選択。clamp されるフィールド：`Concurrency` / `MaxInFlight` / `BatchSize`（`Concurrency <= MaxInFlight` かつ `1 <= BatchSize <= MaxInFlight` へ矯正）、`DrainTimeout`、`CircuitHalfOpenProbe`、`CircuitOpenBackoffInitial` / `CircuitOpenBackoffMax`（有効化したブレーカが cooldown ゼロへ退化しないように）、`ProgressStaleAfter`、`NackBackoffInitial` / `NackBackoffMax`。`WORKER_*` env var は非ゼロの `envDefault` を持つため、clamp が発動するのは運用者が明示的に `0` / 負値を設定したときだけ。ここ（およびセットアップレビュー、[`docs/get-started/setup-repository.md`](../../../docs/get-started/setup-repository.md) 参照）に記すことで、clamp を silent にせずレビュー可能に保つ。
+`Settings.normalize()`（`settings.go`）は、engine-core の範囲外値を起動失敗にするのではなく安全な既定値へ **clamp** する — 設定を誤った worker でも crash-loop せず動き続けるという回復性重視の選択。clamp されるフィールド：`Concurrency` / `MaxInFlight` / `BatchSize`（`Concurrency <= MaxInFlight` かつ `1 <= BatchSize <= MaxInFlight` へ矯正）、`DrainTimeout`、`CircuitHalfOpenProbe`、`CircuitOpenBackoffInitial` / `CircuitOpenBackoffMax`（有効化したブレーカが cooldown ゼロへ退化しないように）、`ProgressStaleAfter`、`NackBackoffInitial` / `NackBackoffMax`、`ReceiveBackoffInitial` / `ReceiveBackoffMax`。`WORKER_*` env var は非ゼロの `envDefault` を持つため、clamp が発動するのは運用者が明示的に `0` / 負値を設定したときだけ。CLI では `DrainTimeout` が例外で、停止猶予と比べる必要があるため、配線は 0 以下の `WORKER_DRAIN_TIMEOUT` を起動時に弾く。この項目の clamp が働くのは `Settings` を直接組み立てるコードだけになる。`ReceiveBackoff*` はいずれにしても env var を持たない。配線は値を設定しないため、常に既定値になる。ここ（およびセットアップレビュー、[`docs/get-started/setup-repository.md`](../../../docs/get-started/setup-repository.md) 参照）に記すことで、clamp を silent にせずレビュー可能に保つ。
 
 > 詳細設計（状態遷移 / 実装箇所マップ / 用語集）: [docs/design/worker.ja.md](../../../docs/design/worker.ja.md)。

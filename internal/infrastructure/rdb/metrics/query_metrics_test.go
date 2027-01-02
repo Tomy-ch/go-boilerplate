@@ -2,12 +2,14 @@ package metrics
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	dto "github.com/prometheus/client_model/go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -85,9 +87,44 @@ func TestNewQueryRecorder(t *testing.T) {
 			require.Len(t, duration.GetMetric(), 1)
 			assert.Equal(t, uint64(1), duration.GetMetric()[0].GetHistogram().GetSampleCount())
 
-			// 成功時は error counter のメトリクスが存在しない。
 			errs := findMetricFamily(t, reg, "rdb_query_errors_total")
 			assert.Nil(t, errs)
+		})
+
+		t.Run("説明と単位とbucketの境界とラベルが期待値と一致する", func(t *testing.T) {
+			t.Parallel()
+
+			reg := prometheus.NewRegistry()
+			NewQueryRecorder(reg).Observe(context.Background(), driver.QueryAttrs{
+				QueryName:  "user.find_by_id",
+				Operation:  "select",
+				Status:     "error",
+				ErrorClass: "timeout",
+				Duration:   30 * time.Millisecond,
+			})
+
+			const expected = `
+# HELP rdb_query_duration_seconds Duration of DB queries in seconds, partitioned by query name, operation and status.
+# TYPE rdb_query_duration_seconds histogram
+rdb_query_duration_seconds_bucket{operation="select",query_name="user.find_by_id",status="error",le="0.005"} 0
+rdb_query_duration_seconds_bucket{operation="select",query_name="user.find_by_id",status="error",le="0.01"} 0
+rdb_query_duration_seconds_bucket{operation="select",query_name="user.find_by_id",status="error",le="0.025"} 0
+rdb_query_duration_seconds_bucket{operation="select",query_name="user.find_by_id",status="error",le="0.05"} 1
+rdb_query_duration_seconds_bucket{operation="select",query_name="user.find_by_id",status="error",le="0.1"} 1
+rdb_query_duration_seconds_bucket{operation="select",query_name="user.find_by_id",status="error",le="0.25"} 1
+rdb_query_duration_seconds_bucket{operation="select",query_name="user.find_by_id",status="error",le="0.5"} 1
+rdb_query_duration_seconds_bucket{operation="select",query_name="user.find_by_id",status="error",le="1"} 1
+rdb_query_duration_seconds_bucket{operation="select",query_name="user.find_by_id",status="error",le="2.5"} 1
+rdb_query_duration_seconds_bucket{operation="select",query_name="user.find_by_id",status="error",le="5"} 1
+rdb_query_duration_seconds_bucket{operation="select",query_name="user.find_by_id",status="error",le="10"} 1
+rdb_query_duration_seconds_bucket{operation="select",query_name="user.find_by_id",status="error",le="+Inf"} 1
+rdb_query_duration_seconds_sum{operation="select",query_name="user.find_by_id",status="error"} 0.03
+rdb_query_duration_seconds_count{operation="select",query_name="user.find_by_id",status="error"} 1
+# HELP rdb_query_errors_total Total number of failed DB queries, partitioned by query name, operation and error class.
+# TYPE rdb_query_errors_total counter
+rdb_query_errors_total{error_class="timeout",operation="select",query_name="user.find_by_id"} 1
+`
+			require.NoError(t, testutil.GatherAndCompare(reg, strings.NewReader(expected)))
 		})
 
 		t.Run("durationラベルはquery_name/operation/statusのみ", func(t *testing.T) {
@@ -112,7 +149,6 @@ func TestNewQueryRecorder(t *testing.T) {
 				names = append(names, l.GetName())
 			}
 			assert.ElementsMatch(t, []string{"query_name", "operation", "status"}, names)
-			// operation ラベルには分類済みの固定 enum（例: select）が入る。
 			assert.Equal(t, "select", labelValue(duration.GetMetric()[0], "operation"))
 		})
 	})
@@ -181,7 +217,6 @@ func Test_registerOrExisting(t *testing.T) {
 			duration := findMetricFamily(t, reg, "rdb_query_duration_seconds")
 			require.NotNil(t, duration)
 			require.Len(t, duration.GetMetric(), 1)
-			// 別インスタンス経由でも同一メトリクスに 2 回記録される。
 			assert.Equal(t, uint64(2), duration.GetMetric()[0].GetHistogram().GetSampleCount())
 		})
 
@@ -190,7 +225,8 @@ func Test_registerOrExisting(t *testing.T) {
 
 			reg := prometheus.NewRegistry()
 			counter := prometheus.NewCounterVec(
-				prometheus.CounterOpts{Name: "register_or_existing_fresh", Help: "h"}, []string{"l"})
+				prometheus.CounterOpts{Name: "register_or_existing_fresh", Help: "h"}, []string{"l"},
+			)
 
 			got := registerOrExisting(reg, counter)
 			assert.Same(t, counter, got)
@@ -206,7 +242,6 @@ func Test_registerOrExisting(t *testing.T) {
 			require.Same(t, first, registerOrExisting(reg, first))
 
 			second := prometheus.NewCounterVec(opts, []string{"l"})
-			// 2 度目は AlreadyRegistered を吸収し、既存(first)を返す。
 			assert.Same(t, first, registerOrExisting(reg, second))
 		})
 	})
@@ -243,7 +278,8 @@ func Test_registerOrExisting(t *testing.T) {
 
 			// 同名だが help 文字列が異なるため dimHash が衝突し、AlreadyRegistered ではない登録エラーになる。
 			require.NoError(t, reg.Register(
-				prometheus.NewCounterVec(prometheus.CounterOpts{Name: name, Help: "h1"}, []string{"l"})))
+				prometheus.NewCounterVec(prometheus.CounterOpts{Name: name, Help: "h1"}, []string{"l"}),
+			))
 
 			conflict := prometheus.NewCounterVec(prometheus.CounterOpts{Name: name, Help: "h2"}, []string{"l"})
 			var recovered any

@@ -1,7 +1,5 @@
 # server
 
-[English](README.md) | 日本語
-
 `server` は、アプリケーションの **HTTP サーバーを生成・設定する**とともに、Echo コンテキスト向けの HTTP リクエストログ／パラメータ抽出ユーティリティを提供するパッケージです。
 
 Echo インスタンスと、それを配信する `ServerConfig` のタイムアウトを反映した `http.Server` を構築します。ミドルウェアの適用と DI ライフサイクル（起動・停止）への登録は別パッケージが担います（役割を参照）。
@@ -11,7 +9,7 @@ Echo インスタンスと、それを配信する `ServerConfig` のタイム�
 - Echo インスタンスの生成（`NewAppServer`）
 - HTTP サーバーの生成（`NewHTTPServer`）—— Echo を配信し、`ServerConfig` のタイムアウトを適用
 - HTTP リクエストのログ入力の組み立て（`BuildHTTPRequestLogInput`）—— エラー／リカバリのログ経路の共通生成点
-- Echo コンテキストからのパラメータ抽出ユーティリティ（`ExtractPathParams` / `ExtractQueryParams`）とレスポンス取得（`ResponseOf`）
+- Echo コンテキストからのパラメータ抽出ユーティリティ（`ExtractPathParams`）、レスポンス取得（`ResponseOf`）、1 リクエスト 1 回の記録の時点（`RecordOnCompletion`）
 
 このパッケージでは **ミドルウェアを直接定義しません**。ミドルウェアの適用は `internal/controller/httpstack` と `internal/di/server/extension` が担います。サーバーの起動・停止処理の DI ライフサイクル（`lifecycle.Registrar`）への登録は、本パッケージではなく `internal/di/server/hook` が担います。
 
@@ -21,11 +19,12 @@ Echo インスタンスと、それを配信する `ServerConfig` のタイム�
 
 ### Echo コンテキストのユーティリティ
 
-`BuildHTTPRequestLogInput` / `ExtractPathParams` / `ExtractQueryParams` / `ResponseOf` は実体のコンテキスト（`echo.New().NewContext(httptest.NewRequestWithContext(...), httptest.NewRecorder())`）に対して駆動する —— モックにする対象は無い。
+`BuildHTTPRequestLogInput` / `ExtractPathParams` / `extractQueryParams` / `ResponseOf` は実体のコンテキスト（`echo.New().NewContext(httptest.NewRequestWithContext(...), httptest.NewRecorder())`）に対して駆動する —— モックにする対象は無い。
 
 - **空と非空** — パス値やクエリが無い場合は nil ではなく **非 nil の空マップ**を返すこと（呼び出し側は無条件に range する）。値がある場合は全件抽出され、同名クエリキーは全ての値を保持すること。
 - **フィールドの写像** — `BuildHTTPRequestLogInput` が、指定イベント種別に対しリクエストの各属性を対応するログ入力フィールドへ写すこと。フィールド単位で検証する。`EventAt` は時刻由来のため、リテラル固定ではなくゼロ値でないことを検証する。
 - **`ResponseOf` の unwrap 連鎖** — ミドルウェアに包まれたレスポンスライタでも *同一の* `*echo.Response` に辿り着くこと（`assert.Same`）。Echo へ辿れないライタでは `nil` を返すこと。各呼び出し側の縮退経路（`logging` / `redmetrics` / `forcejson` / `cookie` / `errorhandler`）はこの nil 分岐に依存しており、本番スタックではこの分岐が発生しないため、呼び出し側ではなく定義側の本テストで固定する。
+- **`RecordOnCompletion` の時点** — コールバックは 1 回だけ呼ばれる。defer した関数が走る時点で送信済みならそこで、未送信なら後の最初の書き込みで呼ばれること。繰り返しの書き込み、本文の無い応答、panic と、呼ばれない場合（何も書かれない、後からヘッダーだけが送られる）を検証する。
 
 ### サーバーの構築
 

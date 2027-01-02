@@ -2,11 +2,11 @@
 
 # Scaffold Infra DB
 
-1 feature の infrastructure (RDB) 層 Repository を生成するスキル。**lean A: spec ファイルなし** — Repository は domain Repository IF + sqlc gen 関数から命名規約経由で導出。
+1 feature の infrastructure (RDB) 層 Repository を生成するスキル。**lean A: spec ファイルなし** — キー・列・結果・エラーが domain Repository IF と生成した DAO から決まるメソッドだけを書き、残りは TODO stub にする。
 
 ## 使うとき
 
-- `scaffold-domain` が Repository interface を作成済み AND `make gen-query` で sqlc gen 関数生成済み
+- `scaffold-domain` が Repository interface を作成済み AND `make gen-query` で aggregate の表の DAO が生成済み
 - `scaffold-endpoint` の 2 番目の step として自動 chain（`scaffold-domain` の後）
 - infra 層のみ scaffold する standalone 利用
 
@@ -21,8 +21,8 @@
 **読み込み（常時）**:
 
 - `internal/domain/<aggregate>/<aggregate>_repository.go` — 実装対象 interface（method 一覧 + signature）
-- `internal/infrastructure/rdb/sqlc/gen/*.gen.go` — 利用可能 sqlc 関数（mapping 導出用）
-- `internal/infrastructure/rdb/README.md` — 命名規約 + 実装規則
+- `internal/infrastructure/rdb/dao/gen/` — aggregate の表の、生成した model と DAO。`app` の組の `model` と `query` のパッケージに在る（列・Go の型・NULL の可否）
+- `internal/infrastructure/rdb/README.md` — 実装規則と、`make go-dao-typecheck-ci` が認める DAO の書き方（`dao` の節）
 - `internal/infrastructure/README.md` — infra 層規約
 - `internal/infrastructure/rdb/pgerror/README.md` — エラー正規化規則（SQLSTATE mapping、single-normalization-point 原則）
 - `internal/infrastructure/rdb/repository/<sibling>/<sibling>_repository.go` — **de facto reference 実装**（infra READMEs は principles を文章で記述するが完全な impl snippet はないため、sibling コードが最も近い具体例。ただし README ルールと衝突した場合は README が勝つ）
@@ -34,13 +34,9 @@
 - `internal/infrastructure/rdb/repository/<aggregate>/<aggregate>_repository_test.go`
 - `internal/di/module/persistence.go`（`fx.Provide(<aggregate>.New)` 追加）
 
-**Triggers (via `make`)**:
-
-- `make fix` + `make test` — 最終検証
-
 **触らない**:
 
-- SQL ファイル / sqlc gen 出力（read-only 参照）
+- migration / 生成した DAO（read-only 参照）
 - 他 aggregate の repository ディレクトリ
 - domain 層
 
@@ -49,14 +45,14 @@
 skill が書き込み前に検証:
 
 1. `internal/domain/<aggregate>/<aggregate>_repository.go` 存在、Repository interface 含む
-2. `internal/infrastructure/rdb/sqlc/gen/` 存在、sqlc gen 関数あり
+2. `internal/infrastructure/rdb/dao/gen/` の `app` の組に aggregate の表の model と DAO がある
 3. `internal/infrastructure/rdb/repository/<aggregate>/` **未存在**（あれば中断）
 
 前提未充足時は明示メッセージで中断（`/scaffold-domain`、`make gen-query`、手動 cleanup 等の案内付き）。
 
-> **環境に関する注記:** `make gen-query` は `pg_dump` で稼働中の DB スキーマをダンプするため、先に DB が起動している必要がある。準備は**生 `docker compose` ではなく専用 make ターゲット**で行うこと: `make serve`（development プロファイル、`database` サービス含む）→ **`make db-init`** → `make gen-query`。`make db-init` は local/test 両 DB を一括で migrate **かつ seed** する。本 skill が書く integration テスト（`make test`）も稼働中かつ **seed 済み**の test DB を要するため、`db-*-migrate-up` 単体ではなく `db-init` が正しい準備手順。
+> **環境に関する注記:** `make gen-query` は、local も test も読まない。このブランチの migration から使い捨てのデータベースを作り直すので、要るのは、共有の PostgreSQL が動いていることと、worktree では DB スロットを持っていることだけ。準備は**生 `docker compose` ではなく専用 make ターゲット**で行う: `make infra-start`。スロットの無い worktree では、続けて `make slot-acquire`。本 skill が書く integration テストを走らせるときは、migrate と **seed** の済んだ test DB が要る。`make slot-acquire` は、実行した時点の migration までをこの状態にする。その後に migration を足したときと、主 checkout では、`db-*-migrate-up` だけでなく `make db-init` を実行する。この checkout の 2 つのデータベースを作り直すので、入っていたデータは消える。
 >
-> **ツールチェーンに関する注記:** 最終の `make fix` / `make test`（または `make lint`）がツールのバージョン不整合（例: `golangci-lint` の v1/v2 config エラー）で失敗した場合は、`PATH` の手動書き換えではなく `make install-tools` でローカルのツールを揃えてから再実行する（`mise.toml` を変更した場合は先に `make sync-versions`）。
+> **ツールチェーンに関する注記:** ローカルで使うコマンドにバージョン不整合があれば、`AGENTS.md` のツールチェーン手順に従う。
 
 ## 最初のステップ: identity 確認
 
@@ -67,21 +63,24 @@ skill が書き込み前に検証:
 ## Step 1. 入力読み込み
 
 1. `internal/domain/<aggregate>/<aggregate>_repository.go` を読んで Repository interface method 一覧抽出（signature 付き）
-2. `internal/infrastructure/rdb/sqlc/gen/*.gen.go` を読んで sqlc 生成関数一覧抽出（`Queries` メソッド）
-3. `internal/infrastructure/rdb/README.md` から命名規約（Repository method 名がどう sqlc gen 関数名にマップされるか）と実装規則を取得
+2. `internal/infrastructure/rdb/dao/gen/` の `app` の組の、`model` パッケージから aggregate の表の `<table>.gen.go` を読んで、列・Go の型・NULL の可否を抽出
+3. `internal/infrastructure/rdb/README.md` から実装規則と、`dao` の節の、検査が認める問い合わせの書き方を取得
 4. `internal/infrastructure/README.md` から layer 規約取得
-5. `internal/infrastructure/rdb/pgerror/README.md` を読んで SQLSTATE → apperror mapping と single-normalization-point 原則（全 sqlc 呼び出しの error は必ず `pgerror.NormalizeError` 経由）を確認
-6. 1 個の sibling repository（`internal/infrastructure/rdb/repository/<sibling>/<sibling>_repository.go` 等）を **具体 reference** として参照 — tracer 配線、`gen.New(driver.New(ctx, r.db))` 利用、pgerror 正規化位置、変換ヘルパー pattern。infra READMEs に完全 code snippet 無いため sibling が最も近い具体例。衝突時は READMEs が勝つ
+5. `internal/infrastructure/rdb/pgerror/README.md` を読んで SQLSTATE → apperror mapping と single-normalization-point 原則（全 DB エラーは必ず `pgerror.NormalizeError` 経由）を確認
+6. 1 個の sibling repository（`internal/infrastructure/rdb/repository/<sibling>/<sibling>_repository.go` 等）を **具体 reference** として参照 — tracer 配線、`query.Use(driver.Gorm(ctx, r.db))` と `driver.WithQueryName` の利用、pgerror 正規化位置、変換ヘルパー pattern。infra READMEs に完全 code snippet 無いため sibling が最も近い具体例。衝突時は READMEs が勝つ
 
 ## Step 2. mapping 導出（lean A の核）
 
-各 Repository method について、対応する sqlc gen 関数を name match heuristic で探す:
+Repository method を **mapped** とするのは、次の 4 つがすべて signature・doc comment・生成した model から決まるときだけ:
 
-- exact match: `Repository.Save` ↔ `Queries.SaveUser` → ✓ mapped
-- stem match: `FindByActive` ↔ `Queries.ListUsers` / `ListActiveUsers` / `ListDeletedUsers`（switch dispatch 用に多 target） → ✓ mapped (multi)
-- aggregate 認識: `Repository.Find` ↔ `Queries.GetUser` → ✓ mapped (synonyms)
+- キー: 引数がそれぞれ 1 つの列で、等号で比べる
+- 読み書きする列
+- 結果: 1 行か、条件に合う全部の行
+- エラー: 行が無いことと、制約の違反が何を意味するか
 
-mapping 不能な Repository method について:
+mapped の典型は、1 行の挿入と、キーでの 1 行の読み取り。行のロック、競合の扱い、版の確認、結合、検索、独自の条件や並び順を持つ method は、名前が見慣れたものでも **unmapped**。
+
+unmapped の Repository method について:
 
 - 中断せず、**TODO 付き method stub を生成**:
 
@@ -90,11 +89,9 @@ mapping 不能な Repository method について:
       ctx, endSpan := r.tracer.Start(ctx)
       defer endSpan()
 
-      // TODO: CountByActive に対応する sqlc gen 関数が見当たりません。
-      // 解決方法:
-      //   1. database/dml/repository/<aggregate>/*.sql に CountByActive query を追加
-      //   2. make gen-query を実行
-      //   3. 本 TODO を消して sqlc gen を呼ぶ実装に置き換え
+      // TODO: CountByActive の問い合わせを書いてください（独自の条件があるため、自動では作りません）。
+      // 書ける形は internal/infrastructure/rdb/README.md の dao の節に在ります。
+      // 実 DB の試験も一緒に足してください。
       return 0, errors.New("not implemented")
   }
   ```
@@ -110,7 +107,7 @@ Codex delegation を起動して infra 層 test 観点を実装前に列挙:
 - `subagent_type: general-purpose`
 - prompt（日本語）: 導出した mapping + `internal/infrastructure/rdb/README.md` `Test Strategy` + 期待される infra 観点:
   - real DB + rollback isolation per test
-  - sqlc gen wrap の正当性（param mapping）
+  - DAO の問い合わせの正当性（キー・列・行が無いときに返す物）
   - pgerror 正規化パス（unique violation、no rows、connection error）
   - observability span 発行
   - 並列実行安全性（Tx serialization）
@@ -121,7 +118,7 @@ Codex delegation を起動して infra 層 test 観点を実装前に列挙:
 日本語サマリ表示:
 
 - 作成ファイル + DI モジュール更新
-- 各 Repository method: signature + 対応 sqlc gen 関数（or unmapped なら TODO マーカー）
+- 各 Repository method: signature + 使う表と列（or unmapped なら TODO マーカーと理由）
 - subagent 由来の test method list
 
 質問:
@@ -144,11 +141,11 @@ Codex delegation を起動して infra 層 test 観点を実装前に列挙:
 - `func New(db driver.DatabaseDriver, tf observability.TracerFactory) <domain>.Repository { return &repository{db: db, tracer: tf.Infra()} }`
 - 各 method (mapped):
   - `ctx, endSpan := r.tracer.Start(ctx); defer endSpan()`
-  - `db := gen.New(driver.New(ctx, r.db))`（SQL ログ / トレースは driver の接続層で付与。repository ごとのラッパーは不要）
-  - domain params → sqlc params マップ（名前ベース 1:1、型調整）
-  - `db.<SqlcFunc>(ctx, params)` 呼び出し
-  - sqlc 行 → domain entity 変換（sibling pattern 準拠）
-  - エラーを `pgerror.NormalizeError(err)` で wrap
+  - `q := query.Use(driver.Gorm(ctx, r.db))`（SQL ログ / トレースは driver の接続層で付与。repository ごとのラッパーは不要）
+  - 問い合わせは `q.<Table>.WithContext(driver.WithQueryName(ctx, "<aggregate>.<method の snake_case>"))` で始める。名前は定数
+  - 比較と代入は生成した列だけで行う（`q.<Table>.<Column>.Eq(...)`）。`Create` では、DB の既定値を持つ列を、設定するか `Omit` で外す
+  - model の行 → domain entity 変換（sibling pattern 準拠）
+  - エラーを `pgerror.NormalizeError(err)` で wrap。0 件が「対象が無い」を意味する書き込みでは、代わりに `pgerror.NormalizeExecResult(result.RowsAffected, err)` を返す
 - 各 method (unmapped): Step 2 の TODO stub
 - 複雑なヘルパー（多行 → slice）: sibling pattern（同ファイル内のヘルパー関数）
 
@@ -160,22 +157,23 @@ Codex delegation を起動して infra 層 test 観点を実装前に列挙:
 
 ## Step 6. 検証
 
-```sh
-make fix
-make test
+変更したパッケージを一度ビルドする。整形は /commit、lint・テスト・カバレッジは CI に委ねる。ビルドに失敗したら範囲内で直し、直せなければ編集を保って失敗を報告する。
+
+```bash
+go build ./path/to/pkg/...
 ```
 
-Repository package coverage 確認。infra 層は ≥85% target。失敗時は TODO + FB、自動 rollback なし。
+Repository のマッピングをテストと照合し、未検証の経路を補う。インフラ層のカバレッジ目標は85%以上。
 
-> **DI 検証（runtime）:** `go build` / `make test` は Fx グラフを構築しない — provider 欠落・`New` の未登録・コンストラクタのシグネチャ不整合は、コンパイル/テストではなく**アプリ起動時**に初めて失敗する。DI 登録（`fx.Provide(<aggregate>.New)`）後はアプリが実際に起動するか確認する: `make serve` 稼働中なら保存で `air` が再ビルドするので、`api_server` のログが `[Fx] RUNNING`（"http server started"）に到達し、Fx の `provide` / `invoke` エラーが無いことを確認する。新規環境の注意: コンテナは **vendor モード**でビルドするため先に `make tidy-lib`（`vendor/` 生成）を実行する — 未生成だと Fx 実行前に `inconsistent vendoring` で失敗する。
+> **DI 検証（runtime）:** `go build` / `make go-test` は Fx グラフを構築しない — provider 欠落・`New` の未登録・コンストラクタのシグネチャ不整合は、コンパイル/テストではなく**アプリ起動時**に初めて失敗する。DI 登録（`fx.Provide(<aggregate>.New)`）後はアプリが実際に起動するか確認する: `make dev-up` で起動中なら保存で `air` が再ビルドするので、`api_server` のログが `[Fx] RUNNING`（"http server started"）に到達し、Fx の `provide` / `invoke` エラーが無いことを確認する。新規環境の注意: コンテナは **vendor モード**でビルドするため先に `make tidy-lib`（`vendor/` 生成）を実行する — 未生成だと Fx 実行前に `inconsistent vendoring` で失敗する。
 
 ## Step 7. クロージング
 
 ```text
 <Aggregate> infra-db 層を生成しました。<N> ファイル作成 + DI 1 行追加。
-  mapped: <X> methods (sqlc gen 経由)
-  unmapped: <Y> methods (TODO stub、SQL 追加 + make gen-query 後に再 scaffold or 手動実装)
-make test OK、coverage <Z>%。
+  mapped: <X> methods (生成した DAO を使用)
+  unmapped: <Y> methods (TODO stub、問い合わせと実 DB の試験を手で書く)
+コンパイルは確認しました。lint・テスト・カバレッジは CI で確認します。
 次は scaffold-usecase で application service、または scaffold-endpoint で残層を続行できます。
 ```
 
@@ -190,7 +188,7 @@ commit しない。
 
 触らない:
 
-- SQL / sqlc gen 出力（read-only 参照）
+- migration / 生成した DAO（read-only 参照）
 - 他 repository / query_service / system_query ディレクトリ
 - domain 層
 
@@ -199,32 +197,32 @@ commit しない。
 - ❌ コードを言い換える／*なぜ*その設計にしたかを説明するコメントを足す — コードコメントは最小（振る舞い・契約のみ）。理由は commit message / README に置きコードに書かない。宣言の godoc（unexported 含む）は1行で残す。**分量も対象**: このスキルが生成する面は構造上すべて慣用的であり、コンストラクタ / Params 構造体 / 行→エンティティ変換 / handler テンプレートに複数行の説明を付けるのはノイズ。契約を1行で述べて止める。`docs/rules.md` にある repo 全体のルールを書き写さない。抑制であって根絶ではなく、真に非自明な Why は残す。
 - ❌ Repository に業務ロジック発明（データ orchestration のみ）
 - ❌ SQL 生成 / `make gen-query` 実行（スコープ外）
-- ❌ sqlc 生成ファイル手 edit
+- ❌ `dao/gen/` の生成ファイル手 edit
 - ❌ test 観点 subagent スキップ
 - ❌ identity 確認 `ask the user explicitly` スキップ
 - ❌ 既存 aggregate repository ディレクトリ上書き
 - ❌ 他 aggregate の repository に触る
 - ❌ 失敗時 auto-rollback（TODO + FB）
-- ❌ unmapped method に dummy sqlc 関数を auto 生成（TODO stub + hand-off）
+- ❌ unmapped method の問い合わせを推測で書く（TODO stub + hand-off）
 - ✅ ユーザー向け出力 + テストケース名は日本語
 - ✅ 既存 `repository/<sibling>/` を具体 reference として利用（infra READMEs に完全 impl snippet 無いため）。ルール衝突時は READMEs が勝つ
-- ✅ mapping 導出は命名規約 + sibling pattern のみ
+- ✅ mapped とするのは、キー・列・結果・エラーがすべて domain IF と生成した model から決まる method だけ
 - ✅ 同 skill 実行内で DI 登録更新
 - ✅ 部分実装 OK — mapped method は生成、unmapped method は TODO stub
 
 ## チェックリスト
 
 - [ ] identity (aggregate 名) 確認
-- [ ] 前提検証（domain IF 存在、sqlc gen 存在、対象ディレクトリ未存在）
+- [ ] 前提検証（domain IF 存在、表の DAO 存在、対象ディレクトリ未存在）
 - [ ] domain Repository IF を read（authoritative signature）
-- [ ] sqlc gen 関数一覧抽出
+- [ ] 生成した model から aggregate の表の列を抽出
 - [ ] `internal/infrastructure/rdb/README.md` + `pgerror/README.md` + sibling repo を read（READMEs canonical、sibling は具体 reference）
 - [ ] mapping 導出完了（mapped + unmapped 両リスト準備）
 - [ ] test 観点 subagent 起動
 - [ ] 計画表示（mapped + unmapped 明確に区別）し承認
-- [ ] 実装ファイル書き込み; mapped method は sqlc gen 呼び出し、unmapped method は TODO stub
+- [ ] 実装ファイル書き込み; mapped method は生成した DAO を使用、unmapped method は TODO stub
 - [ ] テストファイル書き込み; mapped method のみテスト
 - [ ] `internal/di/module/persistence.go` 更新（新 `fx.Provide`）
-- [ ] `make fix` + `make test` 実行; coverage 報告（or 失敗 surface）
+- [ ] 変更パッケージのビルド結果と、CI に委ねた項目を報告した。
 - [ ] 最終サマリで mapped count + unmapped count + 次手順案内を明示
 - [ ] commit / push なし

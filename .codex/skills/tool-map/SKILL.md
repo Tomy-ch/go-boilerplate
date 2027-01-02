@@ -1,7 +1,7 @@
 ---
 name: tool-map
 description: >-
-  Inventory every command / skill / agent registered under this project's `.codex/` directory and produce an inventory table plus a dependency map (Mermaid). Reads frontmatter and bodies, extracts cross-references, and renders the report inline or to a file. Read-only by default; writes only when `--output=file` is chosen.
+  Inventory every command / skill / agent registered under this project's `.codex/` directory and produce an inventory table plus a Mermaid dependency map. Use it when asking what skills exist, which ones call which, or for a periodic sweep of the agent surface. Read-only by default; writes only when `--output=file` is chosen.
 argument-hint: '[--lang=en|ja] [--output=inline|file] [--output-path=<path>] [--include=commands,skills,agents]'
 allowed-tools: Bash(ls:*), Bash(find:*), Bash(test:*), Bash(make md-fix:*), Bash(make md-lint:*), Read, Write, ask the user explicitly
 ---
@@ -37,7 +37,7 @@ Scan only project-level paths under the current working directory:
 
 | Type | Path glob | Entry file |
 | --- | --- | --- |
-| commands | `.codex/commands/` | `<name>.md` |
+| commands | `.codex/commands/` <!-- skill-lint-ignore --> | `<name>.md` |
 | skills | `.codex/skills/` | `<name>/SKILL.md` (skip `SKILL.ja.md` and other `*.ja.md` translation files) |
 | agents | `.codex/agents/` | `<name>.md` |
 
@@ -176,7 +176,7 @@ When `--output=inline`, skip this step (no file was written).
 - Scan scope is **project-level only**. Do NOT read or list anything under `~/.codex/`.
 - Plugin-provided entries are out of scope.
 - Do NOT modify any scanned entry. This command only inspects.
-- If `.codex/commands/`, `.codex/skills/`, or `.codex/agents/` does not exist, treat its entry count as 0 and note it in the report rather than erroring.
+- For each missing directory listed above, report an entry count of zero.
 
 ## Checklist
 

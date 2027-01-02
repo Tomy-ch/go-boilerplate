@@ -1,14 +1,12 @@
 # CommandService 実装ガイド
 
-[English](README.md) | 日本語
-
 ## 空でもこのディレクトリが存在する理由
 
-データアクセスのディレクトリは `database/dml/` の DML カテゴリと 1 対 1 で対応します。SQL には存在
-するのに Go には存在しないカテゴリは、誰も決めていないカテゴリだからです
-([`../README.md`](../README.md) § Directory Structure)。ディレクトリを決めるのはこの対応であって、
-実装がたまたま入っているかどうかではありません。したがって最初の CommandService が書かれるまでは、
-このガイドだけを持ちます。
+データアクセスのディレクトリは 4 つで閉じた集合で、
+[data-access-pattern](../../../../docs/design/data-access-pattern.md#2-the-four-constructs) の構築物
+1 つにつき 1 つです ([`../README.md`](../README.md) § Directory Structure)。ディレクトリを決めるのは
+この設計であって、実装がたまたま入っているかどうかではありません。したがって、このガイドだけを持つ
+ときも残します。
 
 ## ここに置いてよいもの
 
@@ -21,10 +19,10 @@
   不変条件を言い直したものでなければならず、同じドメインの sentinel を返します。
 
 背後にある決定は
-[ADR-0032 (lightweight-cqrs)](../../../../docs/adr/0032-lightweight-cqrs.md) と
-[ADR-0034 (commandservice-atomicity-criterion)](../../../../docs/adr/0034-commandservice-atomicity-criterion.md)
+[ADR-0034 (lightweight-cqrs)](../../../../docs/adr/0034-lightweight-cqrs.md) と
+[ADR-0036 (commandservice-atomicity-criterion)](../../../../docs/adr/0036-commandservice-atomicity-criterion.md)
 です。書き込み順序は
-[ADR-0036 (ordered-pessimistic-row-locks)](../../../../docs/adr/0036-ordered-pessimistic-row-locks.md)
+[ADR-0039 (ordered-pessimistic-row-locks)](../../../../docs/adr/0039-ordered-pessimistic-row-locks.md)
 に従います。
 
 ## 配置
@@ -64,12 +62,12 @@ func New(
 ## トランザクション
 
 CommandService は**トランザクションを自分で開きません**。`ctx` 経由で渡されたものの上で実行し、
-それは `driver.New(ctx, db)` が拾います。境界を持つのは Usecase であり、書き込みは
+それは `driver.Gorm(ctx, db)` が拾います。境界を持つのは Usecase であり、書き込みは
 `idempotency.Run` の下に入れ子になるためです。ここで開くと最初の境界の内側に 2 つ目の境界ができ、
 外側のロールバックがこの書き込みを覆わなくなります。
 
 ```go
-db := gen.New(driver.New(ctx, c.db))
+q := query.Use(driver.Gorm(ctx, c.db))
 ```
 
 ## Outbox
@@ -80,7 +78,7 @@ CommandService は outbox イベントを**発行しません**。それは Usec
 
 ## エラーと可観測性
 
-sqlc のエラーはすべて `pgerror.NormalizeError` で正規化し、メソッドは注入された `TracerFactory`
+DB のエラーはすべて `pgerror.NormalizeError` で正規化し、メソッドは注入された `TracerFactory`
 を通じて infrastructure 層の span を開きます。いずれも Repository / QueryService と同じです。
 [`../pgerror/README.md`](../pgerror/README.md) と [`../README.md`](../README.md) § Observability
 を参照してください。

@@ -73,7 +73,6 @@ func Test_server_GetVersion(t *testing.T) {
 			bi.EXPECT().BuildDate().Return("2024-01-02T03:04:05Z")
 
 			s := &server{
-				tracer:    observability.NewMockControllerLayerTracer(t),
 				buildInfo: bi,
 				appCfg:    appCfg,
 				loc:       loc,
@@ -108,7 +107,6 @@ func Test_server_GetVersion(t *testing.T) {
 			mockBuildInfo := mock_system.NewMockBuildInfo(ctrl)
 			mockBuildInfo.EXPECT().BuildDate().Return("invalid-date-string")
 			s := &server{
-				tracer:    observability.NewMockControllerLayerTracer(t),
 				buildInfo: mockBuildInfo,
 				appCfg:    appCfg,
 				loc:       loc,

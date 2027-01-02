@@ -26,12 +26,12 @@
 | --- | --- |
 | `Put(ctx, PutObject) (Path, error)` | `PutObject`。`Key` → `Key`（設定された `Bucket` 配下）、`Body` → body + `ContentLength`、`ContentType` → `ContentType`、`CacheControl` → `CacheControl`。`CacheControl` が空の場合は空ヘッダを送らずフィールドを未設定にするため、「キャッシュ指示が無い」と「空の指示がある」を区別できる |
 | 戻り値 `Path` | 書き込んだキーをそのまま返す。adapter は URL を返さない。配信オリジンはストアの属性ではないため、URL の組み立ては呼び出し側の責務 |
-| `List(ctx, ListQuery) (ListResult, error)` | `ListObjectsV2`。`Prefix` → `Prefix`、`Limit` → `MaxKeys`、`Cursor` → `ContinuationToken`。`Contents` の各要素は `Key` + `LastModified` から `Object{Key, ModifiedAt}` になる。`NextCursor` に `NextContinuationToken` を載せるのは **`IsTruncated` が true のときだけ**で、そうでなければ空にするため「続きがある」と「最終ページ」を区別できる。`Prefix` / `Cursor` が未指定の場合は空文字を送らずフィールドを立てない |
-| `Delete(ctx, keys) error` | `DeleteObjects`（`Quiet: true`）。各キーを `ObjectIdentifier` へ写し、`keys` が空ならリクエストを送らず終了する。S3 はキー単位の失敗を呼び出しエラーではなくレスポンス本文で返すため、`Errors` が空でなければ失敗として扱う。消えていないキーを消えたものとして扱うと、回収ジョブが削除に失敗したオブジェクトを報告しなくなるため |
+| `List(ctx, ListQuery) (ListResult, error)` | `ListObjectsV2`。`Prefix` → `Prefix`、`Limit` → `MaxKeys`、`Cursor` → `ContinuationToken`。`Contents` の各要素は `Key` + `LastModified` から `Object{Key, ModifiedAt}` になる。`NextCursor` に `NextContinuationToken` を載せるのは **`IsTruncated` が true のときだけ**で、そうでなければ空にするため「続きがある」と「最終ページ」を区別できる。`Prefix` / `Cursor` が未指定の場合は空文字を送らずフィールドを立てない。`LastModified` の無い要素があるとき、`IsTruncated` が true なのに `NextContinuationToken` が無いか空のとき、`IsTruncated` が無いのにトークンが届いたときは、`ErrUnavailable` で失敗し、空の結果を返す。そうしなければ、分からない時刻は「とても古い」と、使えない位置は「最終ページ」と読めてしまう |
+| `Delete(ctx, keys) error` | `DeleteObjects`（`Quiet: true`）。各キーを `ObjectIdentifier` へ写し、`keys` が空ならリクエストを送らず終了する。S3 はキー単位の失敗を呼び出しエラーではなくレスポンス本文で返すため、`Errors` が空でなければ失敗として扱う。消えていないキーを消えたものとして扱うと、回収ジョブが、削除に失敗したオブジェクトを削除済みとして数え、成功と報告するため |
 
 ## エラー正規化
 
-SDK の失敗は各呼び出し箇所（`Put` / `List` / `Delete`）で `apperror.ErrUnavailable` へ包みます。上位層は sentinel で分岐し、AWS のエラー型を検査することはありません。これは **RDB 側より意図的に粗い**作りです。`rdb/pgerror` が SQLSTATE を個別の sentinel へ写すのは、呼び出し側が一意制約違反とデッドロックで異なる振る舞いを取るからですが、このポートの失敗はいずれも「ストアが操作を受け付けなかった」に収束します。とりわけ `Delete` は区別すべき not-found を持ちません。S3 は存在しないキーの削除を成功として扱い、それが回収ジョブを再実行可能にしている性質です。not-found と denied を呼び出し側が区別しなければならない操作が加わった時点で、写像を分ける価値が生まれます。
+SDK の失敗は各呼び出し箇所（`Put` / `List` / `Delete`）で `apperror.ErrUnavailable` へ包みます。上位層は sentinel で分岐し、AWS のエラー型を検査することはありません。これは **RDB 側より意図的に粗い**作りです。`rdb/pgerror` が SQLSTATE を個別の sentinel へ写すのは、呼び出し側が一意制約違反とデッドロックで異なる振る舞いを取るからですが、このポートの失敗はいずれも「操作を完了できなかった」に収束します。アダプターが信頼できない列挙もここに含みます。とりわけ `Delete` は区別すべき not-found を持ちません。S3 は存在しないキーの削除を成功として扱い、それが回収ジョブを再実行可能にしている性質です。not-found と denied を呼び出し側が区別しなければならない操作が加わった時点で、写像を分ける価値が生まれます。
 
 ## 設定
 
@@ -47,15 +47,15 @@ SDK の失敗は各呼び出し箇所（`Put` / `List` / `Delete`）で `apperro
 
 ## 既定で配線される — SQS adapter との違い
 
-この adapter は既定の DI グラフに**入っています**。したがって `aws-sdk-go-v2/service/s3` と SDK コアは出荷バイナリにリンクされます。[`queue/sqs`](../queue/sqs/README.ja.md) は削除可能なサンプル群からのみ配線されるため、サンプルを削除すれば `service/sqs` はバイナリから外れます（[ADR-0053 (broker-sdk-isolation-measured-as-coupling)](../../../docs/adr/0053-broker-sdk-isolation-measured-as-coupling.ja.md)）。
+この adapter は既定の DI グラフに**入っています**。したがって `aws-sdk-go-v2/service/s3` と SDK コアは出荷バイナリにリンクされます。[`queue/sqs`](../queue/sqs/README.ja.md) は削除可能なサンプル群からのみ配線されるため、サンプルを削除すれば、これを選ぶものは無くなります（[ADR-0056 (broker-sdk-isolation-measured-as-coupling)](../../../docs/adr/0056-broker-sdk-isolation-measured-as-coupling.ja.md)）。
 
 この非対称性は意図的です。worker はブローカーが選ばれるまでブローカーを持ちませんが、オブジェクトストレージのポートは最初から使われており、宣言以上のものであるためには動く実装が要ります。何も保存しない構成は `InfrastructureModule()` から `objectStorageModule()` を外せます。
 
 ## テスト方針
 
-- **単体テストは in-process の `gofakes3` に対して実行します**。コンテナ不要なので `make test` は何も起動していなくても通ります。fake はテストごとに起動し、adapter を動かすのに足るだけの S3 API を話します
+- **単体テストは in-process の `gofakes3` に対して実行します**。コンテナ不要なので `make go-test` は何も起動していなくても通ります。fake はテストごとに起動し、adapter を動かすのに足るだけの S3 API を話します
 - **Garage コンテナは `make serve` 用**であってテスト用ではありません。実配信について確認すること（公開 read・キャッシュヘッダ）は、そのコンテナに対して手で検証します
-- `gofakes3` は受け取ったヘッダのすべてを保存するわけではありません（`Cache-Control` もその一つ）。そのため、adapter が**送出する**ヘッダに関する検証は、保存されたオブジェクトではなく送出リクエストを見ます
+- `gofakes3` が保存するのは、受け取ったヘッダのうち決まった一部だけです。そのため、adapter が**送出する**ヘッダに関する検証は、保存されたオブジェクトではなく送出リクエストを見ます
 
 ## S3 は実例の一つであって前提ではない
 
@@ -69,7 +69,7 @@ seam は基盤非依存ですが、背後に何も無いまま出された抽象
 |Azure|Blob Storage|`mcr.microsoft.com/azure-storage/azurite`|MIT|Microsoft|
 |GCP|Cloud Storage|`fsouza/fake-gcs-server`|BSD-2-Clause|fsouza（個人メンテナ）|
 
-選定基準はここでの他の依存と同じく「1 コンポーネント 1 責務」（[ADR-0077 (library-selection-policy)](../../../docs/adr/0077-library-selection-policy.md)）です。したがって、クラウド一式をエミュレートするスイートよりも単機能のエミュレータを優先します。各選択の補足は次のとおりです。
+選定基準はここでの他の依存と同じく「1 コンポーネント 1 責務」（[ADR-0085 (library-selection-policy)](../../../docs/adr/0085-library-selection-policy.md)）です。したがって、クラウド一式をエミュレートするスイートよりも単機能のエミュレータを優先します。各選択の補足は次のとおりです。
 
 - **Garage** は S3 API だけを話し、checkout ごとに動かせる程度に小さいままです。AGPL-3.0 の義務は改変した Garage を配布する場合に生じるものであり、公開イメージを開発時の依存として動かす分には、それと通信するアプリケーション側に義務は生じません
 - **Azurite** は Microsoft 自身のエミュレータで、Blob と Queue の**両方**を賄います。したがって Azure は、この seam と worker seam の 2 つに対して 1 コンテナで済みます

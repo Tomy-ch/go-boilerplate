@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"go-boilerplate/internal/apperror"
+	"go-boilerplate/internal/controller/conv"
 	"go-boilerplate/internal/controller/ctxhelper"
 	"go-boilerplate/internal/controller/handler/testkit/testauth"
 	"go-boilerplate/internal/controller/handler/testkit/testuuid"
@@ -15,6 +16,7 @@ import (
 	authbd "go-boilerplate/internal/usecase/boundary/auth"
 	"go-boilerplate/internal/usecase/user"
 	mock_user "go-boilerplate/internal/usecase/user/mock"
+	mock_withdrawal "go-boilerplate/internal/usecase/withdrawal/mock"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 
@@ -33,7 +35,7 @@ const subject = "11111111-1111-1111-1111-111111111111"
 func newServer(t *testing.T) (*server, *mock_user.MockUsecase) {
 	t.Helper()
 	mockApp := mock_user.NewMockUsecase(gomock.NewController(t))
-	return &server{tracer: observability.NewMockControllerLayerTracer(t), uc: mockApp}, mockApp
+	return &server{uc: mockApp}, mockApp
 }
 
 // wantUserResponse は、本番 toUserResponse とは独立な検証用オラクル（フィールド取り違え検出）。
@@ -60,7 +62,7 @@ func TestBindHandler(t *testing.T) {
 	tf := observability.NewNoopTracerFactory(t)
 	mockApp := mock_user.NewMockUsecase(gomock.NewController(t))
 
-	BindHandler(e, tf, mockApp)
+	BindHandler(e, tf, mockApp, mock_withdrawal.NewMockUsecase(gomock.NewController(t)))
 
 	got := make(map[string]bool, len(e.Router().Routes()))
 	for _, r := range e.Router().Routes() {
@@ -375,16 +377,28 @@ func Test_server_DeleteUsersDetail(t *testing.T) {
 
 	const subject = "11111111-1111-1111-1111-111111111111"
 
+	newDeleteServer := func(t *testing.T) (*server, *mock_withdrawal.MockUsecase) {
+		t.Helper()
+		wd := mock_withdrawal.NewMockUsecase(gomock.NewController(t))
+		return &server{withdrawal: wd}, wd
+	}
+
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("削除が成功する場合_204が返る", func(t *testing.T) {
+		t.Run("対象のユーザーを操作者の認証結果で退会させ_204が返る", func(t *testing.T) {
 			t.Parallel()
 			ctx := testauth.MakeAvailableAuthn(context.Background(), t, subject)
-			s, mockApp := newServer(t)
-			mockApp.EXPECT().DeleteUser(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
+			s, wd := newDeleteServer(t)
+			target := testuuid.RequestUUID(t)
+			wd.EXPECT().Withdraw(gomock.Any(), gomock.Any(), conv.UUID(target)).DoAndReturn(
+				func(_ context.Context, authn *authbd.Authn, _ uuid.UUID) error {
+					assert.Equal(t, subject, authn.Subject())
+					return nil
+				},
+			)
 
-			resp, err := s.DeleteUsersDetail(ctx, gen.DeleteUsersDetailRequestObject{UserId: testuuid.RequestUUID(t)})
+			resp, err := s.DeleteUsersDetail(ctx, gen.DeleteUsersDetailRequestObject{UserId: target})
 			require.NoError(t, err)
 			_, ok := resp.(gen.DeleteUsersDetail204Response)
 			assert.True(t, ok)
@@ -396,7 +410,7 @@ func Test_server_DeleteUsersDetail(t *testing.T) {
 
 		t.Run("未認証の場合_ErrUnauthenticatedUser", func(t *testing.T) {
 			t.Parallel()
-			s, _ := newServer(t)
+			s, _ := newDeleteServer(t)
 
 			resp, err := s.DeleteUsersDetail(context.Background(), gen.DeleteUsersDetailRequestObject{UserId: testuuid.RequestUUID(t)})
 			require.Nil(t, resp)
@@ -406,8 +420,8 @@ func Test_server_DeleteUsersDetail(t *testing.T) {
 		t.Run("Usecaseがエラーを返す場合_エラーが返る", func(t *testing.T) {
 			t.Parallel()
 			ctx := testauth.MakeAvailableAuthn(context.Background(), t, subject)
-			s, mockApp := newServer(t)
-			mockApp.EXPECT().DeleteUser(gomock.Any(), gomock.Any(), gomock.Any()).Return(apperror.ErrNotFound)
+			s, wd := newDeleteServer(t)
+			wd.EXPECT().Withdraw(gomock.Any(), gomock.Any(), gomock.Any()).Return(apperror.ErrNotFound)
 
 			resp, err := s.DeleteUsersDetail(ctx, gen.DeleteUsersDetailRequestObject{UserId: testuuid.RequestUUID(t)})
 			require.Nil(t, resp)

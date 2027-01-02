@@ -8,13 +8,13 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/controller/ctxhelper"
+	"go-boilerplate/internal/controller/handler/testkit/testauth"
 	"go-boilerplate/internal/controller/handler/v1/users/me/purchases/gen"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/boundary/auth"
 	summaryuc "go-boilerplate/internal/usecase/purchase/summary"
 	mock_summaryuc "go-boilerplate/internal/usecase/purchase/summary/mock"
 	"go-boilerplate/pkg/decimal"
-	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 
 	"github.com/labstack/echo/v5"
@@ -22,19 +22,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 )
-
-// authnContext は、内部ユーザー ID を解決済みの認証コンテキストを返すテストヘルパーです。
-func authnContext(t *testing.T, userID uuid.UUID) context.Context {
-	t.Helper()
-	ctx := ctxhelper.WithAuthn(context.Background())
-	authn, err := auth.New("subject", "issuer", nil, nil)
-	require.NoError(t, err)
-
-	resolved, err := authn.WithUserID(userID)
-	require.NoError(t, err)
-	require.True(t, ctxhelper.SetAuthn(ctx, *resolved))
-	return ctx
-}
 
 func dec(t *testing.T, s string) decimal.Decimal {
 	t.Helper()
@@ -95,7 +82,7 @@ func Test_server_GetUsersMePurchasesSummary(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_summaryuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			userID := uuidtestkit.NewTestFromSalt(t, "hs_user")
 			view := summaryViewFixture(t)
@@ -107,7 +94,10 @@ func Test_server_GetUsersMePurchasesSummary(t *testing.T) {
 					return view, nil
 				})
 
-			resp, err := s.GetUsersMePurchasesSummary(authnContext(t, userID), gen.GetUsersMePurchasesSummaryRequestObject{})
+			resp, err := s.GetUsersMePurchasesSummary(
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", userID),
+				gen.GetUsersMePurchasesSummaryRequestObject{},
+			)
 			require.NoError(t, err)
 
 			r, ok := resp.(gen.GetUsersMePurchasesSummary200JSONResponse)
@@ -126,7 +116,7 @@ func Test_server_GetUsersMePurchasesSummary(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_summaryuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			after := time.Date(2026, time.January, 21, 0, 0, 0, 0, time.UTC)
 			before := time.Date(2026, time.February, 1, 0, 0, 0, 0, time.UTC)
@@ -140,7 +130,7 @@ func Test_server_GetUsersMePurchasesSummary(t *testing.T) {
 				})
 
 			_, err := s.GetUsersMePurchasesSummary(
-				authnContext(t, uuidtestkit.NewTestFromSalt(t, "hs_params_user")),
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "hs_params_user")),
 				gen.GetUsersMePurchasesSummaryRequestObject{
 					Params: gen.GetUsersMePurchasesSummaryParams{
 						OrderedAfter: &after, OrderedBefore: &before, GroupBy: &groupBy,
@@ -164,14 +154,14 @@ func Test_server_GetUsersMePurchasesSummary(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_summaryuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 			uc.EXPECT().GetPurchaseSummary(gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
 
 			after := time.Date(2026, time.February, 1, 0, 0, 0, 0, time.UTC)
 			before := time.Date(2026, time.January, 21, 0, 0, 0, 0, time.UTC)
 
 			_, err := s.GetUsersMePurchasesSummary(
-				authnContext(t, uuidtestkit.NewTestFromSalt(t, "hs_badwindow_user")),
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "hs_badwindow_user")),
 				gen.GetUsersMePurchasesSummaryRequestObject{
 					Params: gen.GetUsersMePurchasesSummaryParams{OrderedAfter: &after, OrderedBefore: &before},
 				},
@@ -184,7 +174,7 @@ func Test_server_GetUsersMePurchasesSummary(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_summaryuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			_, err := s.GetUsersMePurchasesSummary(context.Background(), gen.GetUsersMePurchasesSummaryRequestObject{})
 			require.ErrorIs(t, err, ctxhelper.ErrUnauthenticatedUser)
@@ -195,13 +185,15 @@ func Test_server_GetUsersMePurchasesSummary(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_summaryuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			uc.EXPECT().GetPurchaseSummary(gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(summaryuc.SummaryView{}, apperror.ErrInternal)
 
-			_, err := s.GetUsersMePurchasesSummary(authnContext(t, uuidtestkit.NewTestFromSalt(t, "hs_user_err")),
-				gen.GetUsersMePurchasesSummaryRequestObject{})
+			_, err := s.GetUsersMePurchasesSummary(
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "hs_user_err")),
+				gen.GetUsersMePurchasesSummaryRequestObject{},
+			)
 			require.ErrorIs(t, err, apperror.ErrInternal)
 		})
 	})

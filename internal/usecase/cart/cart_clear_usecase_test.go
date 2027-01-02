@@ -57,7 +57,7 @@ func Test_usecase_ClearCart(t *testing.T) {
 
 			cartRepo := mock_cart.NewMockRepository(ctrl)
 			cartRepo.EXPECT().FindByOwnerID(gomock.Any(), userID).
-				Return(newOwnerCart(t, userID, expiresSoon), nil)
+				Return(newOwnerCart(t, userID, expiresSoon, newTestCartItem(t, "clear_stale", productID, 1, nil)), nil)
 			cartRepo.EXPECT().LockByID(gomock.Any(), locked.ID()).Return(locked, nil)
 
 			var saved *cart.Cart
@@ -72,7 +72,7 @@ func Test_usecase_ClearCart(t *testing.T) {
 			err := u.ClearCart(context.Background(), Subject{UserID: &userID})
 			require.NoError(t, err)
 
-			require.NotNil(t, saved)
+			require.Same(t, locked, saved)
 			assert.Empty(t, saved.Items())
 		})
 
@@ -205,21 +205,36 @@ func Test_usecase_ClearCart(t *testing.T) {
 			require.NoError(t, err)
 		})
 
-		t.Run("処理はトランザクションの内側で行う", func(t *testing.T) {
+		t.Run("解決とロックと保存を順にトランザクションの内側で行う", func(t *testing.T) {
 			t.Parallel()
 
-			ctrl := gomock.NewController(t)
-			cartRepo := mock_cart.NewMockRepository(ctrl)
-			cartRepo.EXPECT().FindByOwnerID(gomock.Any(), userID).
+			resolved := newOwnerCart(t, userID, now.Add(time.Hour))
+			locked := newOwnerCart(t, userID, now.Add(time.Hour), newTestCartItem(t, "clear_tx", productID, 1, nil))
+			cartRepo := mock_cart.NewMockRepository(gomock.NewController(t))
+			gomock.InOrder(
+				cartRepo.EXPECT().FindByOwnerID(inMarkedTx(), userID).Return(resolved, nil),
+				cartRepo.EXPECT().LockByID(inMarkedTx(), resolved.ID()).Return(locked, nil),
+				cartRepo.EXPECT().Update(inMarkedTx(), gomock.Any()).Return(nil),
+			)
+
+			u := newClearUsecase(t, newMarkingTx(t), cartRepo, now)
+
+			err := u.ClearCart(context.Background(), Subject{UserID: &userID})
+
+			require.NoError(t, err)
+		})
+
+		t.Run("解決とロックの間にカートが消えていても保存せず成功する", func(t *testing.T) {
+			t.Parallel()
+
+			found := newOwnerCart(t, userID, expiresSoon)
+
+			cartRepo := mock_cart.NewMockRepository(gomock.NewController(t))
+			cartRepo.EXPECT().FindByOwnerID(gomock.Any(), userID).Return(found, nil)
+			cartRepo.EXPECT().LockByID(gomock.Any(), found.ID()).
 				Return(nil, xerrors.Wrap(apperror.ErrNotFound, "cart not found"))
 
-			// 素通しではなく回数を固定する。tx を経由しない実装への退行はここでしか捕まらない。
-			txm := mock_tx.NewMockManager(ctrl)
-			txm.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(
-				func(ctx context.Context, fn func(context.Context) error) error { return fn(ctx) },
-			).Times(1)
-
-			u := newClearUsecase(t, txm, cartRepo, now)
+			u := newClearUsecase(t, newPassthroughTx(t), cartRepo, now)
 
 			err := u.ClearCart(context.Background(), Subject{UserID: &userID})
 
@@ -242,23 +257,6 @@ func Test_usecase_ClearCart(t *testing.T) {
 			err := u.ClearCart(context.Background(), Subject{UserID: &userID})
 
 			require.ErrorIs(t, err, expected)
-		})
-
-		t.Run("解決とロックの間にカートが消えていても保存せず成功する", func(t *testing.T) {
-			t.Parallel()
-
-			found := newOwnerCart(t, userID, expiresSoon)
-
-			cartRepo := mock_cart.NewMockRepository(gomock.NewController(t))
-			cartRepo.EXPECT().FindByOwnerID(gomock.Any(), userID).Return(found, nil)
-			cartRepo.EXPECT().LockByID(gomock.Any(), found.ID()).
-				Return(nil, xerrors.Wrap(apperror.ErrNotFound, "cart not found"))
-
-			u := newClearUsecase(t, newPassthroughTx(t), cartRepo, now)
-
-			err := u.ClearCart(context.Background(), Subject{UserID: &userID})
-
-			require.NoError(t, err)
 		})
 
 		t.Run("ロックに失敗した場合は保存しない", func(t *testing.T) {

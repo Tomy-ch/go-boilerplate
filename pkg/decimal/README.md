@@ -1,7 +1,5 @@
 # decimal
 
-English | [日本語](README.ja.md)
-
 Exact-decimal type wrapping `github.com/shopspring/decimal`. Represents money, rates, and other precise decimal quantities without `float64` error.
 
 ## Role
@@ -18,6 +16,6 @@ It carries **no** business semantics — currency, non-negativity, and minor-uni
 
 - Wire representation is a **JSON string** (`"19.99"`): a JSON number is decoded as an IEEE754 double and loses precision. `UnmarshalJSON` also accepts a JSON number so external payloads that emit bare numbers are ingested without digit loss.
 - `ToScaledInt64(n)` rounds to `n` places half-away-from-zero, multiplies by `10^n`, and returns the minor-unit integer, or `ErrOverflow` if the result exceeds `int64`. This is the generic mechanism; *which* `n` (the minor-unit digit count) is a policy owned by the caller.
-- Implements `sql.Scanner` / `driver.Valuer` for the `NUMERIC` boundary; the sqlc override aligns `NUMERIC` columns with this type.
+- Implements `sql.Scanner` / `driver.Valuer` for the `NUMERIC` boundary; the DAO generator maps `NUMERIC` columns to this type.
 - `MustParse` is for testing only — do not use in production.
 - Depends on `pkg/xerrors` for error wrapping — the sole permitted `pkg/` → `pkg/` dependency (enforced by depguard `independent_pkg`).

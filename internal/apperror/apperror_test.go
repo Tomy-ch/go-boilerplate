@@ -44,5 +44,15 @@ func TestIsAppError(t *testing.T) {
 			t.Parallel()
 			assert.False(t, apperror.IsAppError(apperror.ErrRetryable))
 		})
+
+		t.Run("結果不明(ErrOutcomeUnknown)は appErrors 対象外で false", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, apperror.IsAppError(apperror.ErrOutcomeUnknown))
+		})
+
+		t.Run("結果不明を原因と Join しても HTTP の分類には当たらず false", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, apperror.IsAppError(xerrors.Join(apperror.ErrOutcomeUnknown, xerrors.New("commit"))))
+		})
 	})
 }

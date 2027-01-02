@@ -11,6 +11,7 @@ import (
 	"slices"
 	"time"
 
+	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/domain/lexicon/money"
 	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
@@ -134,7 +135,7 @@ func newCart(id uuid.UUID, attrs Attributes) (*Cart, error) {
 }
 
 // validateOwnership は、所有者とセッショントークンがちょうど一方だけ設定されていることを検証します。
-// どちらの側も構築を許しません（排他の理由: docs/spec/cart/domain.md の Cross-field Invariants）。
+// どちらの側も構築を許しません（排他の理由: docs/spec/domain/cart.md の Cross-field Invariants）。
 func validateOwnership(ownerID *uuid.UUID, token *SessionToken) error {
 	if (ownerID == nil) == (token == nil) {
 		return ErrInvalidOwner
@@ -213,8 +214,10 @@ func (c *Cart) SetItem(attrs SetItemAttributes, now time.Time) error {
 	if attrs.ProductID.IsNil() {
 		return xerrors.Wrap(ErrInvalidProductID, "productID is required")
 	}
+	// 識別子はここで付けます。validateQuantity は validateItems（再構築経路）とも共有です
+	// （internal/domain/README.md の Validation を参照）。
 	if err := validateQuantity(attrs.Quantity); err != nil {
-		return err
+		return apperror.WithDetails(err, FieldQuantity)
 	}
 
 	if idx := c.indexOf(attrs.ProductID); idx >= 0 {
@@ -256,7 +259,7 @@ func (c *Cart) Clear() { c.items = nil }
 // 上限を超える分は追加が新しいものから切り捨てます（先に入っていたものを優先して残す）。
 // 失われた分は戻り値で報告されます。
 //
-// error を返しません（理由: docs/spec/cart/domain.md の Behavior Methods の Merge）。
+// error を返しません（理由: docs/spec/domain/cart.md の Behavior Methods の Merge）。
 // 取り込み元は変更しません。
 func (c *Cart) Merge(other *Cart, now time.Time) MergeResult {
 	if other == nil {
@@ -306,7 +309,7 @@ func (c *Cart) Touch(now time.Time, ttl time.Duration) {
 // prices に現れない商品の明細は変更しません（非公開化などで価格を引けなかった場合）。
 //
 // ここに記録される値は表示の履歴であって約束ではありません
-// （詳細: docs/spec/cart/domain.md の Behavior Methods の MarkSeen）。
+// （詳細: docs/spec/domain/cart.md の Behavior Methods の MarkSeen）。
 func (c *Cart) MarkSeen(prices map[uuid.UUID]money.Price) {
 	for idx := range c.items {
 		price, ok := prices[c.items[idx].productID]
@@ -317,14 +320,10 @@ func (c *Cart) MarkSeen(prices map[uuid.UUID]money.Price) {
 	}
 }
 
-// IsExpired は、有効期限を過ぎているかを返します。
-//
-// 「期限切れ」の定義はこのメソッドが持ちます。有効期限そのものの時点は期限切れではありません。
-// 掃除ジョブの削除条件はこの述語の実行形であって定義ではなく、片方だけを変更してはなりません。
-func (c *Cart) IsExpired(now time.Time) bool { return now.After(c.expiresAt) }
+// IsExpired は、カートの有効期限を過ぎているかを返します。
+func (c *Cart) IsExpired(now time.Time) bool { return isExpired(c.expiresAt, now) }
 
-// IsEmpty は、明細を 1 件も持たないかを返します。
-func (c *Cart) IsEmpty() bool { return len(c.items) == 0 }
+func isExpired(expiresAt, now time.Time) bool { return now.After(expiresAt) }
 
 // IsOwnedBy は、指定ユーザーが所有者かを返します。所有者が未確定のカートは常に false です。
 func (c *Cart) IsOwnedBy(userID uuid.UUID) bool {

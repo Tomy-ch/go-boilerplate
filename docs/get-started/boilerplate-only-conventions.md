@@ -1,7 +1,5 @@
 # Boilerplate-only Conventions
 
-English | [日本語](boilerplate-only-conventions.ja.md)
-
 This file collects the statements in this repository whose premise holds only while it *is* the
 upstream boilerplate — that it is a template, that its readers instantiate it, that its sample feature
 set exists to be harvested and then removed. **Setup deletes this file whole** (see
@@ -51,7 +49,7 @@ The removal **scans the repository** rather than working from a list of files. A
 marker can be written outside of, and the failure is silent: the pass reports success, and the
 premise reaches the created repository with nothing to announce it. The only files exempt are dependency
 checkouts and generated output, declared in
-[`scripts/setup/remove-boilerplate-identity/targets.ts`](../../scripts/setup/remove-boilerplate-identity/targets.ts).
+[`scripts/setup/remove-boilerplate-identity/main.go`](../../scripts/setup/remove-boilerplate-identity/main.go).
 
 ## The premise
 
@@ -123,21 +121,22 @@ This repository ships a sample feature set that is developed, harvested, and the
 statements elsewhere borrow their force from it. A created repository has no sample set, so what it inherits is the
 rule, never the illustration.
 
-### Sample occupants kept to make a rule legible
+### A category kept with no occupant
 
-The only provider in `internal/infrastructure/rdb/command_service/` belongs to the sample purchase
-feature, and it is the sole registration in the `command_service` sub-module of `persistenceModule`
-(`internal/di/module/persistence.go`). Removing the samples empties the sub-module and leaves
-[ADR-0032 (lightweight-cqrs)](../adr/0032-lightweight-cqrs.md)'s CommandService section describing an intended design
-with no occupant — which is the state a created repository starts from.
+`internal/infrastructure/rdb/command_service/` currently holds no provider, and the
+`command_service` sub-module of `persistenceModule` (`internal/di/module/persistence.go`) has no
+registration. The sample purchase feature used to occupy it, and no longer does: its target rows are
+named by identity, so they can be locked and the write decomposes into Repository calls — which is
+the answer [ADR-0036 (commandservice-atomicity-criterion)](../adr/0036-commandservice-atomicity-criterion.md)
+gives, not a gap.
 
-The upstream keeps that occupant deliberately: the eligibility bar ADR-0032 (lightweight-cqrs) states (which writes
-deserve a CommandService) is only legible against a concrete case that meets it, so the sample
-carries the bar's reading.
+The eligibility bar is therefore read from that ADR's worked instances rather than from a live
+implementation, and the category is kept scaffolded so the shape stays visible. An occupant that
+actually meets the bar is planned — a write whose target set is defined by a predicate, which can be
+neither enumerated nor locked.
 
-**This deviation does not transfer.** In a project built from the template, what goes into
-`command_service` is decided by that project's requirements. Zero occupants is not a defect, and
-"keep an implementation so the bar can be read" is not a reason that project holds.
+**Nothing here transfers.** In a project built from the template, what goes into `command_service` is
+decided by that project's requirements, and zero occupants is not a defect.
 
 ### The sample API moves the authorization gate's boundary
 
@@ -156,23 +155,6 @@ prose survives the sample removal. The concrete trigger lives here instead.
 What moves the boundary there is that project adding or dropping an authorization implementation,
 not a setup step.
 
-### Broker-SDK isolation is checked by running the sample removal
-
-[`internal/infrastructure/queue/sqs/README.md`](../../internal/infrastructure/queue/sqs/README.md)
-states the condition a created repository inherits: `github.com/aws/aws-sdk-go-v2/service/sqs` enters
-`go list -deps ./cmd/` only when wiring that selects the adapter is present. That is a claim about
-the link graph, and it holds however the repository is distributed.
-
-How the upstream *observes* it does not. Here the wiring that selects the adapter belongs to the
-removable sample set, so the condition is checked by running the sample removal and comparing the
-dependency graph on either side — a procedure `.github/workflows/sample-removal-check.yaml` repeats
-on every pull request.
-
-**This does not transfer.** A project built from the template has no sample set to remove and no
-pre-sample state to compare against. The condition survives; the removal was only how the upstream
-happened to watch it. Do not read the check as evidence that the invariant is about removal — it is
-about which wiring pulls the SDK in.
-
 ## Arguments that rest on there being no adopter yet
 
 The remaining deviations share one shape: the upstream stops somewhere, and the reason it stops
@@ -181,11 +163,11 @@ exists, so the reason is gone and the stopping point is no longer justified by i
 
 ### Setup scripts: why the pure-module split is a rule, not a convention
 
-[ADR-0082 (scripts-in-node-go)](../adr/0082-scripts-in-node-go.md) states the general form: every script keeps its
-decision logic in a pure module with a test suite next to it, because a gate whose failure mode is
-to inspect nothing and still exit `0` can be pinned by a type checker and a test and by nothing
-else. The one-time setup scripts under `scripts/setup/` are what turned that from a convention into
-a rule, and the argument is upstream-only.
+[ADR-0090 (scripts-in-go)](../adr/0090-scripts-in-go.md) states the general form: every tool keeps its
+decision logic apart from file access and exit codes, with tests next to it, because a gate whose
+failure mode is to inspect nothing and still exit `0` can be pinned by a test and by nothing else. The
+one-time setup scripts under `scripts/setup/` are what turned that from a convention into a rule, and
+the argument is upstream-only.
 
 When a replacement rule over-matches or misses a file type, the person who finds out is someone who
 cloned the repository minutes ago, holds no context to debug with, and is looking at their own
@@ -198,7 +180,7 @@ with them, so those tests protect this repository's own CI rather than the one c
 
 **This premise does not transfer.** In a project built from the template the setup scripts have
 already run — there is no stranger holding no context, and no CI whose coverage stops at the moment
-of use. What survives is the general rule in ADR-0082 (scripts-in-node-go), which stands on the gate failure mode alone.
+of use. What survives is the general rule in ADR-0090 (scripts-in-go), which stands on the gate failure mode alone.
 
 ### Why the domain Module rules stop at the mechanical floor
 
@@ -235,6 +217,24 @@ guessing at an answer.
 side of each edge, and the organisational fact is one somebody there can go and establish. An edge
 left `未確定` in that repository is not a correct terminal state; it is a question nobody has asked
 yet.
+
+## Settings that differ while this is the upstream
+
+Each of these is a value the setup replaces, not an argument a document makes.
+
+### CI Gate passes without reading the results
+
+A project built from the template gets a required `ci-gate` that waits for the declared checks, as
+[ADR-0102 (declared-ci-gate)](../adr/0102-declared-ci-gate.md) decided. **Here the job passes at once.** Many pull requests are open at the
+same time in this repository, and each waiting gate holds a runner that another check could use.
+
+The decision moves to whoever merges: `make ci-verdict PR=<number>` applies the rules of the gate
+once and prints the head it judged, to pass to `gh pr merge --match-head-commit`. The price is that
+**GitHub no longer blocks a pull request whose checks failed.** Nothing but that command stands in
+the way.
+
+The lines that make the difference carry `setup-localize` markers, so `make setup-verify` removes
+them before the setup makes the check required.
 
 ## What applies after setup
 

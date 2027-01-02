@@ -2,7 +2,7 @@
 
 # Scaffold Usecase
 
-`docs/spec/<feature>/usecase.md` を入力に、1 feature の usecase 層を 1 パスで生成するスキル。interface / struct / constructor / methods / DTOs / tests / DI 登録を生成する。
+`docs/spec/usecase/<pkgpath>.md`（`<pkgpath>` は `internal/usecase/` 以下のパッケージパス）を入力に、1 feature の usecase 層を 1 パスで生成するスキル。interface / struct / constructor / methods / DTOs / tests / DI 登録を生成する。
 
 ## 使うとき
 
@@ -20,7 +20,7 @@
 
 **読み込み（常時）**:
 
-- `docs/spec/<feature>/usecase.md` — single source of truth
+- `docs/spec/usecase/<pkgpath>.md` — single source of truth
 - `internal/usecase/README.md` — layer 規約
 - `internal/usecase/boundary/README.md` — boundary 規約
 - `internal/usecase/<sibling>/<sibling>_usecase.go` — **二次** 参照（README の Implementation Example が canonical、既存コードは観察のみ）
@@ -32,12 +32,12 @@
 
 - `internal/usecase/<package>/<package>_usecase.go`（interface + `//go:generate mockgen` + DTOs + struct + constructor + methods）
 - `internal/usecase/<package>/<package>_usecase_test.go`（gomock テスト）
-- `internal/di/module/usecase.go`（`UsecaseModule` の `fx.Provide(...)` に `<package>.New` 追加）
+- `internal/di/module/usecase.go`（`UsecaseModule` の `fx.Provide(...)` に `<package>.New` 追加。コンストラクタが `Deps` を受け取る場合（Step 4）は、`fx.In` の構造体と `provide<Package>Usecase` を足し、代わりにその provider を登録する）
+- `internal/di/module/usecase_test.go`（provider を足したときだけ。`Deps` と、組み立てたユースケースのどちらにもゼロ値のフィールドが無いことを確かめる）
 
 **`make` トリガ**:
 
 - `make gen-api` — `internal/usecase/<package>/mock/` 配下に Usecase mock 再生成
-- `make fix` + `make test` — 最終検証
 
 **触らない**:
 
@@ -50,7 +50,7 @@
 
 書き込み前に確認:
 
-1. `docs/spec/<feature>/usecase.md` 存在 + パース可
+1. `docs/spec/usecase/<pkgpath>.md` 存在 + パース可
 2. spec の各 `calls:` 参照:
    - `<aggregate>.Repository.<Method>` → domain Repository IF に存在
    - `<aggregate>.<BehaviorMethod>` or `<aggregate>.New` → domain に存在
@@ -63,14 +63,14 @@
 
 `ask the user explicitly` 起動直後（`scaffold-endpoint` から context 提供時は除く）:
 
-- 質問: 「対象 feature 名 (kebab-case)」
-- フリーテキスト。`docs/spec/<feature>/usecase.md` として解決
+- 質問: 「対象 usecase パッケージパス（`internal/usecase/` 以下。例: `address`, `product/ranking`, `user/search`）」
+- フリーテキスト。`docs/spec/usecase/<pkgpath>.md` として解決 — spec のツリーはパッケージのツリーを写すので、対象パッケージと spec パスは同じ 1 つの回答である
 
 スタンドアロン代替: `--spec=<path>`
 
 ## Step 1. spec + 参考 context 読み込み
 
-1. `usecase.md` YAML を inventory にパース:
+1. usecase spec の YAML を inventory にパース:
    - `interface`: package, name, methods (name + signature)
    - `dtos`: (name, fields) リスト
    - `dependencies`: (name, type) リスト — boundary + Repository IF
@@ -115,7 +115,8 @@ subagent が観点を返さない場合は最小デフォルトで継続、警�
 
 1. `<package>_usecase.go`（interface + `//go:generate mockgen` + DTOs + struct + constructor + methods）
 2. `<package>_usecase_test.go`（gomock テスト、subagent 観点使用）
-3. `internal/di/module/usecase.go` 更新 — `usecase` の `fx.Provide(...)` に `<package>.New` 追加
+3. `internal/di/module/usecase.go` 更新 — `usecase` の `fx.Provide(...)` に `<package>.New` を追加。コンストラクタが `Deps` を受け取る場合は `provide<Package>Usecase` を追加
+4. `internal/di/module/usecase_test.go` 更新 — provider を足したときだけ
 
 実装ファイル convention:
 
@@ -125,6 +126,7 @@ subagent が観点を返さない場合は最小デフォルトで継続、警�
 - DTO は `type XxxDTO struct { ... }` を spec DTOs から
 - `type usecase struct { tracer observability.LayerTracer; <deps...> }` を spec Dependencies から
 - `func New(tf observability.TracerFactory, <deps...>) Usecase { return &usecase{tracer: tf.Usecase(), <init...>} }`
+  - 引数を `tf` も含めて数える。`docs/rules.md` の「Function Signature Rules」がコンストラクタに定める上限を超えるなら、代わりに `type Deps struct { <deps...>; Tracer observability.TracerFactory }` と `func New(deps Deps) Usecase` を書く。形は usecase README の「Naming / Structure」にある。provider で写し忘れたフィールドは、コンパイルが通ったまま nil になる。そのため provider にもテストが要る。
 - 各メソッド本体:
   - `ctx, endSpan := u.tracer.Start(ctx); defer endSpan()`
   - `tx_required: true` なら body を `u.txm.Do(ctx, func(ctx context.Context) error { ... })` で wrap
@@ -149,21 +151,23 @@ make gen-api
 
 ## Step 6. 検証
 
-```sh
-make fix
-make test
+変更したパッケージを一度ビルドする。整形は /commit、lint・テスト・カバレッジは CI に委ねる。ビルドに失敗したら範囲内で直し、直せなければ編集を保って失敗を報告する。
+
+```bash
+go build ./path/to/pkg/...
 ```
 
-`internal/usecase/<package>` のカバレッジ行確認。プロジェクト規約で 100% 目標。低下時は未到達 error / branch を特定して追加推奨。
+生成コードとテストを照合し、未検証のエラー経路や分岐を補う。usecase のカバレッジ目標は100%。
 
 失敗時: TODO + FB summary、自動 rollback なし。
 
-> **DI 検証（runtime）:** `go build` / `make test` は Fx グラフを構築しない — provider 欠落・`New` の未登録・コンストラクタのシグネチャ不整合は、コンパイル/テストではなく**アプリ起動時**に初めて失敗する。DI 登録（`fx.Provide(<package>.New)`）後はアプリが実際に起動するか確認する: `make serve` 稼働中なら保存で `air` が再ビルドするので、`api_server` のログが `[Fx] RUNNING`（"http server started"）に到達し、Fx の `provide` / `invoke` エラーが無いことを確認する。新規環境の注意: コンテナは **vendor モード**でビルドするため先に `make tidy-lib`（`vendor/` 生成）を実行する — 未生成だと Fx 実行前に `inconsistent vendoring` で失敗する。
+> **DI 検証（runtime）:** `go build` / `make go-test` は Fx グラフを構築しない — provider 欠落・`New` の未登録・コンストラクタのシグネチャ不整合は、コンパイル/テストではなく**アプリ起動時**に初めて失敗する。DI 登録（`<package>.New` またはその provider の `fx.Provide`）後はアプリが実際に起動するか確認する: `make dev-up` で起動中なら保存で `air` が再ビルドするので、`api_server` のログが `[Fx] RUNNING`（"http server started"）に到達し、Fx の `provide` / `invoke` エラーが無いことを確認する。新規環境の注意: コンテナは **vendor モード**でビルドするため先に `make tidy-lib`（`vendor/` 生成）を実行する — 未生成だと Fx 実行前に `inconsistent vendoring` で失敗する。
 
 ## Step 7. クロージング
 
 ```text
-<Package> usecase 層を生成しました。<N> ファイル作成 + DI 1 行追加、make test OK、coverage <X>%。
+<Package> usecase 層を生成しました。<N> ファイル作成 + DI 登録。
+コンパイルは確認しました。lint・テスト・カバレッジは CI で確認します。
 次は scaffold-controller で handler、または scaffold-endpoint で残層を続行できます。
 ```
 
@@ -173,7 +177,7 @@ commit しない。次の scaffold skill を起動しない。
 
 "Exception: Skill Execution" 緩和:
 
-- 書き込みスコープ: `internal/usecase/<package>/`（新規ディレクトリ）+ `internal/di/module/usecase.go`（1 行追加）
+- 書き込みスコープ: `internal/usecase/<package>/`（新規ディレクトリ）+ `internal/di/module/usecase.go`（登録。コンストラクタが `Deps` を受け取る場合は `fx.In` の構造体と provider も）+ `internal/di/module/usecase_test.go`（その provider のテスト）
 - 既存パッケージディレクトリあれば中断
 
 保護対象:
@@ -210,8 +214,8 @@ commit しない。次の scaffold skill を起動しない。
 - [ ] プラン表示 + `ask the user explicitly` 確認
 - [ ] 実装ファイル書き込み（interface / DTOs / struct / constructor / methods）
 - [ ] テストファイル書き込み（gomock セット + subagent 観点）
-- [ ] `internal/di/module/usecase.go` に新 `fx.Provide` 追加
+- [ ] `internal/di/module/usecase.go` に新 `fx.Provide` 追加。provider を足した場合は、フィールドの写しをテストで固定した
 - [ ] `make gen-api` 実行、mock ファイル存在確認
-- [ ] `make fix` + `make test` 実行、カバレッジ報告（または失敗時 TODO + FB）
+- [ ] 変更パッケージのビルド結果と、CI に委ねた項目を報告した。
 - [ ] commit / push なし
 - [ ] 最終サマリは日本語

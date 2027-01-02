@@ -1,0 +1,84 @@
+#!/bin/sh
+# 呼び出しを $STATE/calls へ記録する偽の go。知らない呼び出しは失敗させる。
+log() { { printf '%s' "$1"; shift; printf '[%s]' "$@"; printf '\036'; } >> "$STATE/calls"; }
+# USE_LOCKER があれば、呼ばれた時点で USE_SLOT の使用中のロックが在るかも、$STATE/uses へ記録する。
+[ -z "$USE_LOCKER" ] || env DBSLOT_TEST_SCHEMA_GEN=probe-slot "$USE_LOCKER" "$USE_SLOT" "go $*" >> "$STATE/uses"
+case "$1" in
+test) log "go LOCAL=$DB_NAME_LOCAL TEST=$DB_NAME_TEST" "$@"; exit 0 ;;
+list) echo pkg/a; exit 0 ;;
+clean | tool | fmt) exit 0 ;;
+env) (: >&9) 2>/dev/null && log "go with descriptor 9" "$@"; exit 0 ;;
+esac
+[ "$2" != ./scripts/app/realtime-reset ] || { log "go SUFFIX=$REALTIME_TABLE_SUFFIX" "$@"; exit 0; }
+if [ "$4" = infra-flag ]; then log "go SHARED=$GOBP_DB_SHARED_PROJECT" "$@"; else log go "$@"; fi
+[ "$1" = run ] || exit 97
+case "$2" in
+./scripts/agent/load-band) echo "GO_TEST_LOAD_ENV=''"; exit 0 ;;
+./scripts/toolchain/tool-image) echo tag; exit 0 ;;
+./cmd/) ;;
+./scripts/setup/remove-sample-api) [ "$3" = --dry-run ] || exit 97; exit 0 ;; # sample-api:line
+*) exit 97 ;;
+esac
+case "$3" in migrate-down | migrate-up | db-seed | fix-collation) exit 0 ;; db-slot) ;; *) exit 97 ;; esac
+sub=$4
+case "$sub" in
+env)
+	[ ! -e "$STATE/env-fails" ] || exit 1
+	cat "$STATE/env"
+	[ ! -e "$STATE/released-after-env" ] || mv "$STATE/env.released" "$STATE/env"
+	exit 0
+	;;
+stop | heartbeat) exit 0 ;;
+with-schema-gen)
+	. "$STATE/env"
+	[ -n "$SCHEMA_GEN_DB" ] || { echo "no schema-generation database" >&2; exit 1; }
+	shift 5
+	[ -z "$LOCKER" ] || exec env DBSLOT_TEST_SCHEMA_GEN=run "$LOCKER" "$@"
+	export SCHEMA_GEN_DB GOBP_SCHEMA_GEN_LOCK_FD=64
+	exec "$@"
+	;;
+require-schema-gen)
+	[ -z "$LOCKER" ] || exec env DBSLOT_TEST_SCHEMA_GEN=require "$LOCKER"
+	[ -z "$GOBP_SCHEMA_GEN_LOCK_FD" ] || exit 0; echo "lock not held" >&2; exit 1
+	;;
+infra-flag)
+	[ ! -e "$STATE/env-fails" ] || exit 1
+	. "$STATE/env"
+	[ ! -e "$STATE/others-in-use" ] || INFRA_NO_RECREATE=--no-recreate
+	echo "$INFRA_NO_RECREATE"
+	exit 0
+	;;
+release) [ ! -e "$STATE/release-fails" ] || exit 1; mv "$STATE/env.released" "$STATE/env"; rm -f .gobp-db-slot; exit 0 ;;
+acquire) mv "$STATE/env.acquired" "$STATE/env"; mv "$STATE/slot.acquired" .gobp-db-slot; exit 0 ;;
+require-owner) ;;
+hold-slot)
+	[ "$5 $6" = "--fd 9" ] || exit 97
+	(: >&9) 2>/dev/null || { echo "descriptor 9 is closed" >&2; exit 1; }
+	[ -z "$USE_LOCKER" ] || env DBSLOT_TEST_SCHEMA_GEN=share-slot "$USE_LOCKER" 9 || exit 1
+	shift 2
+	;;
+*) exit 97 ;;
+esac
+. "$STATE/env"
+shift 4
+named= db= role=
+while [ $# -gt 0 ]; do
+	case "$1" in
+	--db) named=1; db=$2; shift ;;
+	--role) role=$2; shift ;;
+	--allow-no-git) ;;
+	*) exit 97 ;;
+	esac
+	shift
+done
+[ -n "$named" ] || { [ -n "$DB_LOCAL" ]; exit; }
+if [ ! -e "$STATE/deny-named" ] && [ -n "$db" ]; then
+	case "$role" in
+	local) [ "$db" != "$DB_LOCAL" ] || exit 0 ;;
+	test) [ "$db" != "$DB_TEST" ] || exit 0 ;;
+	"") for owned in "$DB_LOCAL" "$DB_TEST" "$SCHEMA_GEN_DB"; do [ "$db" != "$owned" ] || exit 0; done ;;
+	*) exit 97 ;;
+	esac
+fi
+echo "not owned: $db" >&2
+exit 1

@@ -4,15 +4,22 @@ package purchase
 import (
 	"context"
 
+	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/domain/lexicon/money"
 	"go-boilerplate/internal/domain/purchase"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
+	"go-boilerplate/internal/infrastructure/rdb/daoexpr"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/pgerror"
-	"go-boilerplate/internal/infrastructure/rdb/sqlc/gen"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/pkg/safecast"
 	"go-boilerplate/pkg/uuid"
 	"go-boilerplate/pkg/xerrors"
+
+	"gorm.io/gen"
+	"gorm.io/gen/field"
+	"gorm.io/gorm/clause"
 )
 
 type repository struct {
@@ -31,97 +38,74 @@ func New(
 	}
 }
 
-// FindByID は、購入本体と明細の 2 クエリでロックを取らずに読み出し、集約として再構築します
-// （ロックを取る LockByCode との対）。存在しない場合は NotFound を返します。
+// Create は、購入本体を登録してから明細を登録します。
+func (r *repository) Create(ctx context.Context, p *purchase.Purchase) error {
+	ctx, endSpan := r.tracer.Start(ctx)
+	defer endSpan()
+
+	statusCode, err := safecast.IntToInt16(p.StatusCode())
+	if err != nil {
+		return xerrors.Wrap(err, "invalid purchase status code")
+	}
+
+	q := query.Use(driver.Gorm(ctx, r.db))
+	err = q.Purchase.WithContext(driver.WithQueryName(ctx, "purchase.create")).
+		Clauses(daoexpr.ValueFrom(q.Purchase.StatusID, q.PurchaseStatus.WithContext(ctx).
+			Select(q.PurchaseStatus.ID).
+			Where(q.PurchaseStatus.Code.Eq(statusCode)))).
+		Omit(
+			q.Purchase.OrderedAt, q.Purchase.PaidAt, q.Purchase.CanceledAt, q.Purchase.ShippedAt, q.Purchase.DeliveredAt,
+			q.Purchase.CreatedAt, q.Purchase.UpdatedAt,
+		).
+		Create(&model.Purchase{
+			ID:             p.ID(),
+			Code:           p.Code(),
+			UserID:         p.UserID(),
+			SubtotalAmount: int64(p.SubtotalAmount()),
+			TaxAmount:      int64(p.TaxAmount()),
+			ShippingFee:    int64(p.ShippingFee()),
+			TotalAmount:    int64(p.TotalAmount()),
+			CouponID:       p.CouponID(),
+			DiscountAmount: int64(p.DiscountAmount()),
+		})
+	if err != nil {
+		return pgerror.NormalizeError(err)
+	}
+
+	return r.insertDetails(ctx, p)
+}
+
+// FindByID は、ロックを取らずに購入本体と明細を読み出し、集約として再構築します。
+// 存在しない場合は NotFound を返します。
 func (r *repository) FindByID(ctx context.Context, id uuid.UUID) (*purchase.Purchase, error) {
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, r.db))
-
-	row, err := db.GetPurchaseByID(ctx, id)
-	if err != nil {
-		return nil, pgerror.NormalizeError(err)
-	}
-
-	detailRows, err := db.ListPurchaseDetailsByPurchaseID(ctx, id)
-	if err != nil {
-		return nil, pgerror.NormalizeError(err)
-	}
-
-	details, err := toPurchaseDetails(detailRows)
+	row, err := r.loadPurchaseWithDetails(ctx, id)
 	if err != nil {
 		return nil, err
 	}
 
-	p := row.Purchases
-	entity, err := purchase.Reconstruct(p.ID, purchase.Attributes{
-		Code:           p.Code,
-		UserID:         p.UserID,
-		StatusID:       p.StatusID,
-		StatusCode:     int(row.StatusCode),
-		SubtotalAmount: int(p.SubtotalAmount),
-		TaxAmount:      int(p.TaxAmount),
-		ShippingFee:    int(p.ShippingFee),
-		TotalAmount:    int(p.TotalAmount),
-		Details:        details,
-		OrderedAt:      p.OrderedAt,
-		PaidAt:         p.PaidAt,
-		CanceledAt:     p.CanceledAt,
-		ShippedAt:      p.ShippedAt,
-		DeliveredAt:    p.DeliveredAt,
-	})
-	if err != nil {
-		return nil, pgerror.NormalizeReconstructError(err)
-	}
-	return entity, nil
+	return rowToPurchase(row)
 }
 
-// LockByCode は、購入コードで引いた購入行のみ悲観ロック（FOR UPDATE OF p）して明細込みで再構築し返します。
-// 存在しない場合は NotFound を返します。ロックが守る状態遷移の意味は
-// internal/domain/purchase.Repository の LockByCode を参照。
+// LockByCode は、購入コードで特定した購入行だけを悲観ロックし、明細込みで再構築して返します。
+// 存在しない場合は NotFound を返します。
 func (r *repository) LockByCode(ctx context.Context, code string) (*purchase.Purchase, error) {
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, r.db))
-
-	row, err := db.LockPurchaseByCode(ctx, code)
+	q := query.Use(driver.Gorm(ctx, r.db))
+	row, err := q.Purchase.WithContext(driver.WithQueryName(ctx, "purchase.lock_by_code")).
+		Preload(q.Purchase.Status, q.Purchase.Details.Order(q.PurchaseDetail.ID)).
+		Where(q.Purchase.Code.Eq(code)).
+		Clauses(clause.Locking{Strength: "UPDATE"}).
+		Take()
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
 
-	detailRows, err := db.ListPurchaseDetailsByPurchaseID(ctx, row.Purchases.ID)
-	if err != nil {
-		return nil, pgerror.NormalizeError(err)
-	}
-
-	details, err := toPurchaseDetails(detailRows)
-	if err != nil {
-		return nil, err
-	}
-
-	p := row.Purchases
-	entity, err := purchase.Reconstruct(p.ID, purchase.Attributes{
-		Code:           p.Code,
-		UserID:         p.UserID,
-		StatusID:       p.StatusID,
-		StatusCode:     int(row.StatusCode),
-		SubtotalAmount: int(p.SubtotalAmount),
-		TaxAmount:      int(p.TaxAmount),
-		ShippingFee:    int(p.ShippingFee),
-		TotalAmount:    int(p.TotalAmount),
-		Details:        details,
-		OrderedAt:      p.OrderedAt,
-		PaidAt:         p.PaidAt,
-		CanceledAt:     p.CanceledAt,
-		ShippedAt:      p.ShippedAt,
-		DeliveredAt:    p.DeliveredAt,
-	})
-	if err != nil {
-		return nil, pgerror.NormalizeReconstructError(err)
-	}
-	return entity, nil
+	return rowToPurchase(row)
 }
 
 // UpdatePaid は、購入の状態更新（status_id / paid_at）を渡された tx 内で実行します。
@@ -134,21 +118,24 @@ func (r *repository) UpdatePaid(ctx context.Context, p *purchase.Purchase) error
 		return xerrors.Wrap(err, "invalid purchase status code")
 	}
 
-	db := gen.New(driver.New(ctx, r.db))
-	if err := db.UpdatePurchasePaid(ctx, &gen.UpdatePurchasePaidParams{
-		StatusCode: statusCode,
-		PaidAt:     p.PaidAt(),
-		ID:         p.ID(),
-	}); err != nil {
-		return pgerror.NormalizeError(err)
-	}
-	return nil
+	q := query.Use(driver.Gorm(ctx, r.db))
+	_, err = q.Purchase.WithContext(driver.WithQueryName(ctx, "purchase.update_paid")).
+		Where(q.Purchase.ID.Eq(p.ID())).
+		UpdateSimple(
+			q.Purchase.Columns(q.Purchase.StatusID).Set(
+				q.PurchaseStatus.WithContext(ctx).Select(q.PurchaseStatus.ID).Where(q.PurchaseStatus.Code.Eq(statusCode)),
+			),
+			daoexpr.ValueOrNull(q.Purchase.PaidAt, p.PaidAt()),
+			q.Purchase.UpdatedAt.SetCol(field.NewTime("", "").Now()),
+		)
+
+	return pgerror.NormalizeError(err)
 }
 
 // UpdateShipped は、購入の状態更新（status_id / shipped_at）を渡された tx 内で実行します。
 // status_id は seed の UUID を焼き込まず purchase_statuses.code から解決します（FindShippable の絞り込みも同じ方針）。
-// 遷移可否のガードは持たず、対象行が呼び出し側で FOR UPDATE 取得・検証済みであること
-// （ドメインが遷移の source of truth）に依存します（UpdateDelivered も同じ）。
+// 遷移ガードを持たない理由は docs/spec/domain/purchase.md の Repository Methods > UpdateShipped を参照
+// （UpdateDelivered / UpdateCancelled も同じ）。
 func (r *repository) UpdateShipped(ctx context.Context, p *purchase.Purchase) error {
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
@@ -158,15 +145,18 @@ func (r *repository) UpdateShipped(ctx context.Context, p *purchase.Purchase) er
 		return xerrors.Wrap(err, "invalid purchase status code")
 	}
 
-	db := gen.New(driver.New(ctx, r.db))
-	if err := db.UpdatePurchaseShipped(ctx, &gen.UpdatePurchaseShippedParams{
-		StatusCode: statusCode,
-		ShippedAt:  p.ShippedAt(),
-		ID:         p.ID(),
-	}); err != nil {
-		return pgerror.NormalizeError(err)
-	}
-	return nil
+	q := query.Use(driver.Gorm(ctx, r.db))
+	_, err = q.Purchase.WithContext(driver.WithQueryName(ctx, "purchase.update_shipped")).
+		Where(q.Purchase.ID.Eq(p.ID())).
+		UpdateSimple(
+			q.Purchase.Columns(q.Purchase.StatusID).Set(
+				q.PurchaseStatus.WithContext(ctx).Select(q.PurchaseStatus.ID).Where(q.PurchaseStatus.Code.Eq(statusCode)),
+			),
+			daoexpr.ValueOrNull(q.Purchase.ShippedAt, p.ShippedAt()),
+			q.Purchase.UpdatedAt.SetCol(field.NewTime("", "").Now()),
+		)
+
+	return pgerror.NormalizeError(err)
 }
 
 // UpdateDelivered は、購入の状態更新（status_id / delivered_at）を渡された tx 内で実行します。
@@ -180,21 +170,46 @@ func (r *repository) UpdateDelivered(ctx context.Context, p *purchase.Purchase) 
 		return xerrors.Wrap(err, "invalid purchase status code")
 	}
 
-	db := gen.New(driver.New(ctx, r.db))
-	if err := db.UpdatePurchaseDelivered(ctx, &gen.UpdatePurchaseDeliveredParams{
-		StatusCode:  statusCode,
-		DeliveredAt: p.DeliveredAt(),
-		ID:          p.ID(),
-	}); err != nil {
-		return pgerror.NormalizeError(err)
-	}
-	return nil
+	q := query.Use(driver.Gorm(ctx, r.db))
+	_, err = q.Purchase.WithContext(driver.WithQueryName(ctx, "purchase.update_delivered")).
+		Where(q.Purchase.ID.Eq(p.ID())).
+		UpdateSimple(
+			q.Purchase.Columns(q.Purchase.StatusID).Set(
+				q.PurchaseStatus.WithContext(ctx).Select(q.PurchaseStatus.ID).Where(q.PurchaseStatus.Code.Eq(statusCode)),
+			),
+			daoexpr.ValueOrNull(q.Purchase.DeliveredAt, p.DeliveredAt()),
+			q.Purchase.UpdatedAt.SetCol(field.NewTime("", "").Now()),
+		)
+
+	return pgerror.NormalizeError(err)
 }
 
-// FindShippable は、発送可能な購入を注文日時の古い順（同時刻は ID 昇順）で最大 limit 件、
-// 明細込みで再構築して返します。
-//
-// status_id の絞り込み方針は UpdateShipped を参照。
+// UpdateCancelled は、購入の状態更新（status_id / canceled_at）を渡された tx 内で実行します。
+// status_id の解決方針・遷移ガードの扱いは UpdateShipped を参照。
+func (r *repository) UpdateCancelled(ctx context.Context, p *purchase.Purchase) error {
+	ctx, endSpan := r.tracer.Start(ctx)
+	defer endSpan()
+
+	statusCode, err := safecast.IntToInt16(p.StatusCode())
+	if err != nil {
+		return xerrors.Wrap(err, "invalid purchase status code")
+	}
+
+	q := query.Use(driver.Gorm(ctx, r.db))
+	_, err = q.Purchase.WithContext(driver.WithQueryName(ctx, "purchase.update_canceled")).
+		Where(q.Purchase.ID.Eq(p.ID())).
+		UpdateSimple(
+			q.Purchase.Columns(q.Purchase.StatusID).Set(
+				q.PurchaseStatus.WithContext(ctx).Select(q.PurchaseStatus.ID).Where(q.PurchaseStatus.Code.Eq(statusCode)),
+			),
+			daoexpr.ValueOrNull(q.Purchase.CanceledAt, p.CanceledAt()),
+			q.Purchase.UpdatedAt.SetCol(field.NewTime("", "").Now()),
+		)
+
+	return pgerror.NormalizeError(err)
+}
+
+// FindShippable は、発送可能な購入を注文日時の古い順（同時刻は購入 ID 昇順）に、明細込みで最大 limit 件返します。
 func (r *repository) FindShippable(ctx context.Context, limit int32) (purchase.Purchases, error) {
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
@@ -203,98 +218,44 @@ func (r *repository) FindShippable(ctx context.Context, limit int32) (purchase.P
 	if err != nil {
 		return nil, xerrors.Wrap(err, "invalid purchase status code")
 	}
-
-	db := gen.New(driver.New(ctx, r.db))
-
-	rows, err := db.ListShippablePurchases(ctx, &gen.ListShippablePurchasesParams{
-		StatusCode: statusCode,
-		LimitParam: limit,
-	})
-	if err != nil {
-		return nil, pgerror.NormalizeError(err)
-	}
-	if len(rows) == 0 {
-		return purchase.Purchases{}, nil
-	}
-
-	ids := make([]uuid.UUID, len(rows))
-	for i, row := range rows {
-		ids[i] = row.Purchases.ID
-	}
-
-	detailRows, err := db.ListPurchaseDetailsByPurchaseIDs(ctx, ids)
-	if err != nil {
-		return nil, pgerror.NormalizeError(err)
-	}
-
-	detailsByPurchaseID, err := groupPurchaseDetails(detailRows)
-	if err != nil {
+	if err = checkLimit(ctx, limit); err != nil {
 		return nil, err
 	}
 
+	q := query.Use(driver.Gorm(ctx, r.db))
+	rows, err := q.Purchase.WithContext(driver.WithQueryName(ctx, "purchase.find_shippable")).
+		Joins(q.Purchase.Status).
+		Preload(q.Purchase.Details.Order(q.PurchaseDetail.PurchaseID, q.PurchaseDetail.ID)).
+		Where(gen.Exists(q.PurchaseStatus.WithContext(ctx).
+			Select(q.PurchaseStatus.ID).
+			Where(q.PurchaseStatus.ID.EqCol(q.Purchase.StatusID), q.PurchaseStatus.Code.Eq(statusCode)))).
+		Order(q.Purchase.OrderedAt, q.Purchase.ID).
+		Limit(int(limit)).
+		Find()
+	if err != nil {
+		return nil, pgerror.NormalizeError(err)
+	}
 	purchases := make(purchase.Purchases, len(rows))
 	for i, row := range rows {
-		p := row.Purchases
-		entity, rerr := purchase.Reconstruct(p.ID, purchase.Attributes{
-			Code:           p.Code,
-			UserID:         p.UserID,
-			StatusID:       p.StatusID,
-			StatusCode:     int(row.StatusCode),
-			SubtotalAmount: int(p.SubtotalAmount),
-			TaxAmount:      int(p.TaxAmount),
-			ShippingFee:    int(p.ShippingFee),
-			TotalAmount:    int(p.TotalAmount),
-			Details:        detailsByPurchaseID[p.ID],
-			OrderedAt:      p.OrderedAt,
-			PaidAt:         p.PaidAt,
-			CanceledAt:     p.CanceledAt,
-			ShippedAt:      p.ShippedAt,
-			DeliveredAt:    p.DeliveredAt,
-		})
+		entity, rerr := rowToPurchase(row)
 		if rerr != nil {
-			return nil, pgerror.NormalizeReconstructError(rerr)
+			return nil, rerr
 		}
 		purchases[i] = entity
 	}
 	return purchases, nil
 }
 
-// groupPurchaseDetails は、複数購入分の明細行を購入 ID ごとにまとめます。
-// 各購入内の並びは取得順（明細 ID 昇順）を保ちます。
-func groupPurchaseDetails(
-	detailRows []*gen.ListPurchaseDetailsByPurchaseIDsRow,
-) (map[uuid.UUID][]purchase.PurchaseDetail, error) {
-	grouped := make(map[uuid.UUID][]purchase.PurchaseDetail)
-	for _, dr := range detailRows {
-		d := dr.PurchaseDetails
-		detail, err := toPurchaseDetail(d)
-		if err != nil {
-			return nil, err
-		}
-		grouped[d.PurchaseID] = append(grouped[d.PurchaseID], detail)
-	}
-	return grouped, nil
-}
-
-// FindDetailByID は、ID から購入詳細（読み取りモデル）を明細込みで取得します。ステータス名は
-// 購入ステータスマスタとの結合で解決します。存在しない場合は NotFound を返します。
+// FindDetailByID は、ID から購入詳細を明細とステータス名付きで返します。存在しない場合は NotFound を返します。
 func (r *repository) FindDetailByID(ctx context.Context, id uuid.UUID) (*purchase.Detail, error) {
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, r.db))
-
-	row, err := db.GetPurchaseDetailByID(ctx, id)
+	row, err := r.loadPurchaseWithDetails(ctx, id)
 	if err != nil {
-		return nil, pgerror.NormalizeError(err)
+		return nil, err
 	}
-
-	detailRows, err := db.ListPurchaseDetailsByPurchaseID(ctx, id)
-	if err != nil {
-		return nil, pgerror.NormalizeError(err)
-	}
-
-	details, err := toPurchaseDetails(detailRows)
+	details, err := rowsToPurchaseDetails(row.Details)
 	if err != nil {
 		return nil, err
 	}
@@ -304,9 +265,11 @@ func (r *repository) FindDetailByID(ctx context.Context, id uuid.UUID) (*purchas
 		Code:           row.Code,
 		UserID:         row.UserID,
 		StatusID:       row.StatusID,
-		StatusCode:     int(row.StatusCode),
-		StatusName:     row.StatusName,
+		StatusCode:     int(row.Status.Code),
+		StatusName:     row.Status.Name,
 		SubtotalAmount: int(row.SubtotalAmount),
+		CouponID:       row.CouponID,
+		DiscountAmount: int(row.DiscountAmount),
 		TaxAmount:      int(row.TaxAmount),
 		ShippingFee:    int(row.ShippingFee),
 		TotalAmount:    int(row.TotalAmount),
@@ -319,8 +282,8 @@ func (r *repository) FindDetailByID(ctx context.Context, id uuid.UUID) (*purchas
 	}, nil
 }
 
-// toPurchaseDetail は、明細行 1 件を購入明細の値オブジェクトへ変換します。単価は価格スケール（ドル decimal）です。
-func toPurchaseDetail(d gen.PurchaseDetails) (purchase.PurchaseDetail, error) {
+// rowToPurchaseDetail は、明細行 1 件を購入明細の値オブジェクトへ変換します。単価は価格スケール（ドル decimal）です。
+func rowToPurchaseDetail(d *model.PurchaseDetail) (purchase.PurchaseDetail, error) {
 	unitPrice, err := money.NewPrice(d.UnitPrice)
 	if err != nil {
 		return purchase.PurchaseDetail{}, pgerror.NormalizeReconstructError(err)
@@ -332,11 +295,10 @@ func toPurchaseDetail(d gen.PurchaseDetails) (purchase.PurchaseDetail, error) {
 	}), nil
 }
 
-// toPurchaseDetails は、購入 1 件分の明細行を購入明細の値オブジェクトへ変換します。
-func toPurchaseDetails(detailRows []*gen.ListPurchaseDetailsByPurchaseIDRow) ([]purchase.PurchaseDetail, error) {
-	details := make([]purchase.PurchaseDetail, len(detailRows))
-	for i, dr := range detailRows {
-		detail, err := toPurchaseDetail(dr.PurchaseDetails)
+func rowsToPurchaseDetails(rows []*model.PurchaseDetail) ([]purchase.PurchaseDetail, error) {
+	details := make([]purchase.PurchaseDetail, len(rows))
+	for i, row := range rows {
+		detail, err := rowToPurchaseDetail(row)
 		if err != nil {
 			return nil, err
 		}
@@ -345,39 +307,138 @@ func toPurchaseDetails(detailRows []*gen.ListPurchaseDetailsByPurchaseIDRow) ([]
 	return details, nil
 }
 
-// FindStatusesByUserID は、指定ユーザーの購入が取っているステータスを重複なく取得します。
-// 進行中かどうかでは絞り込まず、code は purchase_statuses との結合で解決してドメインの値へ復元します。
+// FindStatusesByUserID は、指定ユーザーの購入が取っているステータスを重複なく返します。
+// 進行中かどうかでは絞り込みません。
 func (r *repository) FindStatusesByUserID(ctx context.Context, userID uuid.UUID) ([]purchase.Status, error) {
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, r.db))
-	codes, err := db.SelectPurchaseStatusCodesByUserID(ctx, userID)
+	q := query.Use(driver.Gorm(ctx, r.db))
+	rows, err := q.PurchaseStatus.WithContext(driver.WithQueryName(ctx, "purchase.find_statuses_by_user_id")).
+		Where(gen.Exists(q.Purchase.WithContext(ctx).
+			Select(q.Purchase.ID).
+			Where(q.Purchase.StatusID.EqCol(q.PurchaseStatus.ID), q.Purchase.UserID.Eq(userID)))).
+		Find()
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
 
-	statuses := make([]purchase.Status, len(codes))
-	for i, code := range codes {
-		status, serr := purchase.NewStatus(int(code))
-		if serr != nil {
-			return nil, serr
+	return rowsToStatuses(rows)
+}
+
+// FindUserIDsWithPurchases は、与えたユーザー ID のうち、購入を 1 件以上持つものを重複なく返します。
+func (r *repository) FindUserIDsWithPurchases(ctx context.Context, userIDs []uuid.UUID) ([]uuid.UUID, error) {
+	ctx, endSpan := r.tracer.Start(ctx)
+	defer endSpan()
+
+	q := query.Use(driver.Gorm(ctx, r.db))
+	ids := make([]uuid.UUID, 0)
+	err := q.Purchase.WithContext(driver.WithQueryName(ctx, "purchase.find_user_ids_with_purchases")).
+		Distinct(q.Purchase.UserID).
+		Where(daoexpr.EqAny(q.Purchase.UserID, userIDs)).
+		Scan(&ids)
+	if err != nil {
+		return nil, pgerror.NormalizeError(err)
+	}
+
+	return ids, nil
+}
+
+func (r *repository) insertDetails(ctx context.Context, p *purchase.Purchase) error {
+	details := p.Details()
+	rows := make([]*model.PurchaseDetail, len(details))
+	for i, d := range details {
+		quantity, err := safecast.IntToInt32(d.Quantity())
+		if err != nil {
+			return xerrors.Wrap(err, "invalid purchase detail quantity")
+		}
+		rows[i] = &model.PurchaseDetail{
+			ID:         d.ID(),
+			PurchaseID: p.ID(),
+			ProductID:  d.ProductID(),
+			Quantity:   quantity,
+			UnitPrice:  d.UnitPrice().Decimal(),
+		}
+	}
+
+	q := query.Use(driver.Gorm(ctx, r.db))
+	err := q.PurchaseDetail.WithContext(driver.WithQueryName(ctx, "purchase.create_details")).
+		Omit(q.PurchaseDetail.CreatedAt, q.PurchaseDetail.UpdatedAt).
+		Create(rows...)
+	if err != nil {
+		return pgerror.NormalizeError(err)
+	}
+
+	return nil
+}
+
+func (r *repository) loadPurchaseWithDetails(ctx context.Context, id uuid.UUID) (*model.Purchase, error) {
+	q := query.Use(driver.Gorm(ctx, r.db))
+	row, err := q.Purchase.WithContext(driver.WithQueryName(ctx, "purchase.find_with_details_by_id")).
+		Joins(q.Purchase.Status).
+		Preload(q.Purchase.Details.Order(q.PurchaseDetail.ID)).
+		Where(q.Purchase.ID.Eq(id)).
+		Take()
+	if err != nil {
+		return nil, pgerror.NormalizeError(err)
+	}
+	if row.Status == nil {
+		return nil, xerrors.Wrap(apperror.ErrInternal, "required purchase status is missing")
+	}
+
+	return row, nil
+}
+
+func rowToPurchase(row *model.Purchase) (*purchase.Purchase, error) {
+	details, err := rowsToPurchaseDetails(row.Details)
+	if err != nil {
+		return nil, err
+	}
+	if row.Status == nil {
+		return nil, xerrors.Wrap(apperror.ErrInternal, "required purchase status is missing")
+	}
+	entity, err := purchase.Reconstruct(row.ID, purchase.Attributes{
+		Code:           row.Code,
+		UserID:         row.UserID,
+		StatusID:       row.StatusID,
+		StatusCode:     int(row.Status.Code),
+		SubtotalAmount: int(row.SubtotalAmount),
+		CouponID:       row.CouponID,
+		DiscountAmount: int(row.DiscountAmount),
+		TaxAmount:      int(row.TaxAmount),
+		ShippingFee:    int(row.ShippingFee),
+		TotalAmount:    int(row.TotalAmount),
+		Details:        details,
+		OrderedAt:      row.OrderedAt,
+		PaidAt:         row.PaidAt,
+		CanceledAt:     row.CanceledAt,
+		ShippedAt:      row.ShippedAt,
+		DeliveredAt:    row.DeliveredAt,
+	})
+	if err != nil {
+		return nil, pgerror.NormalizeReconstructError(err)
+	}
+	return entity, nil
+}
+
+func rowsToStatuses(rows []*model.PurchaseStatus) ([]purchase.Status, error) {
+	statuses := make([]purchase.Status, len(rows))
+	for i, row := range rows {
+		status, err := purchase.NewStatus(int(row.Code))
+		if err != nil {
+			return nil, err
 		}
 		statuses[i] = status
 	}
 	return statuses, nil
 }
 
-// FindUserIDsWithPurchases は、purchases に 1 件以上の行を持つ user_id を重複排除して返します。
-// ステータスでは絞り込まず、users とは結合しません（集約をまたぐ結合を避けるため ID 群の照会に切り出しています）。
-func (r *repository) FindUserIDsWithPurchases(ctx context.Context, userIDs []uuid.UUID) ([]uuid.UUID, error) {
-	ctx, endSpan := r.tracer.Start(ctx)
-	defer endSpan()
-
-	db := gen.New(driver.New(ctx, r.db))
-	ids, err := db.ListUserIDsWithPurchases(ctx, userIDs)
-	if err != nil {
-		return nil, pgerror.NormalizeError(err)
+func checkLimit(ctx context.Context, limit int32) error {
+	if limit >= 0 {
+		return nil
 	}
-	return ids, nil
+	if err := ctx.Err(); err != nil {
+		return pgerror.NormalizeError(err)
+	}
+	return xerrors.Wrap(apperror.ErrInternal, "limit must not be negative")
 }

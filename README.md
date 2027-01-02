@@ -1,13 +1,11 @@
 # go-boilerplate
 
-![Go Version](https://img.shields.io/github/go-mod/go-version/Tomy-ch/go-boilerplate)
-![License](https://img.shields.io/github/license/Tomy-ch/go-boilerplate)
-
-English | [日本語](README.ja.md)
+![Go Version](https://img.shields.io/github/go-mod/go-version/CompBaseline/go-boilerplate)
+![License](https://img.shields.io/github/license/CompBaseline/go-boilerplate)
 
 A backend base project built with **Golang × Echo × OpenAPI × PostgreSQL × Onion Architecture**.
 
-It integrates widely used OSS — `uber/fx` (DI), `sqlc` (type-safe SQL), `golang-migrate`
+It integrates widely used OSS — `uber/fx` (DI), GORM Gen (typed queries), `golang-migrate`
 (migrations), `oapi-codegen` (OpenAPI codegen) and OpenTelemetry — into a **contract-driven,
 type-safe, layered backend** with production-grade concerns (background processing,
 reliability, observability) already wired.
@@ -82,7 +80,7 @@ Docker bind-mount performance all depend on POSIX shells and Linux paths).
 Starting from a clean machine (mise not yet installed):
 
 ```bash
-git clone https://github.com/Tomy-ch/go-boilerplate.git
+git clone https://github.com/CompBaseline/go-boilerplate.git
 cd go-boilerplate
 
 # 1. Install mise (https://mise.jdx.dev/getting-started.html), then activate it in your
@@ -96,9 +94,11 @@ make install-tools
 make activate-tools
 
 # 3. Start locally (API + PostgreSQL + otel-lgtm) and initialize the DBs.
+make vendor-sync
+make infra-up
+make db-init
 make serve
 make tools
-make db-init
 ```
 
 `make serve` starts the API on <http://localhost:8080> and Grafana on <http://localhost:3000>.
@@ -107,13 +107,12 @@ Full setup (incl. module localization) is in
 [.makefiles/README.md](.makefiles/README.md). Worker / relay / job entry points are
 `make worker`, `make outbox-relay`, `make job`.
 
-> **`mise` is the single source of truth for tool & runtime versions.** Every version (Go,
-> `golangci-lint`, `sqlc`, `oapi-codegen`, `mockgen`, `lefthook`, …) is pinned in
-> [`mise.toml`](mise.toml); the Dockerfiles, the local installer, and CI all install from that
-> same file via `mise install <tool>`, so local and CI stay identical. `make sync-versions`
-> propagates it to `go.mod` and the Dockerfile `FROM` lines. Tools published to PyPI are the one
-> exception: they are declared and hash-locked in [`python/`](python/README.md), since a version
-> pin alone would leave their dependencies unpinned.
+> **mise pins the tool and runtime versions.** `mise install` uses [`mise.toml`](mise.toml)
+> for the host toolchain. Docker and CI use the `tool` environment, which also loads
+> [`mise.tool.toml`](mise.tool.toml). Use `mise --env tool install` to install that combined
+> tool set explicitly. `make sync-versions` propagates the runtime pins in `mise.toml` to
+> `go.mod` and the Dockerfile `FROM` lines. PyPI tools are declared and hash-locked in
+> [`python/`](python/README.md) to pin their transitive dependencies.
 
 ## Example API
 
@@ -163,16 +162,16 @@ a pull request.
 
 | Step | Command | Notes |
 | --- | --- | --- |
-| Generate | `make gen` | OpenAPI → server code / mocks, SQL → type-safe Go, then the docs. Generated files are never hand-edited; CI regenerates and fails on a diff. |
-| Auto-fix | `make fix` | Go formatting and lint auto-fix. `make md-fix` / `make sql-fix` for Markdown and SQL. |
-| Static analysis | `make lint` | golangci-lint, including the depguard rules that make the layer boundaries a build error. |
-| Test | `make test` | Go tests with coverage. Run `make db-init` first — the suite expects a DB that is migrated **and** seeded. |
+| Generate | `make gen` | OpenAPI → server code / mocks, migrated schema → models and DAO, then the docs. Generated files are never hand-edited; CI regenerates and fails on a diff. |
+| Auto-fix | `make go-fix` | Go formatting and lint auto-fix. `make md-fix` / `make sql-fix` for Markdown and SQL. |
+| Static analysis | `make go-lint` | golangci-lint, including the depguard rules that make the layer boundaries a build error. |
+| Test | `make go-test` | Go tests with coverage. Run `make db-init` first — the suite expects a DB that is migrated **and** seeded. |
 
 What is checked mechanically, so review does not have to:
 
 - **Layer boundaries** — depguard rejects a forbidden import, and `internal/architest` asserts the structural rules as ordinary tests
-- **Contract-first** — the OpenAPI document and the SQL files are the inputs; CI fails when a committed generated artifact differs from what regeneration produces
-- **Commit hygiene** — lefthook runs the gates on `pre-commit` / `commit-msg` / `pre-push`, and how much runs locally is sized from the number of open worktrees, with everything deferred re-run identically in CI ([load bands](.makefiles/README.md))
+- **Contract-first** — the OpenAPI document and the SQL migrations are the inputs; CI fails when a committed generated artifact differs from what regeneration produces
+- **Commit hygiene** — lefthook stops only what is too late to fix after a push (commit messages, secrets, unpinned actions, jobs without an egress limit); every other check runs in CI ([ADR-0093](docs/adr/0093-local-hooks-irreversible-only.md))
 
 Conventions: [docs/development-flow.md](docs/development-flow.md) ·
 [docs/testing-conventions.md](docs/testing-conventions.md) ·
@@ -252,7 +251,7 @@ and live there.
 The read and write sides are asymmetric on purpose, which is why only one of them has an arrow
 into the domain: `QueryService` returns DTOs and never touches a domain type, whereas
 `CommandService` receives the decided aggregate. The discriminator between all three is in
-[ADR-0032 (lightweight-cqrs)](docs/adr/0032-lightweight-cqrs.md).
+[ADR-0034 (lightweight-cqrs)](docs/adr/0034-lightweight-cqrs.md).
 
 Boundaries are enforced in CI (`golangci-lint` depguard), not just documented. Full detail:
 [docs/architecture.md](docs/architecture.md) and [docs/rules.md](docs/rules.md).
@@ -294,14 +293,14 @@ The source of truth lives close to the code. Start here and follow the link that
 ### Contracts, data & tooling
 
 - [openapi/README.md](openapi/README.md) — API contracts (OpenAPI-first)
-- [database/README.md](database/README.md) — migrations & SQL (sqlc)
+- [database/README.md](database/README.md) — migrations, seed data, operational SQL & schema dump
 - [storage/README.md](storage/README.md) — object-storage seed content (directory layout = key layout)
 - [env/README.md](env/README.md) — environment variables (embedded per-environment)
 - [.makefiles/README.md](.makefiles/README.md) — every `make` target
 - [docker/README.md](docker/README.md) — images, compose profiles, single-container operation
 - [scripts/README.md](scripts/README.md) — utility scripts & repository gates (codegen, docs, versioning, supply-chain pins, setup)
 - [python/README.md](python/README.md) — PyPI-published CLI tools, declared and hash-locked
-- [docs-viewer/README.md](docs-viewer/README.md) — documentation portal frontend (renders the generated `docs/portal/docs.json`)
+- [docs/maintenance/portal-manifest.md](docs/maintenance/portal-manifest.md) — documentation portal navigation and static index
 - [.github/workflows/README.md](.github/workflows/README.md) — CI workflows & the repository's security-control inventory
 
 ## Directory Structure
@@ -312,7 +311,7 @@ The top level is split by **what a directory is answerable for**, not by file ty
 - `internal/` — the application, laid out by onion layer. Its own README states the layers and their dependency direction
 - `pkg/` — utilities that do not know this application exists, so they stay framework-agnostic and reusable
 - `openapi/` — the API contract, written before the code that serves it
-- `database/` — migrations and the SQL that code generation reads
+- `database/` — migrations, seed data, operational SQL, and the schema dump
 - `storage/` — objects seeded into the bucket; the directory layout is the key layout
 - `env/` — per-environment variables, embedded into the binary
 - `docker/` — one image or service per directory
@@ -323,8 +322,8 @@ The top level is split by **what a directory is answerable for**, not by file ty
 - `.agents/` — machine-readable artifacts shared by every AI tool, so no assistant owns them
 - `.claude/` / `.codex/` — configuration for one assistant each
 
-`docs-viewer/` and `python/` are supporting projects with their own toolchains: the documentation
-portal frontend and the hash-locked PyPI CLI tools. The development OIDC provider is not one of them —
+`python/` is a supporting project with its own toolchain: the hash-locked PyPI CLI tools.
+The development OIDC provider is not one of them —
 it is an upstream image the compose file pins, configured by `docker/mock-auth-server/config.json`.
 
 ## Stack
@@ -339,7 +338,7 @@ it is an upstream image the compose file pins, configured by `docker/mock-auth-s
 | Object Storage | S3-compatible (AWS SDK v2; Garage for local) |
 | Message Queue | SQS-compatible (AWS SDK v2; ElasticMQ for local) |
 | Authentication | JWT / JWKS verification (golang-jwt, go-jose) |
-| Query | sqlc |
+| Query | GORM Gen (typed DAO) |
 | Migration | golang-migrate |
 | Logging | zap (+ OpenTelemetry via otelzap) |
 | Observability | OpenTelemetry (OTLP) / Prometheus |
@@ -539,14 +538,11 @@ of strong framework lock-in. The maintainer may provide dependency updates, secu
 architectural improvements, but issue-response deadlines, guaranteed bug fixes and long-term
 maintenance commitments are **not guaranteed**.
 
-### This repository's branch-rule exception
+### GitHub branch protections
 
-The template declares code-owner review and seven required status checks in
-`.github/settings/branch-protection.json`. This repository applies them with single-maintainer
-relaxations: no approving review or last-push approval is required, unresolved review threads do
-not block, and rebase merge is allowed. The seven status checks and CODEOWNERS review remain
-required. This is this repository's operational state, not a recommendation for a derived project;
-replace or remove this subsection when rewriting this README during setup.
+The template declares code-owner review and the `ci-gate` check for release and environment
+branches. See [repository settings](.github/settings/README.md) for single-maintainer setup
+and how to verify the rules currently enforced by GitHub.
 
 <!-- boilerplate-only:begin -->
 Planned future releases: Frontend / Infrastructure / Observability boilerplates — see

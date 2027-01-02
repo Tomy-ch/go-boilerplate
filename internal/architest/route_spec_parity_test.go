@@ -1,14 +1,11 @@
 package architest
 
 import (
-	"io/fs"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
 	"testing"
-
-	pkgfs "go-boilerplate/pkg/fs"
 
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/stretchr/testify/assert"
@@ -40,7 +37,8 @@ var (
 	// あるため、第 1 引数が HTTP メソッドか echo.Route リテラルであることを要求して区別します。
 	opaqueAddCallRe = regexp.MustCompile(
 		`\.Add\(\s*(?:"(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|CONNECT|TRACE|QUERY)"` +
-			`|http\.Method\w+|(?:echo\.)?Route\{)`)
+			`|http\.Method\w+|(?:echo\.)?Route\{)`,
+	)
 	// specParamRe は、OpenAPI のパスパラメータ表記 {name} を捕捉します。
 	specParamRe = regexp.MustCompile(`\{(\w+)\}`)
 )
@@ -129,7 +127,8 @@ func Test_scanEchoRouteRegistrations(t *testing.T) {
 			t.Parallel()
 
 			scan, found := scanEchoRouteRegistrations(
-				echoFuncSource("\trouter.PATCH(options.BaseURL+\"/v1/users/:userId\", wrapper.PatchUsersDetail)"))
+				echoFuncSource("\trouter.PATCH(options.BaseURL+\"/v1/users/:userId\", wrapper.PatchUsersDetail)"),
+			)
 
 			assert.True(t, found)
 			assert.Equal(t, []routeRegistration{{method: "PATCH", path: "/v1/users/:userId"}}, scan.routes)
@@ -154,7 +153,8 @@ func Test_scanEchoRouteRegistrations(t *testing.T) {
 
 			// 生成コードの EchoRouter インターフェース宣言がこの形に当たる。
 			scan, found := scanEchoRouteRegistrations(
-				echoSource("type EchoRouter interface {\n\tGET(path string, h echo.HandlerFunc) echo.RouteInfo\n}"))
+				echoSource("type EchoRouter interface {\n\tGET(path string, h echo.HandlerFunc) echo.RouteInfo\n}"),
+			)
 
 			assert.True(t, found)
 			assert.Empty(t, scan.routes)
@@ -165,7 +165,8 @@ func Test_scanEchoRouteRegistrations(t *testing.T) {
 			t.Parallel()
 
 			scan, found := scanEchoRouteRegistrations(
-				echoFuncSource("\treq.Header.Add(k, v)\n\tq.Add(p.Name, p.Value)"))
+				echoFuncSource("\treq.Header.Add(k, v)\n\tq.Add(p.Name, p.Value)"),
+			)
 
 			assert.True(t, found)
 			assert.Empty(t, scan.routes)
@@ -338,69 +339,6 @@ func Test_routeIndex_unregisteredIn(t *testing.T) {
 	})
 }
 
-// Test_isScannableGoFile は、走査対象の絞り込みを固定する。テストファイルを除外し損なうと、
-// このファイル自身に埋め込んだ合成フィクスチャが実在のルート登録として索引に混入する。
-func Test_isScannableGoFile(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("production code の Go ソースは走査対象になる", func(t *testing.T) {
-			t.Parallel()
-
-			assert.True(t, isScannableGoFile("internal/controller/handler/metrics/metrics_handler.go"))
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("テストファイルは走査対象外になる", func(t *testing.T) {
-			t.Parallel()
-
-			assert.False(t, isScannableGoFile("internal/architest/route_spec_parity_test.go"))
-		})
-
-		t.Run("Go ソース以外は走査対象外になる", func(t *testing.T) {
-			t.Parallel()
-
-			assert.False(t, isScannableGoFile("internal/controller/handler/README.md"))
-		})
-	})
-}
-
-// Test_repoRelative は、違反報告に絶対パスが漏れないことを固定する。
-func Test_repoRelative(t *testing.T) {
-	t.Parallel()
-
-	root := filepath.Join(string(filepath.Separator)+"tmp", "repo")
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("ルート配下のパスをスラッシュ区切りの相対パスにする", func(t *testing.T) {
-			t.Parallel()
-
-			assert.Equal(t,
-				"internal/architest/route_spec_parity_test.go",
-				repoRelative(root, filepath.Join(root, "internal", "architest", "route_spec_parity_test.go")))
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("ルート配下でないパスはそのまま返す", func(t *testing.T) {
-			t.Parallel()
-
-			outside := filepath.Join(string(filepath.Separator)+"other", "x.go")
-
-			assert.Equal(t, filepath.ToSlash(outside), repoRelative(root, outside))
-		})
-	})
-}
-
 // String は、"GET /v1/users/:userId" 形式の報告用表記を返します。
 func (r routeRegistration) String() string { return r.method + " " + r.path }
 
@@ -510,32 +448,14 @@ func scanRepositoryRoutes(t *testing.T) routeIndex {
 	index := routeIndex{registered: map[routeRegistration]string{}}
 
 	for _, dir := range moduleSubdirs(t, "internal", "pkg", "cmd") {
-		err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, walkErr error) error {
-			if walkErr != nil || d.IsDir() || !isScannableGoFile(path) {
-				return walkErr
-			}
-			src, readErr := pkgfs.OS{}.ReadFile(path)
-			if readErr != nil {
-				return readErr
-			}
-			index.addFile(repoRelative(root, path), string(src))
-			return nil
+		err := walkFiles(dir, isScannableGoFile, func(path string, content []byte) {
+			index.addFile(repoRelative(root, path), string(content))
 		})
 		require.NoError(t, err)
 	}
 	sort.Strings(index.opaque)
 
 	return index
-}
-
-// isScannableGoFile は、ルート登録の走査対象となる Go ソース（非テスト）かを判定します。
-func isScannableGoFile(path string) bool {
-	return strings.HasSuffix(path, ".go") && !strings.HasSuffix(path, "_test.go")
-}
-
-// repoRelative は、報告用にモジュールルートからの相対パスをスラッシュ区切りで返します。
-func repoRelative(root, path string) string {
-	return filepath.ToSlash(strings.TrimPrefix(path, root+string(filepath.Separator)))
 }
 
 // scanEchoRouteRegistrations は、Go ソース 1 ファイル分のテキストからルート登録を読み取ります。

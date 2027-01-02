@@ -1,5 +1,5 @@
-//go:generate oapi-codegen --include-tags=v1/users --package=gen --generate=types -o ./gen/type.gen.go /app/openapi/openapi.gen.yaml
-//go:generate oapi-codegen --include-tags=v1/users --package=gen --generate=echo5-server,strict-server -o ./gen/server.gen.go /app/openapi/openapi.gen.yaml
+//go:generate oapi-codegen --include-tags=v1/users --package=gen --generate=types -o ./gen/type.gen.go ../../../../../openapi/openapi.gen.yaml
+//go:generate oapi-codegen --include-tags=v1/users --package=gen --generate=echo5-server,strict-server -o ./gen/server.gen.go ../../../../../openapi/openapi.gen.yaml
 
 // Package users は、/v1/users エンドポイントに関連するハンドラを提供します。
 package users
@@ -12,6 +12,7 @@ import (
 	"go-boilerplate/internal/controller/ctxhelper"
 	"go-boilerplate/internal/controller/handler/v1/users/gen"
 	idempotencymw "go-boilerplate/internal/controller/httpstack/idempotency"
+	observabilitymw "go-boilerplate/internal/controller/httpstack/observability"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/idempotency"
 	"go-boilerplate/internal/usecase/tools/paging"
@@ -22,25 +23,23 @@ import (
 )
 
 type server struct {
-	tracer observability.LayerTracer
-	uc     user.Usecase
-	idem   idempotency.Deps
+	uc   user.Usecase
+	idem idempotency.Deps
 }
 
 // BindHandler は、ユーザー一覧のハンドラを Echo に登録します。
 func BindHandler(e *echo.Echo, tf observability.TracerFactory, uc user.Usecase, idem idempotency.Deps) {
 	gen.RegisterHandlers(e, gen.NewStrictHandler(&server{
-		tracer: tf.Controller(),
-		uc:     uc,
-		idem:   idem,
-	}, []gen.StrictMiddlewareFunc{idempotencymw.StrictMiddleware[gen.StrictHandlerFunc]()}))
+		uc:   uc,
+		idem: idem,
+	}, []gen.StrictMiddlewareFunc{
+		observabilitymw.StrictMiddleware[gen.StrictHandlerFunc](tf.Controller()),
+		idempotencymw.StrictMiddleware[gen.StrictHandlerFunc](),
+	}))
 }
 
 // GetUsers は、ユーザー一覧を取得します。
 func (s *server) GetUsers(ctx context.Context, request gen.GetUsersRequestObject) (gen.GetUsersResponseObject, error) {
-	ctx, endSpan := s.tracer.Start(ctx)
-	defer endSpan()
-
 	authn, err := ctxhelper.RequireAuthn(ctx)
 	if err != nil {
 		return nil, err
@@ -73,27 +72,25 @@ func (s *server) GetUsers(ctx context.Context, request gen.GetUsersRequestObject
 
 // PostUsers は、ユーザーを作成します。
 func (s *server) PostUsers(ctx context.Context, request gen.PostUsersRequestObject) (gen.PostUsersResponseObject, error) {
-	ctx, endSpan := s.tracer.Start(ctx)
-	defer endSpan()
-
-	userID, err := ctxhelper.RequireUserID(ctx)
+	// 登録の入口には内部ユーザーが未解決のまま到達する（docs/design/auth.md）。
+	// 内部ユーザー ID はユースケースが採番するため、渡すのは主体を指す issuer + subject だけ。
+	authn, err := ctxhelper.RequireAuthn(ctx)
 	if err != nil {
 		return nil, err
 	}
 
 	createParams := &user.CreateParamsDTO{
-		UserID: userID,
-		UpdateProfileParams: user.UpdateProfileParams{
-			FirstName:      request.Body.FirstName,
-			LastName:       request.Body.LastName,
-			Email:          conv.Email(request.Body.Email),
-			Phone:          request.Body.Phone,
-			PostalCode:     request.Body.PostalCode,
-			PrefectureName: request.Body.Prefecture,
-			City:           request.Body.City,
-			Street:         request.Body.Street,
-			Building:       request.Body.Building,
-		},
+		Issuer:         authn.Issuer(),
+		Subject:        authn.Subject(),
+		FirstName:      request.Body.FirstName,
+		LastName:       request.Body.LastName,
+		Email:          conv.Email(request.Body.Email),
+		Phone:          request.Body.Phone,
+		PostalCode:     request.Body.PostalCode,
+		PrefectureName: request.Body.Prefecture,
+		City:           request.Body.City,
+		Street:         request.Body.Street,
+		Building:       request.Body.Building,
 	}
 
 	dto, _, err := idempotency.Run(ctx, s.idem, http.StatusCreated, func(ctx context.Context) (user.UserView, error) {

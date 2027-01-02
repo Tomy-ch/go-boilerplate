@@ -5,7 +5,9 @@ import (
 	"time"
 
 	"go-boilerplate/internal/controller/httpstack/ops"
+	"go-boilerplate/internal/controller/httpstack/redaction"
 	"go-boilerplate/internal/controller/httpstack/requestid"
+	"go-boilerplate/internal/controller/httpstack/streampath"
 	"go-boilerplate/internal/controller/server"
 	"go-boilerplate/internal/logging"
 
@@ -16,12 +18,14 @@ type requestLog struct {
 	c   *echo.Context
 	res *echo.Response
 	lf  logging.LogFieldBuilder
+	red redaction.Redactor
 }
 
-// Middleware は、Echoフレームワークのミドルウェアで、リクエストのログを出力します。
-// ただし /health, /metrics 等の運用系エンドポイントはログ出力をスキップします。
-// レスポンスを取り出せない場合はログを出さず素通しします。
-func Middleware(logger logging.Logger, lf logging.LogFieldBuilder) echo.MiddlewareFunc {
+// Middleware は、要求ログと応答ログを出力する Echo ミドルウェアを返します。
+// 運用系エンドポイントとレスポンスを取り出せない場合はログを出さず素通しします。
+// SSE として確定した接続では応答ログだけを省き、確定前の拒否では両方を出します。理由は ../streampath/README.md を参照してください。
+// サインインと追加認証ではクエリを省き、他の操作では red が秘匿対象とするクエリ値をマスクします。
+func Middleware(logger logging.Logger, lf logging.LogFieldBuilder, red redaction.Redactor) echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c *echo.Context) error {
 			if ops.IsOpsPath(c.Request().URL.Path) {
@@ -40,12 +44,17 @@ func Middleware(logger logging.Logger, lf logging.LogFieldBuilder) echo.Middlewa
 				c:   c,
 				res: res,
 				lf:  lf,
+				red: red,
 			}
 
 			reqFields := l.buildRequestLogFields(start)
 			logger.Named("http.request").Info(ctx, "request received", reqFields...)
 
-			res.After(func() {
+			defer server.RecordOnCompletion(res, func() {
+				if streampath.IsCommittedStream(res.Header()) {
+					return
+				}
+
 				end := time.Now()
 				latency := end.Sub(start)
 
@@ -56,7 +65,7 @@ func Middleware(logger logging.Logger, lf logging.LogFieldBuilder) echo.Middlewa
 				} else {
 					resLogger.Info(ctx, "request handled", fields...)
 				}
-			})
+			})()
 
 			return next(c)
 		}
@@ -70,7 +79,7 @@ func (l requestLog) buildRequestLogFields(start time.Time) []*logging.Field {
 		EventType:     logging.EventTypeStart,
 		EventAt:       start,
 		Method:        req.Method,
-		URI:           req.RequestURI,
+		URI:           server.RequestURIForLog(req, l.red),
 		Path:          req.URL.Path,
 		RemoteIP:      req.RemoteAddr,
 		Host:          req.Host,
@@ -80,7 +89,7 @@ func (l requestLog) buildRequestLogFields(start time.Time) []*logging.Field {
 		ContentType:   req.Header.Get(echo.HeaderContentType),
 		ContentLength: req.ContentLength,
 		PathParams:    server.ExtractPathParams(l.c),
-		QueryParams:   server.ExtractQueryParams(l.c),
+		QueryParams:   server.QueryParamsForLog(l.c, l.red),
 	}
 
 	return l.lf.BuildHTTPRequestFields(reqIn)
@@ -94,7 +103,7 @@ func (l requestLog) buildResponseLogFields(eventAt time.Time, latency time.Durat
 		EventAt:   eventAt,
 		Method:    req.Method,
 		Path:      req.URL.Path,
-		URI:       req.RequestURI,
+		URI:       server.RequestURIForLog(req, l.red),
 		Status:    l.res.Status,
 		Latency:   latency,
 		RequestID: requestid.GetRequestIDFromResponse(l.c),

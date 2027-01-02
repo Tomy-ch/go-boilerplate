@@ -1,0 +1,8 @@
+type: http
+scheme: bearer
+bearerFormat: JWT
+description: |
+  本人の登録状態照会専用の Bearer トークン認証です。JWT の検証は BearerAuth と同一で、
+  RFC8725 に従い設定済みの署名アルゴリズムだけを受け入れます。照会では検証済みの
+  issuer と subject によって本人の登録状態を判定します。内部ユーザー ID の解決を
+  照会の前提にせず、業務リソースへのアクセスや登録書き込みを許可しません。

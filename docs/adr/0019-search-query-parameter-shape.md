@@ -69,7 +69,7 @@ enum member, neither the delimiter collision nor the UTF-8 blow-up can reach an 
 the cost of repeating a name stays bounded by `maxItems`.
 
 Which identifier a filter accepts is settled separately by
-[ADR-0031 (master-data-via-migration)](0031-master-data-via-migration.md): a client sends the
+[ADR-0032 (master-data-via-migration)](0032-master-data-via-migration.md): a client sends the
 master row's `code`, never its UUID and never its display name. That decision is what keeps
 Japanese text out of a filter parameter in the first place.
 
@@ -129,7 +129,7 @@ follows. The saving is second-order against rule 3's ceiling.
 ## Notes
 
 - Convention and examples: [`openapi/components/parameters/README.md`](../../openapi/components/parameters/README.md).
-- Identifier choice for master-data filters: [ADR-0031 (master-data-via-migration)](0031-master-data-via-migration.md).
+- Identifier choice for master-data filters: [ADR-0032 (master-data-via-migration)](0032-master-data-via-migration.md).
 - The runtime enforcement referred to above is
   [ADR-0016 (spec-driven-request-validation)](0016-spec-driven-request-validation.md); which
   layer owns a boundary value is [ADR-0018 (boundary-value-ownership)](0018-boundary-value-ownership.md).

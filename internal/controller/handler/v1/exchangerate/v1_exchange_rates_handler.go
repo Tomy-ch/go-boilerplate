@@ -1,5 +1,5 @@
-//go:generate oapi-codegen --include-tags=v1/exchange-rates --package=gen --generate=types -o ./gen/type.gen.go /app/openapi/openapi.gen.yaml
-//go:generate oapi-codegen --include-tags=v1/exchange-rates --package=gen --generate=echo5-server,strict-server -o ./gen/server.gen.go /app/openapi/openapi.gen.yaml
+//go:generate oapi-codegen --include-tags=v1/exchange-rates --package=gen --generate=types -o ./gen/type.gen.go ../../../../../openapi/openapi.gen.yaml
+//go:generate oapi-codegen --include-tags=v1/exchange-rates --package=gen --generate=echo5-server,strict-server -o ./gen/server.gen.go ../../../../../openapi/openapi.gen.yaml
 
 // Package exchangerate は、/v1/exchange-rates エンドポイントに関連するハンドラを提供します。
 package exchangerate
@@ -9,6 +9,7 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/controller/handler/v1/exchangerate/gen"
+	observabilitymw "go-boilerplate/internal/controller/httpstack/observability"
 	"go-boilerplate/internal/observability"
 	exchangerateuc "go-boilerplate/internal/usecase/exchangerate"
 	"go-boilerplate/pkg/decimal"
@@ -18,25 +19,22 @@ import (
 )
 
 type server struct {
-	tracer observability.LayerTracer
-	uc     exchangerateuc.Usecase
+	uc exchangerateuc.Usecase
 }
 
 // BindHandler は、為替換算エンドポイントのハンドラを Echo に登録します。
 func BindHandler(e *echo.Echo, tf observability.TracerFactory, uc exchangerateuc.Usecase) {
 	gen.RegisterHandlers(e, gen.NewStrictHandler(&server{
-		tracer: tf.Controller(),
-		uc:     uc,
-	}, nil))
+		uc: uc,
+	}, []gen.StrictMiddlewareFunc{
+		observabilitymw.StrictMiddleware[gen.StrictHandlerFunc](tf.Controller()),
+	}))
 }
 
 // GetExchangeRates は、為替レートで original を換算した結果を返します。
 func (s *server) GetExchangeRates(
 	ctx context.Context, request gen.GetExchangeRatesRequestObject,
 ) (gen.GetExchangeRatesResponseObject, error) {
-	ctx, endSpan := s.tracer.Start(ctx)
-	defer endSpan()
-
 	var displayCurrency *string
 	if request.Params.DisplayCurrency != nil {
 		dc := string(*request.Params.DisplayCurrency)

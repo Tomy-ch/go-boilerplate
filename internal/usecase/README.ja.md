@@ -1,7 +1,5 @@
 # ユースケース層（`internal/usecase`）ガイド
 
-[English](README.md) | 日本語
-
 ## オニオンアーキテクチャでの役割
 
 - アプリケーションサービスとして、ユースケースの **手続き（ワークフロー）** を調整する層。
@@ -305,7 +303,7 @@ WITH 句
 双方向に成り立ち、同じ規則を 2 回言っているにすぎません。
 
 - **書き込み** — インフラが書き込みを実行し、その後 Usecase が対象集約を Repository 経由で読み直し、
-  集約自身に検証させます（[ADR-0032 (lightweight-cqrs)](../../docs/adr/0032-lightweight-cqrs.ja.md)）。
+  集約自身に検証させます（[ADR-0034 (lightweight-cqrs)](../../docs/adr/0034-lightweight-cqrs.ja.md)）。
 - **読み取り** — インフラが絞り込みを実行し、その後 Usecase が返ったエンティティを、基準を定義する
   ドメインの述語で確かめます。インフラは基準を**実行**するのであって**著作**しません
   （[`internal/domain/README.md`](../domain/README.ja.md) の Query and Aggregate 節を参照）。
@@ -340,8 +338,8 @@ WITH 句
 
 - Usecaseは原則 標準ライブラリのみ（context, time, errors, fmt など）。
 - ORM・SQL実行・HTTPクライアント・EchoなどI/O系は一切持ち込まない。
-- 横断的例外: `internal/logging.Logger` は `internal/apperror` と同様、専用 boundary を介さずコンストラクタ DI で直接注入してよい。純粋な mock 可能インターフェースであり、失敗ログが必要なバックグラウンドワーカー（例: outbox relay の dead-message 警告）に限って使用する。それ以外は `metrics`/boundary を優先する。
-- 型定義やDTOもプロジェクト内型で閉じる。sqlc生成型/driver型やOpenAPI生成型は上位/下位の層に隔離。
+- 横断的例外: `internal/logging.Logger` は `internal/apperror` と同様、専用 boundary を介さずコンストラクタ DI で直接注入してよい。純粋な mock 可能インターフェースであり、失敗しても呼び出し元へエラーを返さずに続けるコードに限って使用する。ほかにその失敗を知らせるものが無いためである（例: outbox relay の dead-message 警告、レートを取れないときに省く参考額）。それ以外は `metrics`/boundary を優先する。
+- 型定義やDTOもプロジェクト内型で閉じる。GORM Gen のモデル/DAO の型/driver型やOpenAPI生成型は上位/下位の層に隔離。
 - テストも`testify`/`mock`程度に留め、モックはinterfaceベースで注入。
 - どうしても必要な場合は、[pkg/](../../pkg/)で薄いラッパーを作成する。
 
@@ -351,6 +349,88 @@ WITH 句
 
 - インターフェイスは`Usecase`（例：`user.Usecase`）で統一。
 - インスタンスの生成関数名は `New` で統一し、[di/module/usecase.go](../di/module/usecase.go) で登録する。
+- 依存を引数に並べるには長すぎるコンストラクタ（上限は [`docs/rules.md`](../../docs/rules.md#function-signature-rules) の *Function Signature Rules*）は、依存を 1 つの `Deps` で受け取る。`di/module/usecase.go` には、`New` の代わりに、`Deps` を埋める provider を登録する。
+
+  ```go
+  // internal/usecase/<package>
+  type Deps struct {
+      Txm    tx.Manager
+      Clock  clock.Clock
+      Repo   <aggregate>.Repository
+      // ...
+      Tracer observability.TracerFactory
+  }
+
+  func New(deps Deps) Usecase {
+      return &usecase{
+          tracer: deps.Tracer.Usecase(),
+          txm:    deps.Txm,
+          clock:  deps.Clock,
+          repo:   deps.Repo,
+          // ...
+      }
+  }
+
+  // internal/di/module/usecase.go
+  type <package>UsecaseIn struct {
+      fx.In
+
+      Txm    tx.Manager
+      Clock  clock.Clock
+      Repo   <aggregate>.Repository
+      // ...
+      Tracer observability.TracerFactory
+  }
+
+  func provide<Package>Usecase(in <package>UsecaseIn) <package>.Usecase {
+      return <package>.New(<package>.Deps{
+          Txm:    in.Txm,
+          Clock:  in.Clock,
+          Repo:   in.Repo,
+          // ...
+          Tracer: in.Tracer,
+      })
+  }
+  ```
+
+  `fx.In` は `di/module` だけに置き、ユースケースを DI の枠組みに依存させない。provider のテストで、`Deps` と、組み立てたユースケースのどちらにもゼロ値のフィールドが無いことを確かめる。
+
+### `event/payload_parity.yaml` — usecase パッケージに置く唯一の非 Go ファイル
+
+outbox イベントを発行するパッケージ（`<集約>/event/`。各 payload を marshal する `Build*` を持つ）は、
+その隣に `payload_parity.yaml` を置く。この層が宣言する唯一の非 Go ファイルであり、置いてあるのは
+意図であって置き忘れではない。
+
+内容は payload ごとに、その payload が集約の `snapshot` なのか、集約についての `notification` なのか、
+そして `snapshot` なら写し元 struct の各フィールドをどう扱うかである。
+
+```yaml
+payloads:
+  <Go の payload 型名>:
+    kind: snapshot | notification
+    of: <domain パッケージ>.<集約 struct>
+    fields:                     # snapshot のみ。notification は書かない
+      <集約のフィールド名>: <payload の JSON 名>   # 運ぶ
+      <集約のフィールド名>:
+        omit: <理由>                              # 運ばない。理由は必須
+```
+
+宣言がこの層に属するのはワイヤ表現がこの層に属するからで、事象の**名前**はドメインの語彙だが表現は
+そうではない（`internal/domain/README.md` の Domain events）。`TestOutboxPayloadParity` が宣言とコードを
+突き合わせるので、集約にフィールドを足すと payload での扱いを書き下すまで落ちる。
+詳細は [ADR-0058](../../docs/adr/0058-outbox-payload-kinds-and-parity-declaration.ja.md)。
+
+ワイヤ表現を所有するということは、payload が時刻をどう綴るかも所有するということである。**`<集約>/event/`
+の payload に載る時刻項目はすべて [`tools/datetime`](tools/datetime/README.ja.md) を通す** — 瞬間を UTC で
+綴るのはこのパッケージであり、配送される 1 つのフレームの中で封筒の `occurredAt` と payload 自身の項目が
+同じ読み方になる。builder の側で整形するとオフセットがデプロイ先の `TZ` の関数になり、購読側の schema が
+API の動く場所によって通ったり落ちたりする。公開された契約が持ってよい性質ではない。
+
+`TestOutboxPayloadTimeUTC` は、時刻を自分で整形した event パッケージを落とす。これがヘルパーを唯一の
+通り道にしている。`Format` 呼び出しを探すテキスト走査なので、`time.Time` をそのまま `json.Marshal` へ
+渡す payload はこの検査の視野の外にある — 封筒はまさにその形で、自身の `MarshalJSON` の側で正規化して
+いる。この規則が及ぶのはこの層が外へ出す event payload だけで、それより広くはない: ページングカーソルは
+発行したデプロイが自分で読み戻す opaque トークンであり、構造化ログのフィールドは別の契約に属する。
 
 ### doc コメント：インターフェイス側と実装側
 
@@ -396,7 +476,7 @@ detail を参照）。
 
 - `http.*`
 - `*echo.Context`
-- `sqlc` 生成型
+- GORM Gen のモデルと DAO の型
 - `sql.Null*`
 - DB のカラム名
 - OpenAPI 生成型
@@ -487,12 +567,18 @@ Infrastructureへのアクセスは次を経由します。
 
 ## Test戦略
 
-Usecase 層は **純粋な Unit Test** としてテストします。
+Usecase のテストは単体テストです。操作が担う契約に応じて観点を選びます。
+インタラクタはアプリケーションの処理を調整します。イベントの補助処理が担うのはイベントの表現であり、
+発行や消費のワークフローではありません。[tools](tools/README.md#test-strategy) と
+[boundary](boundary/README.md#test-strategy) にはそれぞれのテスト戦略があります。
 
-Infrastructure や外部システムを使用せず、  
-**Domain と interface のみを利用してテストします。**
+### インタラクタのオーケストレーション
 
-### テストの依存関係
+以下の観点はインタラクタの操作だけに適用します。協力相手の呼び出しやその順序は、ワークフローの契約として
+観測できるときに検証します。トランザクションの振る舞いは、操作がその境界を担うときだけ検証します。
+Infrastructure や外部システムは使用しません。
+
+#### テストの依存関係
 
 Usecase のテストでは次の依存関係を採用します。
 
@@ -503,7 +589,7 @@ Usecase のテストでは次の依存関係を採用します。
 |Boundary|mock|
 |Infrastructure|使用しない|
 
-### テストの基本方針
+#### テストの基本方針
 
 Usecase テストでは、**Usecase のワークフローとアプリケーションポリシー** を検証します。
 
@@ -514,7 +600,7 @@ Usecase テストでは、**Usecase のワークフローとアプリケーシ�
 - Domain エラー / Repository エラー / Boundary エラーが期待通り返ること
 - DTO の組み立てが正しいこと
 
-### Domain は mock しない
+#### Domain は mock しない
 
 Domain は **ビジネスルールの実体**であるため、Usecase テストでは **実装をそのまま使用します。**
 
@@ -525,7 +611,7 @@ require.NoError(t, err)
 
 これにより、Usecase が **本物の Domain ルール** を前提に正しく動作するかを確認できます。
 
-### Repository / Boundary は mock する
+#### Repository / Boundary は mock する
 
 Repository や Boundary は **interface** を通して注入されるため、Usecase テストでは mock を利用します。
 
@@ -536,7 +622,7 @@ userRepo := mock_user.NewMockRepository(ctrl)
 clock := mock_clock.NewMockClock(ctrl)
 ```
 
-### テスト対象
+#### テスト対象
 
 正常系:
 
@@ -552,7 +638,7 @@ clock := mock_clock.NewMockClock(ctrl)
 - Domain 生成失敗時にエラーが返る
 - 結果が空 / zero value になることを確認する
 
-### テスト構成
+#### テスト構成
 
 テストは **正常系 / 異常系** に分けて構成することを推奨します。
 
@@ -566,7 +652,7 @@ TestListUsers
   └ 異常系
 ```
 
-### Deterministic
+#### Deterministic
 
 Usecase テストでは **固定時刻** を利用し、`time.Now()` に依存しません。
 
@@ -577,7 +663,7 @@ clock.EXPECT().Now().Return(now)
 
 これにより、再現性のあるテストを保証します。
 
-### Fail Fast
+#### Fail Fast
 
 アサーションは `require` を基本とします。
 
@@ -589,7 +675,7 @@ require.Equal(t, expected, actual)
 前提条件が崩れた時点で即座に失敗させ、  
 テストの意図を明確に保ちます。
 
-### テストでやらないこと
+#### テストでやらないこと
 
 Usecase テストでは以下を扱いません。
 
@@ -601,7 +687,7 @@ Usecase テストでは以下を扱いません。
 
 これらは **Infrastructure / Controller の責務**です。
 
-### まとめ
+#### まとめ
 
 ```txt
 Usecase
@@ -619,6 +705,22 @@ Usecase
 - エラーの伝播
 - DTO 変換
 
+### イベントの表現
+
+イベントの補助処理は、Repository、Boundary の mock、トランザクションを使わずに直接テストします。
+何を観測するかは、その操作が担うワイヤ契約によって決まります。
+
+- **payload を作る。** 集約の状態が payload を決めるなら、実際の集約を使います。対応する状態を
+  区別する公開フィールド名・値・省略を確認し、生成処理が担う到達可能な失敗も検証します。
+  [ADR-0058](../../docs/adr/0058-outbox-payload-kinds-and-parity-declaration.md) に従って
+  集約のスナップショットと情報を限定した通知を区別し、宣言済みのスナップショットのフィールド対応は
+  既存の parity 検査に委ねます。実際の payload の値や計算結果は、この検査の対象ではありません。
+- **payload を読み戻す。** 読み取れない入力も含め、公開形式で書いた入力を使用します。生成と復元を
+  往復させるだけでは、公開フィールド名が維持されているか分かりません。検証するのはデコードの契約であり、
+  消費側が担う追加の値検証ではありません。
+- **イベント種別を変換する。** 外に公開する識別子を、契約にバージョンが含まれるならそれも含めて
+  検証します。未対応の入力を拒否する契約がある場合は、その拒否も検証します。
+
 ## やっていいこと / いけないこと(まとめ)
 
 ### Do
@@ -633,7 +735,7 @@ Usecase
 
 - DomainのEntityを直接返す
 - `http.Status` や `*echo.Context` を引数に取る/返す
-- `sqlc`生成型や`sql.Null*`を引数/戻り値に使う
+- GORM Gen のモデルや DAO の型、`sql.Null*`を引数/戻り値に使う
 - `openapi/gen`の型を直接返す（DTOに詰め替えるのはControllerの責務）
 - Listで0件をエラー化（`apperror.ErrNotFound`(404)は単体取得のみ）
 - 別のUsecaseを直接呼んで複雑化（必要なら`Orchestrator`を定義）
@@ -786,10 +888,14 @@ func New(
     }
 }
 
-func (u *usecase) ListUsersByKeyword(ctx context.Context, params *ListUsersByKeywordParams, page paging.Page) ([]UserView, error) {
+func (u *usecase) ListUsersByKeyword(ctx context.Context, params *ListUsersByKeywordParams, page *paging.Page) ([]UserView, error) {
     // Spanの開始・終了呼び出して設定
     ctx, endSpan := u.tracer.Start(ctx)
     defer endSpan()
+
+    if page == nil {
+        return nil, xerrors.Wrap(apperror.ErrInvalidArgument, "page must not be nil")
+    }
 
     var (
         us  user.Users

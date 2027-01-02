@@ -1,15 +1,16 @@
 ## DBに対する修正コマンド群
 # -----Dockerコンテナ内で実行するコマンド群-----
-.PHONY: fix-collation ## データベースのコラテーションを修正
+.PHONY: sql-fix-collation ## データベースのコラテーションを修正
 # ----CI用ターゲット-----
-.PHONY: fix-collation-ci ## データベースのコラテーションを修正（CI用）
+.PHONY: sql-fix-collation-ci ## データベースのコラテーションを修正（CI用）
 
 # -----Dockerコンテナ内で実行するコマンド群-----
-fix-collation:
-	@echo "🔄 データベースのコラテーションを修正します..."
-	@docker compose run --rm go_tool_runner make fix-collation-ci
-	@echo "✅ データベースのコラテーション修正が完了しました。"
+sql-fix-collation: require-db-owner
+	@$(call require_owned_db,$(DB)); \
+		echo "🔄 データベースのコラテーションを修正します... (database=$(DB))"; \
+		$(call tool_run,go_tool_runner) make sql-fix-collation-ci DB=$(call sh_quote,$(DB))
+	@echo "✅ データベースのコラテーション修正が完了しました。 (database=$(DB))"
 
 # ----CI用ターゲット-----
-fix-collation-ci:
-	go run ./cmd/ fix-collation
+sql-fix-collation-ci:
+	$(as_db_admin) go run ./cmd/ fix-collation --database $(call sh_quote,$(DB))

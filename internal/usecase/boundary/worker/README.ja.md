@@ -1,7 +1,5 @@
 # worker
 
-[English](README.md) | 日本語
-
 pull-ack クラスのキューを consume する worker の seam（port）と、broker 非依存のメッセージ封筒を定義します。
 engine（controller 層）と broker adapter（infrastructure 層）の双方がこの境界に依存します。
 
@@ -24,6 +22,7 @@ type Consumer interface {
 }
 
 // Handler runs the business processing for one message (must be idempotent).
+// The context passed to Handle stays valid while the engine drains and is cancelled at DrainTimeout.
 type Handler interface {
     Handle(ctx context.Context, m Message) error
 }
@@ -33,18 +32,14 @@ type FailureHandler interface {
     Fail(ctx context.Context, m Message, cause error) error
 }
 
-// State holds the selected worker name/args and the engine's done channel.
+// State holds the selected worker name and the engine's done channel.
 type State interface {
-    Set(name string, args []string, done chan error)
-    Snapshot() (name string, args []string, done chan error)
+    Set(name string, done chan error)
+    Snapshot() (name string, done chan error)
 }
 ```
 
-> **`State.args` は予約シームであり、現状 worker engine では消費されません。** CLI は `args` を `Set`
-> に渡しますが、hook は `Snapshot` 時に破棄し、`engine.Run` は worker 名のみを取ります。姉妹の `job`
-> boundary と形を揃えるため、また将来の起動時パラメータ（シャード / リプレイ起点 / モード選択など）の
-> 前方シームとして意図的に残しています。worker は現状 `args` ではなく env で設定します。`args` に依存する
-> 前に、`Snapshot` から読むだけでなく `engine.Run` まで実消費経路を通し（テストも併せて）ください。
+> worker は名前で選択し、起動時の設定は環境変数で渡します。
 
 ## なぜ抽象化するのか
 
@@ -84,6 +79,6 @@ depth を報告できる adapter（例: SQS）はこの capability を実装し�
 
 ## 実装
 
-- `internal/infrastructure/queue/sqs/` に `Consumer` と `FailureHandler` の具体実装（SQS adapter）、および `NewQueueStatsProvider` による任意 `QueueStatsProvider` が配置されています。
-- `internal/controller/worker/` に `State` の具体実装と、これらの seam を駆動する engine が配置されています。`Worker` インスタンスは `internal/di/module/worker.go` で組み立てられます。
+- `internal/infrastructure/queue/` の下の broker adapter の package に、`Consumer` と `FailureHandler` の具体実装、および任意の `QueueStatsProvider` が配置されています。
+- `internal/controller/worker/` に `State` の具体実装と、これらの seam を駆動する engine が配置されています。各 `Worker` は `internal/di/module/` の専用のファイルで組み立てて登録し、`WorkerModule` がそれを呼びます。
 - `internal/observability/metrics/queue/` は `QueueStatsProvider` を scrape する Prometheus collector です。収集対象は `worker.queue_stats_targets` DI group 経由で配線します。

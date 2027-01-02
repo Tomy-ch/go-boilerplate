@@ -1,0 +1,15 @@
+#!/bin/sh
+# 呼び出しを $STATE/calls へ記録する偽の docker。
+{ printf 'docker DB=%s' "$DB"; printf '[%s]' "$@"; printf '\036'; } >> "$STATE/calls"
+[ -z "$USE_LOCKER" ] || env DBSLOT_TEST_SCHEMA_GEN=probe-slot "$USE_LOCKER" "$USE_SLOT" "docker $*" >> "$STATE/uses"
+# LOCKER があれば、この時点でも本物のロックを引き継いでいることを確かめる。
+[ -z "$LOCKER" ] || env DBSLOT_TEST_SCHEMA_GEN=require "$LOCKER" || exit 96
+case "$*" in
+*"SELECT 1 FROM pg_database"*) [ -e "$STATE/db-missing" ] || echo 1 ;;
+*" db-migrate-ci-down "*) [ ! -e "$STATE/down-fails" ] || exit 1 ;;
+*" -1 "*) [ ! -e "$STATE/prepare-fails" ] || exit 1 ;;
+*" -d "*ON_ERROR_STOP*) [ ! -e "$STATE/drop-fails" ] || exit 1 ;;
+*"CREATE DATABASE"*) [ ! -e "$STATE/create-fails" ] || exit 1 ;;
+*" up "*) [ ! -e "$STATE/up-fails" ] || exit 1 ;;
+*) echo '<svg >' ;;
+esac

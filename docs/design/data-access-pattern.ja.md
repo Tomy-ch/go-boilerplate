@@ -1,7 +1,5 @@
 # Data Access Pattern
 
-[English](data-access-pattern.md) | 日本語
-
 > このファイルは canonical な英語版 [data-access-pattern.md](data-access-pattern.md) の翻訳です。直接編集せず、更新は英語版から反映してください。
 
 ## 役割
@@ -10,11 +8,11 @@
 どの構築物に属するのか、そしてなぜか。
 
 決定そのものは ADR に記録されている ——
-[ADR-0032 (lightweight-cqrs)](../adr/0032-lightweight-cqrs.ja.md)（構築物とその構造、CommandService の
+[ADR-0034 (lightweight-cqrs)](../adr/0034-lightweight-cqrs.ja.md)（構築物とその構造、CommandService の
 eligibility と derivation の規則）、
-[ADR-0033 (system-cqrs-dml-category)](../adr/0033-system-cqrs-dml-category.ja.md)（分割の外側にある
+[ADR-0035 (system-cqrs-category)](../adr/0035-system-cqrs-category.ja.md)（分割の外側にある
 第 4 のカテゴリ）、
-[ADR-0034 (commandservice-atomicity-criterion)](../adr/0034-commandservice-atomicity-criterion.ja.md)
+[ADR-0036 (commandservice-atomicity-criterion)](../adr/0036-commandservice-atomicity-criterion.ja.md)
 （集約を跨ぐ操作の判定手順）。ADR は*何を決めたか・何を却下したか*を記録する。この文書は*個別のケースを
 どう判定するか*を述べるもので、基準が研がれるたびに育つのはこちらである。`docs/rules.md` の
 § Repository / QueryService Rules は強制可能な禁止形だけを持ち、ここへリンクする。
@@ -45,10 +43,10 @@ Repository は両方向の既定である。集約の system-of-record な状態
 構成された通常の usecase も含まれる —— §5 はそれ自体が 1 つの枝である。
 
 **`system_cqrs` はこの表の外側にある。** ヘルスチェック、冪等性の強制、outbox の配信は
-インフラ運用のクエリであり、ユーザー向けユースケースに駆動されず、集約の所有者も usecase インターフェースも
+インフラ運用のクエリであり、ユーザー向けユースケースに駆動されず、集約の所有者を
 持たない。読み / 書きの問いの難しいケースなのではなく、そもそもその問いの中に無い。`repository/` へ置くと
-ドメイン集約との 1:1 対応が壊れる。[ADR-0033](../adr/0033-system-cqrs-dml-category.ja.md) を参照。DML は
-`database/dml/system_cqrs/`、実装は `internal/infrastructure/rdb/system_cqrs/` にある。
+ドメイン集約との 1:1 対応が壊れる。[ADR-0035](../adr/0035-system-cqrs-category.ja.md) を参照。実装は
+`internal/infrastructure/rdb/system_cqrs/` にある。
 
 ## 3. 読み側 —— 分解が禁じられるのはどんなときか
 
@@ -123,26 +121,40 @@ CommandService が存在するのは、その形では**並行性の性質を変
 
 この門が無いと、この seam は「直接 SQL を書きたいときの置き場」へ堕ちる。
 
-### 門 2 —— Atomicity: その集約跨ぎの書き込みは単一トランザクションを要求するか
+### 門 2 —— Indivisibility: 非機能要件がその書き込みの分解を禁じるか
 
-集約境界を跨ぐ操作については、独立した 2 つの問いが決める。片方が読みについて、もう片方が書きについての
-問いなので独立しており、1 つの操作が両方に「はい」と答えることもある。
+独立した 3 つの問いが決める。読み、境界を跨ぐ書き、書き込みの形そのものという別々のことを問うため
+独立しており、1 つの操作が複数に「はい」と答えることもある。
 
 1. 別の集約から読んだ条件は、**トランザクションの残りの間ずっと成立している必要があるか** ——
    チェックとコミットの間に並行操作がそれを無効化しうるか。
 2. その集約跨ぎの書き込みは**単一トランザクションの原子性**を要求するか。即時性 —— すべての効果が
    API 応答時点で見えること —— がこの要求が生じる典型的な理由である。
+3. 書き込む行を**identity で名指しできるか** —— それとも述語でしか決まらないため、1 集約ずつ分解すると
+   往復が母集団に比例して増えてしまうか。前の 2 つと異なり、この問いは境界を跨ぐかどうかに一切依存
+   しないため、単一の集約内に留まる書き込みを含め、この門に到達するすべての書き込みに問われる。
 
 手順:
 
 1. **分解（既定）。** 他集約への帰結が結果整合でよく、そこから読んだ条件が陳腐化してよいなら、通常の
    usecase として実装し、帰結を outbox イベントとして伝播する
-   （[ADR-0054](../adr/0054-transactional-outbox.ja.md)）。他の集約をトランザクション内に保持しない。
+   （[ADR-0057](../adr/0057-transactional-outbox.ja.md)）。他の集約をトランザクション内に保持しない。
 2. **Guard（同期的な行ロック。通常の usecase のまま）。** §5 を参照。
-3. **Atomicity（CommandService。例外であり、正当化を要する）。** 集約跨ぎの*書き込み*の単一
-   トランザクション原子性が要求として残る場合にだけ。
+3. **Indivisibility（CommandService。例外であり、正当化を要する）。** 到達する経路は 2 つあり、
+   独立している —— 操作はどちらか一方だけでも到達し得る:
+   - **(3a) 複数集約の原子性。** 複数集約*書き込み*の単一トランザクション原子性が要求として残る
+     場合。この経路はトランザクション境界を広げ、§9 がその逸脱を記録する。
+   - **(3b) 述語で決まる集合書き込み。** 書き込む行を identity で名指しできないため、列挙もロックも
+     できず、上限も無い。分解すると行ごとに 1 集約を再構築することになり、往復が母集団に比例して
+     増える。これは §3.3 の書き込み側の鏡像である —— 読み取り側は、分解がその操作に不要な集約を
+     実体化しないかを問い、こちらは行ごとに 1 つを実体化しないかを問う。**トランザクション境界は
+     広げない**。書き込みは単一の集約内に留まってよく、3b は何個の集約に触れるかについて何も述べない。
+     [ADR-0037](../adr/0037-predicate-defined-set-writes-on-commandservice.ja.md) で決定。
 
 受け入れられない正当化が 2 つある。「複数集約を跨ぐから CommandService」と、「読むだけだから何も要らない」。
+3 つ目も認められない —— **「集合が大きいから CommandService」** である。3b が問うのは行を*名指しできるか*
+であって、件数ではない。identity で名指しできる 1000 行はそれでも分解できるし、述語で選ばれた 3 行は
+分解できない。
 
 ### Repository の書き込み契約
 
@@ -190,7 +202,7 @@ CommandService が存在するのは、その形では**並行性の性質を変
 usecase に着地する。
 
 別の集約から読んだ条件がコミットまで成立している必要があるなら、条件を評価する前に、グローバルなロック順で
-行ロックを取る（[ADR-0036](../adr/0036-ordered-pessimistic-row-locks.ja.md)）。規則が集約を跨ぐ場合は
+行ロックを取る（[ADR-0039](../adr/0039-ordered-pessimistic-row-locks.ja.md)）。規則が集約を跨ぐ場合は
 Domain Service に置く。これが買うのは**読み取り**の即時整合性であって、いかなる書き込みも原子的にしないし、
 **それ単独では CommandService を導入する理由にならない**。
 
@@ -242,12 +254,12 @@ CommandService が強制する条件は、**ドメイン不変条件から導出
 
 ## 8. 各構築物の置き場所
 
-| 構築物 | インターフェース | 実装 | DML |
-| --- | --- | --- | --- |
-| Repository | domain —— `internal/domain/<aggregate>/` | `internal/infrastructure/rdb/repository/<aggregate>/` | `database/dml/repository/` |
-| QueryService | usecase —— `internal/usecase/<aggregate>/query/` | `internal/infrastructure/rdb/query_service/<aggregate>/` | `database/dml/query_service/` |
-| CommandService | usecase —— `internal/usecase/<workflow>/command/` | `internal/infrastructure/rdb/command_service/<aggregate>/` | `database/dml/command_service/` |
-| system_cqrs | ——（usecase インターフェースを持たない） | `internal/infrastructure/rdb/system_cqrs/` | `database/dml/system_cqrs/` |
+| 構築物 | インターフェース | 実装 |
+| --- | --- | --- |
+| Repository | domain —— `internal/domain/<aggregate>/` | `internal/infrastructure/rdb/repository/<aggregate>/` |
+| QueryService | usecase —— `internal/usecase/<aggregate>/query/` | `internal/infrastructure/rdb/query_service/<aggregate>/` |
+| CommandService | usecase —— `internal/usecase/<workflow>/command/` | `internal/infrastructure/rdb/command_service/<aggregate>/` |
+| system_cqrs | usecase —— `internal/usecase/boundary/`、または必要とする usecase の `query/` | `internal/infrastructure/rdb/system_cqrs/` |
 
 どちらの Service インターフェースも domain ではなく usecase 層に置く。リードモデルと原子的な書き込みの形は
 usecase の関心事であって集約の不変条件ではないからである —— その結果、domain 層は永続化の契約をちょうど
@@ -265,8 +277,13 @@ usecase の関心事であって集約の不変条件ではないからである
 
 ## 9. 「1 集約 = 1 トランザクション境界」からの逸脱
 
-Guard の枝（§5）と CommandService（§4 門 2 の枝 3）は、どちらも複数の集約に属する行を単一トランザクション内に
-置くため、[`internal/domain/README.md`](../../internal/domain/README.ja.md)（§ Aggregate Boundary）が
-述べる原則から逸脱する。認めるのはちょうどこの 2 つの拡張だけであり、他は認めない。理由は
-[ADR-0034](../adr/0034-commandservice-atomicity-criterion.ja.md) の § Departure from "1 Aggregate = 1
+Guard の枝（§5）と、**分岐 3a** によって到達する CommandService（§4 門 2）は、どちらも複数の集約に属する行を
+単一トランザクション内に置くため、[`internal/domain/README.md`](../../internal/domain/README.ja.md)
+（§ Aggregate Boundary）が述べる原則から逸脱する。認めるのはちょうどこの 2 つの拡張だけであり、他は認めない。
+理由は [ADR-0036](../adr/0036-commandservice-atomicity-criterion.ja.md) の § Departure from "1 Aggregate = 1
 Transaction Boundary" に記録されている。
+
+**分岐 3b は 3 つ目の拡張ではない。** これは別の問い —— 書き込みが集約を跨ぐかではなく、行を名指しできるか
+—— によって同じ構成要素へ到達し、この分岐が認める書き込みは 1 つの集約にしか触れなくてよい。したがって
+CommandService の存在はもはやトランザクション境界が広げられた証拠にはならない —— その証拠になるのは分岐 3a
+である（[ADR-0037](../adr/0037-predicate-defined-set-writes-on-commandservice.ja.md)）。

@@ -1,7 +1,5 @@
 # server DI モジュール
 
-[English](README.md) | 日本語
-
 Echo サーバーの初期化・起動・DI 管理を担う **サーバーモジュール層**です。
 
 3つの `fx.Module` 関数を中心に、HTTP サーバー生成・ミドルウェア集約・ライフサイクルフック登録を提供します。
@@ -17,13 +15,13 @@ module は配線の記述にすぎないからである。
 ```mermaid
 flowchart LR
     Module["Module()"] --> MiddlewareModule["MiddlewareModule()"]
-    MiddlewareModule --> HookModule["HookModule()"]
+    MiddlewareModule --> HookModule["HookModule(grace)"]
     HookModule --> Start["サーバー起動"]
 ```
 
 1. `Module()` — Echo インスタンス生成
 2. `MiddlewareModule()` — 全ミドルウェア・Configurator を適用
-3. `HookModule()` — 起動/停止フック登録（ここでサーバーが起動）
+3. `HookModule(grace)` — 起動/停止フック登録（ここでサーバーが起動）。`grace` はプロセスの停止の猶予で、必須の引数。[hook/](hook/README.md) を参照
 
 ## サブディレクトリ
 

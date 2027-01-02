@@ -48,3 +48,10 @@ func (b *retryBudget) tryConsume(d Downstream) bool {
 	}
 	return false
 }
+
+func (b *retryBudget) refund(d Downstream) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	b.tokens[d] = min(retryBudgetMaxTokens, b.tokens[d]+retryBudgetRetryCost)
+}

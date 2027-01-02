@@ -5,14 +5,18 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/config"
+	workerengine "go-boilerplate/internal/controller/worker"
 	"go-boilerplate/internal/controller/worker/withdrawalarchive"
 	"go-boilerplate/internal/infrastructure/queue/sqs"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
+	otelhttpclient "go-boilerplate/internal/observability/httpclient"
 	queuemetrics "go-boilerplate/internal/observability/metrics/queue"
 	workerbd "go-boilerplate/internal/usecase/boundary/worker"
-	"go-boilerplate/internal/usecase/user"
+	"go-boilerplate/internal/usecase/withdrawal"
 	"go-boilerplate/pkg/xerrors"
+
+	"go.uber.org/fx"
 )
 
 // withdrawalArchiveAdapter は、退会証跡 worker が使う broker adapter の種別です（metric ラベル）。
@@ -28,19 +32,42 @@ type withdrawalArchiveQueue struct {
 	cfg sqs.Config
 }
 
+// withdrawalArchiveRegistration が RealtimeRevocationModule を含むのは、退会の usecase が購読の権利を失効させるためです。
+func withdrawalArchiveRegistration() fx.Option {
+	return fx.Options(
+		fx.Provide(provideWithdrawalArchiveQueue),
+		provideWorkers(provideWithdrawalArchiveWorker),
+		provideQueueStatsTargets(provideWithdrawalArchiveQueueStats),
+		RealtimeRevocationModule(),
+	)
+}
+
 // provideWithdrawalArchiveQueue は、config から consume 側の SQS クライアントと adapter 設定を解決します。
-// 未設定のまま起動すると受信が一度も成立せず、キューが溜まり続けていることに気付けないため、
-// publish 側の newQueueConfig と同じく起動時点で弾きます。
+// 機能しない設定のまま起動すると、受信できない・再配送が続くといった形でしか現れないため、
+// クライアントを作る前に弾き、[ErrInvalidConsumerQueue] を返します。
 func provideWithdrawalArchiveQueue(
-	cfg *config.ConsumerQueueConfig, epCfg *config.EndpointConfig,
-	outbound *observability.OutboundHTTPClient,
+	cfg config.ConsumerQueueConfig, workerCfg config.WorkerConfig, epCfg config.EndpointConfig,
+	outbound *otelhttpclient.OutboundHTTPClient,
 ) (withdrawalArchiveQueue, error) {
 	if cfg.URL() == "" {
 		return withdrawalArchiveQueue{}, xerrors.Wrap(ErrInvalidConsumerQueue, "CONSUMER_QUEUE_URL must not be empty")
 	}
-	// region は SigV4 署名に必須で、空のまま送ると署名不一致として受信時に落ちる。
 	if cfg.Region() == "" {
 		return withdrawalArchiveQueue{}, xerrors.Wrap(ErrInvalidConsumerQueue, "CONSUMER_QUEUE_REGION must not be empty")
+	}
+
+	queueCfg := sqs.Config{
+		QueueURL:          cfg.URL(),
+		DLQURL:            cfg.DLQURL(),
+		MaxMessages:       cfg.MaxMessages(),
+		WaitTimeSeconds:   cfg.WaitTimeSeconds(),
+		VisibilityTimeout: cfg.VisibilityTimeout(),
+	}
+	if err := queueCfg.Validate(workerCfg.ExtendInterval(), workerengine.ExtendVisibilityFactor); err != nil {
+		return withdrawalArchiveQueue{}, xerrors.Join(xerrors.Wrap(
+			ErrInvalidConsumerQueue,
+			"check CONSUMER_QUEUE_WAIT_TIME_SECONDS, CONSUMER_QUEUE_VISIBILITY_TIMEOUT and WORKER_EXTEND_INTERVAL",
+		), err)
 	}
 
 	api, err := sqs.NewClient(context.Background(), sqs.ClientConfig{
@@ -56,21 +83,14 @@ func provideWithdrawalArchiveQueue(
 
 	return withdrawalArchiveQueue{
 		api: api,
-		cfg: sqs.Config{
-			QueueURL:          cfg.URL(),
-			DLQURL:            cfg.DLQURL(),
-			MaxMessages:       cfg.MaxMessages(),
-			WaitTimeSeconds:   cfg.WaitTimeSeconds(),
-			VisibilityTimeout: cfg.VisibilityTimeout(),
-		},
+		cfg: queueCfg,
 	}, nil
 }
 
 // provideWithdrawalArchiveWorker は、退会証跡 worker を組み立てます。
-// broker adapter の生成をここに置くのは、controller 層が infrastructure を import できないためです。
 func provideWithdrawalArchiveWorker(
 	queue withdrawalArchiveQueue,
-	archive user.ArchiveUsecase,
+	wd withdrawal.Usecase,
 	tf observability.TracerFactory,
 	logger logging.Logger,
 ) workerbd.Worker {
@@ -85,7 +105,7 @@ func provideWithdrawalArchiveWorker(
 	return withdrawalarchive.New(
 		sqs.NewConsumer(queue.api, queue.cfg, tf),
 		failure,
-		archive,
+		wd,
 		tf,
 		logger,
 	)

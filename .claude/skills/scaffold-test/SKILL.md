@@ -1,6 +1,7 @@
 ---
 name: scaffold-test
-description: Generate a Go unit test file for an existing function / method in this repository, following the canonical pattern abstractly extracted from `internal/domain/<aggregate>/<aggregate>_domain_test.go`. Hardcodes no test viewpoints and no layer-specific viewpoint seeds — reads `docs/testing-conventions.md` + the nearest ancestor README's Test Strategy section (heading wording varies; resolved by walking up from the target, with `pkg/**` the sole documented exemption) + sibling test files in the same package at runtime, then invokes a test-perspective subagent that derives the viewpoint set from the README's Test Strategy sub-sections (so the skill stays in sync as READMEs evolve; per the project's README > Code > SKILL priority). For layers where the README intentionally has no Test Strategy section (notably `pkg/**`, which is pure framework-agnostic utilities whose tests reduce to standard Go input-output + edge-case + nil/zero handling), viewpoints are derived from sibling tests + `docs/testing-conventions.md` and this is treated as the layer's normal mode (no warning surfaced). For layers where Test Strategy is expected but absent (e.g. a future layer added without strategy docs), the fallback is surfaced to the user as a documentation gap. One `TestXxx` per function or method — strictly 1:1, no bundling (getters / accessors included, never a unified `*_Accessors` / `*_Getters`); a subject is skipped ONLY when it is unverifiable and therefore unreachable (never because another test covers it), and the 1:1 mapping is enforced mechanically by `internal/architest`. Generated tests always use `t.Parallel()` at every nesting level (with a documented exception for a block that mutates state shared with a sibling block), `t.Run` per subcase, Japanese case names, `require` for error assertions / `assert` for terminal value checks (per `docs/testing-conventions.md` testifylint require-error rule), and existing generated mocks under `*/mock/` (never custom hand-written mocks). Outermost `t.Run` groups are the literal strings `正常系` / `異常系` (NOT the `正常系_xxx` prefix form), and sub-case names inside those groups carry no `正常系_` / `異常系_` prefix. Table-driven `for`-loop tests are forbidden — always sequential `t.Run` siblings (one per case), never a `for _, tc := range cases` loop. Standalone-callable; designed to be chainable from `scaffold-domain` / `scaffold-usecase` / `scaffold-controller` / `scaffold-infra-db` (receives target file + layer + viewpoints to skip its own First Step + Step 2 questions). Read-only on implementation code (never edits or rewrites the subject under test).
+description: >-
+  Generate a Go unit test file for an existing function / method in this repository, following the canonical test pattern and the viewpoints declared by `docs/testing-conventions.md` plus the nearest ancestor README's Test Strategy section. One `TestXxx` per function or method — strictly 1:1, no bundling (getters / accessors included), mechanically enforced by `internal/architest`. Use it whenever a new or changed subject needs unit tests, or someone asks 「テストを書いて」「テストを追加して」. Standalone-callable and chainable from `scaffold-domain` / `scaffold-usecase` / `scaffold-controller` / `scaffold-infra-db`. Read-only on implementation code — never edits the subject under test. Do NOT use it to review existing tests (`test-review`) or to write HTTP-boundary integration tests (`scaffold-integration-test`).
 ---
 
 # Scaffold Test
@@ -12,7 +13,7 @@ A Japanese reference translation of this skill is available at `SKILL.ja.md` in 
 ## When to Use
 
 - Adding a unit test for a function or method whose implementation already exists and compiles.
-- Filling a coverage gap surfaced by `make test` (a package below the 90 % threshold).
+- Filling a coverage gap surfaced by `make go-test` (a package below the 90 % threshold).
 - After hand-editing a function whose behavior changed and the existing test no longer reflects intent.
 - As a chained step from `scaffold-domain` / `scaffold-usecase` / `scaffold-controller` / `scaffold-infra-db` when those skills want test generation factored out (the parent passes target + viewpoints; this skill skips its own resolution + perspective subagent).
 
@@ -21,7 +22,7 @@ Do NOT use this skill for:
 - **HTTP-boundary integration tests** under `internal/integration/` — use `scaffold-integration-test` instead. This skill produces same-package unit tests.
 - Rewriting an entire existing test file — this skill writes new tests; for incremental edits, edit by hand.
 - Generating implementation code (writes test files only; never edits the subject under test).
-- Writing tests against generated files (`*.gen.go`, `*_mock.go`, `*.sql.go`).
+- Writing tests against generated files (`*.gen.go`, `*_mock.go`).
 
 ## What This Skill Reads / Writes
 
@@ -48,13 +49,12 @@ Do NOT use this skill for:
 
 **Triggers (via `make`)**:
 
-- `make fix` — auto-format the generated test file.
-- `make test` — run the produced tests + verify the package's coverage did not regress.
+- None. Tests and lint are left to CI (see *Verify*).
 
 **Never touches**:
 
 - The subject source file (`<subject>.go`).
-- Generated artifacts (`**/*.gen.go`, `*_mock.go`, `*.sql.go`).
+- Generated artifacts (`**/*.gen.go`, `*_mock.go`).
 - Mocks under `*/mock/` directories (consumed as-is).
 - Other packages' test files.
 
@@ -209,7 +209,7 @@ Additional generation rules:
 - **Satisfy the semantic quality bar (`docs/testing-conventions.md` section 10).** Each generated case must assert its branch's *distinctive* outcome — error branches via `require.ErrorIs` on the specific sentinel, success / state-mutating branches on the resulting value / field, boundary cases on both sides — never a vacuous `require.NoError` / `assert.NotNil`-only body that merely proves the branch executed. Do not emit any section-10 anti-pattern (weak assertion, name over-promising the assertion, brittle internals coupling, over-mocking, time-literal pinning leak, redundant comments). This is the same section `test-review` reviews against — do NOT restate the list here, read it at runtime.
 - **Test helpers** declared in the same package (e.g. `newValidUser(t)`) are reused as-is. If a helper does not yet exist but the same fixture would be repeated 3+ times across the produced tests, generate an unexported `t.Helper()`-tagged helper at the bottom of the test file.
 - **`uuid.NewTestFromSalt(t, "<salt>")`** is the canonical way to obtain a deterministic UUID inside tests (per `pkg/uuid`).
-- **`ptr.To(...)` / `ptr.Copy(...)`** are used for nullable pointer fields per the domain README's "Handling time and ID" / "Invariants" sections.
+- **`new(...)` / `ptr.Copy(...)`** are used for nullable pointer fields per the domain README's "Handling time and ID" / "Invariants" sections.
 - **Mock setup**: when the target consumes injected interfaces, instantiate the corresponding `mock.NewMock<Interface>(t)` and wire `.EXPECT().<Method>(...).Return(...)` calls. The order and argument matchers should mirror the target's call sequence.
 - **Imports**: assemble the import block exactly as the same-package sibling tests do. Do not add unused imports.
 
@@ -217,19 +217,25 @@ If the test file already exists, do not rewrite it — append the new `TestXxx` 
 
 ## Step 6. Verify
 
-Run, in order:
+Do not run tests or lint as a step of this skill: `AGENTS.md`, *Recommended Commands*, says when to run them locally. Formatting is left to `/commit` and CI. CI decides whether the tests pass and measures what they cover.
 
-1. `make fix` — formats the new test file. If any non-target file is reformatted, surface the diff to the user.
-2. `make test` — confirms the new tests pass and that the package's coverage stays at or above its prior level (and above the 90 % project threshold for new / modified packages, per `docs/testing-conventions.md`).
-3. **Mutation-check the regression-critical cases.** For any case written to lock in a specific behavior or guard a known / just-fixed bug (not generic coverage cases), prove the test actually catches the regression: temporarily inject the regression into the **subject** (flip the condition, drop the guard, swap the field / arg), re-run just that test, confirm it **FAILs**, then revert the mutation. A test that still passes under the mutation protects nothing — strengthen the assertion until it fails. This is the difference between a real regression test and a tautology; do it on the regression-critical cases, not every case.
+Do confirm that what you wrote compiles, once, over the packages you touched. `go vet` also type-checks the test files. If either command fails, fix it before going on. If you cannot fix it within this skill's scope, report it and stop, without rolling back:
 
-If `make test` fails:
+```bash
+go build ./path/to/pkg/...
+go vet ./path/to/pkg/...
+```
+
+1. **Read the subject against the new tests.** Every branch needs a case that asserts its distinctive outcome, and the package's coverage must not drop below its prior level or the 90 % project threshold for new / modified packages (`docs/testing-conventions.md`).
+2. **Mutation-check the regression-critical cases by reading.** For any case written to lock in a specific behavior or guard a known / just-fixed bug (not generic coverage cases), name the change to the **subject** that would bring the regression back (flip the condition, drop the guard, swap the field / arg), and the assertion that would then **FAIL**. If no assertion would, the test protects nothing — strengthen it until one does. This is the difference between a real regression test and a tautology; do it on the regression-critical cases, not every case. Only when reading does not settle it, inject the change, run that one test, and revert the change.
+
+If a test you ran locally fails:
 
 - Leave the produced test file in place so the user can inspect it.
 - Surface the failing test name + assertion message.
 - Do NOT auto-rollback — the user decides whether to amend the test or the subject.
 
-If coverage regressed below 90 % despite tests passing, surface the gap and propose the missing viewpoint(s) for a follow-up invocation.
+If a branch stays without a test, surface the gap and propose the missing viewpoint(s) for a follow-up invocation.
 
 ## Chainability
 
@@ -257,7 +263,7 @@ The strict 1:1 rule (no bundling; skip-test exemption only for an unverifiable s
 - ❌ Table-driven `for`-loop tests (forbidden — always write sequential `t.Run` siblings, one per case).
 - ❌ Custom hand-written mocks (use `<package>/mock/*_mock.go`).
 - ❌ Editing the subject source file.
-- ❌ Editing generated artifacts (`*.gen.go`, `*_mock.go`, `*.sql.go`).
+- ❌ Editing generated artifacts (`*.gen.go`, `*_mock.go`).
 - ❌ `assert.ErrorIs` / `assert.NoError` (testifylint `require-error` rule).
 - ❌ Skipping `t.Parallel()` without a documented `-race` reason.
 - ❌ Skipping `t.Run` for any subcase.
@@ -288,4 +294,6 @@ Before reporting completion, confirm:
 - [ ] All error assertions use `require.*`, all terminal value checks use `assert.*`.
 - [ ] Mocks come from `<package>/mock/`; no custom mocks added.
 - [ ] The subject source file was not edited.
-- [ ] `make fix` + `make test` passed; coverage did not regress.
+- [ ] Every branch of the subject has a case, and each regression-critical case names the assertion that would fail.
+- [ ] `go build` and `go vet` passed over the touched packages.
+- [ ] Tests and lint not run as a step; the final summary says what was not run locally.

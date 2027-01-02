@@ -3,7 +3,7 @@
 // Package cart は、カートの参照ユースケースを提供します。主体（認証済みユーザーまたはゲストセッション）
 // からカートを解決し、明細ごとに商品の現在値を突き合わせて状態を判定します。
 // 単価は価格スケール（ドル decimal）、小計は決済スケール（整数セント）で扱います
-// （ADR-0038 (two-scale-quantity-model)）。
+// （ADR-0041 (two-scale-quantity-model)）。
 package cart
 
 import (
@@ -25,29 +25,33 @@ import (
 )
 
 const (
-	// cartTTL は、Cart.Touch へ供給する有効期限の長さです（docs/spec/cart/domain.md の Touch）。
+	// cartTTL は、Cart.Touch へ供給する有効期限の長さです（docs/spec/domain/cart.md の Touch）。
 	cartTTL = 30 * 24 * time.Hour
 
-	// ItemIssueNotFound は、商品を引けなかったことを表します。
+	// ItemIssueNotFound は、cart.IssueNotFound に対応します。
 	ItemIssueNotFound ItemIssue = "notFound"
-	// ItemIssueUnpublished は、商品が非公開であることを表します。
+	// ItemIssueUnpublished は、cart.IssueUnpublished に対応します。
 	ItemIssueUnpublished ItemIssue = "unpublished"
-	// ItemIssueOutOfStock は、在庫が無いことを表します。
+	// ItemIssueDiscontinued は、cart.IssueDiscontinued に対応します。
+	ItemIssueDiscontinued ItemIssue = "discontinued"
+	// ItemIssueOutOfStock は、cart.IssueOutOfStock に対応します。
 	ItemIssueOutOfStock ItemIssue = "outOfStock"
-	// ItemIssueInsufficientStock は、在庫が要求数量に満たないことを表します。
+	// ItemIssueInsufficientStock は、cart.IssueInsufficientStock に対応します。
 	ItemIssueInsufficientStock ItemIssue = "insufficientStock"
-	// ItemIssuePriceIncreased は、前回提示した価格より高いことを表します。
+	// ItemIssuePriceIncreased は、cart.IssuePriceIncreased に対応します。
 	ItemIssuePriceIncreased ItemIssue = "priceIncreased"
-	// ItemIssuePriceDecreased は、前回提示した価格より安いことを表します。
+	// ItemIssuePriceDecreased は、cart.IssuePriceDecreased に対応します。
 	ItemIssuePriceDecreased ItemIssue = "priceDecreased"
 )
 
 // ErrUnavailableProduct は、カートへ入れられない商品を指定した場合のエラーです（422）。
 // 不存在の商品と非公開の商品のどちらもこれになります（区別しない理由と、明細に立つ issue との
-// 違いは docs/spec/cart/usecase.md の SetItem）。
+// 違いは docs/spec/usecase/cart.md の SetItem）。
 var ErrUnavailableProduct = xerrors.Wrap(apperror.ErrValidation, "product is unavailable for the cart")
 
 // ItemIssue は、明細ごとの再評価結果です。値は外部向けの安定コードで、表示ではなく分岐に用います。
+// 各値の意味は対応する cart.Issue が定義し、ここでは再定義しません
+// （docs/spec/domain/cart.md の Issue）。
 type ItemIssue string
 
 // Subject は、カートの主体です。認証済みユーザーとゲストセッションのうち高々一方が設定され、
@@ -132,7 +136,7 @@ type Usecase interface {
 	GetCart(ctx context.Context, subject Subject) (CartView, error)
 
 	// SetItem は、主体のカートに指定商品の数量を設定し、再評価つきのカートを返します。
-	// 現在の数量への加算ではないため、同じ入力を何回与えても結果は変わりません。
+	// 現在の数量への加算ではないため、同じカートに対しては、同じ入力を何回与えても数量は変わりません。
 	// カートを持たない主体にはこの操作がカートを作ります（ゲストにはトークンを発行します）。
 	// カートへ入れられない商品は ErrUnavailableProduct を返します。
 	SetItem(ctx context.Context, params SetItemParams) (CartView, error)
@@ -152,8 +156,13 @@ type Usecase interface {
 	// 引き継ぎ元を引けない場合（引き継ぎ済み・期限切れ・未知のトークン）も成功し、失われた分は空になります。
 	// 形式が不正なトークンはエラーを返しますが、それ以外の理由で引き継ぎが失敗することはありません。
 	// 数量や明細数が上限を超える分は調整され、失われた分は戻り値で報告します
-	// （切り捨ての優先順位は docs/spec/cart/domain.md の Merge）。
+	// （切り捨ての優先順位は docs/spec/domain/cart.md の Merge）。
 	MergeOnLogin(ctx context.Context, params MergeOnLoginParams) (MergeCartResult, error)
+
+	// PurgeExpired は、有効期限を過ぎたカートを batchSize 件ずつ明細ごと削除し、合計削除件数を返します。
+	// 選んだカートが削除を待つ間に延長・削除されると、期限切れのカートを残して終わることがあります。
+	// エラーを返す場合も、それまでに確定した件数を返します。batchSize が 0 以下なら DefaultPurgeBatchSize を使います。
+	PurgeExpired(ctx context.Context, batchSize int32) (int, error)
 }
 
 type usecase struct {
@@ -199,6 +208,25 @@ func (u *usecase) resolveCart(ctx context.Context, subject Subject, now time.Tim
 		return nil, false, nil
 	}
 	return c, true, nil
+}
+
+// lockCart は、主体のカートを解決し、ロックして取り直したものを返します。
+// 解決とロックの間にカートが消えていた場合も、カートを持たない場合と同じく found=false を返します。
+// 解決はロックを取らないため、書き戻してよいのはこの戻り値だけです（docs/spec/usecase/cart.md の GetCart）。
+func (u *usecase) lockCart(ctx context.Context, subject Subject, now time.Time) (*cart.Cart, bool, error) {
+	c, found, err := u.resolveCart(ctx, subject, now)
+	if err != nil || !found {
+		return nil, false, err
+	}
+
+	locked, err := u.cartRepo.LockByID(ctx, c.ID())
+	if err != nil {
+		if xerrors.Is(err, apperror.ErrNotFound) {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	return locked, true, nil
 }
 
 // findCart は、主体の種類に応じてカートを引きます。主体を持たない場合は found=false を返します。
@@ -249,7 +277,7 @@ func (u *usecase) findProducts(
 // buildView は、明細を再評価して出力 DTO を組み立て、あわせてカートの状態を進めます。
 // 提示した価格の記録と有効期限の延長までを含むため、呼び出し側は戻り値を返す前にカートを保存します。
 //
-// 判定も合算も提示価格を書き換える前に済ませます（docs/spec/cart/domain.md の Cart.Subtotal）。
+// 明細の判定には、提示価格を書き換える前の明細を使います。小計が求まらない場合はカートの状態を進めません。
 //
 // SessionToken は埋めません。トークンを新しく発行したかどうかを知るのはカートを解決した側だけです。
 func (u *usecase) buildView(ctx context.Context, c *cart.Cart, now time.Time) (CartView, error) {
@@ -259,8 +287,9 @@ func (u *usecase) buildView(ctx context.Context, c *cart.Cart, now time.Time) (C
 		return CartView{}, err
 	}
 
-	views, seen := evaluateItems(items, products)
-	subtotal, serr := c.Subtotal(toSnapshots(products))
+	snapshots := toSnapshots(products)
+	views, seen := evaluateItems(items, products, snapshots)
+	subtotal, serr := c.Subtotal(snapshots)
 	if serr != nil {
 		return CartView{}, serr
 	}
@@ -275,14 +304,18 @@ func (u *usecase) buildView(ctx context.Context, c *cart.Cart, now time.Time) (C
 // evaluateItems は、明細を商品の現在値と突き合わせ、明細ごとの View と、提示した価格の表を返します。
 // 価格の表には引けた商品のぶんだけが入ります（引けなかった明細の提示価格は据え置かれます）。
 func evaluateItems(
-	items []cart.CartItem, products map[uuid.UUID]*product.Product,
+	items []cart.CartItem, products map[uuid.UUID]*product.Product, snapshots map[uuid.UUID]cart.ProductSnapshot,
 ) ([]CartItemView, map[uuid.UUID]money.Price) {
 	views := make([]CartItemView, 0, len(items))
 	seen := make(map[uuid.UUID]money.Price, len(items))
 
 	for _, item := range items {
 		p := products[item.ProductID()]
-		views = append(views, evaluateItem(item, p))
+		var snapshot *cart.ProductSnapshot
+		if s, ok := snapshots[item.ProductID()]; ok {
+			snapshot = &s
+		}
+		views = append(views, evaluateItem(item, p, snapshot))
 		if p != nil {
 			seen[p.ID()] = p.Price()
 		}
@@ -292,21 +325,25 @@ func evaluateItems(
 }
 
 // toSnapshots は、引けた商品を再評価用の観測値へ切り出します。
-// 引けなかった商品は含めません（この表に無い明細の扱いは docs/spec/cart/domain.md の Cart.Subtotal）。
+// 引けなかった商品は含めません（この表に無い明細の扱いは docs/spec/domain/cart.md の Cart.Subtotal）。
 func toSnapshots(products map[uuid.UUID]*product.Product) map[uuid.UUID]cart.ProductSnapshot {
 	snapshots := make(map[uuid.UUID]cart.ProductSnapshot, len(products))
 	for id, p := range products {
-		snapshots[id] = cart.NewProductSnapshot(p.Quantity(), p.Price(), p.IsPublished())
+		snapshots[id] = cart.NewProductSnapshot(cart.ProductSnapshotAttributes{
+			Quantity:     p.Quantity(),
+			Price:        p.Price(),
+			Published:    p.IsPublished(),
+			Discontinued: p.IsDiscontinued(),
+		})
 	}
 
 	return snapshots
 }
 
 // evaluateItem は、明細 1 件の再評価を cart.CartItem.Evaluate へ委ね、結果を出力 DTO の語彙へ写します。
-func evaluateItem(item cart.CartItem, p *product.Product) CartItemView {
+func evaluateItem(item cart.CartItem, p *product.Product, snapshot *cart.ProductSnapshot) CartItemView {
 	view := CartItemView{ProductID: item.ProductID(), Quantity: item.Quantity()}
 
-	var snapshot *cart.ProductSnapshot
 	if p != nil {
 		name, price := p.Name(), p.Price().Decimal()
 		view.ProductName, view.UnitPrice = &name, &price
@@ -314,8 +351,6 @@ func evaluateItem(item cart.CartItem, p *product.Product) CartItemView {
 			imagePath := image.ImagePath()
 			view.ImagePath = &imagePath
 		}
-		s := cart.NewProductSnapshot(p.Quantity(), p.Price(), p.IsPublished())
-		snapshot = &s
 	}
 
 	evaluation := item.Evaluate(snapshot)
@@ -335,13 +370,15 @@ func toItemIssues(issues []cart.Issue) []ItemIssue {
 }
 
 // toItemIssue は、再評価結果 1 件を出力 DTO の語彙へ写します。
-// 対応を持たない値は写像できないため、黙って既定値へ倒さず panic で異常を知らせます。
+// 網羅的な写像を意図し、対応を持たない値は panic します（理由は docs/spec/usecase/cart.md の Notes）。
 func toItemIssue(issue cart.Issue) ItemIssue {
 	switch issue {
 	case cart.IssueNotFound:
 		return ItemIssueNotFound
 	case cart.IssueUnpublished:
 		return ItemIssueUnpublished
+	case cart.IssueDiscontinued:
+		return ItemIssueDiscontinued
 	case cart.IssueOutOfStock:
 		return ItemIssueOutOfStock
 	case cart.IssueInsufficientStock:
@@ -356,7 +393,6 @@ func toItemIssue(issue cart.Issue) ItemIssue {
 }
 
 // emptyCartView は、表示するカートが無いときの応答です。
-// 明細は空スライスで、有効期限は行が存在しないため nil です。
 func emptyCartView() CartView {
 	return CartView{Items: []CartItemView{}}
 }

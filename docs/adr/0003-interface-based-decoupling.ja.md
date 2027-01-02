@@ -7,8 +7,6 @@ tags: [foundational, architecture, dependencies]
 
 # ADR-0003: 疎結合のためにインターフェースで境界を定義する（DIP）
 
-English canonical: [0003-interface-based-decoupling.md](0003-interface-based-decoupling.md)
-
 ## ステータス
 
 accepted
@@ -24,7 +22,7 @@ accepted
 - ドメインコードはデータベースや外部システムなしにテスト可能でなければならない。
 - インフラストラクチャ（データベース、外部 API）はビジネスロジックに触れることなく交換可能でなければならない（[ADR-0001](0001-avoid-lock-in.ja.md) と一貫）。
 - ユースケースは、どのインフラストラクチャアダプターが各 Repository または Boundary インターフェースを満たすかを知ることなく、ドメインの振る舞いをオーケストレーションしなければならない。
-- DI 解決（ADR-0040 参照）は起動時に実装をインターフェースに結線するため、クロスレイヤーの継ぎ目は DI コンテナがインジェクトできるインターフェースでなければならない。
+- DI 解決（ADR-0043 参照）は起動時に実装をインターフェースに結線するため、クロスレイヤーの継ぎ目は DI コンテナがインジェクトできるインターフェースでなければならない。
 - インターフェースをクロスレイヤーの契約として定義することで、各レイヤーはインターフェースの奥にある実装の詳細に縛られることなく、自身の処理ロジックを独立して担うことができる。インターフェース定義なしに — 具象型でレイヤーを結合すると — 呼び出し元が呼び出し先の内部実装を意識する必要が生じ、境界をまたいだリファクタリング性（保守性）が低下する。
 
 ## 決定
@@ -64,6 +62,6 @@ Go ジェネリクスを使って明示的なインターフェース型なし�
 ## 補足
 
 - レイヤー依存関係ルールと禁止インポートテーブル: [`docs/rules.md`](../rules.ja.md) §§「Layer Dependency Rules」「Usecase Dependency Rules」「Infrastructure Implementation Rules」。
-- 起動時に実装をインターフェースに結線する DI コンテナ: ADR-0040。
+- 起動時に実装をインターフェースに結線する DI コンテナ: ADR-0043。
 - 関連するレイヤー形状: [ADR-0002](0002-onion-architecture.ja.md)。
 - ソース: `docs/architecture.md` §「Dependency Inversion」; `docs/rules.md` §§「Layer Dependency Rules」「Usecase Dependency Rules」「Infrastructure Implementation Rules」。

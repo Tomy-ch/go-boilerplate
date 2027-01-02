@@ -163,6 +163,42 @@ func TestMetricsConfig_Password(t *testing.T) {
 	})
 }
 
+func TestObservabilityConfig_TracesExporter(t *testing.T) {
+	t.Parallel()
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("trace exporter の設定値を加工せずに取得できる", func(t *testing.T) {
+			t.Parallel()
+			cfg := MockConfigForTest(t, func(in *Loader) { in.Observability.TracesExporter = " trace " })
+			assert.Equal(t, " trace ", NewObservabilityConfig(cfg).TracesExporter())
+		})
+	})
+}
+
+func TestObservabilityConfig_MetricsExporter(t *testing.T) {
+	t.Parallel()
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("metric exporter の設定値を加工せずに取得できる", func(t *testing.T) {
+			t.Parallel()
+			cfg := MockConfigForTest(t, func(in *Loader) { in.Observability.MetricsExporter = " metric " })
+			assert.Equal(t, " metric ", NewObservabilityConfig(cfg).MetricsExporter())
+		})
+	})
+}
+
+func TestObservabilityConfig_LogsExporter(t *testing.T) {
+	t.Parallel()
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("log exporter の設定値を加工せずに取得できる", func(t *testing.T) {
+			t.Parallel()
+			cfg := MockConfigForTest(t, func(in *Loader) { in.Observability.LogsExporter = " log " })
+			assert.Equal(t, " log ", NewObservabilityConfig(cfg).LogsExporter())
+		})
+	})
+}
+
 func TestObservabilityConfig_TracesEnabled(t *testing.T) {
 	t.Parallel()
 	t.Run("正常系", func(t *testing.T) {
@@ -171,6 +207,11 @@ func TestObservabilityConfig_TracesEnabled(t *testing.T) {
 			t.Parallel()
 			observability := MockConfigForTest(t).observability
 			assert.True(t, observability.TracesEnabled())
+		})
+		t.Run("trace exporter が none なら無効を取得できる", func(t *testing.T) {
+			t.Parallel()
+			cfg := MockConfigForTest(t, func(in *Loader) { in.Observability.TracesExporter = "none" })
+			assert.False(t, NewObservabilityConfig(cfg).TracesEnabled())
 		})
 	})
 }
@@ -184,6 +225,11 @@ func TestObservabilityConfig_MetricsEnabled(t *testing.T) {
 			observability := MockConfigForTest(t).observability
 			assert.True(t, observability.MetricsEnabled())
 		})
+		t.Run("metric exporter が none なら無効を取得できる", func(t *testing.T) {
+			t.Parallel()
+			cfg := MockConfigForTest(t, func(in *Loader) { in.Observability.MetricsExporter = "none" })
+			assert.False(t, NewObservabilityConfig(cfg).MetricsEnabled())
+		})
 	})
 }
 
@@ -195,6 +241,11 @@ func TestObservabilityConfig_LogsEnabled(t *testing.T) {
 			t.Parallel()
 			observability := MockConfigForTest(t).observability
 			assert.True(t, observability.LogsEnabled())
+		})
+		t.Run("log exporter が none なら無効を取得できる", func(t *testing.T) {
+			t.Parallel()
+			cfg := MockConfigForTest(t, func(in *Loader) { in.Observability.LogsExporter = "none" })
+			assert.False(t, NewObservabilityConfig(cfg).LogsEnabled())
 		})
 	})
 }
@@ -223,14 +274,25 @@ func TestObservabilityConfig_MaskedDBQueryArgs(t *testing.T) {
 	})
 }
 
-func TestObservabilityConfig_TargetStatusCodeSet(t *testing.T) {
+func TestObservabilityConfig_IsTargetStatusCode(t *testing.T) {
 	t.Parallel()
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
-		t.Run("対象ステータスコード集合を取得できる", func(t *testing.T) {
+		t.Run("設定に含まれるステータスコードは対象になる", func(t *testing.T) {
 			t.Parallel()
-			observability := MockConfigForTest(t).observability
-			assert.Equal(t, expectedObservabilityTargetStatusCodeSet, observability.TargetStatusCodeSet())
+			cfg := MockConfigForTest(t, func(in *Loader) { in.Observability.TargetStatusCodes = []int{404, 500} })
+			observability := NewObservabilityConfig(cfg)
+			assert.True(t, observability.IsTargetStatusCode(404))
+			assert.True(t, observability.IsTargetStatusCode(500))
+		})
+		t.Run("設定に含まれないステータスコードは対象にならない", func(t *testing.T) {
+			t.Parallel()
+			cfg := MockConfigForTest(t, func(in *Loader) { in.Observability.TargetStatusCodes = []int{404, 500} })
+			assert.False(t, NewObservabilityConfig(cfg).IsTargetStatusCode(503))
+		})
+		t.Run("対象が 1 つも無い設定では、どのステータスコードも対象にならない", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, (ObservabilityConfig{}).IsTargetStatusCode(500))
 		})
 	})
 }
@@ -291,18 +353,6 @@ func TestApplicationConfig_ShutdownTimeout(t *testing.T) {
 			t.Parallel()
 			app := MockConfigForTest(t).app
 			assert.Equal(t, expectedAppShutdownTimeout, app.ShutdownTimeout())
-		})
-	})
-}
-
-func TestDatabaseConfig_Driver(t *testing.T) {
-	t.Parallel()
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-		t.Run("ドライバーを取得できる", func(t *testing.T) {
-			t.Parallel()
-			database := MockConfigForTest(t).database
-			assert.Equal(t, expectedDBDriver, database.Driver())
 		})
 	})
 }
@@ -387,6 +437,50 @@ func TestDatabaseConfig_PingTimeout(t *testing.T) {
 			t.Parallel()
 			database := MockConfigForTest(t).database
 			assert.Equal(t, expectedDBPingTimeout, database.PingTimeout())
+		})
+	})
+}
+
+func TestDatabaseConfig_ExplainEnabled(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("指定しなければ無効", func(t *testing.T) {
+			t.Parallel()
+
+			cfg := buildConfig(mockLoader(t), nil)
+			assert.False(t, NewDatabaseConfig(cfg).ExplainEnabled())
+		})
+
+		t.Run("設定された有効フラグを返す", func(t *testing.T) {
+			t.Parallel()
+
+			loader := mockLoader(t)
+			loader.Database.ExplainEnabled = true
+			cfg := buildConfig(loader, nil)
+			assert.True(t, NewDatabaseConfig(cfg).ExplainEnabled())
+		})
+	})
+}
+
+func TestDatabaseConfig_ExplainUntil(t *testing.T) {
+	t.Parallel()
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("期限が指定されていなければ空を返す", func(t *testing.T) {
+			t.Parallel()
+			cfg := buildConfig(mockLoader(t), nil)
+			assert.Empty(t, NewDatabaseConfig(cfg).ExplainUntil())
+		})
+
+		t.Run("設定された期限を返す", func(t *testing.T) {
+			t.Parallel()
+			loader := mockLoader(t)
+			loader.Database.ExplainUntil = "2027-01-02T00:00:00Z"
+			assert.Equal(t, loader.Database.ExplainUntil, NewDatabaseConfig(buildConfig(loader, nil)).ExplainUntil())
 		})
 	})
 }
@@ -986,14 +1080,14 @@ func TestApplicationConfig_IsProductionMode(t *testing.T) {
 		t.Run("本番環境モードの場合", func(t *testing.T) {
 			t.Parallel()
 			cfg := Config{}
-			cfg.app.mode = ProductionMode
+			cfg.app.env.Mode = ProductionMode
 			assert.True(t, cfg.app.IsProductionMode())
 		})
 
 		t.Run("開発環境モードの場合", func(t *testing.T) {
 			t.Parallel()
 			cfg := Config{}
-			cfg.app.mode = DevelopmentMode
+			cfg.app.env.Mode = DevelopmentMode
 			assert.False(t, cfg.app.IsProductionMode())
 		})
 	})
@@ -1006,14 +1100,14 @@ func TestApplicationConfig_IsDevelopmentMode(t *testing.T) {
 		t.Run("開発環境モードの場合", func(t *testing.T) {
 			t.Parallel()
 			cfg := Config{}
-			cfg.app.mode = DevelopmentMode
+			cfg.app.env.Mode = DevelopmentMode
 			assert.True(t, cfg.app.IsDevelopmentMode())
 		})
 
 		t.Run("本番環境モードの場合", func(t *testing.T) {
 			t.Parallel()
 			cfg := Config{}
-			cfg.app.mode = ProductionMode
+			cfg.app.env.Mode = ProductionMode
 			assert.False(t, cfg.app.IsDevelopmentMode())
 		})
 	})
@@ -1031,7 +1125,7 @@ func TestSecurityConfig_CIDR(t *testing.T) {
 
 		t.Run("cidrがnilの場合_nilを返す", func(t *testing.T) {
 			t.Parallel()
-			s := &SecurityConfig{}
+			s := SecurityConfig{}
 			assert.Nil(t, s.CIDR())
 		})
 	})
@@ -1049,7 +1143,7 @@ func TestSecureCookieConfig_Secure(t *testing.T) {
 
 		t.Run("secureがnilの場合_nilを返す", func(t *testing.T) {
 			t.Parallel()
-			s := &SecureCookieConfig{}
+			s := SecureCookieConfig{}
 			assert.Nil(t, s.Secure())
 		})
 	})
@@ -1069,7 +1163,7 @@ func TestObservabilityConfig_Enabled(t *testing.T) {
 
 		t.Run("全部otlpなら全て有効", func(t *testing.T) {
 			t.Parallel()
-			o := &ObservabilityConfig{tracesExporter: "otlp", metricsExporter: "otlp", logsExporter: "otlp"}
+			o := ObservabilityConfig{env: observabilityEnv{TracesExporter: "otlp", MetricsExporter: "otlp", LogsExporter: "otlp"}}
 			assert.True(t, o.TracesEnabled())
 			assert.True(t, o.MetricsEnabled())
 			assert.True(t, o.LogsEnabled())
@@ -1078,7 +1172,7 @@ func TestObservabilityConfig_Enabled(t *testing.T) {
 
 		t.Run("traceのみ有効", func(t *testing.T) {
 			t.Parallel()
-			o := &ObservabilityConfig{tracesExporter: "otlp", metricsExporter: "", logsExporter: ""}
+			o := ObservabilityConfig{env: observabilityEnv{TracesExporter: "otlp", MetricsExporter: "", LogsExporter: ""}}
 			assert.True(t, o.TracesEnabled())
 			assert.False(t, o.MetricsEnabled())
 			assert.False(t, o.LogsEnabled())
@@ -1087,7 +1181,7 @@ func TestObservabilityConfig_Enabled(t *testing.T) {
 
 		t.Run("metricのみ有効", func(t *testing.T) {
 			t.Parallel()
-			o := &ObservabilityConfig{tracesExporter: "", metricsExporter: "otlp", logsExporter: ""}
+			o := ObservabilityConfig{env: observabilityEnv{TracesExporter: "", MetricsExporter: "otlp", LogsExporter: ""}}
 			assert.False(t, o.TracesEnabled())
 			assert.True(t, o.MetricsEnabled())
 			assert.False(t, o.LogsEnabled())
@@ -1096,7 +1190,7 @@ func TestObservabilityConfig_Enabled(t *testing.T) {
 
 		t.Run("logのみ有効", func(t *testing.T) {
 			t.Parallel()
-			o := &ObservabilityConfig{tracesExporter: "", metricsExporter: "", logsExporter: "otlp"}
+			o := ObservabilityConfig{env: observabilityEnv{TracesExporter: "", MetricsExporter: "", LogsExporter: "otlp"}}
 			assert.False(t, o.TracesEnabled())
 			assert.False(t, o.MetricsEnabled())
 			assert.True(t, o.LogsEnabled())
@@ -1105,7 +1199,7 @@ func TestObservabilityConfig_Enabled(t *testing.T) {
 
 		t.Run("全部空なら無効", func(t *testing.T) {
 			t.Parallel()
-			o := &ObservabilityConfig{tracesExporter: "", metricsExporter: "", logsExporter: ""}
+			o := ObservabilityConfig{env: observabilityEnv{TracesExporter: "", MetricsExporter: "", LogsExporter: ""}}
 			assert.False(t, o.TracesEnabled())
 			assert.False(t, o.MetricsEnabled())
 			assert.False(t, o.LogsEnabled())
@@ -1114,7 +1208,7 @@ func TestObservabilityConfig_Enabled(t *testing.T) {
 
 		t.Run("noneは無効として扱う", func(t *testing.T) {
 			t.Parallel()
-			o := &ObservabilityConfig{tracesExporter: "none", metricsExporter: "none", logsExporter: "none"}
+			o := ObservabilityConfig{env: observabilityEnv{TracesExporter: "none", MetricsExporter: "none", LogsExporter: "none"}}
 			assert.False(t, o.TracesEnabled())
 			assert.False(t, o.MetricsEnabled())
 			assert.False(t, o.LogsEnabled())
@@ -1123,7 +1217,7 @@ func TestObservabilityConfig_Enabled(t *testing.T) {
 
 		t.Run("大文字NONEも無効として扱う", func(t *testing.T) {
 			t.Parallel()
-			o := &ObservabilityConfig{tracesExporter: "NONE", metricsExporter: "None", logsExporter: "nOnE"}
+			o := ObservabilityConfig{env: observabilityEnv{TracesExporter: "NONE", MetricsExporter: "None", LogsExporter: "nOnE"}}
 			assert.False(t, o.TracesEnabled())
 			assert.False(t, o.MetricsEnabled())
 			assert.False(t, o.LogsEnabled())
@@ -1136,10 +1230,10 @@ func TestNewOperatingSystemConfig(t *testing.T) {
 	t.Parallel()
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
-		t.Run("Config が保持する OS 設定への参照を返す", func(t *testing.T) {
+		t.Run("Config が保持する OS 設定を返す", func(t *testing.T) {
 			t.Parallel()
 			cfg := MockConfigForTest(t)
-			assert.Same(t, &cfg.os, NewOperatingSystemConfig(cfg))
+			assert.Equal(t, cfg.os, NewOperatingSystemConfig(cfg))
 		})
 	})
 }
@@ -1148,10 +1242,10 @@ func TestNewApplicationConfig(t *testing.T) {
 	t.Parallel()
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
-		t.Run("Config が保持するアプリケーション設定への参照を返す", func(t *testing.T) {
+		t.Run("Config が保持するアプリケーション設定を返す", func(t *testing.T) {
 			t.Parallel()
 			cfg := MockConfigForTest(t)
-			assert.Same(t, &cfg.app, NewApplicationConfig(cfg))
+			assert.Equal(t, cfg.app, NewApplicationConfig(cfg))
 		})
 	})
 }
@@ -1160,10 +1254,10 @@ func TestNewServerConfig(t *testing.T) {
 	t.Parallel()
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
-		t.Run("Config が保持するサーバー設定への参照を返す", func(t *testing.T) {
+		t.Run("Config が保持するサーバー設定を返す", func(t *testing.T) {
 			t.Parallel()
 			cfg := MockConfigForTest(t)
-			assert.Same(t, &cfg.server, NewServerConfig(cfg))
+			assert.Equal(t, cfg.server, NewServerConfig(cfg))
 		})
 	})
 }
@@ -1172,10 +1266,10 @@ func TestNewMetricsConfig(t *testing.T) {
 	t.Parallel()
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
-		t.Run("Config が保持するメトリクス設定への参照を返す", func(t *testing.T) {
+		t.Run("Config が保持するメトリクス設定を返す", func(t *testing.T) {
 			t.Parallel()
 			cfg := MockConfigForTest(t)
-			assert.Same(t, &cfg.metrics, NewMetricsConfig(cfg))
+			assert.Equal(t, cfg.metrics, NewMetricsConfig(cfg))
 		})
 	})
 }
@@ -1184,10 +1278,10 @@ func TestNewObservabilityConfig(t *testing.T) {
 	t.Parallel()
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
-		t.Run("Config が保持するオブザーバビリティ設定への参照を返す", func(t *testing.T) {
+		t.Run("Config が保持するオブザーバビリティ設定を返す", func(t *testing.T) {
 			t.Parallel()
 			cfg := MockConfigForTest(t)
-			assert.Same(t, &cfg.observability, NewObservabilityConfig(cfg))
+			assert.Equal(t, cfg.observability, NewObservabilityConfig(cfg))
 		})
 	})
 }
@@ -1196,10 +1290,10 @@ func TestNewDatabaseConfig(t *testing.T) {
 	t.Parallel()
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
-		t.Run("Config が保持するデータベース設定への参照を返す", func(t *testing.T) {
+		t.Run("Config が保持するデータベース設定を返す", func(t *testing.T) {
 			t.Parallel()
 			cfg := MockConfigForTest(t)
-			assert.Same(t, &cfg.database, NewDatabaseConfig(cfg))
+			assert.Equal(t, cfg.database, NewDatabaseConfig(cfg))
 		})
 	})
 }
@@ -1208,10 +1302,10 @@ func TestNewDBConnectionConfig(t *testing.T) {
 	t.Parallel()
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
-		t.Run("Config が保持するDBコネクション設定への参照を返す", func(t *testing.T) {
+		t.Run("Config が保持するDBコネクション設定を返す", func(t *testing.T) {
 			t.Parallel()
 			cfg := MockConfigForTest(t)
-			assert.Same(t, &cfg.dbconnection, NewDBConnectionConfig(cfg))
+			assert.Equal(t, cfg.dbconnection, NewDBConnectionConfig(cfg))
 		})
 	})
 }
@@ -1220,10 +1314,10 @@ func TestNewSecurityConfig(t *testing.T) {
 	t.Parallel()
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
-		t.Run("Config が保持するセキュリティ設定への参照を返す", func(t *testing.T) {
+		t.Run("Config が保持するセキュリティ設定を返す", func(t *testing.T) {
 			t.Parallel()
 			cfg := MockConfigForTest(t)
-			assert.Same(t, &cfg.security, NewSecurityConfig(cfg))
+			assert.Equal(t, cfg.security, NewSecurityConfig(cfg))
 		})
 	})
 }
@@ -1232,10 +1326,10 @@ func TestNewSecureCookieConfig(t *testing.T) {
 	t.Parallel()
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
-		t.Run("Config が保持するセキュアクッキー設定への参照を返す", func(t *testing.T) {
+		t.Run("Config が保持するセキュアクッキー設定を返す", func(t *testing.T) {
 			t.Parallel()
 			cfg := MockConfigForTest(t)
-			assert.Same(t, &cfg.secureCookie, NewSecureCookieConfig(cfg))
+			assert.Equal(t, cfg.secureCookie, NewSecureCookieConfig(cfg))
 		})
 	})
 }
@@ -1244,10 +1338,10 @@ func TestNewWorkerConfig(t *testing.T) {
 	t.Parallel()
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
-		t.Run("Config が保持する worker 設定への参照を返す", func(t *testing.T) {
+		t.Run("Config が保持する worker 設定を返す", func(t *testing.T) {
 			t.Parallel()
 			cfg := MockConfigForTest(t)
-			assert.Same(t, &cfg.worker, NewWorkerConfig(cfg))
+			assert.Equal(t, cfg.worker, NewWorkerConfig(cfg))
 		})
 	})
 }
@@ -1256,10 +1350,10 @@ func TestNewConsumerQueueConfig(t *testing.T) {
 	t.Parallel()
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
-		t.Run("Config が保持する consumer キュー設定への参照を返す", func(t *testing.T) {
+		t.Run("Config が保持する consumer キュー設定を返す", func(t *testing.T) {
 			t.Parallel()
 			cfg := MockConfigForTest(t)
-			assert.Same(t, &cfg.consumerQueue, NewConsumerQueueConfig(cfg))
+			assert.Equal(t, cfg.consumerQueue, NewConsumerQueueConfig(cfg))
 		})
 	})
 }
@@ -1364,10 +1458,10 @@ func TestNewOutboxConfig(t *testing.T) {
 	t.Parallel()
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
-		t.Run("Config が保持する outbox 設定への参照を返す", func(t *testing.T) {
+		t.Run("Config が保持する outbox 設定を返す", func(t *testing.T) {
 			t.Parallel()
 			cfg := MockConfigForTest(t)
-			assert.Same(t, &cfg.outbox, NewOutboxConfig(cfg))
+			assert.Equal(t, cfg.outbox, NewOutboxConfig(cfg))
 		})
 	})
 }
@@ -1376,10 +1470,10 @@ func TestNewAuthConfig(t *testing.T) {
 	t.Parallel()
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
-		t.Run("Config が保持する認証設定への参照を返す", func(t *testing.T) {
+		t.Run("Config が保持する認証設定を返す", func(t *testing.T) {
 			t.Parallel()
 			cfg := MockConfigForTest(t)
-			assert.Same(t, &cfg.auth, NewAuthConfig(cfg))
+			assert.Equal(t, cfg.auth, NewAuthConfig(cfg))
 		})
 	})
 }
@@ -1388,10 +1482,10 @@ func TestNewObjectStorageConfig(t *testing.T) {
 	t.Parallel()
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
-		t.Run("Config が保持するオブジェクトストレージ設定への参照を返す", func(t *testing.T) {
+		t.Run("Config が保持するオブジェクトストレージ設定を返す", func(t *testing.T) {
 			t.Parallel()
 			cfg := MockConfigForTest(t)
-			assert.Same(t, &cfg.objectStorage, NewObjectStorageConfig(cfg))
+			assert.Equal(t, cfg.objectStorage, NewObjectStorageConfig(cfg))
 		})
 	})
 }
@@ -1559,10 +1653,176 @@ func TestNewEndpointConfig(t *testing.T) {
 	t.Parallel()
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
-		t.Run("Config が保持する接続先設定への参照を返す", func(t *testing.T) {
+		t.Run("Config が保持する接続先設定を返す", func(t *testing.T) {
 			t.Parallel()
 			cfg := MockConfigForTest(t)
-			assert.Same(t, &cfg.endpoint, NewEndpointConfig(cfg))
+			assert.Equal(t, cfg.endpoint, NewEndpointConfig(cfg))
+		})
+	})
+}
+
+func TestNewRealtimeConfig(t *testing.T) {
+	t.Parallel()
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("Config が保持する Realtime Delivery の store 設定を返す", func(t *testing.T) {
+			t.Parallel()
+			cfg := MockConfigForTest(t)
+			assert.Equal(t, cfg.realtime, NewRealtimeConfig(cfg))
+		})
+	})
+}
+
+func TestRealtimeConfig_Region(t *testing.T) {
+	t.Parallel()
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("リージョンを取得できる", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, expectedRealtimeRegion, MockConfigForTest(t).realtime.Region())
+		})
+	})
+}
+
+func TestRealtimeConfig_TableSuffix(t *testing.T) {
+	t.Parallel()
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("table 名の末尾に付く環境識別子を取得できる", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, expectedRealtimeTableSuffix, MockConfigForTest(t).realtime.TableSuffix())
+		})
+	})
+}
+
+func TestRealtimeConfig_EventLogTable(t *testing.T) {
+	t.Parallel()
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("固定名に環境識別子を付けた table 名を返す", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, "realtime_event_log_"+expectedRealtimeTableSuffix, MockConfigForTest(t).realtime.EventLogTable())
+		})
+	})
+}
+
+func TestRealtimeConfig_StreamTicketTable(t *testing.T) {
+	t.Parallel()
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("固定名に環境識別子を付けた table 名を返す", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, "realtime_stream_ticket_"+expectedRealtimeTableSuffix, MockConfigForTest(t).realtime.StreamTicketTable())
+		})
+	})
+}
+
+func TestRealtimeConfig_InstanceLeaseTable(t *testing.T) {
+	t.Parallel()
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("固定名に環境識別子を付けた table 名を返す", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, "realtime_instance_lease_"+expectedRealtimeTableSuffix, MockConfigForTest(t).realtime.InstanceLeaseTable())
+		})
+	})
+}
+
+func TestRealtimeConfig_Topic(t *testing.T) {
+	t.Parallel()
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("topic の識別子を取得できる", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, expectedRealtimeTopic, MockConfigForTest(t).realtime.Topic())
+		})
+	})
+}
+
+func TestRealtimeConfig_QueuePrefix(t *testing.T) {
+	t.Parallel()
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("instance queue 名の先頭を取得できる", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, expectedRealtimeQueuePrefix, MockConfigForTest(t).realtime.QueuePrefix())
+		})
+	})
+}
+
+func TestRealtimeConfig_DLQ(t *testing.T) {
+	t.Parallel()
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("DLQ の識別子を取得できる", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, expectedRealtimeDLQ, MockConfigForTest(t).realtime.DLQ())
+		})
+	})
+}
+
+func TestRealtimeConfig_AccessKeyID(t *testing.T) {
+	t.Parallel()
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("アクセスキー ID を取得できる", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, expectedRealtimeAccessKeyID, MockConfigForTest(t).realtime.AccessKeyID())
+		})
+	})
+}
+
+func TestRealtimeConfig_SecretAccessKey(t *testing.T) {
+	t.Parallel()
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("シークレットアクセスキーを取得できる", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, expectedRealtimeSecretAccessKey, MockConfigForTest(t).realtime.SecretAccessKey())
+		})
+	})
+}
+
+func TestRealtimeConfig_MaxConnections(t *testing.T) {
+	t.Parallel()
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("1 instance が同時に保持する SSE 接続数の上限を取得できる", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, expectedRealtimeMaxConnections, MockConfigForTest(t).realtime.MaxConnections())
+		})
+	})
+}
+
+func TestRealtimeConfig_ReplayConcurrency(t *testing.T) {
+	t.Parallel()
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("replay と catch-up が同時に走る本数の上限を取得できる", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, expectedRealtimeReplayConcurrency, MockConfigForTest(t).realtime.ReplayConcurrency())
+		})
+	})
+}
+
+func TestEndpointConfig_Realtime(t *testing.T) {
+	t.Parallel()
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("Realtime Delivery の store のエンドポイントを取得できる", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, expectedEndpointRealtime, MockConfigForTest(t).endpoint.Realtime())
+		})
+	})
+}
+
+func TestEndpointConfig_RealtimePubSub(t *testing.T) {
+	t.Parallel()
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("Realtime Delivery の fan-out のエンドポイントを取得できる", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, expectedEndpointRealtimePubSub, MockConfigForTest(t).endpoint.RealtimePubSub())
 		})
 	})
 }

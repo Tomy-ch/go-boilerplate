@@ -1,7 +1,5 @@
 # metrics
 
-[English](README.md) | 日本語
-
 `internal/infrastructure/rdb/metrics` は、pgxpool（PostgreSQL コネクションプール）の **統計情報を Prometheus メトリクスとして公開する**パッケージです。
 
 ## 役割
@@ -48,14 +46,14 @@ namespace: `rdb` / subsystem: `query`
 
 ラベルの意味（低カーディナリティを保ち、秘匿情報は含めません）:
 
-- `query_name`: アプリ側で管理する安定名。`driver.WithQueryName(ctx, "user.find_by_id")` で設定します。未設定は `unknown`。
+- `query_name`: `driver.WithQueryName(ctx, "user.find_by_id")` で付けた名前。渡すのは固定の文字列だけです。無ければ `unknown`。
 - `operation`: SQL 先頭トークンのみから正規化（`select` / `insert` / `update` / `delete` / `begin` / `commit` / `rollback` / `copy` / `other`）。
 - `status`: `success` / `error`。
 - `error_class`: `constraint` / `timeout` / `retryable` / `connection` / `unknown`。`pgerror` の正規化を用いて分類します。`retryable` は `serialization_failure` (40001) / `deadlock_detected` (40P01)、すなわちリトライ可能なトランザクション競合を表します。
 
 `pgx.ErrNoRows` は `status=success` として扱い、`rdb_query_errors_total` には数えません（上位層が判断する通常系の「not found」のため）。
 
-SQL 本文・bind 値・テーブル名 / カラム名 / 制約名・PII は意図的にラベルへ含めません。その粒度の詳細はクエリログ / OTel trace を利用してください。
+SQL 本文・bind 値・テーブル名 / カラム名 / 制約名は意図的にラベルへ含めません。`query_name` は渡された名前をそのまま記録するため、秘匿情報や実行時の値を名前に入れないでください（[driver](../driver/README.md) を参照）。その粒度の詳細はクエリログ / OTel trace を利用してください。
 
 ## 注意点
 

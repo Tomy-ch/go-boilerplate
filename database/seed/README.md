@@ -1,7 +1,5 @@
 # seed
 
-English | [日本語](README.ja.md)
-
 `database/seed` stores **transactional data (seed data) for non-production environments** (local / CI / staging).
 
 ## Role
@@ -29,6 +27,8 @@ Or via CLI:
 ```bash
 ./server db-seed
 ```
+
+The command connects with `DB_USER` and `DB_PASSWORD`. Set them to the role that owns the tables (`app_owner` locally); the values in `env/.env` are for the application.
 
 ## Naming Convention
 

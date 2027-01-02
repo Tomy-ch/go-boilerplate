@@ -3,10 +3,8 @@
 .PHONY: gen-api ## API関連のドキュメントやコードを生成します
 .PHONY: gen-docs ## ドキュメント関連の生成を行います
 .PHONY: gen-all-docs ## ドキュメント関連の生成を全て行います
-.PHONY: gen-query ## SQLCのコード生成を行う
-.PHONY: gen-query-repo ## ドメイン用のSQLCのコード生成を行う
-.PHONY: gen-query-qs ## クエリサービス用のSQLCのコード生成を行う
-.PHONY: gen-query-sysq ## システムクエリ用のSQLCのコード生成を行う
+.PHONY: gen-query ## DAO、DBスキーマのSQLダンプとHTMLの生成を行う
+.PHONY: gen-query-locked ## gen-query の本体（ロックを持つ make から呼ぶ）
 
 gen:
 	@echo "🔄 各種ドキュメントやコードの生成します..."
@@ -26,38 +24,17 @@ gen-docs:
 
 gen-all-docs:
 	@$(MAKE) gen-api-docs
-	@$(MAKE) gen-docs
 	@$(MAKE) gen-db-schema
+	@$(MAKE) gen-docs
 	@$(MAKE) gen-test-repo
 
+# DB の作り直しから生成物の書き出しまでを、1 つのロックで囲む（with_schema_gen は database/gen.mk）。
 gen-query:
-	@echo "🔄 SQLCのコードを生成します..."
-	@$(MAKE) dump-schema
-	@$(MAKE) merge-dml
-	@$(MAKE) gen-sqlc
-	@$(MAKE) fmt
-	@echo "✅ SQLCのコード生成が完了しました。"
+	@$(call with_schema_gen,$@-locked)
 
-gen-query-repo:
-	@echo "🔄 ドメイン用のSQLCコードを生成します..."
-	@$(MAKE) dump-schema
-	@$(MAKE) merge-dml-repo
-	@$(MAKE) gen-sqlc
+gen-query-locked:
+	@$(require_schema_gen)
+	@echo "🔄 DAO、DBスキーマのSQLダンプとHTMLを生成します..."
+	@$(MAKE) dump-schema-locked gen-db-schema-locked gen-dao-locked
 	@$(MAKE) fmt
-	@echo "✅ ドメイン用のSQLCコード生成が完了しました。"
-
-gen-query-qs:
-	@echo "🔄 クエリサービス用のSQLCコードを生成します..."
-	@$(MAKE) dump-schema
-	@$(MAKE) merge-dml-qs
-	@$(MAKE) gen-sqlc
-	@$(MAKE) fmt
-	@echo "✅ クエリサービス用のSQLCコード生成が完了しました。"
-
-gen-query-sysq:
-	@echo "🔄 システムクエリ用のSQLCコードを生成します..."
-	@$(MAKE) dump-schema
-	@$(MAKE) merge-dml-sysq
-	@$(MAKE) gen-sqlc
-	@$(MAKE) fmt
-	@echo "✅ システムクエリ用のSQLCコード生成が完了しました。"
+	@echo "✅ DAO、DBスキーマのSQLダンプとHTMLの生成が完了しました。"

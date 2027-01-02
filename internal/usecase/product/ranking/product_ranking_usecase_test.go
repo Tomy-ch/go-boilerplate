@@ -11,7 +11,6 @@ import (
 	mock_query "go-boilerplate/internal/usecase/product/ranking/query/mock"
 	"go-boilerplate/internal/usecase/tools/timewindow"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 
@@ -70,11 +69,12 @@ func Test_usecase_GetQuantityRanking(t *testing.T) {
 							ProductID:    productID,
 							Name:         "商品A",
 							Price:        decimaltestkit.MustParse(t, "19.99"),
-							PublishedAt:  ptr.To(publishedAt),
+							PublishedAt:  new(publishedAt),
 							SoldQuantity: 8,
 						},
 					}, nil
-				})
+				},
+			)
 
 			got, err := u.GetQuantityRanking(context.Background(), GetRankingParams{Window: window, Limit: 0})
 			require.NoError(t, err)
@@ -94,7 +94,8 @@ func Test_usecase_GetQuantityRanking(t *testing.T) {
 				func(_ context.Context, params query.RankingQueryParams) ([]query.QuantityRankingResult, error) {
 					assert.Equal(t, maxLimit, params.Limit)
 					return []query.QuantityRankingResult{}, nil
-				})
+				},
+			)
 
 			_, err := u.GetQuantityRanking(context.Background(), GetRankingParams{Limit: 1000})
 			require.NoError(t, err)
@@ -141,7 +142,7 @@ func Test_usecase_GetQuantityRanking(t *testing.T) {
 					ProductID:    uuid.UUID{},
 					Name:         "公開中の商品",
 					Price:        decimaltestkit.MustParse(t, "19.99"),
-					PublishedAt:  ptr.To(publishedAt),
+					PublishedAt:  new(publishedAt),
 					SoldQuantity: 8,
 				},
 				{
@@ -183,11 +184,12 @@ func Test_usecase_GetAmountRanking(t *testing.T) {
 							ProductID:   productID,
 							Name:        "商品A",
 							Price:       decimaltestkit.MustParse(t, "19.995"),
-							PublishedAt: ptr.To(publishedAt),
+							PublishedAt: new(publishedAt),
 							SalesAmount: decimaltestkit.MustParse(t, "59.985"),
 						},
 					}, nil
-				})
+				},
+			)
 
 			got, err := u.GetAmountRanking(context.Background(), GetRankingParams{Limit: 0})
 			require.NoError(t, err)
@@ -238,7 +240,7 @@ func Test_usecase_GetAmountRanking(t *testing.T) {
 			u, mockQS := newUsecase(t)
 			mockQS.EXPECT().ListAmountRanking(gomock.Any(), gomock.Any()).
 				Return([]query.AmountRankingResult{
-					{ProductID: uuidtestkit.NewTestFromSalt(t, "amount_published"), PublishedAt: ptr.To(publishedAt)},
+					{ProductID: uuidtestkit.NewTestFromSalt(t, "amount_published"), PublishedAt: new(publishedAt)},
 					{ProductID: unpublishedID, PublishedAt: nil},
 				}, nil)
 
@@ -261,7 +263,7 @@ func Test_ensurePublished(t *testing.T) {
 
 		t.Run("公開中の行はnilを返す", func(t *testing.T) {
 			t.Parallel()
-			require.NoError(t, ensurePublished(productID, ptr.To(publishedAt)))
+			require.NoError(t, ensurePublished(productID, new(publishedAt)))
 		})
 	})
 

@@ -1,7 +1,5 @@
 # error response
 
-[English](README.md) | 日本語
-
 このパッケージは、HTTPエラーレスポンスの生成と管理を行います。
 
 ## 役割
@@ -60,7 +58,7 @@ HTTPステータスコードはレスポンスヘッダで返し、スタック�
 組み立て、エラーが持つ `details` を付与します。その `details` が実際にクライアントへ届くかは、
 下流の `errorhandler` のエンドポイントごとの opt-in ゲート（fail-closed）が決めます。`requestId` を
 ここで空にして edge で埋めるのと同じ構図です。`errorhandler` README と
-[ADR-0049 (error-details-opt-in-gate)](../../../../docs/adr/0049-error-details-opt-in-gate.md) を参照。
+[ADR-0052 (error-details-opt-in-gate)](../../../../docs/adr/0052-error-details-opt-in-gate.md) を参照。
 
 ## エラーコードとHTTPステータスの対応
 
@@ -75,6 +73,7 @@ HTTP ステータス列は [`internal/apperror/README.ja.md`](../../../apperror/
 |`ErrPermissionDenied`|403 Forbidden|`ACCESS_DENIED`|
 |`ErrNotFound`|404 Not Found|`NOT_FOUND`|
 |`ErrConflict`|409 Conflict|`RESOURCE_CONFLICT`|
+|`ErrGone`|410 Gone|`GONE`|
 |`ErrPayloadTooLarge`|413 Payload Too Large|`PAYLOAD_TOO_LARGE`|
 |`ErrUnsupportedMediaType`|415 Unsupported Media Type|`UNSUPPORTED_MEDIA_TYPE`|
 |`ErrValidation`|422 Unprocessable Entity|`VALIDATION_FAILED`|
@@ -97,8 +96,8 @@ HTTP ステータス列は [`internal/apperror/README.ja.md`](../../../apperror/
 |`ACCESS_DENIED`|この操作を行う権限がありません。|
 |`NOT_FOUND`|お探しの情報が見つかりませんでした。|
 |`METHOD_NOT_ALLOWED`|許可されていないリクエスト方法です。|
-|`RESOURCE_CONFLICT`|既に同じ情報が登録されています。|
-|`PAYLOAD_TOO_LARGE`|ファイルサイズが大きすぎます。上限を超えないファイルで再度お試しください。|
+|`RESOURCE_CONFLICT`|現在の状態では、この操作を完了できません。最新の状態を確認してください。|
+|`PAYLOAD_TOO_LARGE`|送信する内容が大きすぎます。サイズを小さくして再度お試しください。|
 |`UNSUPPORTED_MEDIA_TYPE`|サポートされていないファイル形式です。形式をご確認のうえ再度お試しください。|
 |`VALIDATION_FAILED`|入力内容の検証に失敗しました。修正して再度お試しください。|
 |`TOO_MANY_REQUESTS`|リクエストが多すぎます。しばらくしてから再度お試しください。|
@@ -125,6 +124,14 @@ HTTP ステータス列は [`internal/apperror/README.ja.md`](../../../apperror/
 - **レスポンスロジックの修正**: `error_response.go` を編集
 - **エラーコード / メッセージの追加**: `http_error.go` に定数とマッピングを追加
 - **型定義の更新**: OpenAPI 仕様を更新後、`make gen-api` で再生成
+
+## テスト戦略
+
+この package は adapter ではなく写像表なので、[`../../README.ja.md`](../../README.ja.md) の観点は当てはまらない。観点はここで持つ。
+
+- **全エントリを全列で** — 写像にある `apperror` の sentinel ごとに status・`code`・message を一度に表明する（`lookupErrorMetaByAppError`）。status ごとにも同じ 3 つ組を status から引いて表明する（`lookupErrorMetaByHTTPStatus`）。status を足すとき（`410` がそうだった）は両方のケースを足す。
+- **fallback は独立したケース** — 未登録のエラーは 500 のメタに落ちる。sentinel の登録忘れは黙ってここへ落ちるので、明示的に表明する。
+- **Meta が置き換えるのは code だけ** — エラーに載った `apperror.Meta` は `code`（与えられれば message も）を置き換えるが、sentinel が決めた status は変えない。両側を表明する。
 
 ## 注意点
 

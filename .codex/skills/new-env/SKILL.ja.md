@@ -2,7 +2,7 @@
 
 # New Env
 
-新規環境変数をプロジェクトに end-to-end で追加するスキル。`Loader` 構造体での読み込み・型付き `Config` へのマッピング・getter 公開・各環境サンプル `env` ファイルへの設定・`env/README.md` へのドキュメント追記を一貫して行います。
+サブシステムの入力構造体への読み込み、型付き `Config` の getter、各環境の env サンプル、`env/README.md` を揃えて、環境変数を追加します。
 
 ## 使うとき
 
@@ -20,19 +20,18 @@
 **読み込み（常時）**:
 
 - `internal/config/envspec.go` — Loader サブシステム一覧（envPrefix → struct 対応）
-- `internal/config/model.go` — Config サブシステム一覧（private フィールド命名）
-- `internal/config/config.go` — `New()` 本体（マッピングパターン）、既存 getter（命名規約）
-- `internal/config/config_testing_mock.go` — `expected*` 変数ブロックと mock のフィールド初期化
+- `internal/config/model.go` — Config サブシステム一覧と既存 getter
+- `internal/config/config.go` — `buildConfig()` のコピーと変換
+- `internal/config/config_testing_fixtures.go` — `expected*` 変数ブロックと mock のフィールド初期化
 - `env/.env`（local 既定）, `.env.ci`, `.env.dev`, `.env.stg`, `.env.prd`, `.env.dast` — 環境別値の配置
-- `env/README.md`, `env/README.ja.md` — テーブル形式とサブシステム節名
+- `env/README.md` — 正本の表とサブシステムの節名。日本語対訳はこの対を `canonicalize-doc` で同期するときに開く。
 
 **書き込み（承認後のみ）**:
 
-- 上記のファイル。各ファイル最小編集（1 箇所追加）
+- 承認済みの計画に記載した設定コード、テスト、サンプル、文書。新しい設定に必要な箇所を編集する。
 
 **触らない**:
 
-- `config_testing_setter.go`（ユーザーが明示要求しない限り）
 - `internal/config/` 以外の `internal/` コード
 - 生成物
 
@@ -44,8 +43,8 @@
 
 - 質問: 「環境変数名（`{PREFIX}_{NAME}` 形式）を入力してください。例: `APP_FEATURE_X` / `DB_READ_REPLICA_HOST`」
 - フリーテキスト入力。スキルは:
-  1. 最初の `_` で prefix を分離
-  2. live `envspec.go` の `envPrefix:"XXX_"` で照合
+  1. 現在の `envspec.go` にある `Loader` の `envPrefix` を列挙する。
+  2. 一致する最長の prefix を選ぶ。`CONSUMER_QUEUE_URL` の場合は `CONSUMER_QUEUE_` で、残りが `env` タグになる。該当する型の定義を探す。`LOCAL_SIGN_IN_` は `local_signin.go` が読み込み・検証・構築を受け持ち、local 以外ではグループ全体がゼロ値なので、ここで停止して個別に対応する。
   3. ヒット時: 「推定サブシステム: `Application` (envPrefix `APP_`)」を表示して確認
   4. ヒットなし: 候補を提示して prefix 変更を促す、または新規サブシステムは手動追加後に再実行を案内
 
@@ -89,79 +88,73 @@
 
 選択に応じて環境別値を収集。prd 特化の場合は placeholder commented out（`# DB_HOST` スタイル）の慣例を提示して、それに従うか確認。
 
-### Question 5: モック / setter
+### Question 5: モックの既定値
 
-- 質問: 「テストヘルパーをどこまで追加しますか？」
-- 選択肢:
-  - 「mock のみ（config_testing_mock.go の expected 値）」（推奨）
-  - 「mock + setter（config_testing_setter.go にも追加）」 — 明確なテスト需要があるときのみ
-  - 「テストヘルパーは追加しない」
+- 質問「テスト用の既定値を追加しますか？」
+- 選択肢
+  - 「追加する（config_testing_fixtures.go の expected 値と mockLoader）」（推奨）
+  - 「追加しない」
 
-## Step 1. 挿入箇所のプラン
+テスト固有の値は `MockConfigForTest(t, func(in *config.Loader) { ... })` の編集関数から渡す。`internal/architest` は config 型に `Set*` メソッドが増えると失敗する。
 
-各 touch point について、既存パターンを読み取って正確な挿入位置を決める:
+## Step 1. 挿入箇所の計画
+
+既存の実装とテストを読み、各ファイルの挿入箇所を決める。
 
 ### `envspec.go`
 
-該当サブシステム構造体を見つけ、末尾に新規フィールドを追加（フィールド順序を維持）。タグ形式:
+該当するサブシステムの入力構造体（例 `applicationEnv`）の末尾にフィールドを追加する。
 
-- required: `env:"NAME,required"`
-- default あり: `env:"NAME" default:"value"`
+- 必須は `env:"NAME,required"`。
+- コードに既定値を持つ場合は `env:"NAME" envDefault:"value"`。
 
-フィールド型は Go 型と対応（`string` / `int` / `bool` / `time.Duration` / `[]string`）。
+Go 型は確認済みの型を使う。
 
 ### `model.go`
 
-該当 Config 子構造体（例: `ApplicationConfig`）の末尾に env 名対応の camelCase 名で private フィールド追加（例: `APP_FEATURE_X` → `featureX`）。
+サブシステムの設定型（例 `ApplicationConfig`）は `env` に入力構造体を保持する。CIDR のように変換が必要な値に限り、変換結果を保持する非公開フィールドを追加する。
+
+既存 getter の隣に `func (a ApplicationConfig) FeatureX() T { return a.env.FeatureX }` の形で getter を追加する。名前は入力フィールドに合わせる。スライスやポインタはコピーを返す。map は `IsTargetStatusCode` のように検索結果を返す。`internal/architest` が map を返す getter を検出する。
 
 ### `config.go`
 
-2 箇所変更:
+通常の値は `buildConfig()` が入力構造体ごと代入する。スライス・map・ポインタは既存実装に従ってコピーし、入力経由で完成後の設定が変わらないようにする。変換を要する値は変換先に格納し、コピーした入力構造体側の元のフィールドを空にする。
 
-1. `New()` 内で該当サブシステムブロックを見つけ、フィールドマッピング追加（`fieldName: cfg.Sub.FieldName,`）
-2. 子構造体に getter メソッド追加: `func (a *ApplicationConfig) FeatureX() T { return a.featureX }`。同じ子構造体の既存 getter をフォーマット template にする（単行 / 複数行、doc コメントスタイル）
+### `config_testing_fixtures.go`
 
-### `config_testing_mock.go`
+1. `expected*` ブロックに期待値を定義する。
+2. `mockLoader()` の該当する構造体リテラルにその値を入れる。共用するスライス・map・ポインタはコピーする。
+3. `setEnvVarsForTesting()` で同じ値を `t.Setenv` に渡す。`TestNew` がここから読み取る。
 
-1. `expected*` ブロックに expected 値変数を追加（`expectedApplicationFeatureX = ...`）
-2. `MockConfigForTest` が組み立てる子構造体リテラルに、その変数を使ってフィールドを追加
+Question 5 が「追加しない」なら 2 だけを省く。
 
-setter は `config_testing_setter.go` の側にあり、ここには置かない。追加するのは Question 5 で
-opt-in されたときだけ。
-
-### テスト更新（必須 — カバレッジを下げない）
-
-`internal/config` パッケージは現在 100% カバレッジ。新規フィールドを追加すると、対応テスト更新を忘れた瞬間にカバレッジが下がる。production 変更と lockstep で 3 つのテストファイルを更新する:
+### テスト更新（必須）
 
 | テストファイル | 更新内容 |
 | --- | --- |
-| `internal/config/config_test.go` | `TestNew` の期待値 `&Config{...}` リテラルに該当 sub-struct で 1 行追加。値は `config_testing_mock.go` で定義した `expected*` 変数を使用 |
-| `internal/config/model_test.go` | getter 1 つにつき `Test<SubStruct>_<Field>` 関数を 1 つ追加（厳格に 1:1）。sibling 関数に倣う（各段で `t.Parallel()`、`正常系` グループ、`MockConfigForTest(t).<sub>`、`assert.Equal(t, expected<...>, sub.<Field>())`）。既存テストに束ねない |
-| `internal/config/config_testing_mock_test.go` | `TestMockConfigForTest` の期待値 `&Config{...}` リテラルに該当 sub-struct で 1 行追加 |
+| `internal/config/config_test.go` | `TestNew` の該当するサブ構造体の `env` に期待値を追加する。変換する値は変換結果を期待値にし、元のフィールドは空にする。 |
+| `internal/config/model_test.go` | getter ごとに `Test<SubStruct>_<Field>` を追加する。既存の `t.Parallel()`、正常系、`MockConfigForTest(t)`、`assert.Equal` の形に従う。 |
+| `internal/config/config_testing_fixtures_test.go` | `TestMockConfigForTest` と `Test_mockLoader` の期待値、および `Test_setEnvVarsForTesting` の表明を更新する。変換する値は Config 側で変換結果を、Loader 側で入力値を確認する。 |
 
-`expected*` 変数は Question 5 の mock スコープで追加された `config_testing_mock.go` 由来。mock を opt-out した場合はテスト更新も skip となるため、Step 2 のプランで明示する: "テストヘルパー追加なし → カバレッジ維持テストもスキップ。100% から下がる可能性あり"。
+参照型またはそのまま返さない値では、`loader_test.go` の `TestEnvTypeReferenceFields` と `TestGetterReadsItsOwnField` を確認する。名前が異なる getter は `renamedGetters` に加え、読まないフィールドは該当リストに加える。`fillDistinct` が未対応の型も必要に応じて追加する。参照型では `config_independence_test.go` で入力や戻り値を変えても完成済みの設定に伝わらないことを確認する。
+
+モックの既定値を追加しない場合は、getter テストで `MockConfigForTest(t, func(in *Loader) { in.App.FeatureX = ... })` を使う。省くのは `TestMockConfigForTest` と `Test_mockLoader` の期待値の追記だけ。コピーを返す getter は、戻り値の変更が次の呼び出しに伝わらないことも検証する。
 
 ### env ファイル
 
-`env/.env`（local 既定）, `.env.ci`, `.env.dev`, `.env.stg`, `.env.prd`, `.env.dast` それぞれで:
-
-- セクションコメント（例: `# Application`）を見つける
-- 該当セクション下に新変数行を追記（整列を維持）
-- prd はユーザーが prd 値を指定しない限り commented placeholder 慣例（`# APP_FEATURE_X`）をデフォルト
+`env/.env`（ローカル既定）、`.env.ci`、`.env.dev`、`.env.stg`、`.env.prd`、`.env.dast` の該当する節に追記する。コードに既定値があるなら、上書きする環境のファイルだけに書く。prd の明示値がなければ、既存のコメント付きプレースホルダーに従う。
 
 ### `env/README.md` と `README.ja.md`
 
-該当サブシステム表（例: `### Application`）の末尾に行追加:
+該当するサブシステムの表に行を追加する。`canonicalize-doc` で対訳を同期し、承認された日本語の説明と注記を反映する。
 
 ```text
 |APP_FEATURE_X|<description>|<type>|<example>|<notes>|
 ```
 
-日本語 README は日本語の説明 / notes。
-
 ## Step 2. プラン表示と承認
 
-提案変更内容を日本語サマリで表示:
+変更箇所と内容を日本語で一覧にする。例を示す。
 
 ```text
 追加する環境変数: APP_FEATURE_X
@@ -170,19 +163,19 @@ opt-in されたときだけ。
   required / default: required
   英語説明: Enable experimental X feature
   日本語説明: 試験的な機能 X を有効化
-  notes (en): 開発環境のみ true 推奨
-  per-env 値: local=true / ci=true / dev=false / stg=false / prd=false
-  テストヘルパー: mock のみ
+  notes (en): Enable only in development
+  per-env 値: local=true / ci=true / dev=false / stg=false / prd=false / dast=false
+  モックの既定値: 追加する
 
 修正対象:
-  - internal/config/envspec.go (Application 構造体に 1 行追加)
-  - internal/config/model.go (ApplicationConfig 構造体に 1 行追加)
-  - internal/config/config.go (New() マッピング + Getter 追加)
-  - internal/config/config_testing_mock.go (expected 値 + setter 追加)
+  - internal/config/envspec.go (applicationEnv 構造体に 1 行追加)
+  - internal/config/model.go (ApplicationConfig の getter を 1 つ追加)
+  - internal/config/config.go (変更なし。スライス・map・ポインタの複製か、値の変換が要るときだけ buildConfig() に追加)
+  - internal/config/config_testing_fixtures.go (expected 値 + setEnvVarsForTesting に 1 行ずつ追加。既定値を追加するなら mockLoader にも)
   - internal/config/config_test.go (TestNew 期待値構造体に 1 行追加)
   - internal/config/model_test.go (Test<SubStruct>_<Field> を 1 つ追加)
-  - internal/config/config_testing_mock_test.go (TestMockConfigForTest 期待値構造体に 1 行追加)
-  - env/.env, .env.ci, .env.dev, .env.stg, .env.prd, .env.dast (各 1 行追加)
+  - internal/config/config_testing_fixtures_test.go (Test_setEnvVarsForTesting に 1 行追加。既定値を追加するなら TestMockConfigForTest・Test_mockLoader の期待値にも)
+  - env/.env, .env.ci, .env.dev, .env.stg, .env.prd, .env.dast (各 1 行追加。default ありなら、上書きするファイルだけ)
   - env/README.md, env/README.ja.md (Application 表に行追加)
 
 説明の補完:
@@ -190,95 +183,58 @@ opt-in されたときだけ。
   - 英語訳（自動生成、レビュー対象）: "Enable the experimental X feature"
 ```
 
-`ask the user explicitly`:
-
-- 質問: 「以上の内容で適用しますか？」
-- 選択肢: 「適用する」 / 「修正したい箇所を指摘する」 / 「キャンセル」
+`ask the user explicitly` で適用、修正箇所の指定、キャンセルのいずれかを確認する。
 
 ## Step 3. 変更適用
 
-各ファイルに対して `Edit` ツールを使用し、読み取った context から正確な anchor 文字列（該当サブシステム / 節の最終既存フィールド）を導出。順序:
+1. 入力構造体にフィールドを追加する。
+2. `model.go` に getter と、必要な場合だけ変換先のフィールドを追加する。
+3. コピーまたは変換が必要な場合だけ `config.go` を変更する。
+4. テスト用の期待値と `setEnvVarsForTesting()` を更新する。モックの既定値を追加するときは `mockLoader()` も更新する。
+5. `config_test.go` の `TestNew` を更新する。
+6. `model_test.go` に getter のテストを追加する。
+7. Step 1 に従って `config_testing_fixtures_test.go`、必要に応じて `loader_test.go` と `config_independence_test.go` を更新する。
+8. 該当する env ファイルを更新する。
+9. `env/README.md` を更新し、`canonicalize-doc` で日本語対訳を同期する。
 
-1. `envspec.go`
-2. `model.go`
-3. `config.go`（マッピング + getter）
-4. `config_testing_mock.go`（expected 値変数 + mock リテラル）
-5. `config_test.go`（TestNew リテラル — カバレッジ維持）
-6. `model_test.go`（getter ごとの `Test<SubStruct>_<Field>` — カバレッジ維持）
-7. `config_testing_mock_test.go`（TestMockConfigForTest リテラル — カバレッジ維持）
-8. env ファイル（各 1 Edit: `env/.env`（local 既定）, `.env.ci`, `.env.dev`, `.env.stg`, `.env.prd`, `.env.dast`）
-9. `env/README.md` → `env/README.ja.md`
-
-各 edit 後に成功確認（`Edit` ツールが成否を返す。失敗時は停止して報告）。
+編集ごとに変更が反映されたことを確認する。適用できない編集があれば停止して報告する。
 
 ## Step 4. 検証
 
-```sh
-make fix    # フォーマットを吸収
-make test   # config ロード + getter のコンパイル、テスト通過、カバレッジ維持を確認
+手元では変更したパッケージのコンパイルを一度確認する。フォーマットは `/commit`、テストの型検査・実行と lint の合否は CI に委ねる。
+
+```bash
+go build ./path/to/pkg/...
 ```
 
-`make test` 失敗時は surface して停止。自動 rollback はしない（ユーザーが fix-forward を判断）。
-
-`make fix` が編集対象外を変更した場合も diff を surface。
+コンパイルの失敗をこのスキルの範囲で直せなければ、変更を保って報告する。
 
 ### カバレッジ確認
 
-`make test` 成功後、テスト出力内の `internal/config` パッケージのカバレッジ行を確認。期待値: `go-boilerplate/internal/config <時間>  coverage: 100.0% of statements`。100% を下回った場合:
-
-1. テスト未到達の新コードパスを特定（典型的には新 getter または `New()` 内の新マッピング行）
-2. Step 3 のテスト更新（`config_test.go`, `model_test.go`, `config_testing_mock_test.go`）が全て新フィールドを含むか確認
-3. 漏れがあれば追加して `make test` 再実行
-
-mock + テスト更新を opt-out した場合を除き、カバレッジ低下のままスキル完了報告をしない。
+`internal/config` のカバレッジ 100.0% は CI が測る。すべての追加経路にテストがあることを差分で確認する。Question 5 で省くリテラルの範囲を超えて、テストを省略しない。
 
 ## Step 5. クロージング
 
-- 1 行サマリ: 「<VAR_NAME> を追加。<N> ファイル更新。make test OK。」
-- スキルは commit しない。レビュー後に `/commit` 推奨
-- `internal/config/README.md` も更新したい場合（個別変数の説明ではなく package 全体）は `/sync-readme` を推奨
+変数名、変更ファイル数、コンパイル結果、CI で確認する項目を日本語の一行で報告する。コミットはレビュー後に `/commit` で行う。利用者が `internal/config/README.md` の更新も求めた場合は `/sync-readme` を案内する。
 
 ## AI 修正スコープ
 
-AGENTS.md / AGENTS.md の "Exception: Skill Execution" により、本スキル実行中は AI Modification Scope の制約が緩和される。スコープ:
-
-- 上記のファイル（またはユーザーが確認したサブセット）
-
-保護対象:
-
-- `internal/config/config_testing_setter.go`（ユーザー明示 opt-in 時のみ）
-- `internal/config/` 以外のすべてのコード
-- 生成物
+`AGENTS.md` のスキル実行時の例外は、記載したファイルまたは利用者が承認した範囲に限る。`internal/config/` 以外のコードと生成物は保護対象。
 
 ## 制約事項
 
-- ❌ サブシステムリストをハードコードする — 必ず live `envspec.go` から導出
-- ❌ `config_testing_setter.go` ヘルパーをユーザー明示 opt-in なしで追加
-- ❌ 列挙した 6 ファイル以外の env ファイルを変更
-- ❌ 仕様確認 `ask the user explicitly` をスキップ
-- ❌ プラン表示なしで変更を適用
-- ❌ 新変数と無関係なコードに触る
-- ✅ ユーザー向け出力は日本語
-- ✅ env ファイルのフォーマット維持（列整列、コメントスタイル）
-- ✅ README テーブルのフォーマット維持（列数と順序）
-- ✅ 書き込み後に `make fix` + `make test` を実行
-- ✅ 検証失敗を surface、自動 rollback しない
+- サブシステムは現在の `envspec.go` から調べる。
+- config 型に `Set*` メソッドを追加しない。
+- env ファイルは列挙された6つを対象とし、確認済みの環境だけを編集する。
+- 入力と計画の承認を取り、既存のフォーマットと関係のないコードを保つ。
+- 出力は日本語とし、テストと lint は CI に委ねる。検証に失敗した場合は変更を保って報告する。
 
 ## チェックリスト
 
-- [ ] `ask the user explicitly` で変数名 + サブシステムを確認
-- [ ] Go 型と required/default を確認
-- [ ] 説明を英語または日本語のどちらかで受け、欠けている側を自動翻訳して Step 2 プランでレビュー surface
-- [ ] 環境別値を解決（単一 default または環境別 override）
-- [ ] mock ヘルパースコープを確認
-- [ ] プラン全体を表示してユーザーが承認
-- [ ] `envspec.go`, `model.go`, `config.go` を該当サブシステムで 1 箇所挿入で更新
-- [ ] `config_testing_mock.go` を更新（スキップ選択時を除く）
-- [ ] `config_test.go`, `model_test.go`, `config_testing_mock_test.go` を新フィールドカバー用に更新（mock スコープ skip 時は明示記録）
-- [ ] 6 env ファイル全てを該当サブシステムコメント配下に追加
-- [ ] `env/README.md`, `env/README.ja.md` にテーブル行追加
-- [ ] `config_testing_setter.go` は明示要求時のみ更新
-- [ ] `make fix`, `make test` を実行し結果を報告
-- [ ] テスト出力で `internal/config` のカバレッジ 100.0% を確認（mock スコープ skip 時は明示低下記録）
-- [ ] commit / push を行っていない
-- [ ] 最終サマリは日本語
+- [ ] `ask the user explicitly` で変数名、サブシステム、型、必須か既定値かを確認した
+- [ ] 説明と注記、環境別の値、モックの既定値を確認し、計画の承認を得た
+- [ ] `envspec.go` と getter を更新し、必要なコピーや変換を追加した
+- [ ] 承認済みのモック範囲に従ってテスト用の値と関連テストを更新した
+- [ ] env ファイルと日英 README の行を更新した
+- [ ] setter の追加がなく、`go build` が成功し、新しい経路にはテストがある
+- [ ] 手元で実行した検証を報告した。コミットや push は行っていない

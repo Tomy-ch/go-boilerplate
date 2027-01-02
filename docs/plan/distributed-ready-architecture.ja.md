@@ -1,7 +1,5 @@
 # 分散対応アーキテクチャ（v3 要件）
 
-[English](distributed-ready-architecture.md) | 日本語
-
 v3 の線が答えようとしている問いは 1 つです。**モジュラーモノリスを維持したまま、境界を越えた瞬間に
 分散システムとして振る舞えるか。**
 
@@ -68,7 +66,7 @@ flowchart TB
 
 **どこで切ってよいかは、この層が新しく決める問いではありません。** 集約が設計単位であることは
 [domain の README](../../internal/domain/README.ja.md) が、集約境界を越える操作の置き場は
-[ADR-0034（commandservice-atomicity-criterion）](../adr/0034-commandservice-atomicity-criterion.ja.md)
+[ADR-0036（commandservice-atomicity-criterion）](../adr/0036-commandservice-atomicity-criterion.ja.md)
 が既に定めています。ここで足すのは、その基準を分離境界の判断へ読み替えたときの 2 点だけです。
 
 - **整合性の要求は拒否権であって、選定基準ではありません。** 同時に成り立たねばならない不変条件を
@@ -362,8 +360,8 @@ flowchart TB
 | 項目 | 目的 | 影響層 | 現状 |
 | --- | --- | --- | --- |
 | Saga | 境界を跨ぐ業務トランザクションを補償で扱う | `internal/domain/**`（状態機械）、`internal/usecase/**`（コーディネータ）、`database/migrations` | 新規 |
-| CQRS Read Model | 分散後に書けなくなる結合参照を構造で解く | `internal/usecase/boundary/**`、`internal/infrastructure/rdb`、`database/dml/query_service` | 一部（軽量 CQRS は既存。Projection と Read Model の更新機構が無い） |
-| Database Boundary | Database per Module へ段階的に移れるようにする | `database/migrations`、`database/dml/**`、`sqlc.yaml`、`internal/infrastructure/rdb` | 新規（現在は単一スキーマ・単一所有） |
+| CQRS Read Model | 分散後に書けなくなる結合参照を構造で解く | `internal/usecase/boundary/**`、`internal/infrastructure/rdb` | 一部（軽量 CQRS は既存。更新され続ける Projection や Read Model は無い） |
+| Database Boundary | Database per Module へ段階的に移れるようにする | `database/migrations`、`internal/infrastructure/rdb`、`internal/infrastructure/rdb/dao/gen` | 新規（現在は単一スキーマ・単一所有） |
 | Circuit Breaker | 落ちている相手への呼び出しを早く諦める | `pkg/**`（`retry` / `backoff` の隣）、`internal/observability`（外向き transport）、`internal/infrastructure/webapi/**` | 新規（timeout / retry / backoff は既存） |
 | Service Discovery | 接続先解決を実行環境に縛られない形で持つ | 新設の boundary、`internal/infrastructure/**`、`internal/config` | 新規 |
 | Service Authentication | 呼び出し元が誰かを境界越しに証明する | `internal/usecase/boundary/auth` と `authz`、`internal/infrastructure/auth`、`internal/controller/httpstack` | 一部（利用者の認証・認可は既存。サービス自身の identity が無い） |

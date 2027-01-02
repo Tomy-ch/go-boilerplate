@@ -25,6 +25,10 @@ type Client interface {
 	// budget 枯渇 / ctx cancel）は (nil, apperror) を返します。
 	// 呼び出し側の分岐は raw status ではなく返り値の apperror sentinel で行います。
 	Do(ctx context.Context, req *Request) (*Response, error)
+
+	// RecordInvalidResponse は、Do がエラーなしで返した応答の本文を、呼び出し側が使えなかったことを計上します。
+	// downstream には、その Do に渡した req の宛先を渡します。1 回の Do につき多くて 1 回呼びます。
+	RecordInvalidResponse(ctx context.Context, downstream Downstream)
 }
 
 // Downstream は、breaker / metrics / profile / budget の共通キー（論理依存名）です。
@@ -46,8 +50,9 @@ type Header map[string][]string
 // Request は、1 回の外部 HTTP 呼び出しの意図を表します。
 //
 // 構築は NewRequest（必須項目をシグネチャで強制）と With* オプション経由のみ。任意メソッド文字列は
-// 型でコンパイル時に排除し、「空 Downstream」「空メソッド」「AllowRetry なのに IdempotencyKey 不在」と
-// いった残りの不正状態は Do 実行時に ErrInvalidArgument で弾きます。
+// 型でコンパイル時に排除し、「空 Downstream」「空メソッド」「AllowRetry なのに IdempotencyKey 不在」
+// 「前後に空白がある、またはタブ以外の制御文字を含む IdempotencyKey」といった残りの不正状態は Do 実行時に
+// ErrInvalidArgument で弾きます。
 type Request struct {
 	// downstream は、論理依存名です（必須）。breaker / metrics / profile / budget のキーになります。
 	downstream Downstream
@@ -101,7 +106,7 @@ func MethodDelete() Method { return Method{"DELETE"} }
 func (m Method) String() string { return m.s }
 
 // NewRequest は、必須項目（method / downstream / url）をシグネチャで強制してリクエストを生成します。
-// 任意メソッド文字列は型で排除済み。空 Downstream・空メソッド・AllowRetry の key 不在は Do 実行時に弾かれます。
+// 任意メソッド文字列は型で排除済み。残りの不正状態は Request の doc のとおり Do 実行時に弾かれます。
 func NewRequest(method Method, downstream Downstream, url string, opts ...RequestOption) *Request {
 	r := &Request{
 		downstream: downstream,
@@ -115,17 +120,20 @@ func NewRequest(method Method, downstream Downstream, url string, opts ...Reques
 }
 
 // WithHeader は、リクエストヘッダを設定します。
-func WithHeader(h Header) RequestOption { return func(r *Request) { r.header = h } }
+// WithIdempotencyKey / WithRetry のキーがあるときは、ここで指定した Idempotency-Key は送られません。
+func WithHeader(h Header) RequestOption { return func(r *Request) { r.header = h.clone() } }
 
 // WithBody は、リクエストボディを設定します。
-func WithBody(b []byte) RequestOption { return func(r *Request) { r.body = b } }
+func WithBody(b []byte) RequestOption { return func(r *Request) { r.body = slices.Clone(b) } }
 
-// WithIdempotencyKey は、冪等性キーを設定します（retry は許可しません）。
+// WithIdempotencyKey は、冪等性キーを設定します。retry の許可は変更しません。
+// WithRetry と併用したときは、後に指定したキーが有効です。
 func WithIdempotencyKey(key string) RequestOption {
 	return func(r *Request) { r.idempotencyKey = key }
 }
 
 // WithRetry は、非冪等メソッドの retry を許可し idempotencyKey を同時に設定します。
+// WithIdempotencyKey と併用したときは、後に指定したキーが有効です。
 // 空 key のまま（WithRetry("")）Do を呼ぶと ErrInvalidArgument で弾かれます（二重実行防止）。
 func WithRetry(idempotencyKey string) RequestOption {
 	return func(r *Request) {

@@ -1,5 +1,5 @@
-//go:generate oapi-codegen --include-tags=v1/users/me/roles --package=gen --generate=types -o ./gen/type.gen.go /app/openapi/openapi.gen.yaml
-//go:generate oapi-codegen --include-tags=v1/users/me/roles --package=gen --generate=echo5-server,strict-server -o ./gen/server.gen.go /app/openapi/openapi.gen.yaml
+//go:generate oapi-codegen --include-tags=v1/users/me/roles --package=gen --generate=types -o ./gen/type.gen.go ../../../../../../../openapi/openapi.gen.yaml
+//go:generate oapi-codegen --include-tags=v1/users/me/roles --package=gen --generate=echo5-server,strict-server -o ./gen/server.gen.go ../../../../../../../openapi/openapi.gen.yaml
 
 // Package usersmeroles は、/v1/users/me/roles エンドポイントに関連するハンドラを提供します。
 package usersmeroles
@@ -9,6 +9,7 @@ import (
 
 	"go-boilerplate/internal/controller/ctxhelper"
 	"go-boilerplate/internal/controller/handler/v1/users/me/roles/gen"
+	observabilitymw "go-boilerplate/internal/controller/httpstack/observability"
 	"go-boilerplate/internal/observability"
 	roleuc "go-boilerplate/internal/usecase/user/role"
 
@@ -16,25 +17,22 @@ import (
 )
 
 type server struct {
-	tracer observability.LayerTracer
-	uc     roleuc.Usecase
+	uc roleuc.Usecase
 }
 
 // BindHandler は、認証ユーザー自身のロールのハンドラを Echo に登録します。
 func BindHandler(e *echo.Echo, tf observability.TracerFactory, uc roleuc.Usecase) {
 	gen.RegisterHandlers(e, gen.NewStrictHandler(&server{
-		tracer: tf.Controller(),
-		uc:     uc,
-	}, nil))
+		uc: uc,
+	}, []gen.StrictMiddlewareFunc{
+		observabilitymw.StrictMiddleware[gen.StrictHandlerFunc](tf.Controller()),
+	}))
 }
 
 // GetUsersMeRoles は、認証コンテキストの内部 UserID に該当するユーザー自身のロールを取得します。
 func (s *server) GetUsersMeRoles(
 	ctx context.Context, _ gen.GetUsersMeRolesRequestObject,
 ) (gen.GetUsersMeRolesResponseObject, error) {
-	ctx, endSpan := s.tracer.Start(ctx)
-	defer endSpan()
-
 	authn, err := ctxhelper.RequireAuthn(ctx)
 	if err != nil {
 		return nil, err

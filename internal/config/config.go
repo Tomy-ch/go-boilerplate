@@ -2,176 +2,89 @@
 package config
 
 import (
+	"math"
 	"net"
+	"net/netip"
 	"net/url"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 
-	"github.com/caarlos0/env/v11"
-
 	"go-boilerplate/pkg/xerrors"
+
+	"github.com/caarlos0/env/v11"
 )
 
 // exporterNone は、送出を明示的に無効化する exporter 値。
 const exporterNone = "none"
 
-// New は、環境変数から設定を読み込み、検証したうえで Config を構築して返します。
+var hostNamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+
+// New は、環境変数から設定を読み込み、埋め込まれた env との組み合わせも含めて検証したうえで Config を構築して返します。
 // 型変換の失敗、値の範囲・相互整合性の違反、CIDR の解析失敗のいずれでもエラーを返します。
-func New() (*Config, error) {
+func New() (Config, error) {
 	cfg, err := env.ParseAs[Loader]()
 	if err != nil {
-		return nil, xerrors.Join(ErrFailedToParseConfig, err)
+		return Config{}, newParseConfigError(err)
 	}
 
 	if err := validateConfig(cfg); err != nil {
-		return nil, err
+		return Config{}, err
 	}
 
-	// CIDR は解析が検証を兼ねる（parse, don't validate）。値が必要な New で
-	// 一度だけ解析し、検証済みの *net.IPNet を直接 Config へ格納する。
+	if err := validateLocalSignIn(cfg, embeddedAppEnv); err != nil {
+		return Config{}, err
+	}
+
 	cidr, err := parseCIDR(cfg.Security.CIDR)
 	if err != nil {
-		return nil, err
+		return Config{}, err
 	}
 
-	return &Config{
-		os: OperatingSystemConfig{
-			timezone: cfg.OS.Timezone,
-		},
-		app: ApplicationConfig{
-			env:             cfg.App.Env,
-			name:            cfg.App.Name,
-			mode:            cfg.App.Mode,
-			logLevel:        cfg.App.LogLevel,
-			shutdownTimeout: cfg.App.ShutdownTimeout,
-		},
-		server: ServerConfig{
-			host:              cfg.Server.Host,
-			port:              cfg.Server.Port,
-			readHeaderTimeout: cfg.Server.ReadHeaderTimeout,
-			readTimeout:       cfg.Server.ReadTimeout,
-			writeTimeout:      cfg.Server.WriteTimeout,
-			idleTimeout:       cfg.Server.IdleTimeout,
-			bodyLimitMB:       cfg.Server.BodyLimitMB,
-			requestTimeout:    cfg.Server.RequestTimeout,
-		},
-		metrics: MetricsConfig{
-			host:     cfg.Metrics.Host,
-			port:     cfg.Metrics.Port,
-			userName: cfg.Metrics.UserName,
-			password: cfg.Metrics.Password,
-		},
+	return buildConfig(cfg, cidr), nil
+}
+
+// buildConfig は、入力から Config を組み立てます。入力の検証はしません。
+// 引数が持つスライスとポインタは複製するため、組み立てた後に引数を書き換えても Config は変わりません。
+func buildConfig(cfg Loader, cidr *net.IPNet) Config {
+	observability := cfg.Observability
+	observability.TargetStatusCodes = nil
+
+	security := cfg.Security
+	security.AllowedOrigins = slices.Clone(security.AllowedOrigins)
+	security.CIDR = ""
+
+	secureCookie := cfg.SecureCookie
+	if secureCookie.Secure != nil {
+		secureCookie.Secure = new(*secureCookie.Secure)
+	}
+
+	auth := cfg.Auth
+	auth.AllowedAlgorithms = slices.Clone(auth.AllowedAlgorithms)
+
+	return Config{
+		localSignIn: buildLocalSignInConfig(cfg.LocalSignIn),
+		os:          OperatingSystemConfig{env: cfg.OS},
+		app:         ApplicationConfig{env: cfg.App},
+		server:      ServerConfig{env: cfg.Server},
+		metrics:     MetricsConfig{env: cfg.Metrics},
 		observability: ObservabilityConfig{
-			tracesExporter:      cfg.Observability.TracesExporter,
-			metricsExporter:     cfg.Observability.MetricsExporter,
-			logsExporter:        cfg.Observability.LogsExporter,
-			otlpProtocol:        cfg.Observability.OTLPProtocol,
-			maskedDBQueryArgs:   cfg.Observability.MaskedDBQueryArgs,
+			env:                 observability,
 			targetStatusCodeSet: buildStatusCodeSet(cfg.Observability.TargetStatusCodes),
 		},
-		database: DatabaseConfig{
-			driver:                 cfg.Database.Driver,
-			host:                   cfg.Database.Host,
-			port:                   cfg.Database.Port,
-			user:                   cfg.Database.User,
-			password:               cfg.Database.Password,
-			name:                   cfg.Database.Name,
-			sslMode:                cfg.Database.SSLMode,
-			pingTimeout:            cfg.Database.PingTimeout,
-			slowQueryWarnThreshold: cfg.Database.SlowQueryWarnThreshold,
-			statementTimeout:       cfg.Database.StatementTimeout,
-			lockTimeout:            cfg.Database.LockTimeout,
-			txMaxRetries:           cfg.Database.TxMaxRetries,
-			txRetryBaseBackoff:     cfg.Database.TxRetryBaseBackoff,
-			txRetryMaxBackoff:      cfg.Database.TxRetryMaxBackoff,
-		},
-		dbconnection: DBConnectionConfig{
-			maxConns:    cfg.DBConnection.MaxConns,
-			minConns:    cfg.DBConnection.MinConns,
-			maxLifetime: cfg.DBConnection.MaxLifetime,
-			maxIdleTime: cfg.DBConnection.MaxIdleTime,
-		},
-		security: SecurityConfig{
-			allowedOrigins:            cfg.Security.AllowedOrigins,
-			cidr:                      cidr,
-			contentTypeNosniff:        cfg.Security.ContentTypeNosniff,
-			xFrameOptions:             cfg.Security.XFrameOptions,
-			hstsMaxAge:                cfg.Security.HSTSMaxAge,
-			hstsExcludeSubdomains:     cfg.Security.HSTSExcludeSubdomains,
-			hstsPreloadEnabled:        cfg.Security.HSTSPreloadEnabled,
-			referrerPolicy:            cfg.Security.ReferrerPolicy,
-			crossOriginResourcePolicy: cfg.Security.CrossOriginResourcePolicy,
-		},
-		secureCookie: SecureCookieConfig{
-			secure:   cfg.SecureCookie.Secure,
-			sameSite: cfg.SecureCookie.SameSite,
-			domain:   cfg.SecureCookie.Domain,
-		},
-		worker: WorkerConfig{
-			concurrency:               cfg.Worker.Concurrency,
-			maxInFlight:               cfg.Worker.MaxInFlight,
-			batchSize:                 cfg.Worker.BatchSize,
-			extendInterval:            cfg.Worker.ExtendInterval,
-			drainTimeout:              cfg.Worker.DrainTimeout,
-			receiveCountWarnThreshold: cfg.Worker.ReceiveCountWarnThreshold,
-			circuitFailureThreshold:   cfg.Worker.CircuitFailureThreshold,
-			circuitOpenBackoffInitial: cfg.Worker.CircuitOpenBackoffInitial,
-			circuitOpenBackoffMax:     cfg.Worker.CircuitOpenBackoffMax,
-			circuitHalfOpenProbe:      cfg.Worker.CircuitHalfOpenProbe,
-			healthListenAddr:          cfg.Worker.HealthListenAddr,
-			progressStaleAfter:        cfg.Worker.ProgressStaleAfter,
-			nackBackoffInitial:        cfg.Worker.NackBackoffInitial,
-			nackBackoffMax:            cfg.Worker.NackBackoffMax,
-		},
-		consumerQueue: ConsumerQueueConfig{
-			region:            cfg.ConsumerQueue.Region,
-			url:               cfg.ConsumerQueue.URL,
-			dlqURL:            cfg.ConsumerQueue.DLQURL,
-			accessKeyID:       cfg.ConsumerQueue.AccessKeyID,
-			secretAccessKey:   cfg.ConsumerQueue.SecretAccessKey,
-			maxMessages:       cfg.ConsumerQueue.MaxMessages,
-			waitTimeSeconds:   cfg.ConsumerQueue.WaitTimeSeconds,
-			visibilityTimeout: cfg.ConsumerQueue.VisibilityTimeout,
-		},
-		outbox: OutboxConfig{
-			publisher:            cfg.Outbox.Publisher,
-			pollInterval:         cfg.Outbox.PollInterval,
-			errorBackoff:         cfg.Outbox.ErrorBackoff,
-			batchSize:            cfg.Outbox.BatchSize,
-			queueRegion:          cfg.Outbox.QueueRegion,
-			queueURL:             cfg.Outbox.QueueURL,
-			queueAccessKeyID:     cfg.Outbox.QueueAccessKeyID,
-			queueSecretAccessKey: cfg.Outbox.QueueSecretAccessKey,
-		},
-		auth: AuthConfig{
-			issuer:             cfg.Auth.Issuer,
-			audience:           cfg.Auth.Audience,
-			allowedAlgorithms:  cfg.Auth.AllowedAlgorithms,
-			clockSkew:          cfg.Auth.ClockSkew,
-			jwksCacheTTL:       cfg.Auth.JWKSCacheTTL,
-			discoveryTTL:       cfg.Auth.JWKSDiscoveryTTL,
-			unknownKidCooldown: cfg.Auth.JWKSUnknownKIDCooldown,
-		},
-		objectStorage: ObjectStorageConfig{
-			region:          cfg.ObjectStorage.Region,
-			bucket:          cfg.ObjectStorage.Bucket,
-			accessKeyID:     cfg.ObjectStorage.AccessKeyID,
-			secretAccessKey: cfg.ObjectStorage.SecretAccessKey,
-			usePathStyle:    cfg.ObjectStorage.UsePathStyle,
-			maxUploadBytes:  cfg.ObjectStorage.MaxUploadBytes,
-		},
-		endpoint: EndpointConfig{
-			otlp:          cfg.Endpoint.OTLP,
-			jwks:          cfg.Endpoint.JWKS,
-			objectStorage: cfg.Endpoint.ObjectStorage,
-			outbox:        cfg.Endpoint.Outbox,
-			outboxQueue:   cfg.Endpoint.OutboxQueue,
-			consumerQueue: cfg.Endpoint.ConsumerQueue,
-			// sample-api:begin
-			exchangeRate: cfg.Endpoint.ExchangeRate,
-			// sample-api:end
-		},
-	}, nil
+		database:      DatabaseConfig{env: cfg.Database},
+		dbconnection:  DBConnectionConfig{env: cfg.DBConnection},
+		security:      SecurityConfig{env: security, cidr: cloneIPNet(cidr)},
+		secureCookie:  SecureCookieConfig{env: secureCookie},
+		worker:        WorkerConfig{env: cfg.Worker},
+		consumerQueue: ConsumerQueueConfig{env: cfg.ConsumerQueue},
+		outbox:        OutboxConfig{env: cfg.Outbox},
+		auth:          AuthConfig{env: auth},
+		objectStorage: ObjectStorageConfig{env: cfg.ObjectStorage},
+		realtime:      RealtimeConfig{env: cfg.Realtime},
+		endpoint:      EndpointConfig{env: cfg.Endpoint},
+	}
 }
 
 // validateConfig は、Loaderの内容を検証します。
@@ -191,12 +104,15 @@ func validateConfig(cfg Loader) error {
 	if err := validateDatabaseConfig(cfg.Database); err != nil {
 		return err
 	}
+	if err := validateExplainConfig(cfg.App.Env, cfg.Database, time.Now()); err != nil {
+		return err
+	}
 
 	if err := validateDBConnectionConfig(cfg.DBConnection); err != nil {
 		return err
 	}
 
-	if err := validateSecurityConfig(cfg.Security); err != nil {
+	if err := validateSecurityConfig(cfg.Security, cfg.App); err != nil {
 		return err
 	}
 
@@ -207,11 +123,10 @@ func validateConfig(cfg Loader) error {
 	return nil
 }
 
-// validateEmbeddedEnv は、production モードでバイナリに焼き込まれた env の素性を検証します。
-// 実効モードが production かつ埋め込み env の APP_ENV が非本番（deny-list）の場合、
-// materialize-env 忘れによりローカル値が本番へ紛れ込んでいるとみなしエラーを返します。
-// deny 型のため、未知の新環境ラベルには寛容です。development モードは実行時注入を優先する設計思想により全て許容します。
-func validateEmbeddedEnv(appCfg Application) error {
+// validateEmbeddedEnv は、production モードで、バイナリに焼き込まれた env の APP_ENV が非本番なら
+// ErrEmbeddedEnvMismatch を返します。deny 型なので未知の環境ラベルは通し、development モードは検査しません
+// （何を防ぐ検査かは env/README.md「Notes」の Embedded-env provenance guard）。
+func validateEmbeddedEnv(appCfg applicationEnv) error {
 	if appCfg.Mode != ProductionMode {
 		return nil
 	}
@@ -225,7 +140,7 @@ func validateEmbeddedEnv(appCfg Application) error {
 }
 
 // validateApplicationConfig は、アプリケーション設定を検証します。
-func validateApplicationConfig(appCfg Application) error {
+func validateApplicationConfig(appCfg applicationEnv) error {
 	if appCfg.Mode != DevelopmentMode && appCfg.Mode != ProductionMode {
 		return ErrInvalidAppMode
 	}
@@ -246,7 +161,7 @@ func validatePortRange(port int, outOfRangeErr error) error {
 }
 
 // validateServerConfig は、サーバー設定を検証します。
-func validateServerConfig(srvCfg Server) error {
+func validateServerConfig(srvCfg serverEnv) error {
 	if err := validatePortRange(srvCfg.Port, ErrInvalidPortRange); err != nil {
 		return err
 	}
@@ -278,14 +193,14 @@ func validateServerConfig(srvCfg Server) error {
 }
 
 // validateMetricsConfig は、メトリクスサーバーのポート番号が有効範囲内であることを検証します。
-func validateMetricsConfig(metricsCfg Metrics) error {
+func validateMetricsConfig(metricsCfg metricsEnv) error {
 	return validatePortRange(metricsCfg.Port, ErrInvalidMetricsPortRange)
 }
 
 // ValidateServerShutdown は、graceful shutdown 猶予が処理中リクエストの予算を下回らないことを検証します。
 // 値の妥当性ルールは config の責務だが、この制約は HTTP サーバーを組むプロセスにのみ意味を持つため、
 // New() では全プロファイル共通に走らせない。
-func ValidateServerShutdown(appCfg *ApplicationConfig, srvCfg *ServerConfig) error {
+func ValidateServerShutdown(appCfg ApplicationConfig, srvCfg ServerConfig) error {
 	return validateServerShutdown(appCfg.ShutdownTimeout(), srvCfg.RequestTimeout())
 }
 
@@ -299,7 +214,7 @@ func validateServerShutdown(shutdown, request time.Duration) error {
 
 // ValidateUploadBodyLimit は、リクエストボディ上限がアップロード上限を上回ることを検証します。
 // ValidateServerShutdown と同じ理由で、New() では走らせない。
-func ValidateUploadBodyLimit(srvCfg *ServerConfig, objCfg *ObjectStorageConfig) error {
+func ValidateUploadBodyLimit(srvCfg ServerConfig, objCfg ObjectStorageConfig) error {
 	return validateUploadBodyLimit(srvCfg.BodyLimitMB(), objCfg.MaxUploadBytes())
 }
 
@@ -312,10 +227,53 @@ func validateUploadBodyLimit(bodyLimitMB int, maxUploadBytes int64) error {
 	return nil
 }
 
+func validateExplainConfig(appEnv string, dbCfg databaseEnv, now time.Time) error {
+	if !dbCfg.ExplainEnabled {
+		return nil
+	}
+	if !slices.Contains([]string{EnvLocal, EnvCI, EnvTest, EnvDevelopment, EnvStaging, EnvProduction}, appEnv) {
+		return xerrors.Wrap(errInvalidConfig, "DB_EXPLAIN_ENABLED is not supported in this APP_ENV")
+	}
+	if dbCfg.ExplainUntil == "" {
+		if appEnv == EnvProduction {
+			return xerrors.Wrap(errInvalidConfig, "DB_EXPLAIN_UNTIL is required when DB_EXPLAIN_ENABLED is true in prd")
+		}
+		return nil
+	}
+	until, err := time.Parse(time.RFC3339, dbCfg.ExplainUntil)
+	if err != nil {
+		return xerrors.Wrap(errInvalidConfig, "DB_EXPLAIN_UNTIL must be an RFC 3339 timestamp")
+	}
+	remaining := until.Sub(now)
+	if remaining <= 0 {
+		return nil
+	}
+	if remaining > time.Hour {
+		return xerrors.Wrap(errInvalidConfig, "DB_EXPLAIN_UNTIL must be no more than one hour ahead")
+	}
+	threshold := dbCfg.SlowQueryWarnThreshold
+	if threshold < time.Millisecond || threshold > math.MaxInt32*time.Millisecond || threshold%time.Millisecond != 0 {
+		return xerrors.Wrap(
+			errInvalidConfig,
+			"DB_SLOW_QUERY_WARN_THRESHOLD must be a whole number of milliseconds in [1, 2147483647] in timed explain mode",
+		)
+	}
+	return nil
+}
+
 // validateDatabaseConfig は、データベース設定を検証します。
-func validateDatabaseConfig(dbCfg Database) error {
+func validateDatabaseConfig(dbCfg databaseEnv) error {
 	if err := validatePortRange(dbCfg.Port, ErrInvalidDBPortRange); err != nil {
 		return err
+	}
+	if !isHostNameOrIP(dbCfg.Host) {
+		return ErrInvalidDBHost
+	}
+	if dbCfg.User == "" {
+		return ErrInvalidDBUser
+	}
+	if dbCfg.Name == "" || strings.ContainsAny(dbCfg.Name, "/@=") {
+		return ErrInvalidDBName
 	}
 	if dbCfg.PingTimeout <= 0 {
 		return ErrInvalidDBPingTimeout
@@ -323,11 +281,25 @@ func validateDatabaseConfig(dbCfg Database) error {
 	if dbCfg.SlowQueryWarnThreshold < 0 {
 		return ErrInvalidSlowQueryWarnThreshold
 	}
+	if dbCfg.StatementTimeout < 0 || dbCfg.StatementTimeout%time.Millisecond != 0 {
+		return ErrInvalidDBStatementTimeout
+	}
+	if dbCfg.LockTimeout < 0 || dbCfg.LockTimeout%time.Millisecond != 0 {
+		return ErrInvalidDBLockTimeout
+	}
 	return nil
 }
 
+func isHostNameOrIP(host string) bool {
+	addr, err := netip.ParseAddr(host)
+	if err != nil {
+		return hostNamePattern.MatchString(host)
+	}
+	return addr.Zone() == "" || hostNamePattern.MatchString(addr.Zone())
+}
+
 // validateDBConnectionConfig は、データベース接続設定を検証します。
-func validateDBConnectionConfig(dbConnCfg DBConnection) error {
+func validateDBConnectionConfig(dbConnCfg dbConnectionEnv) error {
 	if dbConnCfg.MinConns > dbConnCfg.MaxConns {
 		return ErrInvalidExceedMaxConns
 	}
@@ -335,13 +307,23 @@ func validateDBConnectionConfig(dbConnCfg DBConnection) error {
 }
 
 // validateSecurityConfig は、セキュリティ設定を検証します。
-// CIDR は解析が検証を兼ねるため、ここでは扱わず New の parseCIDR に委ねる。
-func validateSecurityConfig(secCfg Security) error {
+//
+// ワイルドカードの許可オリジンを production モードで拒否するのは、url.Parse がこれを scheme 無しの
+// 相対参照として受理し、下の HTTP 判定にも掛からないためです（env/README.md「Notes」の
+// Wildcard origin guard）。
+func validateSecurityConfig(secCfg securityEnv, appCfg applicationEnv) error {
 	if len(secCfg.AllowedOrigins) == 0 {
 		return ErrEmptyAllowedOrigins
 	}
 
 	for _, origin := range secCfg.AllowedOrigins {
+		if origin == WildcardOrigin {
+			if appCfg.Mode == ProductionMode {
+				return ErrWildcardOriginNotProduction
+			}
+			continue
+		}
+
 		parsedURL, err := url.Parse(origin)
 		if err != nil {
 			return ErrHTTPOnlyAllowedForLocalhost
@@ -356,13 +338,21 @@ func validateSecurityConfig(secCfg Security) error {
 	return nil
 }
 
-// parseCIDR は、CIDR 文字列を *net.IPNet へ解析します。
+// parseCIDR は、CIDR 文字列を *net.IPNet へ解析します。解析が検証を兼ねる（parse, don't validate）ので
+// validateConfig には CIDR の検査を置きません。
 func parseCIDR(s string) (*net.IPNet, error) {
 	_, cidr, err := net.ParseCIDR(s)
 	if err != nil {
-		return nil, xerrors.Join(ErrFailedToParseCIDR, err)
+		return nil, ErrFailedToParseCIDR
 	}
 	return cidr, nil
+}
+
+func cloneIPNet(n *net.IPNet) *net.IPNet {
+	if n == nil {
+		return nil
+	}
+	return &net.IPNet{IP: slices.Clone(n.IP), Mask: slices.Clone(n.Mask)}
 }
 
 // buildStatusCodeSet は、HTTPステータスコードのセットを構築します。

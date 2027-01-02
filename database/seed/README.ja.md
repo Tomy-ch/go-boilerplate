@@ -1,7 +1,5 @@
 # seed
 
-[English](README.md) | 日本語
-
 `database/seed` は、**非本番環境（ローカル / CI / ステージング）向けのトランザクションデータ（シードデータ）**を格納するディレクトリです。
 
 ## 役割
@@ -29,6 +27,8 @@ make db-seed
 ```bash
 ./server db-seed
 ```
+
+このコマンドは `DB_USER` と `DB_PASSWORD` でつなぎます。表を所有する役割（手元では `app_owner`）の値を渡してください。`env/.env` の値はアプリ用です。
 
 ## 命名規則
 

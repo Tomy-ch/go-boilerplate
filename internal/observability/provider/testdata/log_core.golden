@@ -1,0 +1,25 @@
+scope="component" severity=9 text="info" time=2026-01-02T03:04:05.6789+09:00 body=STRING:"項目"
+  trace_id=0102030405060708090a0b0c0d0e0f10 span_id=0102030405060708 flags=01
+  code.file.path=STRING:"<root>/internal/observability/provider/log_provider_test.go"
+  code.line.number=INT64:"<line>"
+  code.function.name=STRING:"<module>/internal/observability/provider.TestNewLogCore<closure>"
+  trace_id=STRING:"0102030405060708090a0b0c0d0e0f10"
+  span_id=STRING:"0102030405060708"
+  string=STRING:"値"
+  strings=SLICE:[STRING:"b" STRING:"a"]
+  int=INT64:"-1"
+  int64=INT64:"9223372036854775807"
+  duration_ms=FLOAT64:"1.5"
+  bool=BOOL:"true"
+  any=MAP:{a=INT64:"1"}
+  internal_error=STRING:"失敗"
+scope="TestApp" severity=17 text="error" time=2026-01-02T03:04:05.6789+09:00 body=STRING:"エラー"
+  trace_id=0102030405060708090a0b0c0d0e0f10 span_id=0102030405060708 flags=01
+  code.file.path=STRING:"<root>/internal/observability/provider/log_provider_test.go"
+  code.line.number=INT64:"<line>"
+  code.function.name=STRING:"<module>/internal/observability/provider.TestNewLogCore<closure>"
+  exception.stacktrace=STRING:"<stack>"
+  trace_id=STRING:"0102030405060708090a0b0c0d0e0f10"
+  span_id=STRING:"0102030405060708"
+  exception.message=STRING:"失敗"
+  exception.type=STRING:"<module>/internal/observability/provider.plainError"

@@ -16,7 +16,6 @@ import (
 	mock_token "go-boilerplate/internal/usecase/boundary/token/mock"
 	mock_tx "go-boilerplate/internal/usecase/boundary/tx/mock"
 	"go-boilerplate/pkg/decimal"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 	"go-boilerplate/pkg/xerrors"
@@ -56,7 +55,7 @@ func newTestProduct(t *testing.T, id uuid.UUID, amount string, quantity int, ima
 		Quantity:    quantity,
 		Status:      status,
 		Category:    category,
-		PublishedAt: ptr.To(time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)),
+		PublishedAt: new(time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)),
 		Images:      images,
 	}, testCreatedAt)
 	require.NoError(t, err)
@@ -158,6 +157,11 @@ func Test_emptyCartView(t *testing.T) {
 	})
 }
 
+func evaluateItemWithProduct(item cart.CartItem, p *product.Product) CartItemView {
+	snapshot := toSnapshots(map[uuid.UUID]*product.Product{p.ID(): p})[p.ID()]
+	return evaluateItem(item, p, &snapshot)
+}
+
 func Test_evaluateItem(t *testing.T) {
 	t.Parallel()
 
@@ -172,7 +176,7 @@ func Test_evaluateItem(t *testing.T) {
 			seen := newPrice(t, "10.00")
 			item := newTestCartItem(t, "cart_eval_delegate", productID, 3, &seen)
 
-			actual := evaluateItem(item, newTestProduct(t, productID, "12.00", 1))
+			actual := evaluateItemWithProduct(item, newTestProduct(t, productID, "12.00", 1))
 
 			assert.Equal(t, []ItemIssue{ItemIssueInsufficientStock, ItemIssuePriceIncreased}, actual.Issues)
 			require.NotNil(t, actual.AvailableQuantity)
@@ -190,7 +194,7 @@ func Test_evaluateItem(t *testing.T) {
 
 			item := newTestCartItem(t, "cart_eval_notfound", productID, 2, nil)
 
-			actual := evaluateItem(item, nil)
+			actual := evaluateItem(item, nil, nil)
 
 			assert.Equal(t, []ItemIssue{ItemIssueNotFound}, actual.Issues)
 			assert.Nil(t, actual.ProductName)
@@ -204,7 +208,7 @@ func Test_evaluateItem(t *testing.T) {
 
 			item := newTestCartItem(t, "cart_eval_no_image", productID, 1, nil)
 
-			actual := evaluateItem(item, newTestProduct(t, productID, "10.00", 5))
+			actual := evaluateItemWithProduct(item, newTestProduct(t, productID, "10.00", 5))
 
 			require.NotNil(t, actual.ProductName)
 			assert.Nil(t, actual.ImagePath)
@@ -218,7 +222,7 @@ func Test_evaluateItem(t *testing.T) {
 				newTestProductImage(t, "cart_eval_image_first", "products/first.png", 1),
 			)
 
-			actual := evaluateItem(item, p)
+			actual := evaluateItemWithProduct(item, p)
 
 			require.NotNil(t, actual.ImagePath)
 			assert.Equal(t, "products/first.png", *actual.ImagePath)
@@ -229,7 +233,7 @@ func Test_evaluateItem(t *testing.T) {
 
 			item := newTestCartItem(t, "cart_eval_ok", productID, 1, nil)
 
-			actual := evaluateItem(item, newTestProduct(t, productID, "10.00", 5))
+			actual := evaluateItemWithProduct(item, newTestProduct(t, productID, "10.00", 5))
 
 			assert.NotNil(t, actual.Issues)
 			assert.Empty(t, actual.Issues)
@@ -342,19 +346,18 @@ func Test_evaluateItems(t *testing.T) {
 				foundID: newTestProduct(t, foundID, "10.00", 5),
 			}
 
-			views, seen := evaluateItems(items, products)
+			views, seen := evaluateItems(items, products, toSnapshots(products))
 
-			assert.Len(t, views, 2)
-			// 引けなかった明細を表へ入れると、その明細の提示価格が MarkSeen で消される。
-			assert.Len(t, seen, 1)
-			assert.Contains(t, seen, foundID)
-			assert.NotContains(t, seen, missingID)
+			require.Len(t, views, 2)
+			assert.Empty(t, views[0].Issues)
+			assert.Equal(t, []ItemIssue{ItemIssueNotFound}, views[1].Issues)
+			assert.Equal(t, map[uuid.UUID]money.Price{foundID: newPrice(t, "10.00")}, seen)
 		})
 
 		t.Run("明細が無い場合は空のViewと空の表を返す", func(t *testing.T) {
 			t.Parallel()
 
-			views, seen := evaluateItems(nil, nil)
+			views, seen := evaluateItems(nil, nil, nil)
 
 			assert.NotNil(t, views)
 			assert.Empty(t, views)
@@ -400,7 +403,7 @@ func Test_usecase_findCart(t *testing.T) {
 			cartRepo.EXPECT().FindBySessionToken(gomock.Any(), token).Return(expected, nil)
 
 			actual, found, err := newTestUsecase(t, cartRepo, nil).
-				findCart(t.Context(), Subject{SessionToken: ptr.To(testSessionToken)})
+				findCart(t.Context(), Subject{SessionToken: new(testSessionToken)})
 			require.NoError(t, err)
 
 			assert.True(t, found)
@@ -419,7 +422,7 @@ func Test_usecase_findCart(t *testing.T) {
 
 			actual, found, err := newTestUsecase(t, cartRepo, nil).findCart(t.Context(), Subject{
 				UserID:       &userID,
-				SessionToken: ptr.To(testSessionToken),
+				SessionToken: new(testSessionToken),
 			})
 			require.NoError(t, err)
 
@@ -454,7 +457,7 @@ func Test_usecase_findCart(t *testing.T) {
 			cartRepo.EXPECT().FindBySessionToken(gomock.Any(), gomock.Any()).Times(0)
 
 			_, _, err := newTestUsecase(t, cartRepo, nil).
-				findCart(t.Context(), Subject{SessionToken: ptr.To(strings.Repeat("a", 10))})
+				findCart(t.Context(), Subject{SessionToken: new(strings.Repeat("a", 10))})
 
 			require.ErrorIs(t, err, cart.ErrInvalidSessionToken)
 		})
@@ -615,6 +618,121 @@ func Test_usecase_resolveCart(t *testing.T) {
 	})
 }
 
+func Test_usecase_lockCart(t *testing.T) {
+	t.Parallel()
+
+	userID := uuidtestkit.NewTestFromSalt(t, "cart_lock_user")
+	now := time.Date(2026, time.June, 1, 0, 0, 0, 0, time.UTC)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("解決した後にロックで取り直したカートを返す", func(t *testing.T) {
+			t.Parallel()
+
+			resolved, expected := newGuestCart(t, now.Add(time.Hour)), newGuestCart(t, now.Add(time.Hour))
+			cartRepo := mock_cart.NewMockRepository(gomock.NewController(t))
+			gomock.InOrder(
+				cartRepo.EXPECT().FindByOwnerID(gomock.Any(), userID).Return(resolved, nil),
+				cartRepo.EXPECT().LockByID(gomock.Any(), resolved.ID()).Return(expected, nil),
+			)
+
+			actual, found, err := newTestUsecase(t, cartRepo, nil).lockCart(t.Context(), Subject{UserID: &userID}, now)
+
+			require.NoError(t, err)
+			assert.True(t, found)
+			assert.Same(t, expected, actual)
+		})
+
+		t.Run("主体を持たない場合はロックしない", func(t *testing.T) {
+			t.Parallel()
+
+			cartRepo := mock_cart.NewMockRepository(gomock.NewController(t))
+
+			actual, found, err := newTestUsecase(t, cartRepo, nil).lockCart(t.Context(), Subject{}, now)
+
+			require.NoError(t, err)
+			assert.False(t, found)
+			assert.Nil(t, actual)
+		})
+
+		t.Run("カートが無い場合はロックしない", func(t *testing.T) {
+			t.Parallel()
+
+			cartRepo := mock_cart.NewMockRepository(gomock.NewController(t))
+			cartRepo.EXPECT().FindByOwnerID(gomock.Any(), userID).
+				Return(nil, xerrors.Wrap(apperror.ErrNotFound, "cart not found"))
+
+			actual, found, err := newTestUsecase(t, cartRepo, nil).lockCart(t.Context(), Subject{UserID: &userID}, now)
+
+			require.NoError(t, err)
+			assert.False(t, found)
+			assert.Nil(t, actual)
+		})
+
+		t.Run("有効期限を過ぎたカートはロックしない", func(t *testing.T) {
+			t.Parallel()
+
+			cartRepo := mock_cart.NewMockRepository(gomock.NewController(t))
+			cartRepo.EXPECT().FindByOwnerID(gomock.Any(), userID).Return(newGuestCart(t, now.Add(-time.Second)), nil)
+
+			actual, found, err := newTestUsecase(t, cartRepo, nil).lockCart(t.Context(), Subject{UserID: &userID}, now)
+
+			require.NoError(t, err)
+			assert.False(t, found)
+			assert.Nil(t, actual)
+		})
+
+		t.Run("解決とロックの間にカートが消えていれば無いものとして返す", func(t *testing.T) {
+			t.Parallel()
+
+			resolved := newGuestCart(t, now.Add(time.Hour))
+			cartRepo := mock_cart.NewMockRepository(gomock.NewController(t))
+			cartRepo.EXPECT().FindByOwnerID(gomock.Any(), userID).Return(resolved, nil)
+			cartRepo.EXPECT().LockByID(gomock.Any(), resolved.ID()).
+				Return(nil, xerrors.Wrap(apperror.ErrNotFound, "cart not found"))
+
+			actual, found, err := newTestUsecase(t, cartRepo, nil).lockCart(t.Context(), Subject{UserID: &userID}, now)
+
+			require.NoError(t, err)
+			assert.False(t, found)
+			assert.Nil(t, actual)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("解決に失敗した場合はロックせずにエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			expectedErr := xerrors.New("connection refused")
+			cartRepo := mock_cart.NewMockRepository(gomock.NewController(t))
+			cartRepo.EXPECT().FindByOwnerID(gomock.Any(), userID).Return(nil, expectedErr)
+
+			_, found, err := newTestUsecase(t, cartRepo, nil).lockCart(t.Context(), Subject{UserID: &userID}, now)
+
+			require.ErrorIs(t, err, expectedErr)
+			assert.False(t, found)
+		})
+
+		t.Run("ロックに失敗した場合はエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			expectedErr := xerrors.New("lock timeout")
+			resolved := newGuestCart(t, now.Add(time.Hour))
+			cartRepo := mock_cart.NewMockRepository(gomock.NewController(t))
+			cartRepo.EXPECT().FindByOwnerID(gomock.Any(), userID).Return(resolved, nil)
+			cartRepo.EXPECT().LockByID(gomock.Any(), resolved.ID()).Return(nil, expectedErr)
+
+			_, found, err := newTestUsecase(t, cartRepo, nil).lockCart(t.Context(), Subject{UserID: &userID}, now)
+
+			require.ErrorIs(t, err, expectedErr)
+			assert.False(t, found)
+		})
+	})
+}
+
 func Test_usecase_buildView(t *testing.T) {
 	t.Parallel()
 
@@ -626,7 +744,7 @@ func Test_usecase_buildView(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("小計は提示価格を書き換える前の判定で決まる", func(t *testing.T) {
+		t.Run("値上がりは提示価格を書き換える前の明細で判定し、小計には現在の価格で入れる", func(t *testing.T) {
 			t.Parallel()
 
 			ctrl := gomock.NewController(t)
@@ -641,10 +759,8 @@ func Test_usecase_buildView(t *testing.T) {
 			actual, err := newTestUsecase(t, nil, productRepo).buildView(t.Context(), c, now)
 			require.NoError(t, err)
 
-			// 提示価格を先に書き換えると値上がりが消え、この明細が小計へ入ってしまう。
 			assert.Equal(t, []ItemIssue{ItemIssuePriceIncreased}, actual.Items[0].Issues)
-			assert.Zero(t, actual.SubtotalAmount)
-			// 書き換えと延長は判定の後に行われる。
+			assert.Equal(t, int64(2500), actual.SubtotalAmount)
 			assert.Equal(t, newPrice(t, "12.50"), *c.Items()[0].LastSeenPrice())
 			assert.Equal(t, now.Add(cartTTL), c.ExpiresAt())
 		})
@@ -668,6 +784,36 @@ func Test_usecase_buildView(t *testing.T) {
 			assert.Equal(t, int64(3000), actual.SubtotalAmount)
 			assert.Nil(t, actual.SessionToken)
 		})
+
+		t.Run("値下がりした明細は小計に入れ、商品を引けない明細は入れず、商品を引けた明細だけ提示価格を更新する", func(t *testing.T) {
+			t.Parallel()
+
+			cheaperID := uuidtestkit.NewTestFromSalt(t, "build_view_cheaper_product")
+			missingID := uuidtestkit.NewTestFromSalt(t, "build_view_missing_product")
+			seen := newPrice(t, "10.00")
+			c := newGuestCart(t, now.Add(time.Hour),
+				newTestCartItem(t, "build_view_same", productID, 3, &seen),
+				newTestCartItem(t, "build_view_cheaper", cheaperID, 1, &seen),
+				newTestCartItem(t, "build_view_missing", missingID, 2, &seen))
+
+			productRepo := mock_product.NewMockRepository(gomock.NewController(t))
+			productRepo.EXPECT().FindByIDs(gomock.Any(), []uuid.UUID{productID, cheaperID, missingID}).
+				Return(product.Products{
+					newTestProduct(t, productID, "10.00", 5),
+					newTestProduct(t, cheaperID, "9.00", 5),
+				}, nil)
+
+			actual, err := newTestUsecase(t, nil, productRepo).buildView(t.Context(), c, now)
+
+			require.NoError(t, err)
+			require.Len(t, actual.Items, 3)
+			assert.Empty(t, actual.Items[0].Issues)
+			assert.Equal(t, []ItemIssue{ItemIssuePriceDecreased}, actual.Items[1].Issues)
+			assert.Equal(t, []ItemIssue{ItemIssueNotFound}, actual.Items[2].Issues)
+			assert.Equal(t, int64(3900), actual.SubtotalAmount)
+			assert.Equal(t, new(newPrice(t, "9.00")), c.Items()[1].LastSeenPrice())
+			assert.Equal(t, &seen, c.Items()[2].LastSeenPrice())
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -687,6 +833,28 @@ func Test_usecase_buildView(t *testing.T) {
 			_, err := newTestUsecase(t, nil, productRepo).buildView(t.Context(), c, now)
 
 			require.ErrorIs(t, err, expectedErr)
+			assert.Equal(t, now.Add(time.Hour), c.ExpiresAt())
+		})
+
+		t.Run("小計が決済の範囲を超える場合はカートを進めない", func(t *testing.T) {
+			t.Parallel()
+
+			otherID := uuidtestkit.NewTestFromSalt(t, "build_view_overflow_other")
+			seen := newPrice(t, "92233720368547758.07")
+			c := newGuestCart(t, now.Add(time.Hour),
+				newTestCartItem(t, "build_view_overflow_a", productID, 1, &seen),
+				newTestCartItem(t, "build_view_overflow_b", otherID, 1, nil))
+
+			productRepo := mock_product.NewMockRepository(gomock.NewController(t))
+			productRepo.EXPECT().FindByIDs(gomock.Any(), []uuid.UUID{productID, otherID}).Return(product.Products{
+				newTestProduct(t, productID, "92233720368547758.07", 5),
+				newTestProduct(t, otherID, "92233720368547758.07", 5),
+			}, nil)
+
+			_, err := newTestUsecase(t, nil, productRepo).buildView(t.Context(), c, now)
+
+			require.ErrorIs(t, err, cart.ErrSubtotalOutOfRange)
+			assert.Nil(t, c.Items()[1].LastSeenPrice())
 			assert.Equal(t, now.Add(time.Hour), c.ExpiresAt())
 		})
 	})

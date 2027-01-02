@@ -1,7 +1,5 @@
 # Authentication Subsystem Design Reference
 
-[jwt README](../../internal/infrastructure/auth/jwt/README.md) | [docker README](../../docker/README.md) | 日本語: [auth.ja.md](auth.ja.md)
-
 This document consolidates the authentication subsystem's **role theory, state transitions (normal + error), implementation locations, what an integrator must implement, and glossary** into a single reference, derived from a close reading of the implementation. The subsystem has two halves that meet at one contract — a **JWKS key set** and an **access-token claim shape**:
 
 - **Resource-Server side** — the Go API *verifies* an incoming access token. It never mints one.
@@ -23,8 +21,93 @@ Responsibility split (who owns what):
 | **Authenticator** (`infrastructure/auth/jwt`) | RS / infrastructure | verify signature (RS256 allowlist) + claims (`iss`/`aud`/`exp`/`nbf`/`sub`) + `typ=at+jwt`; resolve the key by `kid` | key issuance, identity, HTTP policy |
 | **JWKS resolver** (`jwt/jwks.go`) | RS / infrastructure | fetch the JWK Set via the resilient `httpclient` substrate, cache `kid → RSA key` (TTL), refresh on unknown `kid` under a cooldown, suppress re-fetch of confirmed-absent `kid`s (negative cache), tolerate key rotation | claim verification |
 | **IdentityResolver** (`usecase/boundary/auth`) | RS / usecase boundary | map `(issuer, subject)` → internal `userID`; `401` on unknown / deleted | token verification |
+| **IdentityRegistrar** (`usecase/boundary/auth`) | RS / usecase boundary | create the `(issuer, subject)` → `userID` link the resolver later reads; join the caller's transaction; `409` when the pair is already linked | deciding who may register |
 | **mock provider** | provider (dev) | issue access / id tokens, serve JWKS + discovery, run Authorization Code Flow + PKCE | production use; anything the RS's own tests must be able to drive deterministically |
 | **`AUTH_*` config** | config | issuer / audience / JWKS URL / algorithms / clock-skew / cache-TTL | logic |
+
+<!-- sample-api:begin -->
+### Registration and self-service status
+
+Protected resources require an internal identity, which creates a bootstrap problem: a subject with
+no internal user yet is rejected with `401`, so it can never reach the endpoint that would create one.
+`user_identities.user_id` carries a non-deferrable foreign key to `users(id)`, so the link cannot be
+provisioned ahead of the user either.
+
+The exception is declared in the spec rather than inferred in code. A route that creates its own
+internal user declares the `BearerAuthRegistration` security scheme instead of `BearerAuth`; the
+middleware verifies the token identically and skips only the resolution step, leaving `Authn` with an
+unresolved `UserID`. Protected resource operations still require resolution through `BearerAuth`.
+
+Two consequences worth stating:
+
+- **The handler cannot use `RequireUserID`** — there is no internal user yet. It reads `Issuer()` and
+  `Subject()` from `Authn` and hands them to the usecase, which mints the internal ID itself.
+- **Re-registration is refused by the database, not by a pre-check.** The usecase writes the user and
+  the identity link in one transaction, so a second registration that reaches the usecase
+  for the same subject violates a unique constraint (`email` or `(issuer, subject)`) and rolls the whole
+  registration back. A retry replayed under the same `Idempotency-Key` returns the stored result and
+  never gets that far. A read-then-write guard would be both redundant and racy.
+
+`POST /v1/users` is the sole use of `BearerAuthRegistration`. The read-only
+`GET /v1/users/me/registration-status` declares `BearerAuthRegistrationStatus`. It verifies the same JWT
+and resolves the verified issuer and subject inside the status usecase. Active users return
+`registered`, missing identities return `eligible`, and soft-deleted users return `unavailable`.
+An invalid credential returns 401. A dependency failure classified as unavailable returns 503.
+An unexpected verification or lookup failure returns 500.
+Responses use `Cache-Control: no-store`. The lookup reports eligibility at the time of the request.
+
+Physical purge removes the identity link. That subject can register again as a new user and receives
+the welcome coupon for the new account. A soft-deleted user whose row remains is still unavailable.
+The BFF checks the status before it requests business roles and requests those roles once the subject
+is registered. Each protected API request still runs its own identity resolution and authorization.
+<!-- sample-api:end -->
+
+### BFF-owned sign-in
+
+`POST /v1/sign-ins` starts authentication. `POST /v1/sign-ins/challenges` answers the current
+challenge. Both operations are for authenticated BFFs over a protected TLS connection. An unconfigured
+service authenticator denies the request before the handler. A handler without a provider returns 503.
+
+The provider validates user credentials and protects accounts. The deployment edge applies
+request limits across the fleet ([ADR-0115](../adr/0115-no-in-app-rate-limiter.md)). GBP verifies
+the BFF credential, owns the continuation lifecycle when an adapter is configured and normalizes
+the provider's result. A challenge carries a single-use continuation bound to the authenticated
+BFF and login attempt. The BFF keeps this value server-side and exposes only the input type.
+Unknown challenges and ambiguous upstream results end the attempt.
+
+After completion the BFF receives a verified access token, its deadline and the token's issuer
+and subject. It checks application registration status before obtaining business roles.
+Federation continues through the existing browser redirect and callback.
+
+The stand-alone contract uses a configured authenticator app code as its representative challenge.
+The BFF starts a fresh attempt after an expired continuation or an upstream failure with an unknown
+outcome. After a 429, it waits before starting a fresh attempt. Late responses affect only the
+attempt to which they belong. The cases are:
+
+- immediate completion
+- completion after a challenge
+- an initial or repeated challenge
+- malformed input
+- caller or user rejection
+- an invalid or consumed continuation
+- throttling
+- a provider outage or missing configuration
+- an unsupported provider result
+- an internal failure
+
+The opt-in local adapter is wired only for an API built and run as local in development mode.
+The dedicated HTTPS listener serves the two sign-in operations. The HTTP listener denies BFF
+credentials. The service JWT has a pinned local public key, issuer, audience and caller, separate
+from the standard access-token verifier. The adapter evaluates synthetic credentials before calling
+the existing mock token endpoint. GBP verifies the returned access token through its normal JWT
+authenticator and checks the expected external subject before completing the sign-in.
+
+GBP reserves the BFF-scoped attempt ID before the provider call. The ID is retained for at least
+24 hours and through restart until swept by the existing idempotency GC. Only the reservation is
+stored in the database. A known refusal or uncertain provider result also consumes the attempt.
+Challenge state remains in the serving process, is consumed atomically, and expires no later than
+three minutes after the attempt started. Restart invalidates outstanding continuations. The fixtures
+and BFF credential parameters are in the [local environment guide](../maintenance/local-environment.md#local-bff-sign-in).
 
 Design principles (invariants):
 
@@ -33,6 +116,16 @@ Design principles (invariants):
 - **Split-horizon.** The `issuer` (the token's `iss`, host/browser-resolvable) is separated from the **JWKS fetch URL** (container-internal). `ENDPOINT_JWKS` is set to the internal URL so `iss` stays host-resolvable while key fetching uses the container hostname.
 - **Provider is dev-only.** It is reachable only through the `development` / `auth` compose profiles and is never part of a deployed environment.
 - **Contract, not implementation.** What the RS depends on is the JWKS shape and the access-token claim shape (`typ=at+jwt` / `iss` / `aud` / `sub` / `exp`), which `docker/mock-auth-server/config.json` pins. Anything satisfying that contract — including a real IdP — drops in with **config changes only**, no Go change.
+- **A second authenticator exists for streams.** A long-lived SSE connection cannot carry an
+`Authorization` header through `EventSource`, so Realtime Delivery authenticates it with a
+short-lived, single-purpose **stream ticket** carried as a query parameter, registered as its own
+security scheme beside the JWT one ([ADR-0078 (query-ticket-stream-authentication)](../adr/0078-query-ticket-stream-authentication.md),
+[realtime-delivery.md §2.4](realtime-delivery.md#24-ticket-lifecycle)). It is not a second way to
+present a JWT: the feature authorizes the subject for a destination *first*, using the ordinary token
+path above, and only then asks for a ticket. Authorization is therefore still decided here, and the
+ticket only carries that decision to a transport that cannot hold a header. Revocation is explicit —
+invalidating the tickets and notifying every instance — because a credential that outlives the
+authorization that produced it is exactly what the deactivation rules in §2 exist to prevent.
 
 ---
 
@@ -159,9 +252,9 @@ That forces a choice, because the two tokens want different audiences: an access
 resource server, an ID Token's names the client (OIDC Core 3.1.3.7). Leaving `aud` unset gives the ID
 Token the right value and strips the access token of one entirely, which the RS then refuses.
 
-So `docker/mock-auth-server/config.json` sets **both** — `aud: ["go-boilerplate-api",
-"go-boilerplate-client"]` plus `azp: "go-boilerplate-client"`. Each side validates successfully against
-the half it cares about: the RS requires its own audience to be *present* in `aud`, and a client
+So `docker/mock-auth-server/config.json` sets **both** — `aud: ["<module>-api",
+"<module>-client"]` plus `azp: "<module>-client"`, where `<module>` is the Go module name. Each side
+validates successfully against the half it cares about: the RS requires its own audience to be *present* in `aud`, and a client
 requires `aud` to *contain* its `client_id` (§3) and, when `aud` is multi-valued, checks `azp` (§4).
 `AUTH_AUDIENCE` therefore stays the resource-server audience, which is the value a real IdP will be
 configured with.
@@ -215,12 +308,12 @@ The state-transition end-to-end is covered deterministically in `internal/integr
 
 | Aspect | Location |
 | --- | --- |
-| Auth enforcement (middleware, priority 6) | `internal/controller/httpstack/oapi/oapi.go`, `oapi/auth/auth.go` |
+| Auth enforcement (middleware, priority 7) | `internal/controller/httpstack/oapi/oapi.go`, `oapi/auth/auth.go` |
 | Authenticator boundary interface | `internal/usecase/boundary/auth/{authenticator,credential,auth,resolver}.go` |
-| JWT verification core | `internal/infrastructure/auth/jwt/auth_jwt.go` |
-| JWKS resolution (`kid` lookup, TTL cache, unknown-`kid` refresh cooldown, negative cache, key rotation) | `internal/infrastructure/auth/jwt/jwks.go` |
+| JWT verification core | `internal/infrastructure/auth/jwt/auth_jwt.go` (construction), `verify.go` (verification) |
+| JWKS resolution (`kid` lookup, TTL cache, unknown-`kid` refresh cooldown, negative cache, key rotation) | `internal/infrastructure/auth/jwt/jwks.go` (resolution, cache), `jwks_refresh.go` (refresh), `jwks_fetch.go` (fetch, parsing) |
 | Dev-only stub (`Bearer debug:<subject>`, `ci` / `test` env) | `internal/infrastructure/auth/local/auth_local.go` |
-| Identity resolution (`sub` → internal `userID`) | the project's `IdentityResolver` under `internal/infrastructure/auth/`; the substrate default is the passthrough in `internal/infrastructure/auth/identity/` |
+| Identity resolution (`sub` → internal `userID`) | the project's `IdentityResolver`, under `internal/infrastructure/rdb/` when it reads the database, because the GORM DAO can be used only there; the substrate default is the passthrough in `internal/infrastructure/auth/identity/` |
 | DI wiring (env-driven authenticator selection, JWKS downstream profile) | `internal/di/module/core/auth.go`, `internal/di/module/auth.go` |
 | Real-JWT execution context for scanning (`dast` env: JWKS-backed authenticator against the mock provider over http) | `env/.env.dast`, `.github/workflows/zap-api-scan.yaml` |
 | Config (`AUTH_*`) | `internal/config/envspec.go`, `internal/config/model.go` |
@@ -231,7 +324,7 @@ The state-transition end-to-end is covered deterministically in `internal/integr
 
 ## 5. What an integrator implements
 
-1. **Point the RS at an IdP via config.** `AUTH_ISSUER` (must equal the token's `iss`), `AUTH_AUDIENCE`, and `ENDPOINT_JWKS` (the IdP's `jwks_uri` — optional; leave it empty to derive `jwks_uri` from the issuer via OIDC discovery, see the note below). Locally, `env/.env` sets `ENDPOINT_JWKS` explicitly at the container-internal host per split-horizon. Optional knobs: `AUTH_ALLOWED_ALGORITHMS` (default `RS256`), `AUTH_CLOCK_SKEW` (`60s`), `AUTH_JWKS_CACHE_TTL` (`1h`).
+1. **Point the RS at an IdP via config.** `AUTH_ISSUER` (must equal the token's `iss`), `AUTH_AUDIENCE`, and `ENDPOINT_JWKS` (the IdP's `jwks_uri` — the variable must be defined, but its value may be empty; leave it empty to derive `jwks_uri` from the issuer via OIDC discovery, see the note below). Locally, `env/.env` sets `ENDPOINT_JWKS` explicitly at the container-internal host per split-horizon. Optional knobs: `AUTH_ALLOWED_ALGORITHMS` (default `RS256`), `AUTH_CLOCK_SKEW` (`60s`), `AUTH_JWKS_CACHE_TTL` (`1h`).
 2. **Swap the mock for a real IdP** by changing only those env values — the JWKS + claim contract is what the RS depends on, so no Go change is required. Keep `iss` host-resolvable and `ENDPOINT_JWKS` reachable from the API container.
 3. **Add IdP dialects** when your IdP deviates from the standard core — Cognito `token_use` / `aud`→`client_id`, Azure `scp` / `roles`, EC keys, opaque tokens — at the extension points listed in the [jwt README](../../internal/infrastructure/auth/jwt/README.md).
 4. **Identity resolution** maps `(issuer, subject)` to an internal user; provide an `IdentityResolver` implementation for your user store. Without one the DI wires the passthrough default, which leaves the internal UserID unresolved — so no unknown or deactivated subject is rejected here.

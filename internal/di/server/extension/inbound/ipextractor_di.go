@@ -20,7 +20,7 @@ func IPExtractorModule() fx.Option {
 
 // provideIPExtractorServeConfig は、IP Extractor のサーバー設定を提供します。
 func provideIPExtractorServeConfig(
-	appCfg *config.ApplicationConfig, secCfg *config.SecurityConfig,
+	appCfg config.ApplicationConfig, secCfg config.SecurityConfig,
 ) extension.ServeCfgOut {
 	return extension.ServeCfgOut{
 		SrvCfg: extension.SrvCfg{

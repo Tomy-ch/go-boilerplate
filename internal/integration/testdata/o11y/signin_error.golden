@@ -1,0 +1,18 @@
+1 "POST /v1/sign-ins" kind=server status=Error:"service unavailable" scope="github.com/labstack/echo-opentelemetry" trace=T1 parent=none
+  client.address=STRING:"127.0.0.1"
+  error.type=STRING:"*withstack.withStack"
+  http.request.body.size=INT64:"<request>"
+  http.request.method=STRING:"POST"
+  http.response.body.size=INT64:"0"
+  http.response.status_code=INT64:"503"
+  http.route=STRING:"/v1/sign-ins"
+  network.peer.address=STRING:"127.0.0.1"
+  network.peer.port=INT64:"<port>"
+  network.protocol.name=STRING:"http"
+  network.protocol.version=STRING:"1.1"
+  server.address=STRING:"127.0.0.1"
+  server.port=INT64:"<port>"
+  url.path=STRING:"/v1/sign-ins"
+  url.scheme=STRING:"http"
+  user_agent.original=STRING:"Go-http-client/1.1"
+1.1 "controller.sign-ins.PostSignIns" kind=internal status=Unset:"" scope="controller.sign-ins" trace=T1 parent=1

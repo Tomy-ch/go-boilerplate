@@ -37,7 +37,7 @@ business word" would make every run disagree with the last one.**
   (names that are *not* terms, and must never be reported).
 - `.agents/glossary-drift/exclusions.yaml` — two lists. `exclusions` are declared paths; apply them
   and carry them into your report. `collisions` narrows which probe forms are usable per identifier.
-- `scripts/setup/remove-sample-api/sample-manifest.ts` — the paths that leave with the sample. Read it and treat a <!-- skill-lint-ignore -->
+- `scripts/setup/remove-sample-api/manifest.go` — the paths that leave with the sample. Read it and treat a <!-- skill-lint-ignore -->
   file under any of them exactly as you treat a `sample-api` region: **not a leak.** The file is
   itself removed with the sample; its absence means there is no sample left to exclude, so carry on
   with the remaining inputs rather than reporting the read as a failure.
@@ -59,9 +59,11 @@ does the fully-qualified code symbol: prose names a package, not a type.
 **The aggregate identifier in the Owner column is the high-signal probe.** Search for it in the
 shapes prose actually uses, in this order:
 
-1. **As a path segment** — `internal/domain/<agg>`, `internal/usecase/<agg>`, `docs/spec/<agg>/`,
-   `repository/<agg>`, `command_service/<agg>`. Highest signal and no collisions: `production` and
-   "the product" cannot match a path.
+1. **As a path segment** — `internal/domain/<agg>`, `internal/usecase/<agg>`,
+   `docs/spec/domain/<agg>`, `docs/spec/usecase/<agg>`, `repository/<agg>`, `command_service/<agg>`.
+   Highest signal and no collisions: `production` and "the product" cannot match a path. The spec
+   tree mirrors the package path, so a nested aggregate is `product/category`, not one hyphenated
+   segment — probe the segment the packages actually use.
 2. **As a package qualifier** — `<agg>.` as a prefix, so `<agg>.Anything` is caught rather than only
    the one type the table recorded.
 3. **As the Public name, word-bounded and capitalised** — `<Aggregate>`, `<Aggregate><Part>`,
@@ -90,10 +92,10 @@ the prose.
 
 **Neither is a file that leaves with the sample.** A whole package can be sample-derived — its README
 is then business vocabulary from the first line, and nobody wraps a marker around an entire file. Read
-`scripts/setup/remove-sample-api/sample-manifest.ts` and skip anything under a declared path. <!-- skill-lint-ignore -->
+`scripts/setup/remove-sample-api/manifest.go` and skip anything under a declared path. <!-- skill-lint-ignore -->
 
-The manifest declares two different things and they are not interchangeable. `SAMPLE_DOMAINS` names
-paths that leave whole — skip those whole. `MARKER_LITERAL_FILES` names files that carry the marker
+The manifest declares two different things and they are not interchangeable. `sampleDomains` names
+paths that leave whole — skip those whole. `markerLiteralFiles` names files that carry the marker
 strings as *data or prose* rather than as markers, so the removal tool excludes them from its scan;
 that is not a list of partially-removed files. Marker regions are stripped from any file in the tree,
 so a file being absent from the manifest tells you nothing — **skipping a file because it is listed

@@ -40,11 +40,11 @@ func sharedTestDriver(t *testing.T) DatabaseDriver {
 	t.Helper()
 
 	sharedDriverOnce.Do(func() {
-		cfg := config.MockConfigForTest(t)
+		cfg := config.MockConfigForTest(t, func(in *config.Loader) { in.Database.Host = "localhost" })
 		dbCfg := config.NewDatabaseConfig(cfg)
-		dbCfg.SetDatabaseHost(t, "localhost")
 		sharedDriver, errSharedDriverInit = NewDB(
-			dbCfg, config.NewOperatingSystemConfig(cfg), config.NewDBConnectionConfig(cfg))
+			dbCfg, config.NewOperatingSystemConfig(cfg), config.NewDBConnectionConfig(cfg),
+		)
 	})
 
 	require.NoError(t, errSharedDriverInit)
@@ -56,9 +56,8 @@ func sharedTestDriver(t *testing.T) DatabaseDriver {
 func newTestDriver(t *testing.T) DatabaseDriver {
 	t.Helper()
 
-	cfg := config.MockConfigForTest(t)
+	cfg := config.MockConfigForTest(t, func(in *config.Loader) { in.Database.Host = "localhost" })
 	dbCfg := config.NewDatabaseConfig(cfg)
-	dbCfg.SetDatabaseHost(t, "localhost")
 	db, err := NewDB(dbCfg, config.NewOperatingSystemConfig(cfg), config.NewDBConnectionConfig(cfg))
 	require.NoError(t, err)
 	return db
@@ -73,9 +72,8 @@ func TestNewTracedDB(t *testing.T) {
 		t.Run("クエリトレーサーを結線したDB接続が生成される", func(t *testing.T) {
 			t.Parallel()
 
-			cfg := config.MockConfigForTest(t)
+			cfg := config.MockConfigForTest(t, func(in *config.Loader) { in.Database.Host = "localhost" })
 			dbCfg := config.NewDatabaseConfig(cfg)
-			dbCfg.SetDatabaseHost(t, "localhost")
 			osCfg := config.NewOperatingSystemConfig(cfg)
 			dbConnCfg := config.NewDBConnectionConfig(cfg)
 
@@ -99,9 +97,8 @@ func TestNewDB(t *testing.T) {
 		t.Run("DB接続が成功する", func(t *testing.T) {
 			t.Parallel()
 
-			cfg := config.MockConfigForTest(t)
+			cfg := config.MockConfigForTest(t, func(in *config.Loader) { in.Database.Host = "localhost" })
 			dbCfg := config.NewDatabaseConfig(cfg)
-			dbCfg.SetDatabaseHost(t, "localhost")
 			osCfg := config.NewOperatingSystemConfig(cfg)
 			dbConnCfg := config.NewDBConnectionConfig(cfg)
 
@@ -144,10 +141,8 @@ func TestNewDB(t *testing.T) {
 
 		t.Run("DSNが不正な場合、パースに失敗する", func(t *testing.T) {
 			t.Parallel()
-			cfg := config.MockConfigForTest(t)
+			cfg := config.MockConfigForTest(t, func(in *config.Loader) { in.Database.Port = 99999 })
 			dbCfg := config.NewDatabaseConfig(cfg)
-			// 無効なホストを設定して、DSNのパースに失敗させる
-			dbCfg.SetDatabaseHost(t, "://invalid-host")
 			osCfg := config.NewOperatingSystemConfig(cfg)
 			dbConnCfg := config.NewDBConnectionConfig(cfg)
 
@@ -159,12 +154,10 @@ func TestNewDB(t *testing.T) {
 
 		t.Run("コネクションプールの作成に失敗する", func(t *testing.T) {
 			t.Parallel()
-			cfg := config.MockConfigForTest(t)
+			cfg := config.MockConfigForTest(t, func(in *config.Loader) { in.DBConnection.MaxConns = -1 })
 			dbCfg := config.NewDatabaseConfig(cfg)
 			osCfg := config.NewOperatingSystemConfig(cfg)
 			dbConnCfg := config.NewDBConnectionConfig(cfg)
-			// 無効な値を設定して、コネクションプールの作成に失敗させる
-			dbConnCfg.SetMaxConns(t, -1)
 
 			db, err := NewDB(dbCfg, osCfg, dbConnCfg)
 			require.Error(t, err)
@@ -174,9 +167,8 @@ func TestNewDB(t *testing.T) {
 
 		t.Run("Pingに失敗する", func(t *testing.T) {
 			t.Parallel()
-			cfg := config.MockConfigForTest(t)
+			cfg := config.MockConfigForTest(t, func(in *config.Loader) { in.Database.Name = "nonexistentdb" })
 			dbCfg := config.NewDatabaseConfig(cfg)
-			dbCfg.SetDatabaseName(t, "nonexistentdb")
 			osCfg := config.NewOperatingSystemConfig(cfg)
 			dbConnCfg := config.NewDBConnectionConfig(cfg)
 
@@ -192,12 +184,11 @@ func Test_newDB(t *testing.T) {
 	t.Parallel()
 
 	newConfigs := func(t *testing.T) (
-		*config.DatabaseConfig, *config.OperatingSystemConfig, *config.DBConnectionConfig,
+		config.DatabaseConfig, config.OperatingSystemConfig, config.DBConnectionConfig,
 	) {
 		t.Helper()
-		cfg := config.MockConfigForTest(t)
+		cfg := config.MockConfigForTest(t, func(in *config.Loader) { in.Database.Host = "localhost" })
 		dbCfg := config.NewDatabaseConfig(cfg)
-		dbCfg.SetDatabaseHost(t, "localhost")
 		return dbCfg, config.NewOperatingSystemConfig(cfg), config.NewDBConnectionConfig(cfg)
 	}
 
@@ -301,10 +292,10 @@ func Test_dbDriver_Query(t *testing.T) {
 		t.Run("実行に失敗した場合はPostgreSQLのエラーを正規化せずそのまま返す", func(t *testing.T) {
 			t.Parallel()
 
-			//nolint:sqlclosecheck // 失敗時は rows が nil で返るため close 対象が存在しない
-			_, err := db.Query(context.Background(), "SELECT 1 FROM table_that_does_not_exist")
+			rows, err := db.Query(context.Background(), "SELECT 1 FROM table_that_does_not_exist")
 
 			var pgErr *pgconn.PgError
+			defer rows.Close()
 			require.ErrorAs(t, err, &pgErr)
 			assert.Equal(t, "42P01", pgErr.Code) // undefined_table
 		})
@@ -393,6 +384,93 @@ func Test_dbDriver_Begin(t *testing.T) {
 
 			require.ErrorIs(t, err, context.Canceled)
 			assert.Nil(t, tx)
+		})
+	})
+}
+
+func Test_dbDriver_Conn(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("pool の接続を 1 本だけ借り、閉じると pool に返す", func(t *testing.T) {
+			t.Parallel()
+
+			db := newTestDriver(t)
+			t.Cleanup(func() { require.NoError(t, db.Close()) })
+
+			conn, err := db.Conn(context.Background())
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = conn.Close() })
+			var got int
+			require.NoError(t, conn.QueryRowContext(context.Background(), "SELECT 7").Scan(&got))
+			assert.Equal(t, 7, got)
+			assert.Equal(t, int32(1), db.Stats().AcquiredConns())
+
+			require.NoError(t, conn.Close())
+			assert.Zero(t, db.Stats().AcquiredConns())
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("キャンセル済みcontextでは接続を借りずエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+
+			conn, err := sharedTestDriver(t).Conn(ctx)
+
+			require.ErrorIs(t, err, context.Canceled)
+			assert.Nil(t, conn)
+		})
+
+		t.Run("閉じた後は接続を借りられない", func(t *testing.T) {
+			t.Parallel()
+
+			db := newTestDriver(t)
+			require.NoError(t, db.Close())
+
+			conn, err := db.Conn(context.Background())
+
+			require.Error(t, err)
+			assert.Nil(t, conn)
+		})
+	})
+}
+
+func Test_dbDriver_GormPool(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("呼ぶたびに、同じ pool に結んだ同じ *gorm.DB を返す", func(t *testing.T) {
+			t.Parallel()
+
+			db := sharedTestDriver(t)
+
+			first := db.GormPool().db
+
+			require.NotNil(t, first)
+			assert.Same(t, first, db.GormPool().db)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("閉じた後は文を実行できない", func(t *testing.T) {
+			t.Parallel()
+
+			db := newTestDriver(t)
+			require.NoError(t, db.GormPool().db.Exec("SELECT 1").Error)
+			require.NoError(t, db.Close())
+
+			require.Error(t, db.GormPool().db.Exec("SELECT 1").Error)
 		})
 	})
 }

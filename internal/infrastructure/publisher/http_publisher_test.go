@@ -1,13 +1,19 @@
-package publisher_test
+package publisher
 
 import (
 	"context"
+	"net"
 	"testing"
+	"time"
 
+	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/infrastructure/httpclient"
 	mock_httpclient "go-boilerplate/internal/infrastructure/httpclient/mock"
-	"go-boilerplate/internal/infrastructure/publisher"
+	"go-boilerplate/internal/infrastructure/system"
 	"go-boilerplate/internal/observability"
+	otelhttpclient "go-boilerplate/internal/observability/httpclient"
+	otelmetrics "go-boilerplate/internal/observability/metrics"
+	clocktestkit "go-boilerplate/internal/usecase/boundary/clock/testkit"
 	pubbndry "go-boilerplate/internal/usecase/boundary/publisher"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 	"go-boilerplate/pkg/xerrors"
@@ -23,19 +29,19 @@ const spacedAuthorization = " Authorization"
 
 const testEndpoint = "https://receiver.example.com/events"
 
-func TestNewHTTP(t *testing.T) {
+func Test_newHTTP(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("Endpoint_Client_TracerFactory から Publisher を生成する", func(t *testing.T) {
+		t.Run("送信先の URL_Client_TracerFactory から Publisher を生成する", func(t *testing.T) {
 			t.Parallel()
 
 			ctrl := gomock.NewController(t)
 			client := mock_httpclient.NewMockClient(ctrl)
 
-			p := publisher.NewHTTP(publisher.Endpoint(testEndpoint), client, observability.NewNoopTracerFactory(t))
+			p := newHTTP(endpoint(testEndpoint), client, observability.NewNoopTracerFactory(t))
 
 			assert.NotNil(t, p)
 		})
@@ -64,9 +70,10 @@ func Test_httpPublisher_Publish(t *testing.T) {
 					assert.Equal(t, []string{"application/json"}, req.Header()["Content-Type"])
 					assert.Equal(t, []string{"00-x"}, req.Header()["traceparent"])
 					return &httpclient.Response{StatusCode: 200}, nil
-				})
+				},
+			)
 
-			err := publisher.NewHTTP(publisher.Endpoint(testEndpoint), client, observability.NewNoopTracerFactory(t)).
+			err := newHTTP(endpoint(testEndpoint), client, observability.NewNoopTracerFactory(t)).
 				Publish(context.Background(), pubbndry.Message{
 					MessageID: msgID,
 					EventType: "e.v1",
@@ -93,7 +100,8 @@ func Test_httpPublisher_Publish(t *testing.T) {
 					assert.NotContains(t, req.Header(), spacedAuthorization)
 					assert.Equal(t, []string{"00-x"}, req.Header()["traceparent"])
 					return &httpclient.Response{StatusCode: 200}, nil
-				})
+				},
+			)
 
 			headers := map[string]string{
 				"traceparent":         "00-x",
@@ -104,7 +112,7 @@ func Test_httpPublisher_Publish(t *testing.T) {
 			}
 			headers[spacedAuthorization] = "Bearer secret"
 
-			err := publisher.NewHTTP(publisher.Endpoint(testEndpoint), client, observability.NewNoopTracerFactory(t)).
+			err := newHTTP(endpoint(testEndpoint), client, observability.NewNoopTracerFactory(t)).
 				Publish(context.Background(), pubbndry.Message{
 					MessageID: msgID,
 					EventType: "e.v1",
@@ -127,7 +135,7 @@ func Test_httpPublisher_Publish(t *testing.T) {
 
 			client.EXPECT().Do(gomock.Any(), gomock.Any()).Return(nil, wantErr)
 
-			err := publisher.NewHTTP(publisher.Endpoint(testEndpoint), client, observability.NewNoopTracerFactory(t)).
+			err := newHTTP(endpoint(testEndpoint), client, observability.NewNoopTracerFactory(t)).
 				Publish(context.Background(), pubbndry.Message{
 					MessageID: uuidtestkit.NewTestFromSalt(t, "msg"),
 					EventType: "e.v1",
@@ -136,13 +144,115 @@ func Test_httpPublisher_Publish(t *testing.T) {
 
 			require.ErrorIs(t, err, wantErr)
 		})
+
+		t.Run("受信側が拒否した応答は恒久失敗として分類して返す", func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+			client := mock_httpclient.NewMockClient(ctrl)
+
+			client.EXPECT().Do(gomock.Any(), gomock.Any()).
+				Return(&httpclient.Response{StatusCode: 400}, apperror.ErrInvalidArgument)
+
+			err := newHTTP(endpoint(testEndpoint), client, observability.NewNoopTracerFactory(t)).
+				Publish(context.Background(), pubbndry.Message{
+					MessageID: uuidtestkit.NewTestFromSalt(t, "msg"),
+					EventType: "e.v1",
+					Payload:   []byte(`{}`),
+				})
+
+			require.ErrorIs(t, err, apperror.ErrPermanent)
+		})
+
+		t.Run("受信側の一時障害は一時失敗として分類して返す", func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+			client := mock_httpclient.NewMockClient(ctrl)
+
+			client.EXPECT().Do(gomock.Any(), gomock.Any()).
+				Return(&httpclient.Response{StatusCode: 503}, apperror.ErrUnavailable)
+
+			err := newHTTP(endpoint(testEndpoint), client, observability.NewNoopTracerFactory(t)).
+				Publish(context.Background(), pubbndry.Message{
+					MessageID: uuidtestkit.NewTestFromSalt(t, "msg"),
+					EventType: "e.v1",
+					Payload:   []byte(`{}`),
+				})
+
+			require.ErrorIs(t, err, apperror.ErrRetryable)
+		})
+
+		t.Run("接続先の検査が拒否した配送は一時失敗として分類して返す", func(t *testing.T) {
+			t.Parallel()
+
+			profile := NewDownstreamProfile()
+			client := httpclient.New(
+				otelhttpclient.NewGuardedHTTPClientTransport(t),
+				clocktestkit.NewNoopSleeper(t),
+				system.NewClock(),
+				httpclient.NewRegistry(map[httpclient.Downstream]httpclient.Profile{profile.Name: profile.Profile}),
+				otelmetrics.NewNoopHTTPClientMetrics(t),
+			)
+
+			err := newHTTP(endpoint("http://127.0.0.1:1/events"), client, observability.NewNoopTracerFactory(t)).
+				Publish(context.Background(), pubbndry.Message{
+					MessageID: uuidtestkit.NewTestFromSalt(t, "msg"),
+					EventType: "e.v1",
+					Payload:   []byte(`{}`),
+				})
+
+			require.ErrorIs(t, err, apperror.ErrRetryable)
+			require.ErrorIs(t, err, httpclient.ErrDestinationBlocked)
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			require.NotErrorIs(t, err, apperror.ErrPermanent)
+		})
+
+		t.Run("応答が上限を超えた配送は、ErrUnavailable のまま恒久失敗として分類して返す", func(t *testing.T) {
+			t.Parallel()
+
+			ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = ln.Close() })
+			go func() {
+				conn, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				defer func() { _ = conn.Close() }()
+				if conn.SetDeadline(time.Now().Add(10*time.Second)) != nil {
+					return
+				}
+				_, _ = conn.Read(make([]byte, 4096))
+				_, _ = conn.Write([]byte("HTTP/1.1 200 OK\r\nContent-Length: 13\r\n\r\ntoo long body"))
+				_, _ = conn.Read(make([]byte, 1))
+			}()
+			profile := NewDownstreamProfile()
+			profile.Profile.MaxResponseBytes = 1
+			client := httpclient.New(
+				otelhttpclient.NewNoopHTTPClientTransport(t),
+				clocktestkit.NewNoopSleeper(t),
+				system.NewClock(),
+				httpclient.NewRegistry(map[httpclient.Downstream]httpclient.Profile{profile.Name: profile.Profile}),
+				otelmetrics.NewNoopHTTPClientMetrics(t),
+			)
+
+			err = newHTTP(endpoint("http://"+ln.Addr().String()), client, observability.NewNoopTracerFactory(t)).
+				Publish(context.Background(), pubbndry.Message{
+					MessageID: uuidtestkit.NewTestFromSalt(t, "msg"),
+					EventType: "e.v1",
+					Payload:   []byte(`{}`),
+				})
+
+			require.ErrorIs(t, err, apperror.ErrPermanent)
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			require.NotErrorIs(t, err, apperror.ErrRetryable)
+		})
 	})
 }
 
 func TestNewDownstreamProfile(t *testing.T) {
 	t.Parallel()
 
-	p := publisher.NewDownstreamProfile()
+	p := NewDownstreamProfile()
 
 	// relay の poll ループが retry 本体のため transport retry は無効（MaxAttempts=1）。
 	assert.Equal(t, 1, p.Profile.MaxAttempts)
@@ -161,12 +271,12 @@ func TestRequiredDownstream(t *testing.T) {
 
 		t.Run("outbox downstream を返す", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, httpclient.Downstream("outbox"), publisher.RequiredDownstream())
+			assert.Equal(t, httpclient.Downstream("outbox"), RequiredDownstream())
 		})
 
 		t.Run("NewDownstreamProfile が登録する profile 名と一致する", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, publisher.NewDownstreamProfile().Name, publisher.RequiredDownstream())
+			assert.Equal(t, NewDownstreamProfile().Name, RequiredDownstream())
 		})
 	})
 }

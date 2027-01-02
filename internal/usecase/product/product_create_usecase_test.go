@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"go-boilerplate/internal/apperror"
+	domainproduct "go-boilerplate/internal/domain/product"
 	"go-boilerplate/internal/domain/product/category"
 	mock_category "go-boilerplate/internal/domain/product/category/mock"
 	mock_product "go-boilerplate/internal/domain/product/mock"
@@ -15,11 +16,12 @@ import (
 	"go-boilerplate/internal/usecase/boundary/auth"
 	"go-boilerplate/internal/usecase/boundary/authz"
 	mock_authz "go-boilerplate/internal/usecase/boundary/authz/mock"
+	mock_clock "go-boilerplate/internal/usecase/boundary/clock/mock"
 	clocktestkit "go-boilerplate/internal/usecase/boundary/clock/testkit"
 	mock_tx "go-boilerplate/internal/usecase/boundary/tx/mock"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
+	"go-boilerplate/pkg/xerrors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -57,16 +59,16 @@ func Test_usecase_CreateProduct(t *testing.T) {
 		publishedAt := time.Date(2026, time.January, 2, 0, 0, 0, 0, time.UTC)
 		return CreateProductParams{
 			Name:                  "ワイヤレスイヤホン",
-			Description:           ptr.To("<p>ノイズキャンセリング対応</p>"),
+			Description:           new("<p>ノイズキャンセリング対応</p>"),
 			Price:                 "19.99",
 			Quantity:              100,
-			StockWarningThreshold: ptr.To(10),
+			StockWarningThreshold: new(10),
 			CategoryID:            categoryID,
 			StatusID:              statusID,
-			PublishedAt:           ptr.To(publishedAt),
+			PublishedAt:           new(publishedAt),
 			Images: []ProductImageParams{
-				{ImagePath: "products/earphone.png", DisplaySort: 1},
-				{ImagePath: "products/earphone-sub.png", DisplaySort: 2},
+				{ImagePath: imageKeyAt(t, testCreatedAt, 1), DisplaySort: 1},
+				{ImagePath: imageKeyAt(t, testCreatedAt, 2), DisplaySort: 2},
 			},
 		}, statusID, categoryID
 	}
@@ -112,9 +114,9 @@ func Test_usecase_CreateProduct(t *testing.T) {
 			require.NotNil(t, actual.PublishedAt)
 			assert.Equal(t, *params.PublishedAt, *actual.PublishedAt)
 			require.Len(t, actual.Images, 2)
-			assert.Equal(t, "products/earphone.png", actual.Images[0].Path)
+			assert.Equal(t, imageKeyAt(t, testCreatedAt, 1), actual.Images[0].Path)
 			assert.Equal(t, 1, actual.Images[0].DisplaySort)
-			assert.Equal(t, "products/earphone-sub.png", actual.Images[1].Path)
+			assert.Equal(t, imageKeyAt(t, testCreatedAt, 2), actual.Images[1].Path)
 			assert.Equal(t, 2, actual.Images[1].DisplaySort)
 		})
 
@@ -198,18 +200,21 @@ func Test_usecase_CreateProduct(t *testing.T) {
 		t.Run("認可が拒否された場合、権限エラーを返す", func(t *testing.T) {
 			t.Parallel()
 
+			authn := newTestAuthn(t)
+			denied := xerrors.Wrap(authz.ErrForbidden, "denied")
 			ctrl := gomock.NewController(t)
 			lt := observability.NewMockUsecaseLayerTracer(t)
 			params, _, _ := validParams(t)
 
 			authorizer := mock_authz.NewMockAuthorizer(ctrl)
 			authorizer.EXPECT().
-				Authorize(gomock.Any(), gomock.Any(), authz.ActionProductCreate, gomock.Any()).
-				Return(apperror.ErrPermissionDenied)
+				Authorize(gomock.Any(), authn, authz.ActionProductCreate, authz.NewResource("product", nil)).
+				Return(denied)
 
 			u := &usecase{tracer: lt, authorizer: authorizer}
-			_, err := u.CreateProduct(context.Background(), &auth.Authn{}, params)
-			require.ErrorIs(t, err, apperror.ErrPermissionDenied)
+			actual, err := u.CreateProduct(context.Background(), authn, params)
+			require.ErrorIs(t, err, denied)
+			assert.Empty(t, actual)
 		})
 
 		t.Run("価格が数値として解釈できない場合、ErrInvalidArgument(400)を返す", func(t *testing.T) {
@@ -242,6 +247,9 @@ func Test_usecase_CreateProduct(t *testing.T) {
 			u := &usecase{tracer: lt, authorizer: authorizer}
 			_, err := u.CreateProduct(context.Background(), &auth.Authn{}, params)
 			require.ErrorIs(t, err, apperror.ErrValidation)
+			meta, ok := apperror.MetaFrom(err)
+			require.True(t, ok)
+			assert.Equal(t, []string{domainproduct.FieldPrice}, meta.Details())
 		})
 
 		t.Run("在庫数が負の場合、検証エラー(422)を返す", func(t *testing.T) {
@@ -266,6 +274,75 @@ func Test_usecase_CreateProduct(t *testing.T) {
 				authorizer: authorizer, clock: clocktestkit.NewMockClock(t, testCreatedAt),
 			}
 			_, err := u.CreateProduct(context.Background(), &auth.Authn{}, params)
+			require.ErrorIs(t, err, apperror.ErrValidation)
+		})
+
+		t.Run("採番から23時間を過ぎた画像を指定した場合、登録を実行せず検証エラー(422)を返す", func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			params, statusID, categoryID := validParams(t)
+			params.Images[1].ImagePath = imageKeyAt(t, testCreatedAt.Add(-23*time.Hour-time.Millisecond), 2)
+
+			txm := mock_tx.NewMockManager(ctrl)
+			txm.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(runInTx)
+			statusRepo := mock_status.NewMockRepository(ctrl)
+			statusRepo.EXPECT().FindByID(gomock.Any(), statusID).Return(mustStatus(t, statusID), nil)
+			categoryRepo := mock_category.NewMockRepository(ctrl)
+			categoryRepo.EXPECT().FindByID(gomock.Any(), categoryID).Return(mustCategory(t, categoryID), nil)
+			authorizer := mock_authz.NewMockAuthorizer(ctrl)
+			authorizer.EXPECT().Authorize(gomock.Any(), gomock.Any(), authz.ActionProductCreate, gomock.Any()).Return(nil)
+			repo := mock_product.NewMockRepository(ctrl)
+			repo.EXPECT().Create(gomock.Any(), gomock.Any()).Times(0)
+
+			u := &usecase{
+				tracer: observability.NewMockUsecaseLayerTracer(t), txm: txm, repo: repo,
+				categoryRepo: categoryRepo, statusRepo: statusRepo,
+				authorizer: authorizer, clock: clocktestkit.NewMockClock(t, testCreatedAt),
+			}
+			_, err := u.CreateProduct(context.Background(), &auth.Authn{}, params)
+
+			require.ErrorIs(t, err, apperror.ErrValidation)
+			meta, ok := apperror.MetaFrom(err)
+			require.True(t, ok)
+			assert.Equal(t, []string{domainproduct.FieldImages}, meta.Details())
+		})
+
+		t.Run("トランザクションの再試行までに画像の期限を過ぎた場合、再試行では登録しない", func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			params, statusID, categoryID := validParams(t)
+			params.Images = params.Images[:1]
+			deadline := testCreatedAt.Add(23 * time.Hour)
+			clk := mock_clock.NewMockClock(ctrl)
+			gomock.InOrder(
+				clk.EXPECT().Now().Return(deadline),
+				clk.EXPECT().Now().Return(deadline.Add(time.Millisecond)),
+			)
+
+			txm := mock_tx.NewMockManager(ctrl)
+			txm.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(
+				func(ctx context.Context, fn func(ctx context.Context) error) error {
+					require.NoError(t, fn(ctx))
+					return fn(ctx)
+				},
+			)
+			statusRepo := mock_status.NewMockRepository(ctrl)
+			statusRepo.EXPECT().FindByID(gomock.Any(), statusID).Return(mustStatus(t, statusID), nil).Times(2)
+			categoryRepo := mock_category.NewMockRepository(ctrl)
+			categoryRepo.EXPECT().FindByID(gomock.Any(), categoryID).Return(mustCategory(t, categoryID), nil).Times(2)
+			authorizer := mock_authz.NewMockAuthorizer(ctrl)
+			authorizer.EXPECT().Authorize(gomock.Any(), gomock.Any(), authz.ActionProductCreate, gomock.Any()).Return(nil)
+			repo := mock_product.NewMockRepository(ctrl)
+			repo.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil)
+
+			u := &usecase{
+				tracer: observability.NewMockUsecaseLayerTracer(t), txm: txm, repo: repo,
+				categoryRepo: categoryRepo, statusRepo: statusRepo, authorizer: authorizer, clock: clk,
+			}
+			_, err := u.CreateProduct(context.Background(), &auth.Authn{}, params)
+
 			require.ErrorIs(t, err, apperror.ErrValidation)
 		})
 

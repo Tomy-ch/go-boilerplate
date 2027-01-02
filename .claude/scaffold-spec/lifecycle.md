@@ -6,17 +6,17 @@
 
 - 本リポジトリは **Onion Architecture**（Clean Architecture ではない）
 - Application Service (usecase) は薄いオーケストレーターで、business rule は domain entity に押し込む
-- spec は **lean** 構成: 本質的な設計判断（domain invariants / behavior、usecase Workflow）だけを spec 化し、controller / infra 層は OpenAPI / sqlc gen / 命名規約から導出
+- spec は **lean** 構成: 本質的な設計判断（domain invariants / behavior、usecase Workflow）だけを spec 化し、controller / infra 層は OpenAPI / 生成した DAO / 命名規約から導出
 - OpenAPI YAML / SQL ファイル / migration / 2 layer spec は人間が事前に用意する前提
 
 ## なぜ 2 spec か
 
 | layer | spec の必要性 | 理由 |
 | --- | --- | --- |
-| domain | ◎ `domain.md` 必須 | invariants / behavior methods / VO は SQL から導出不可、設計議論の本体 |
-| usecase | ◎ `usecase.md` 必須 | Workflow（処理の中身、tx 境界、orchestration）は spec でしか表現できない |
+| domain | ◎ domain spec 必須 | invariants / behavior methods / VO は SQL から導出不可、設計議論の本体 |
+| usecase | ◎ usecase spec 必須 | Workflow（処理の中身、tx 境界、orchestration）は spec でしか表現できない |
 | controller | × spec 不要 | handler は OpenAPI operationId + 命名規約から導出可能（pure template） |
-| infra | × spec 不要 | Repository 実装は domain IF + sqlc gen 関数名マッピングから導出可能（pure template） |
+| infra | × spec 不要 | キー・列・結果・エラーが domain IF と生成した DAO から決まるメソッドは導出可能。ほかの問い合わせは手で書く |
 
 controller / infra の "規約通り" は `arch-check`（controller / infra 監査）で強制する（命名規約、handler ボディの純粋性、Repository ボディの純粋性）。規約違反が起きた瞬間 scaffold が崩れるため、arch-check が安全網となる。
 
@@ -26,14 +26,14 @@ controller / infra の "規約通り" は `arch-check`（controller / infra 監�
 | --- | --- |
 | `new-spec-{domain,usecase}` | layer 別 spec を AskUserQuestion でインタラクティブに作成 |
 | `new-spec` | 上記 2 つを multi-select で chain する統合 spec 作成 skill |
-| `spec-validator-{domain,usecase}`（`verify-spec` が fan-out する subagent） | 各 spec ファイルを format / 派生元（SQL / OpenAPI / sqlc gen） / cross-layer 参照整合性で検証 |
+| `spec-validator-{domain,usecase}`（`verify-spec` が fan-out する subagent） | 各 spec ファイルを format / 派生元（SQL / OpenAPI / 生成した DAO） / cross-layer 参照整合性で検証 |
 | `verify-spec` | 存在する spec を検出して上記を chain |
 | `arch-auditor-{domain,usecase,controller,infra,pkg}`（`arch-check` が fan-out する subagent） | layer ごとに depguard + semantic check + 規約強制 |
 | `arch-check` | 変更ファイル or 全 layer で上記を chain |
 | `scaffold-domain` | entity + Repository IF + constant + error の全部を生成 |
 | `scaffold-usecase` | application service + boundary + DTO を生成 |
 | `scaffold-controller` | OpenAPI 生成 interface + usecase IF から handler 実装を導出（spec なし） |
-| `scaffold-infra-db` | domain Repository IF + sqlc gen 関数から Repository 実装を導出（spec なし） |
+| `scaffold-infra-db` | domain Repository IF + 生成した DAO から決まるメソッドだけを実装し、残りは TODO にする（spec なし） |
 | `scaffold-endpoint` | 起動時に自動で `verify-spec` を走らせ、scaffold-* 4 つを順番に呼ぶ統合 skill |
 | `drift-detector-{domain,usecase,controller,infra,pkg}`（`back-prop` が fan-out する subagent） | layer ごとに README ↔ コード ↔ skill の 3 方向 drift を検出（A: README→Code、B: 未文書化 pattern、C: Skill↔README 重複）。検出のみで read-only、README / skill の編集は統合 skill `back-prop` が user 承認 + 理由明示後に行う |
 | `back-prop` | 変更ファイル or 全 layer で上記を chain |
@@ -41,15 +41,15 @@ controller / infra の "規約通り" は `arch-check`（controller / infra 監�
 ## 統合 skill の実行順序
 
 ```text
-1. (前提: SQL / migration / OpenAPI YAML / domain.md / usecase.md は人間が用意済み)
+1. (前提: SQL / migration / OpenAPI YAML / domain spec / usecase spec は人間が用意済み)
 2. verify-spec              (format / 派生元 / cross-layer 整合性チェック、失敗時は中断)
 3. scaffold-domain          (entity + Repository IF + constant + error)
-4. (前提: make gen-query が済んで sqlc 生成物がある)
-5. scaffold-infra-db        (domain Repository IF + sqlc gen から Repository 実装を導出)
-6. scaffold-usecase         (domain entity + repository IF + usecase.md Workflow から実装)
+4. (前提: make gen-query が済んで DAO がある)
+5. scaffold-infra-db        (domain Repository IF + 生成した DAO から決まるメソッドを実装。残りの TODO は人が書く)
+6. scaffold-usecase         (domain entity + repository IF + usecase spec の Workflow から実装)
 7. scaffold-controller      (OpenAPI gen + usecase IF から handler を導出)
-8. arch-check               (全 layer の規約適合性チェック)
-9. make test                (build / test の cross-layer 整合性確認)
+8. ランタイムの確認          (curl と o11y で全層の結線を確認。テストと lint は CI)
+9. arch-check               (全 layer の規約適合性チェック)
 ```
 
 `back-prop` は scaffold-endpoint の chain には含まれない。実装フローの **後段** に位置する独立 hygiene skill で、推奨 trigger は次の通り:
@@ -63,13 +63,17 @@ controller / infra の "規約通り" は `arch-check`（controller / infra 監�
 ## spec パス規約
 
 ```text
-docs/spec/<feature>/
-  ├── domain.md
-  └── usecase.md
+docs/spec/
+  ├── glossary.md                 # 業務語彙。層のツリーには入らない
+  ├── domain/<pkgpath>.md         # 例: cart.md / product/category.md
+  └── usecase/<pkgpath>.md        # 例: address.md / product/ranking.md / user/search.md
 ```
 
-- `<feature>` は **lowercase kebab-case**（例: `user-management`）
-- 統合 skill (`scaffold-endpoint`) には `<feature>` 名のみ渡す。各 layer の spec は規約上のパスから探す
+- `<pkgpath>` は `internal/domain/` / `internal/usecase/` 以下の **Go パッケージパス**
+- **不変条件**: `docs/spec/<layer>/<rest>.md` ⇔ `internal/<layer>/<rest>`。spec 冒頭の `package:` 宣言と必ず一致する
+- spec の列挙は `docs/spec/domain/**/*.md` / `docs/spec/usecase/**/*.md`。`glossary.md` は `docs/spec/` 直下なのでどちらにも入らない
+- 統合 skill (`scaffold-endpoint`) には `<pkgpath>` を渡す。各 layer の spec は規約上のパスから探す
+- 1 つの業務機能（feature）は domain / usecase の 2 ツリーに 1 本ずつ spec を持つのが基本形。ただし 1:1 とは限らない — 集約を持たない usecase（投影・検索）は domain 側に対応する spec を持たず、参照先の domain spec は usecase spec の `Dependencies` から解決する
 - 単独 skill にはファイルパスを直接渡す（standalone 実行可）
 
 ## spec format
@@ -85,7 +89,7 @@ docs/spec/<feature>/
 
 **A. 残す（commit する）** を採用:
 
-- `docs/spec/<feature>/` は git commit してリポジトリに残す
+- `docs/spec/domain/**` / `docs/spec/usecase/**` は git commit してリポジトリに残す
 - PR レビュー時に spec も一緒にレビュー可能
 - spec ↔ コードの drift は人間の PR レビューで catch（自動 drift 検出は当面導入しない）
 - spec は scaffold の input であると同時に **設計議論の永続的なアーティファクト**
@@ -95,9 +99,9 @@ docs/spec/<feature>/
 すべての scaffold-X skill は以下の手順で動く:
 
 1. **入力読み込み**
-    - `scaffold-domain` / `scaffold-usecase`: `docs/spec/<feature>/<layer>.md`
+    - `scaffold-domain` / `scaffold-usecase`: `docs/spec/<layer>/<pkgpath>.md`
     - `scaffold-controller`: OpenAPI gen (`internal/controller/handler/<path>/gen/server.gen.go`) + usecase IF
-    - `scaffold-infra-db`: domain Repository IF + sqlc gen (`internal/infrastructure/rdb/sqlc/gen/*.gen.go`)
+    - `scaffold-infra-db`: domain Repository IF + 生成した DAO (`internal/infrastructure/rdb/dao/gen/**`)
 2. **README 参照** — 該当 layer README + 1〜2 個の近接 README（handler / boundary / repository 等）。既存規約に揃えるための template として利用
 3. **test 観点 subagent を起動** — README の Test Strategy 節を観点定義として渡し、test 観点を立てさせる（詳細は `test-perspectives.md`）
 4. **実装 + tests + 自層 DI 登録** — subagent の出力を input にして、既存類似コードを構造 template に実装
@@ -109,7 +113,7 @@ docs/spec/<feature>/
 
 - 例 1: domain は手書き完成済み、usecase だけ scaffold したい → `scaffold-usecase` 単独起動
 - 例 2: 全部一気に → `scaffold-endpoint` 経由（verify-spec も自動 chain）
-- 単独実行時は spec ファイルパス or 派生元入力を直接指定。統合 skill 経由なら feature 名から自動解決
+- 単独実行時は spec ファイルパス or 派生元入力を直接指定。統合 skill 経由ならパッケージパスから自動解決
 
 ## 失敗時の挙動
 
@@ -135,8 +139,8 @@ controller / infra に spec を持たない代わりに、以下の規約を arc
 
 - `operationId` ↔ handler メソッド名一致（camelCase） — **strict**
 - handler ボディは pure template（Bind → usecase 呼び出し → response 変換） — **strict（業務ロジック検出は violation、ambiguous は suggestion）**
-- Repository method が 1+ の sqlc gen 関数を呼ぶ — **soft（不一致は suggestion）**
-- Repository ボディは data orchestration のみ（sqlc → pgerror → 行→entity 変換、業務ロジック厳禁） — **strict（業務ロジック検出は violation）**
+- Repository method が問い合わせを 1 つ以上送る — **soft（不一致は suggestion）**
+- Repository ボディは data orchestration のみ（DAO → pgerror → 行→entity 変換、業務ロジック厳禁） — **strict（業務ロジック検出は violation）**
 - entity フィールド ↔ SQL カラム対応（snake↔camel） — **soft（不一致は suggestion、VO ラップ / 計算メソッドは自動推論で対象外）**
 
 「1:1 strict」ではなく **「pure / 業務ロジック禁止 strict + 構造 soft」** という二段階。理由: 1:1 は ideal model で、計算フィールド / VO 群化 / multi-query JOIN / N+1 解決 / switch dispatch 等の正当な逸脱がある。それらを violation 扱いすると正当な実装を阻害する一方で、「業務ロジックは domain / usecase の責務」の境界違反は厳密に守る。
@@ -147,7 +151,7 @@ controller / infra に spec を持たない代わりに、以下の規約を arc
 
 **実装方針**: arch-check は実装コードを読んで **body 構造から自動推論** する。
 
-- 多重 sqlc 呼び出し / switch dispatch / JOIN → body 内の `sqlc.*` 呼び出し回数 + switch 構文で検出
+- 多重の問い合わせ / switch dispatch / JOIN → body 内の、`driver.Gorm` から始まる問い合わせの数 + switch 構文で検出
 - 計算値 → メソッド形式（func receiver）で書けば struct field 検査の対象外、annotation 不要
 - VO ラップ → field の型を VO にすれば arch-check が型解決して包含カラムを「対応済み」扱い
 - pure-template チェックは一律適用、不確実なケースは `suggestion` 止まりで user 判断に委ねる
@@ -183,7 +187,7 @@ controller / infra に spec を持たない代わりに、以下の規約を arc
 | --- | --- |
 | arch-check（domain） | ✓ entity ↔ SQL の suggestion |
 | arch-check（controller） | ✓ pure-template の suggestion |
-| arch-check（infra） | ✓ Repository ↔ sqlc gen / body composition の suggestion |
+| arch-check（infra） | ✓ Repository ↔ 問い合わせ / body composition の suggestion |
 | arch-check（usecase） | ✗ violation 中心（業務ロジック検出は修正一択） |
 | arch-check（pkg） | ✗ violation 中心（`internal/` 依存 / framework 依存は修正一択） |
 
@@ -207,8 +211,8 @@ func (h *Handler) GetUsers(...) {
 | 既存ケース | 対処 |
 | --- | --- |
 | handler が複数 usecase 呼び出し | usecase 側で orchestration メソッドを作って 1:1 維持を推奨。arch-check は suggestion 止まりで user 判断 |
-| Repository が複数 sqlc 関数を switch | パラメータ駆動の Repository method として 1:1 維持 OK（既存 `FindByActive` パターン、arch-check が body 構造から自動許容） |
-| Repository が JOIN / N+1 解決で複数 sqlc 呼び出し | body は data orchestration を維持。arch-check が body 構造から自動許容 |
+| Repository が複数の問い合わせを switch | パラメータ駆動の Repository method として 1:1 維持 OK（既存 `FindByActive` パターン、arch-check が body 構造から自動許容） |
+| Repository が JOIN / N+1 解決で複数の問い合わせ | body は data orchestration を維持。arch-check が body 構造から自動許容 |
 | entity に計算フィールド（例: `FullName`） | **メソッド形式**（field ではなく関数）にする — 既存規約 |
 | entity が複数 SQL カラムを VO でラップ | VO 型をフィールドにする（arch-check は VO ラップを自動認識） |
 | 本当に特殊（複雑な error mapping 等） | コード本体で実装し、必要なら人間向け WHY コメントで意図記述。arch-check は suggestion で surface、user 判断 |
