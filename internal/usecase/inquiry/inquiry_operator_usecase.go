@@ -31,9 +31,21 @@ func (u *usecase) ListInquiries(
 		return nil, err
 	}
 
+	if params.Cursor == nil {
+		return nil, xerrors.Wrap(apperror.ErrInvalidArgument, "cursor must not be nil")
+	}
+
 	boundary, err := decodeInquiryCursor(params.Cursor)
 	if err != nil {
 		return nil, err
+	}
+
+	streamCursor, ok, err := u.sequences.Current(ctx, feedStreamID)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		streamCursor = 0
 	}
 
 	limit := params.Cursor.Limit()
@@ -42,9 +54,13 @@ func (u *usecase) ListInquiries(
 		return nil, err
 	}
 
-	var next *string
-	if len(inquiries) > limit {
+	hasNext := len(inquiries) > limit
+	if hasNext {
 		inquiries = inquiries[:limit]
+	}
+
+	var next *string
+	if hasNext && len(inquiries) > 0 {
 		encoded := encodeInquiryCursor(inquiries[len(inquiries)-1])
 		next = &encoded
 	}
@@ -59,7 +75,7 @@ func (u *usecase) ListInquiries(
 		})
 	}
 
-	return &InquiryListView{Items: items, NextCursor: next}, nil
+	return &InquiryListView{Items: items, NextCursor: next, StreamCursor: int64(streamCursor)}, nil
 }
 
 // GetInquiryHistory は、運営向けに任意の問い合わせの履歴を 1 ページ返します。
@@ -86,7 +102,7 @@ func (u *usecase) GetInquiryHistory(
 }
 
 // Reply は、運営の回答を追加します。
-// 追加の手順は利用者の投稿と同じで、送り手の種別と問い合わせの決め方だけが異なります。
+// 追加の手順は利用者の投稿と同じです。問い合わせが存在しない場合は NotFound を返します。
 func (u *usecase) Reply(
 	ctx context.Context,
 	authn *authbd.Authn,
@@ -99,15 +115,19 @@ func (u *usecase) Reply(
 		return MessageView{}, err
 	}
 
-	author, err := inquiry.NewAuthor(inquiry.AuthorKindOperator, params.OperatorID)
+	operatorID, err := authn.UserID()
+	if err != nil {
+		return MessageView{}, err
+	}
+	author, err := inquiry.NewAuthor(inquiry.AuthorKindOperator, operatorID)
 	if err != nil {
 		return MessageView{}, err
 	}
 
 	return tx.DoWithResult(ctx, u.txm, func(ctx context.Context) (MessageView, error) {
-		i, ferr := u.repo.FindByID(ctx, params.InquiryID)
-		if ferr != nil {
-			return MessageView{}, ferr
+		i, lerr := u.repo.LockByID(ctx, params.InquiryID)
+		if lerr != nil {
+			return MessageView{}, lerr
 		}
 		return u.appendMessage(ctx, i, author, params.Body)
 	})
@@ -123,7 +143,7 @@ func (u *usecase) authorize(ctx context.Context, authn *authbd.Authn, action aut
 }
 
 // decodeInquiryCursor は、不透明キー列を keyset 境界へ解釈します。
-// 先頭ページ（カーソル無し）では境界なし（nil）を正常値として返します。
+// 境界キーが空のカーソルは先頭ページを表し、境界なし（nil）を正常値として返します。
 func decodeInquiryCursor(cursor *paging.Cursor) (*inquiry.Cursor, error) {
 	if !cursor.HasCursor() {
 		return nil, nil //nolint:nilnil // 先頭ページは境界なし（nil）を正常値として返す

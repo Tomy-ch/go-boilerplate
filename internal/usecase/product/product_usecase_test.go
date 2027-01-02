@@ -18,6 +18,7 @@ import (
 	"go-boilerplate/internal/usecase/boundary/authz"
 	mock_authz "go-boilerplate/internal/usecase/boundary/authz/mock"
 	mock_clock "go-boilerplate/internal/usecase/boundary/clock/mock"
+	clocktestkit "go-boilerplate/internal/usecase/boundary/clock/testkit"
 	"go-boilerplate/internal/usecase/boundary/objectstorage"
 	mock_objectstorage "go-boilerplate/internal/usecase/boundary/objectstorage/mock"
 	mock_tx "go-boilerplate/internal/usecase/boundary/tx/mock"
@@ -27,7 +28,9 @@ import (
 	"go-boilerplate/internal/usecase/tools/paging"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
 	"go-boilerplate/pkg/ptr"
+	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
+	"go-boilerplate/pkg/xerrors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -36,6 +39,15 @@ import (
 
 // testCreatedAt は、テスト用の商品の登録日時です。公開日時と取り違えを検出できるよう異なる値にします。
 var testCreatedAt = time.Date(2025, time.December, 31, 23, 59, 58, 0, time.UTC)
+
+func newTestAuthn(t *testing.T) *auth.Authn {
+	t.Helper()
+	authn, err := auth.New("subject-1", auth.IssuerMock, nil, nil)
+	require.NoError(t, err)
+	resolved, err := authn.WithUserID(uuidtestkit.NewTestFromSalt(t, "authn_user"))
+	require.NoError(t, err)
+	return resolved
+}
 
 // mustPrice は、テスト用に十進文字列から非負の money.Price を構築します。
 func mustPrice(t *testing.T, s string) money.Price {
@@ -53,13 +65,13 @@ func newTestProduct(t *testing.T, salt string, publishedAt time.Time) *domainpro
 	require.NoError(t, err)
 	p, err := domainproduct.New(uuidtestkit.NewTestFromSalt(t, salt), domainproduct.Attributes{
 		Name:                  "商品-" + salt,
-		Description:           ptr.To("説明-" + salt),
+		Description:           new("説明-" + salt),
 		Price:                 mustPrice(t, "10.00"),
 		Quantity:              5,
-		StockWarningThreshold: ptr.To(2),
+		StockWarningThreshold: new(2),
 		Status:                status,
 		Category:              category,
-		PublishedAt:           ptr.To(publishedAt),
+		PublishedAt:           new(publishedAt),
 	}, testCreatedAt)
 	require.NoError(t, err)
 	return p
@@ -75,10 +87,10 @@ func newTestUnpublishedProduct(t *testing.T, salt string, createdAt time.Time) *
 	require.NoError(t, err)
 	p, err := domainproduct.New(uuidtestkit.NewTestFromSalt(t, salt), domainproduct.Attributes{
 		Name:                  "未公開商品-" + salt,
-		Description:           ptr.To("説明-" + salt),
+		Description:           new("説明-" + salt),
 		Price:                 mustPrice(t, "10.00"),
 		Quantity:              5,
-		StockWarningThreshold: ptr.To(2),
+		StockWarningThreshold: new(2),
 		Status:                status,
 		Category:              category,
 		PublishedAt:           nil,
@@ -129,10 +141,20 @@ func TestNew(t *testing.T) {
 			discontinueCmd:         discontinueCmd,
 			discontinueImpactQuery: impactQuery,
 		}
-		actual := New(
-			txm, repo, categoryRepo, statusRepo, storage, authorizer, clk, 5242880,
-			purchaseRepo, discontinueCmd, impactQuery, tf,
-		)
+		actual := New(Deps{
+			Txm:                    txm,
+			Repo:                   repo,
+			CategoryRepo:           categoryRepo,
+			StatusRepo:             statusRepo,
+			Storage:                storage,
+			Authorizer:             authorizer,
+			Clock:                  clk,
+			MaxUploadBytes:         5242880,
+			PurchaseRepo:           purchaseRepo,
+			DiscontinueCmd:         discontinueCmd,
+			DiscontinueImpactQuery: impactQuery,
+			Tracer:                 tf,
+		})
 
 		assert.Equal(t, expected, actual)
 	})
@@ -217,6 +239,61 @@ func Test_usecase_UploadProductImage(t *testing.T) {
 			assert.True(t, strings.HasSuffix(view.Path, ".png"))
 		})
 
+		t.Run("返したパスを使って、直後に商品を登録できる", func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			authorizer := mock_authz.NewMockAuthorizer(ctrl)
+			authorizer.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).Times(2)
+			storage := mock_objectstorage.NewMockStorage(ctrl)
+			storage.EXPECT().Put(gomock.Any(), gomock.Any()).DoAndReturn(
+				func(_ context.Context, obj objectstorage.PutObject) (objectstorage.Path, error) {
+					return objectstorage.Path(obj.Key), nil
+				},
+			)
+			statusID := uuidtestkit.NewTestFromSalt(t, "upload_then_create_status")
+			categoryID := uuidtestkit.NewTestFromSalt(t, "upload_then_create_category")
+			txm := mock_tx.NewMockManager(ctrl)
+			txm.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(runInTx)
+			statusRepo := mock_status.NewMockRepository(ctrl)
+			statusRepo.EXPECT().FindByID(gomock.Any(), statusID).Return(mustStatus(t, statusID), nil)
+			categoryRepo := mock_category.NewMockRepository(ctrl)
+			categoryRepo.EXPECT().FindByID(gomock.Any(), categoryID).Return(mustCategory(t, categoryID), nil)
+			var created *domainproduct.Product
+			repo := mock_product.NewMockRepository(ctrl)
+			repo.EXPECT().Create(gomock.Any(), gomock.Any()).DoAndReturn(
+				func(_ context.Context, p *domainproduct.Product) error {
+					created = p
+					return nil
+				},
+			)
+			u := &usecase{
+				tracer: observability.NewMockUsecaseLayerTracer(t), authorizer: authorizer, storage: storage, maxUploadBytes: 1024,
+				txm: txm, statusRepo: statusRepo, categoryRepo: categoryRepo, repo: repo,
+			}
+
+			view, err := u.UploadProductImage(context.Background(), &auth.Authn{},
+				UploadProductImageParams{ContentType: "image/png", Data: pngData})
+			require.NoError(t, err)
+
+			// 現在時刻は、アップロードの後に採番した UUIDv7 から得る。
+			issuedLater, err := uuid.New()
+			require.NoError(t, err)
+			now, ok := issuedLater.Time()
+			require.True(t, ok)
+			u.clock = clocktestkit.NewMockClock(t, now)
+
+			_, err = u.CreateProduct(context.Background(), &auth.Authn{}, CreateProductParams{
+				Name: "アップロード直後の商品", Price: "1", StatusID: statusID, CategoryID: categoryID,
+				Images: []ProductImageParams{{ImagePath: view.Path, DisplaySort: 1}},
+			})
+
+			require.NoError(t, err)
+			require.NotNil(t, created)
+			require.Len(t, created.Images(), 1)
+			assert.Equal(t, view.Path, created.Images()[0].ImagePath())
+		})
+
 		t.Run("サイズ上限ちょうどの画像はアップロードできる", func(t *testing.T) {
 			t.Parallel()
 
@@ -288,18 +365,21 @@ func Test_usecase_UploadProductImage(t *testing.T) {
 		t.Run("認可が拒否された場合は権限エラーを返す", func(t *testing.T) {
 			t.Parallel()
 
+			authn := newTestAuthn(t)
+			denied := xerrors.Wrap(authz.ErrForbidden, "denied")
 			ctrl := gomock.NewController(t)
 			lt := observability.NewMockUsecaseLayerTracer(t)
 			authorizer := mock_authz.NewMockAuthorizer(ctrl)
 			authorizer.EXPECT().
-				Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
-				Return(authz.ErrForbidden)
+				Authorize(gomock.Any(), authn, authz.ActionProductImageUpload, authz.NewResource("product", nil)).
+				Return(denied)
 
 			u := &usecase{tracer: lt, authorizer: authorizer, maxUploadBytes: 1024}
-			_, err := u.UploadProductImage(context.Background(), &auth.Authn{},
+			actual, err := u.UploadProductImage(context.Background(), authn,
 				UploadProductImageParams{ContentType: "image/png", Data: pngData})
 
-			require.ErrorIs(t, err, apperror.ErrPermissionDenied)
+			require.ErrorIs(t, err, denied)
+			assert.Empty(t, actual)
 		})
 
 		t.Run("空データは検証エラー(422)を返す", func(t *testing.T) {
@@ -377,8 +457,8 @@ func Test_parseProductListRange(t *testing.T) {
 		t.Run("価格と在庫数の上下限を変換する", func(t *testing.T) {
 			t.Parallel()
 			params := SearchFilter{
-				MinPrice: ptr.To("10.50"), MaxPrice: ptr.To("99.99"),
-				MinQuantity: ptr.To[int32](2), MaxQuantity: ptr.To[int32](20),
+				MinPrice: new("10.50"), MaxPrice: new("99.99"),
+				MinQuantity: new(int32(2)), MaxQuantity: new(int32(20)),
 			}
 			actual, err := parseProductListRange(params)
 			require.NoError(t, err)
@@ -393,7 +473,7 @@ func Test_parseProductListRange(t *testing.T) {
 		t.Run("価格の下限と上限が等しい場合、単一価格の絞り込みとして受理する", func(t *testing.T) {
 			t.Parallel()
 			actual, err := parseProductListRange(SearchFilter{
-				MinPrice: ptr.To("10.00"), MaxPrice: ptr.To("10.00"),
+				MinPrice: new("10.00"), MaxPrice: new("10.00"),
 			})
 			require.NoError(t, err)
 			require.NotNil(t, actual.minPrice)
@@ -405,7 +485,7 @@ func Test_parseProductListRange(t *testing.T) {
 		t.Run("在庫数の下限と上限が等しい場合、単一在庫数の絞り込みとして受理する", func(t *testing.T) {
 			t.Parallel()
 			actual, err := parseProductListRange(SearchFilter{
-				MinQuantity: ptr.To[int32](10), MaxQuantity: ptr.To[int32](10),
+				MinQuantity: new(int32(10)), MaxQuantity: new(int32(10)),
 			})
 			require.NoError(t, err)
 			assert.Equal(t, int32(10), *actual.minQuantity)
@@ -414,21 +494,21 @@ func Test_parseProductListRange(t *testing.T) {
 
 		t.Run("在庫数の下限が0の場合、非負の境界として受理する", func(t *testing.T) {
 			t.Parallel()
-			actual, err := parseProductListRange(SearchFilter{MinQuantity: ptr.To[int32](0)})
+			actual, err := parseProductListRange(SearchFilter{MinQuantity: new(int32(0))})
 			require.NoError(t, err)
 			assert.Equal(t, int32(0), *actual.minQuantity)
 		})
 
 		t.Run("在庫数の上限が0の場合、非負の境界として受理する", func(t *testing.T) {
 			t.Parallel()
-			actual, err := parseProductListRange(SearchFilter{MaxQuantity: ptr.To[int32](0)})
+			actual, err := parseProductListRange(SearchFilter{MaxQuantity: new(int32(0))})
 			require.NoError(t, err)
 			assert.Equal(t, int32(0), *actual.maxQuantity)
 		})
 
 		t.Run("最低価格のみを指定した場合、上限を課さない", func(t *testing.T) {
 			t.Parallel()
-			actual, err := parseProductListRange(SearchFilter{MinPrice: ptr.To("10.50")})
+			actual, err := parseProductListRange(SearchFilter{MinPrice: new("10.50")})
 			require.NoError(t, err)
 			require.NotNil(t, actual.minPrice)
 			assert.True(t, actual.minPrice.Decimal().Equal(decimaltestkit.MustParse(t, "10.50")))
@@ -437,7 +517,7 @@ func Test_parseProductListRange(t *testing.T) {
 
 		t.Run("最高価格のみを指定した場合、下限を課さない", func(t *testing.T) {
 			t.Parallel()
-			actual, err := parseProductListRange(SearchFilter{MaxPrice: ptr.To("99.99")})
+			actual, err := parseProductListRange(SearchFilter{MaxPrice: new("99.99")})
 			require.NoError(t, err)
 			assert.Nil(t, actual.minPrice)
 			require.NotNil(t, actual.maxPrice)
@@ -446,7 +526,7 @@ func Test_parseProductListRange(t *testing.T) {
 
 		t.Run("最低在庫数のみを指定した場合、上限を課さない", func(t *testing.T) {
 			t.Parallel()
-			actual, err := parseProductListRange(SearchFilter{MinQuantity: ptr.To[int32](2)})
+			actual, err := parseProductListRange(SearchFilter{MinQuantity: new(int32(2))})
 			require.NoError(t, err)
 			assert.Equal(t, int32(2), *actual.minQuantity)
 			assert.Nil(t, actual.maxQuantity)
@@ -454,7 +534,7 @@ func Test_parseProductListRange(t *testing.T) {
 
 		t.Run("最高在庫数のみを指定した場合、下限を課さない", func(t *testing.T) {
 			t.Parallel()
-			actual, err := parseProductListRange(SearchFilter{MaxQuantity: ptr.To[int32](20)})
+			actual, err := parseProductListRange(SearchFilter{MaxQuantity: new(int32(20))})
 			require.NoError(t, err)
 			assert.Nil(t, actual.minQuantity)
 			assert.Equal(t, int32(20), *actual.maxQuantity)
@@ -478,49 +558,49 @@ func Test_parseProductListRange(t *testing.T) {
 
 		t.Run("最低価格が非数値の場合、ErrInvalidArgumentを返す", func(t *testing.T) {
 			t.Parallel()
-			actual, err := parseProductListRange(SearchFilter{MinPrice: ptr.To("invalid")})
+			actual, err := parseProductListRange(SearchFilter{MinPrice: new("invalid")})
 			assert.Empty(t, actual)
 			require.ErrorIs(t, err, apperror.ErrInvalidArgument)
 		})
 
 		t.Run("最低価格が長すぎる場合、ErrInvalidArgumentを返す", func(t *testing.T) {
 			t.Parallel()
-			actual, err := parseProductListRange(SearchFilter{MinPrice: ptr.To(strings.Repeat("1", 41))})
+			actual, err := parseProductListRange(SearchFilter{MinPrice: new(strings.Repeat("1", 41))})
 			assert.Empty(t, actual)
 			require.ErrorIs(t, err, apperror.ErrInvalidArgument)
 		})
 
 		t.Run("最高価格が負数の場合、ErrInvalidArgumentを返す", func(t *testing.T) {
 			t.Parallel()
-			actual, err := parseProductListRange(SearchFilter{MaxPrice: ptr.To("-1")})
+			actual, err := parseProductListRange(SearchFilter{MaxPrice: new("-1")})
 			assert.Empty(t, actual)
 			require.ErrorIs(t, err, apperror.ErrInvalidArgument)
 		})
 
 		t.Run("最高価格が長すぎる場合、ErrInvalidArgumentを返す", func(t *testing.T) {
 			t.Parallel()
-			actual, err := parseProductListRange(SearchFilter{MaxPrice: ptr.To(strings.Repeat("1", 41))})
+			actual, err := parseProductListRange(SearchFilter{MaxPrice: new(strings.Repeat("1", 41))})
 			assert.Empty(t, actual)
 			require.ErrorIs(t, err, apperror.ErrInvalidArgument)
 		})
 
 		t.Run("最低価格が最高価格を超える場合、ErrInvalidArgumentを返す", func(t *testing.T) {
 			t.Parallel()
-			actual, err := parseProductListRange(SearchFilter{MinPrice: ptr.To("20"), MaxPrice: ptr.To("10")})
+			actual, err := parseProductListRange(SearchFilter{MinPrice: new("20"), MaxPrice: new("10")})
 			assert.Empty(t, actual)
 			require.ErrorIs(t, err, apperror.ErrInvalidArgument)
 		})
 
 		t.Run("最低在庫数が負数の場合、ErrInvalidArgumentを返す", func(t *testing.T) {
 			t.Parallel()
-			actual, err := parseProductListRange(SearchFilter{MinQuantity: ptr.To[int32](-1)})
+			actual, err := parseProductListRange(SearchFilter{MinQuantity: new(int32(-1))})
 			assert.Empty(t, actual)
 			require.ErrorIs(t, err, apperror.ErrInvalidArgument)
 		})
 
 		t.Run("最高在庫数が負数の場合、ErrInvalidArgumentを返す", func(t *testing.T) {
 			t.Parallel()
-			actual, err := parseProductListRange(SearchFilter{MaxQuantity: ptr.To[int32](-1)})
+			actual, err := parseProductListRange(SearchFilter{MaxQuantity: new(int32(-1))})
 			assert.Empty(t, actual)
 			require.ErrorIs(t, err, apperror.ErrInvalidArgument)
 		})
@@ -528,7 +608,7 @@ func Test_parseProductListRange(t *testing.T) {
 		t.Run("最低在庫数が最高在庫数を超える場合、ErrInvalidArgumentを返す", func(t *testing.T) {
 			t.Parallel()
 			actual, err := parseProductListRange(SearchFilter{
-				MinQuantity: ptr.To[int32](20), MaxQuantity: ptr.To[int32](10),
+				MinQuantity: new(int32(20)), MaxQuantity: new(int32(10)),
 			})
 			assert.Empty(t, actual)
 			require.ErrorIs(t, err, apperror.ErrInvalidArgument)
@@ -570,9 +650,9 @@ func Test_usecase_CountProducts(t *testing.T) {
 
 			u := &usecase{tracer: observability.NewMockUsecaseLayerTracer(t), repo: repo}
 			actual, err := u.CountProducts(context.Background(), nil, CountProductsParams{
-				CategoryID: &categoryID, StatusID: &statusID, Keyword: ptr.To("イヤホン"),
-				MinPrice: ptr.To("10.50"), MaxPrice: ptr.To("99.99"),
-				MinQuantity: ptr.To[int32](2), MaxQuantity: ptr.To[int32](20),
+				CategoryID: &categoryID, StatusID: &statusID, Keyword: new("イヤホン"),
+				MinPrice: new("10.50"), MaxPrice: new("99.99"),
+				MinQuantity: new(int32(2)), MaxQuantity: new(int32(20)),
 			})
 
 			require.NoError(t, err)
@@ -628,10 +708,31 @@ func Test_usecase_CountProducts(t *testing.T) {
 				repo:   mock_product.NewMockRepository(gomock.NewController(t)),
 			}
 			actual, err := u.CountProducts(context.Background(), nil, CountProductsParams{
-				MinPrice: ptr.To("20"), MaxPrice: ptr.To("10"),
+				MinPrice: new("20"), MaxPrice: new("10"),
 			})
 
 			require.ErrorIs(t, err, apperror.ErrInvalidArgument)
+			assert.Empty(t, actual)
+		})
+
+		t.Run("未公開を含める指定を認可が拒否した場合、数えずに拒否する", func(t *testing.T) {
+			t.Parallel()
+
+			authn := newTestAuthn(t)
+			denied := xerrors.Wrap(authz.ErrForbidden, "denied")
+			ctrl := gomock.NewController(t)
+			authorizer := mock_authz.NewMockAuthorizer(ctrl)
+			authorizer.EXPECT().
+				Authorize(gomock.Any(), authn, authz.ActionProductReadUnpublished, authz.NewResource("product", nil)).
+				Return(denied)
+
+			u := &usecase{
+				tracer:     observability.NewMockUsecaseLayerTracer(t),
+				repo:       mock_product.NewMockRepository(ctrl),
+				authorizer: authorizer,
+			}
+			actual, err := u.CountProducts(context.Background(), authn, CountProductsParams{IncludeUnpublished: true})
+			require.ErrorIs(t, err, denied)
 			assert.Empty(t, actual)
 		})
 
@@ -895,10 +996,13 @@ func Test_usecase_ListProducts(t *testing.T) {
 		t.Run("未公開を含める指定を認可が拒否した場合、Repositoryを呼ばない", func(t *testing.T) {
 			t.Parallel()
 
+			authn := newTestAuthn(t)
+			denied := xerrors.Wrap(authz.ErrForbidden, "denied")
 			ctrl := gomock.NewController(t)
 			authorizer := mock_authz.NewMockAuthorizer(ctrl)
-			authorizer.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
-				Return(apperror.ErrPermissionDenied)
+			authorizer.EXPECT().
+				Authorize(gomock.Any(), authn, authz.ActionProductReadUnpublished, authz.NewResource("product", nil)).
+				Return(denied)
 			repo := mock_product.NewMockRepository(ctrl)
 			repo.EXPECT().FindAllList(gomock.Any(), gomock.Any()).Times(0)
 			repo.EXPECT().FindPublishedList(gomock.Any(), gomock.Any()).Times(0)
@@ -906,10 +1010,11 @@ func Test_usecase_ListProducts(t *testing.T) {
 			u := &usecase{
 				tracer: observability.NewMockUsecaseLayerTracer(t), repo: repo, authorizer: authorizer,
 			}
-			_, err := u.ListProducts(context.Background(), &auth.Authn{}, ListProductsParams{
+			actual, err := u.ListProducts(context.Background(), authn, ListProductsParams{
 				Cursor: newDefaultCursor(t), IncludeUnpublished: true,
 			})
-			require.ErrorIs(t, err, apperror.ErrPermissionDenied)
+			require.ErrorIs(t, err, denied)
+			assert.Empty(t, actual)
 		})
 
 		t.Run("cursorがnilの場合、ErrInvalidArgumentを返す", func(t *testing.T) {
@@ -932,7 +1037,7 @@ func Test_usecase_ListProducts(t *testing.T) {
 				repo:   mock_product.NewMockRepository(gomock.NewController(t)),
 			}
 			actual, err := u.ListProducts(context.Background(), nil, ListProductsParams{
-				MinPrice: ptr.To("20"), MaxPrice: ptr.To("10"),
+				MinPrice: new("20"), MaxPrice: new("10"),
 				Cursor: newDefaultCursor(t),
 			})
 			assert.Empty(t, actual)
@@ -1033,10 +1138,13 @@ func Test_usecase_GetProduct(t *testing.T) {
 		t.Run("未公開を含める指定を認可が拒否した場合、商品を引かずに拒否する", func(t *testing.T) {
 			t.Parallel()
 
+			authn := newTestAuthn(t)
+			denied := xerrors.Wrap(authz.ErrForbidden, "denied")
 			ctrl := gomock.NewController(t)
 			authorizer := mock_authz.NewMockAuthorizer(ctrl)
-			authorizer.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
-				Return(apperror.ErrPermissionDenied)
+			authorizer.EXPECT().
+				Authorize(gomock.Any(), authn, authz.ActionProductReadUnpublished, authz.NewResource("product", nil)).
+				Return(denied)
 			repo := mock_product.NewMockRepository(ctrl)
 			repo.EXPECT().FindByID(gomock.Any(), gomock.Any()).Times(0)
 			repo.EXPECT().FindPublishedByID(gomock.Any(), gomock.Any()).Times(0)
@@ -1044,9 +1152,10 @@ func Test_usecase_GetProduct(t *testing.T) {
 			u := &usecase{
 				tracer: observability.NewMockUsecaseLayerTracer(t), repo: repo, authorizer: authorizer,
 			}
-			_, err := u.GetProduct(context.Background(), &auth.Authn{},
+			actual, err := u.GetProduct(context.Background(), authn,
 				GetProductParams{ID: uuidtestkit.NewTestFromSalt(t, "get_all_denied"), IncludeUnpublished: true})
-			require.ErrorIs(t, err, apperror.ErrPermissionDenied)
+			require.ErrorIs(t, err, denied)
+			assert.Empty(t, actual)
 		})
 	})
 
@@ -1087,13 +1196,13 @@ func Test_toProductView(t *testing.T) {
 			require.NoError(t, err)
 			p, err := domainproduct.Reconstruct(uuidtestkit.NewTestFromSalt(t, "to_view"), domainproduct.Attributes{
 				Name:                  "商品-to_view",
-				Description:           ptr.To("説明-to_view"),
+				Description:           new("説明-to_view"),
 				Price:                 mustPrice(t, "12.34"),
 				Quantity:              5,
-				StockWarningThreshold: ptr.To(2),
+				StockWarningThreshold: new(2),
 				Status:                status,
 				Category:              category,
-				PublishedAt:           ptr.To(published),
+				PublishedAt:           new(published),
 				Images: []domainproduct.Image{
 					domainproduct.NewImage(
 						uuidtestkit.NewTestFromSalt(t, "to_view_image"),
@@ -1161,10 +1270,10 @@ func newUnpublishedTestProduct(t *testing.T, salt string) *domainproduct.Product
 	require.NoError(t, err)
 	p, err := domainproduct.New(uuidtestkit.NewTestFromSalt(t, salt), domainproduct.Attributes{
 		Name:                  "商品-" + salt,
-		Description:           ptr.To("説明-" + salt),
+		Description:           new("説明-" + salt),
 		Price:                 mustPrice(t, "10.00"),
 		Quantity:              5,
-		StockWarningThreshold: ptr.To(2),
+		StockWarningThreshold: new(2),
 		Status:                status,
 		Category:              category,
 		PublishedAt:           nil,
@@ -1335,8 +1444,8 @@ func Test_toDomainSearchFilter(t *testing.T) {
 				productListRange{
 					minPrice:    &minPrice,
 					maxPrice:    &maxPrice,
-					minQuantity: ptr.To(int32(1)),
-					maxQuantity: ptr.To(int32(9)),
+					minQuantity: new(int32(1)),
+					maxQuantity: new(int32(9)),
 				},
 			)
 
@@ -1348,8 +1457,8 @@ func Test_toDomainSearchFilter(t *testing.T) {
 				Keyword:       &keyword,
 				MinPrice:      &minPrice,
 				MaxPrice:      &maxPrice,
-				MinQuantity:   ptr.To(int32(1)),
-				MaxQuantity:   ptr.To(int32(9)),
+				MinQuantity:   new(int32(1)),
+				MaxQuantity:   new(int32(9)),
 			}, actual)
 		})
 
@@ -1358,9 +1467,9 @@ func Test_toDomainSearchFilter(t *testing.T) {
 
 			// 2 つの入力（SearchFilter と productListRange）が互いに独立して写ることを、
 			// 片方だけ値を持つ組み合わせで確かめる。両方を埋めたケースだけでは取り違えが隠れる。
-			actual := toDomainSearchFilter(SearchFilter{}, productListRange{minQuantity: ptr.To(int32(3))})
+			actual := toDomainSearchFilter(SearchFilter{}, productListRange{minQuantity: new(int32(3))})
 
-			assert.Equal(t, domainproduct.SearchFilter{MinQuantity: ptr.To(int32(3))}, actual)
+			assert.Equal(t, domainproduct.SearchFilter{MinQuantity: new(int32(3))}, actual)
 		})
 
 		t.Run("検索条件のみを持つ場合、範囲側のフィールドは埋まらない", func(t *testing.T) {
@@ -1423,13 +1532,16 @@ func Test_usecase_authorizeUnpublishedRead(t *testing.T) {
 		t.Run("Authorizerが拒否した場合、その理由をそのまま返す", func(t *testing.T) {
 			t.Parallel()
 
+			authn := newTestAuthn(t)
+			denied := xerrors.Wrap(authz.ErrForbidden, "denied")
 			authorizer := mock_authz.NewMockAuthorizer(gomock.NewController(t))
-			authorizer.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
-				Return(apperror.ErrPermissionDenied)
+			authorizer.EXPECT().
+				Authorize(gomock.Any(), authn, authz.ActionProductReadUnpublished, authz.NewResource("product", nil)).
+				Return(denied)
 
 			u := &usecase{authorizer: authorizer}
 			require.ErrorIs(t,
-				u.authorizeUnpublishedRead(context.Background(), &auth.Authn{}, true), apperror.ErrPermissionDenied)
+				u.authorizeUnpublishedRead(context.Background(), authn, true), denied)
 		})
 	})
 }
@@ -1447,7 +1559,7 @@ func Test_usecase_findPublishedPage(t *testing.T) {
 			p1 := newTestProduct(t, "find_pub_p1", base)
 
 			encoded := encodeProductCursor(p1)
-			cursor, err := paging.NewCursor(&encoded, ptr.To(2))
+			cursor, err := paging.NewCursor(&encoded, new(2))
 			require.NoError(t, err)
 
 			repo := mock_product.NewMockRepository(gomock.NewController(t))
@@ -1479,7 +1591,7 @@ func Test_usecase_findPublishedPage(t *testing.T) {
 
 			base := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)
 			encoded := encodeAllProductCursor(newTestUnpublishedProduct(t, "find_pub_cross", base))
-			cursor, err := paging.NewCursor(&encoded, ptr.To(2))
+			cursor, err := paging.NewCursor(&encoded, new(2))
 			require.NoError(t, err)
 
 			repo := mock_product.NewMockRepository(gomock.NewController(t))
@@ -1525,7 +1637,7 @@ func Test_usecase_findAllPage(t *testing.T) {
 			p1 := newTestUnpublishedProduct(t, "find_all_p1", base)
 
 			encoded := encodeAllProductCursor(p1)
-			cursor, err := paging.NewCursor(&encoded, ptr.To(2))
+			cursor, err := paging.NewCursor(&encoded, new(2))
 			require.NoError(t, err)
 
 			repo := mock_product.NewMockRepository(gomock.NewController(t))
@@ -1576,7 +1688,7 @@ func Test_usecase_findAllPage(t *testing.T) {
 
 			base := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)
 			encoded := encodeProductCursor(newTestProduct(t, "find_all_cross", base))
-			cursor, err := paging.NewCursor(&encoded, ptr.To(2))
+			cursor, err := paging.NewCursor(&encoded, new(2))
 			require.NoError(t, err)
 
 			repo := mock_product.NewMockRepository(gomock.NewController(t))

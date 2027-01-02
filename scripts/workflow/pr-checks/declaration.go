@@ -17,6 +17,7 @@ type declaredCheck struct {
 	Name              string            `json:"name"`
 	Workflow          string            `json:"workflow"`
 	Paths             []string          `json:"paths"`
+	PathsReason       *string           `json:"pathsReason"`
 	AbsentPaths       map[string]string `json:"absentPaths"`
 	Branches          []string          `json:"branches"`
 	Always            *string           `json:"always"`
@@ -67,7 +68,8 @@ func parseDeclarations(data string) (*declarations, error) {
 		decls.names = append(decls.names, declared.Workflow)
 		decls.checks[declared.Workflow] = check
 	}
-	return decls, decls.validate()
+	err := decls.validate()
+	return decls, err
 }
 
 func (d declaredCheck) read() (*prCheck, error) {
@@ -91,6 +93,12 @@ func (d declaredCheck) read() (*prCheck, error) {
 	}
 	if err := inspectList("paths", d.Paths); err != nil {
 		return nil, err
+	}
+	if _, err := readReason("pathsReason", d.PathsReason); err != nil {
+		return nil, err
+	}
+	if d.PathsReason != nil && d.Paths == nil {
+		return nil, &detailError{errSyntax, "pathsReason は paths のある検査にだけ書けます"}
 	}
 	if err := inspectList("branches", d.Branches); err != nil {
 		return nil, err

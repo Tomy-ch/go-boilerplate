@@ -52,7 +52,7 @@ func QueryParamsForLog(c *echo.Context, red redaction.Redactor) map[string][]str
 	if IsSignInPath(c.Request().URL.Path) {
 		return nil
 	}
-	return red.QueryParams(ExtractQueryParams(c))
+	return red.QueryParams(extractQueryParams(c))
 }
 
 // ExtractPathParams は、Echoコンテキストからパスパラメータを抽出します。
@@ -65,8 +65,8 @@ func ExtractPathParams(c *echo.Context) map[string]string {
 	return m
 }
 
-// ExtractQueryParams は、Echoコンテキストからクエリパラメータを抽出します。
-func ExtractQueryParams(c *echo.Context) map[string][]string {
+// extractQueryParams は、Echoコンテキストからクエリパラメータを抽出します。
+func extractQueryParams(c *echo.Context) map[string][]string {
 	// URL.Query() は呼び出し毎に新規 map を返すため、防御的コピーは不要。
 	return c.Request().URL.Query()
 }
@@ -81,4 +81,30 @@ func ResponseOf(c *echo.Context) *echo.Response {
 		return nil
 	}
 	return res
+}
+
+// RecordOnCompletion は、record を最大 1 回呼び出すように登録し、後段を呼ぶ前に defer する関数を返します。
+// defer の実行時に応答が送信済みならその場で、未送信なら後の最初の本文書き込み時に record を呼びます。
+func RecordOnCompletion(res *echo.Response, record func()) func() {
+	var returned, recorded bool
+	recordOnce := func() {
+		if recorded {
+			return
+		}
+		recorded = true
+		record()
+	}
+
+	res.After(func() {
+		if returned {
+			recordOnce()
+		}
+	})
+
+	return func() {
+		returned = true
+		if res.Committed {
+			recordOnce()
+		}
+	}
 }

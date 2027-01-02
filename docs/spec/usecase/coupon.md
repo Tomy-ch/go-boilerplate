@@ -14,7 +14,7 @@
   （branch 3a。[`product.md`](product.md) が持つ）
 - **販促一括発行**は、束ねる相手を持たない。`coupons` だけを書き、原子性の要求も無い。それでも
   受給者を識別子で名指しできないため分解できない
-  （branch 3b。[ADR-0114](../../adr/0114-predicate-defined-set-writes-on-commandservice.md)）
+  （branch 3b。[ADR-0037](../../adr/0037-predicate-defined-set-writes-on-commandservice.md)）
 
 **受給者を名指しできる発行はこの限りではない** — 名指しできる行は分解できるので Repository に載る。
 分けているのは発行枚数ではなく、行を名指しできるかどうかである。
@@ -68,6 +68,12 @@ output:
       type: string            # 適用範囲の決まり方の名前
     - name: ScopeTargetID
       type: "*uuid.UUID"      # 全体では nil
+    - name: MaxAmount
+      type: "*int64"          # 定率の値引きが 1 回に引ける額の上限（USD セント）。上限が無ければ nil
+    - name: MinPurchaseAmount
+      type: "*int64"          # 使うために必要な購入額の下限（USD セント）。条件が無ければ nil
+    - name: UsableFrom
+      type: "*time.Time"      # 使えるようになる日時。発行時点から使えるなら nil
     - name: ExpiresAt
       type: time.Time
     - name: UsedAt
@@ -96,6 +102,12 @@ input:
       type: string            # 適用範囲の決まり方の名前
     - name: ScopeTargetID
       type: "*uuid.UUID"      # 全体では nil
+    - name: MaxAmount
+      type: "*int64"          # 定率の値引きが 1 回に引ける額の上限（USD セント）。上限が無ければ nil
+    - name: MinPurchaseAmount
+      type: "*int64"          # 使うために必要な購入額の下限（USD セント）。条件が無ければ nil
+    - name: UsableFrom
+      type: "*time.Time"      # 使えるようになる日時。発行時点から使えるなら nil
     - name: ExpiresAt
       type: time.Time         # 絶対時刻。締切を名指しする
 
@@ -110,6 +122,8 @@ input:
       type: string            # 適用範囲の決まり方の名前
     - name: ScopeTargetID
       type: "*uuid.UUID"      # 全体では nil
+    - name: MaxAmount
+      type: "*int64"          # 定率の値引きが 1 回に引ける額の上限（USD セント）。上限が無ければ nil
     - name: ExpiresAt
       type: time.Time         # 絶対時刻。販促の終了日を名指しする
 
@@ -157,26 +171,29 @@ output:
     - coupon.Repository.FindByUserID
     - cart.Repository.FindByOwnerID
     - product.Repository.FindByIDs
-    - cart.CartItem.Evaluate      # 購入できる明細だけを対象にする
+    - cart.CartItem.Evaluate      # 購入できる明細だけを対象にする（Evaluation.BlocksPurchase）
+    - coupon.Coupon.IsRedeemable  # 引き換えられるか（Redeem と同じ判定）
     - coupon.Coupon.DiscountFor   # 値引き額の算出（丸めはここ 1 箇所）
   behavior: |
     認証主体のカートに対して使えるクーポンと、それぞれの値引き額を返す。
-    使用済み・失効済みと、値引きが 0 になるクーポンは並べない。
+    使用済み・失効済み・利用開始前と、値引きが 0 になるクーポンは並べない。
 
-    対象にするのはいま購入できる明細だけ。カートの再評価が issue を立てた明細は購入へ進めないため、
-    値引きの対象にもしない。クーポンを 1 枚も持たない場合はカートを引かずに空を返す。
-    カートを持たない場合も空を返す。
+    対象にするのはいま購入できる明細だけ。カートの再評価で購入を妨げる issue が立った明細は、
+    値引きの対象にもしない。価格が変わっただけの明細は購入できるので、現在の価格で対象に入れる。
+    クーポンを 1 枚も持たない場合はカートを引かずに空を返す。カートを持たない場合も空を返す。
   invariants:
     - 値引き額は購入確定と同じ規則（Coupon.DiscountFor）で決まる
     - ロックを取らないため、返した値は返した瞬間から古くなる
   errors:
     - 未認証: 401
+    - 最低購入金額のあるクーポンでの購入の小計か、値引き額が、決済スケールに収まらない: 422
 
 - name: IssueCoupon
   tx_required: true
   calls:
     - authz.Authorizer.Authorize          # ActionCouponIssue（admin のみ）
     - coupon.NewDiscountKindByName / coupon.NewDiscount
+    - coupon.Discount.WithMaxAmount       # 上限を指定したときだけ
     - coupon.NewScopeKindByName / coupon.NewScope
     - clock.Clock.Now
     - category.Repository.FindByID        # 適用範囲がカテゴリのときだけ（トランザクション内）
@@ -190,6 +207,9 @@ output:
 
     最低購入金額・値引き上限・利用開始日時は任意で、省略すると条件を持たないクーポンになる。
 
+    利用開始日時と有効期限は、マイクロ秒未満を切り捨ててから検証する。保存できる精度がマイクロ秒で、
+    切り捨てずに検証すると、発行は通ったのに読み戻せないクーポンが作れてしまうため。
+
     値引きと適用範囲は、名前の解決も値の検証もドメインへ委ねる（一括発行と同じ入口を使う）。
     適用範囲がカテゴリ・商品を指す場合はその存在を確認する。存在しない対象を範囲にしたクーポンは
     誰にも使えないため。
@@ -200,7 +220,7 @@ output:
   invariants:
     - 退会済みの利用者は受給者にならない。user.Repository.FindByID は在籍者だけを返すため、
       不存在と退会済みは同じ NotFound になる
-    - 在籍行はロックしない（ADR-0034 の分岐 1）。在籍条件が判定後に失効しても、発行済みクーポンは
+    - 在籍行はロックしない（ADR-0036 の分岐 1）。在籍条件が判定後に失効しても、発行済みクーポンは
       害を生まない — 退会は保有クーポンを見ず、購入時は在籍ガードが働き、物理削除では従属行ごと消える
     - 受給者と適用範囲の対象の存在確認は書き込みと同一トランザクションで行う。Idempotency-Key の
       有無で外側のトランザクションが開くかどうかが変わるため、外に置くと境界が要求次第になる
@@ -212,14 +232,15 @@ output:
     - admin 以外: 403
     - 受給者が存在しない、または退会済み: 404
     - 適用範囲が指すカテゴリ・商品が存在しない: 404
-    - 値引き・適用範囲・有効期限がドメインの検証に落ちる: 422
+    - 値引き（上限を含む）・適用範囲・最低購入金額・利用開始日時・有効期限がドメインの検証に落ちる: 422
 
 - name: IssuePromotionalCoupons
   tx_required: true
   calls:
     - authz.Authorizer.Authorize          # ActionCouponBulkIssue（admin のみ）
-    - coupon.NewFlatDiscount / NewRateDiscount
-    - coupon.NewAllScope / NewCategoryScope / NewProductScope
+    - coupon.NewDiscountKindByName / coupon.NewDiscount
+    - coupon.Discount.WithMaxAmount       # 上限を指定したときだけ
+    - coupon.NewScopeKindByName / coupon.NewScope
     - clock.Clock.Now
     - category.Repository.FindByID        # 適用範囲がカテゴリのときだけ（トランザクション内）
     - product.Repository.FindByID         # 適用範囲が商品のときだけ（トランザクション内）
@@ -229,13 +250,15 @@ output:
     退会していない全ユーザーへ、同一条件のクーポンを 1 枚ずつ発行する。値引き・適用範囲・有効期限を
     受け取り、発行日時と発行枚数を返す。
 
+    有効期限は、IssueCoupon と同じくマイクロ秒未満を切り捨ててから検証する。
+
     値引きと適用範囲は、名前の解決も値の検証もドメインへ委ねてから CommandService へ渡す
     （閉じた集合の権威は `allDiscountKinds` / `allScopeKinds` ただ 1 つ）。適用範囲が
     カテゴリ・商品を指す場合はその存在を確認する。存在しない対象を範囲にしたクーポンは誰にも使えず、
     発行してから気づくことになるため。
 
-    受給者は述語（退会の除外）でしか決まらず件数に上限も無いため、usecase が集約を組み立てて
-    Repository へ渡す形に分解できない。判定は [ADR-0114](../../adr/0114-predicate-defined-set-writes-on-commandservice.md)
+    受給者は述語（退会の除外）でしか決まらないため、usecase が集約を組み立てて
+    Repository へ渡す形に分解できない。判定は [ADR-0037](../../adr/0037-predicate-defined-set-writes-on-commandservice.md)
     の branch 3b で、原子性ではなく「行を名指しできない」ことが理由。書くのは coupons だけで、
     集約境界は広がらない。
   invariants:
@@ -255,7 +278,7 @@ output:
   errors:
     - 未認証: 401
     - admin 以外: 403
-    - 値引き・適用範囲がドメインの検証に落ちる: 422
+    - 値引き（上限を含む）・適用範囲がドメインの検証に落ちる: 422
     - 定額の値引きが上限を超える: 422
     - 適用範囲が指すカテゴリ・商品が存在しない: 404
     - 受給者数が上限を超える: 409
@@ -271,15 +294,16 @@ output:
     params.ProductID の明細を持つカートの所有者のうち退会していないユーザーへ、同一条件のクーポンを
     1 枚ずつ発行する。渡された ctx のトランザクション内で実行する。
 
-    受給者は述語（cart_items への結合と退会の除外）でしか決まらず件数に上限も無いため、呼び出し側が
+    受給者は述語（cart_items への結合、期限切れのカートの除外、退会の除外）でしか決まらず件数に上限も無いため、呼び出し側が
     集約を組み立てて渡すことはできない。そのため引数は「決まった集約」ではなく発行条件のテンプレートで、
     個々の Coupon はこのメソッドの中で採番される。
 
     往復は受給者の取得と挿入の 2 回で、発行枚数に比例して増えない。2 文に分かれるのは主キーの採番を
-    ドメイン層に置く ADR-0037 の要請による。集合演算が満たすべき性質は往復が母集団に比例しないことで
+    ドメイン層に置く ADR-0040 の要請による。集合演算が満たすべき性質は往復が母集団に比例しないことで
     あって、文がちょうど 1 つであることではない。
   invariants:
     - ゲストのカート（所有者未確定）は影響を受けるが受給者にならない
+    - 期限切れのカートは数えず、受給者にもしない
     - 退会済みユーザーは受給者にならない
     - 適用範囲は廃番商品のカテゴリで固定される（商品自身を範囲にすると買えない商品にしか使えない）
 
@@ -307,7 +331,7 @@ output:
 ```yaml
 - name: EstimateDiscontinueImpact
   package: internal/usecase/product/query
-  signature: EstimateDiscontinueImpact(ctx context.Context, productID uuid.UUID) (DiscontinueImpactReadModel, error)
+  signature: EstimateDiscontinueImpact(ctx context.Context, productID uuid.UUID, now time.Time) (DiscontinueImpactReadModel, error)
   behavior: |
     商品を廃番にした場合の影響を件数で返す。カート件数・受給対象の利用者数・進行中の購入件数の 3 つ。
 
@@ -318,6 +342,7 @@ output:
     実行が食い違って押す前に見せた数字の意味が失われる。
   invariants:
     - AffectedUserCount <= AffectedCartCount（ゲストのカートと退会済みを除くため）
+    - 期限切れのカートは数えず、受給者にもしない
 ```
 
 ## Notes

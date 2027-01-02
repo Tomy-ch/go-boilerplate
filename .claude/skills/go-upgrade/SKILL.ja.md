@@ -45,7 +45,7 @@
 ただし以下は引き続き保護対象（スキル実行中でも変更不可）:
 
 - `AGENTS.md` / `CLAUDE.md`
-- 生成ファイル（`**/*.gen.go`, `*.sql.go`, `*_mock.go`, `**/openapi.gen.yaml`, `docs/` の生成物）
+- 生成ファイル（`**/*.gen.go`, `*_mock.go`, `**/openapi.gen.yaml`, `docs/` の生成物）
 
 ## 実行ステップ
 
@@ -173,7 +173,7 @@ make pin-images-check
 Go バージョンアップでは base image タグが変わるため、新しいイメージを確実に pull・再ビルドできるよう `-clean`（`--no-cache --pull`）バリアントを使う:
 
 ```sh
-make serve-build-clean
+make dev-up-build-clean
 make tool-runners-build-clean
 ```
 
@@ -207,7 +207,7 @@ make install-tools
 make gen
 make go-test
 make go-lint
-make serve-build-clean
+make dev-up-build-clean
 make tool-runners-build-clean
 ```
 

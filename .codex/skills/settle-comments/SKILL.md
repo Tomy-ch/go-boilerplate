@@ -73,7 +73,7 @@ reading the target scope.
 
 ## 2. Resolve and rank targets
 
-Resolve all source files under the selected scope. Exclude `*.gen.go`, `*.sql.go`, and `*_mock.go`.
+Resolve all source files under the selected scope. Exclude `*.gen.go`, and `*_mock.go`.
 Include non-Go sources such as shell, Dockerfile, Makefile, SQL, YAML, and `.mjs` when they are in
 scope; their prose follows the same standard and is not covered by `revive`.
 
@@ -217,8 +217,11 @@ remain untouched, and excluded files remain out of scope.
 
 ## 7. Verify
 
-Run this section only when something was written. Run `make go-fix`, then `make go-lint` over touched
-packages. Run `make md-lint` whenever a Markdown destination was written. Finally, reread every
+Run this section only when something was written. Follow `AGENTS.md` and the active Codex CI-first
+safeguards. Use local lint only when its result is needed to proceed and local execution is
+authorized. Run it once after the bulk of the edits, over the smallest relevant scope. Use CI
+for the normal Go lint and test checks. Verify Markdown changes with the Markdown lint gate.
+Finally, reread every
 edited comment against the residue test: it must stand alone for a reader who does not follow its
 link.
 

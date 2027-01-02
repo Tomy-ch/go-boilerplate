@@ -2,11 +2,13 @@ package module
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/fx"
 
+	"go-boilerplate/internal/cli/stopgrace"
 	workercontroller "go-boilerplate/internal/controller/worker"
 	queuemetrics "go-boilerplate/internal/observability/metrics/queue"
 	workerboundary "go-boilerplate/internal/usecase/boundary/worker"
@@ -33,7 +35,7 @@ func TestWorkerModule_GraphIsValid(t *testing.T) {
 			// 個々の worker の振る舞いは controller 層のテストに任せ、ここでは engine と
 			// そのフック（ValidateShutdownGrace / RegisterWorkerHooks / RegisterStatsCollector）が
 			// 依存と欠落なく結線されることを確認する。
-			opts := append(commonDeps(), InfrastructureModule(), UsecaseModule(), WorkerModule())
+			opts := append(commonDeps(), InfrastructureModule(), UsecaseModule(), WorkerModule(stopgrace.New(time.Minute)))
 			validateGraph(t, opts...)
 		})
 
@@ -43,7 +45,7 @@ func TestWorkerModule_GraphIsValid(t *testing.T) {
 			// provideWorkers / provideQueueStatsTargets で実際に group へ登録した場合も
 			// グラフが成立することを確認する（登録経路の結線検証）。
 			opts := append(commonDeps(), InfrastructureModule(), UsecaseModule(),
-				WorkerModule(),
+				WorkerModule(stopgrace.New(time.Minute)),
 				provideWorkers(func() workerboundary.Worker { return nil }),
 				provideQueueStatsTargets(func() queuemetrics.Target { return queuemetrics.Target{} }),
 			)
@@ -145,7 +147,7 @@ func TestWorkerModule(t *testing.T) {
 				collector *queuemetrics.StatsCollector
 			)
 
-			validateGraph(t, append(workerDeps(), WorkerModule(),
+			validateGraph(t, append(workerDeps(), WorkerModule(stopgrace.New(time.Minute)),
 				fx.Populate(&engine, &state, &collector))...)
 		})
 	})

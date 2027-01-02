@@ -15,7 +15,7 @@ Controllerは **アプリケーションの入出力境界** です。
 internal/controller/handler は、CLI（Cobra）から起動される **サーバーのエントリポイント（Controller層）**です。
 
 - 入力のパース/軽い検証（型・必須チェック）
-- Observability（LayerTracer）で span を開始・終了する
+- 各操作を span の中で実行するミドルウェアを登録する（[Observability](#observability) を参照）
 - ユースケース（Usecase層）を呼び出す
   - 送信用の **DTO/VO** に詰め替えて渡す
   - Usecaseから返却されたDTO→OpenAPI型への詰め替え
@@ -146,8 +146,7 @@ flowchart LR
 
 Request --> Parse
 Parse --> Validate
-Validate --> StartSpan
-StartSpan --> CallUsecase
+Validate --> CallUsecase
 CallUsecase --> DTO
 DTO --> Presenter
 Presenter --> Response
@@ -157,10 +156,9 @@ Handlerの責務
 
 1. リクエストのパース
 2. 軽い検証
-3. Trace span開始
-4. Usecase呼び出し
-5. DTO → Response変換
-6. レスポンス返却
+3. Usecase呼び出し
+4. DTO → Response変換
+5. レスポンス返却
 
 Handlerは **ビジネスロジックを持ちません**。
 
@@ -303,72 +301,30 @@ Echo に登録するルートは、必ず OpenAPI spec の operation（メソッ
 ```mermaid
 flowchart LR
 
-Handler --> LayerTracer
+StrictMiddleware --> LayerTracer
+StrictMiddleware --> Handler
 LayerTracer --> OpenTelemetry
 OpenTelemetry --> Exporter
 Exporter --> Grafana
 ```
 
-Controllerは **OpenTelemetry SDKを直接扱いません**。
-
-Controllerが行うこと
-
-```go
-ctx, endSpan := tracer.Start(ctx)
-defer endSpan()
-```
-
-トレーサー生成や設定は **observability層に隠蔽**されています。
-
-### Observability（Tracing）の使い方
-
-このプロジェクトでは、Controller層で直接OpenTelemetrySDKを扱わず、
-observability.LayerTracerを経由してspanの開始・終了を行います。
-
-#### 1. Controller層でのspanの開始と終了
-
-各ハンドラーの先頭で必ず次の2行を記述してください。
+ハンドラのメソッドには、トレースのコードを書きません。`BindHandler` が
+[`observabilitymw.StrictMiddleware`](../httpstack/observability/README.ja.md) を生成された Strict Handler に渡し、
+そのミドルウェアが、パッケージのすべての操作を `controller.<package>.<operation>` という名前の span の中で実行します。
+メソッドが受け取る `ctx` はその span を持っているので、Usecase へそのまま渡せばトレースがつながります。
 
 ```go
-ctx, endSpan := s.tracer.Start(ctx)
-defer endSpan()
+gen.RegisterHandlers(e, gen.NewStrictHandler(&server{uc: uc}, []gen.StrictMiddlewareFunc{
+    observabilitymw.StrictMiddleware[gen.StrictHandlerFunc](tf.Controller()),
+}))
 ```
 
-- Start(ctx)でspanが開始され、trace_id/span_idがcontextに紐づきます。
-- endSpan()は、spanの終了（span.End）を行います。
-- defer endSpan()により例外や早期returnがあっても必ず終了されます。
+- `tf.Controller()` は `BindHandler` の中で直接呼びます。トレーサーは、呼び出した関数のパッケージ名を使うためです。
+- 生成コードはスライスを順に適用するので、**後ろの要素が前の要素を包みます**。観測は先頭に置き、最も内側にします。span はハンドラのメソッドを覆い、冪等性のミドルウェアが `Idempotency-Key` を拒否したときは、Controller の span は残りません。
+- パッケージの操作が `Idempotency-Key` を宣言しているときは、その後ろに `idempotencymw.StrictMiddleware[gen.StrictHandlerFunc]()` を足します。
 
-ポイント：Controllerはspanの開始・終了だけを知り、
-OpenTelemetry SDK の詳細には一切触れません。
-
-例外：下流の usecase を呼ばないハンドラー（liveness/health/version 等のプローブ）は再束縛した `ctx` を使わないため、未使用変数エラーを避けつつ span を記録する目的で `_, endSpan := s.tracer.Start(ctx)` と書いてよい。
-
-#### 2. TracerのDI（observability.LayerTracer）
-
-Controllerは以下のようにobservability.LayerTracerを依存として受け取ります。
-
-```go
-type server struct {
-    tracer observability.LayerTracer
-    uc      item.Usecase // それぞれのユースケース
-}
-```
-
-BindHandler では、`tf.Controller()` で Controller 専用のトレーサーを生成します。
-
-```go
-func BindHandler(
-  e *echo.Echo, tf observability.TracerFactory, uc item.Usecase
-) {
-    gen.RegisterHandlers(e, gen.NewStrictHandler(&server{
-        tracer: tf.Controller(),
-        uc:     uc,
-    }, nil))
-}
-```
-
-ここではSDKの生インスタンスを直接使わず、
-observability層がtracerの生成ルール（レイヤー名やパッケージ名・関数名の抽出）を内部で隠蔽します。
+登録でこれらのミドルウェアが抜けたり順が違ったりしたとき、またはハンドラのパッケージが自前でトレーサーを使ったときは、
+`internal/architest` の `TestStrictMiddlewareRegistration` が失敗します。
 
 ## DI（Dependency Injection）の仕組み（Controller Layer）
 
@@ -384,8 +340,8 @@ flowchart TB
     Module["ControllerModule (fx.Module)"]
     Invoke["fx.Invoke(BindHandler...)"]
     Bind["BindHandler(echo, tracerFactory, usecase...)"]
-    Server["server{ tracer, usecase } を生成"]
-    Register["oapi.RegisterHandlers(e, server)"]
+    Server["NewStrictHandler(server{ usecase }, middlewares)"]
+    Register["gen.RegisterHandlers(e, strictHandler)"]
 
     Module --> Invoke
     Invoke --> Bind
@@ -419,25 +375,23 @@ func BindHandler(
     tf observability.TracerFactory,
     uc item.Usecase,
 ) {
-    gen.RegisterHandlers(e, gen.NewStrictHandler(&server{
-        tracer: tf.Controller(),
-        uc:     uc,
-    }, nil))
+    gen.RegisterHandlers(e, gen.NewStrictHandler(&server{uc: uc}, []gen.StrictMiddlewareFunc{
+        observabilitymw.StrictMiddleware[gen.StrictHandlerFunc](tf.Controller()),
+    }))
 }
 ```
 
 ポイント：
 
 - `echo.Echo` は fx により自動注入される
-- `TracerFactory` からレイヤー専用 tracer を取得
+- `TracerFactory` から、観測のミドルウェアに渡す Controller 層の tracer を取得
 - `Usecase` は interface 経由で注入される（具象には依存しない）
 
 ### Handler 構造体のルール
 
 ```go
 type server struct {
-    tracer observability.LayerTracer
-    uc     item.Usecase
+    uc item.Usecase
 }
 ```
 
@@ -512,7 +466,7 @@ type server struct {
 
 - Usecase に `http.Status`, `*echo.Context`, `*http.Request` などの HTTP 要素を渡す
 - Usecase で `limit/offset` を直に決めるために **HTTP のパラメータ生値**を渡す  
-- `sqlc` 生成型やDB列名をControllerにそのまま持ち込む
+- GORM Gen のモデルや DAO の型、DB列名をControllerにそのまま持ち込む
 - 一覧0件で `ErrNotFound` を返して404にする  
 - 自動判定しているステータスコードを変更するために、エラーを握りつぶして独自に返す
 - ログは **Zap ミドルウェア**（リクエストID, ルート, ステータス, 所要時間）
@@ -533,7 +487,7 @@ Controller は Thin Controller を前提とし、**HTTP Request / Response の�
 |Infrastructure|使用しない|
 |Echo Router|実体|
 |Presenter|実装|
-|Observability LayerTracer|mock / noop|
+|Observability TracerFactory|noop（受け取るのは `BindHandler` だけ）|
 
 ### テスト対象
 
@@ -614,21 +568,13 @@ flowchart TB
 Controller テストでは Observability の詳細実装ではなく、  
 **LayerTracer を差し替えて安全に実行できること**を確認します。
 
-例：
-
-```go
-lt := observability.NewMockControllerLayerTracer(t)
-s := &server{
-    tracer: lt,
-    uc:     mockApp,
-}
-```
-
-またはルーティング登録のみを確認する場合は noop tracer を使います。
+ハンドラのメソッドは、トレーサーなしで呼びます。`BindHandler` のテストには noop の factory を渡します。
 
 ```go
 tf := observability.NewNoopTracerFactory(t)
 ```
+
+span そのものは、ミドルウェアのある所（`httpstack/observability`）で検証します。
 
 ### テスト設計ポリシー
 
@@ -674,7 +620,10 @@ Controller テストでは次を扱いません。
 
 |関数|説明|
 |---|---|
-|`MakeAvailableAuthn`|テスト用コンテキストに認証情報（subject）を設定|
+|`MakeAvailableAuthn`|テスト用コンテキストに認証情報を設定。内部 UserID は subject から決まる|
+|`MakeResolvedAuthn`|内部 UserID を明示して認証情報を設定|
+
+選び方は [testauth](testkit/testauth/README.ja.md) を参照してください。
 
 ### testecho
 
@@ -729,6 +678,7 @@ package items
 import (
     "context"
 
+    observabilitymw "go-boilerplate/internal/controller/httpstack/observability"
     "go-boilerplate/internal/observability"
     // それぞれ実装で使うパッケージをimport
 
@@ -736,26 +686,20 @@ import (
 )
 
 type server struct {
-    tracer observability.LayerTracer
-    uc      item.Usecase
+    uc item.Usecase
 }
 
 // この関数を di/module/controller.go で、[<package>.BindHandler,] として登録する。
 func BindHandler(
   e *echo.Echo, tf observability.TracerFactory, uc item.Usecase,
 ) {
-    gen.RegisterHandlers(e, gen.NewStrictHandler(&server{
-        tracer: tf.Controller(),
-        uc: uc,
-    }, nil))
+    gen.RegisterHandlers(e, gen.NewStrictHandler(&server{uc: uc}, []gen.StrictMiddlewareFunc{
+        observabilitymw.StrictMiddleware[gen.StrictHandlerFunc](tf.Controller()),
+    }))
 }
 
 // handler
 func (s *server) ListItems(ctx context.Context, request gen.ListItemsRequestObject) (gen.ListItemsResponseObject, error) {
-    // Spanの開始・終了呼び出して設定
-    ctx, endSpan := s.tracer.Start(ctx)
-    defer endSpan()
-
     page, err := paging.NewPageFrom1Based(request.Params.Page, request.Params.PerPage)
     if err != nil {
         return nil, err
@@ -779,7 +723,7 @@ func (s *server) ListItems(ctx context.Context, request gen.ListItemsRequestObje
       items[i] = gen.ItemResponse{
         Name:  dto.Name,
         Email: types.Email(dto.Email),
-        Phone: ptr.To(dto.Phone),
+        Phone: new(dto.Phone),
       }
     }
 

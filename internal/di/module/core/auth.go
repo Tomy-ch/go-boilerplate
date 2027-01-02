@@ -10,7 +10,7 @@ import (
 	"go-boilerplate/internal/infrastructure/httpclient"
 
 	// sample-api:replace-begin
-	"go-boilerplate/internal/infrastructure/auth/useridentity"
+	"go-boilerplate/internal/infrastructure/rdb/repository/useridentity"
 	// sample-api:replace-with
 	// = "go-boilerplate/internal/infrastructure/auth/identity"
 	// sample-api:replace-end
@@ -25,9 +25,6 @@ import (
 	"go.uber.org/fx"
 )
 
-// callerSkipCount は、ロギングラッパーが追加するフレーム数を補正するためのスキップ数です。
-const callerSkipCount = 1
-
 // accessTokenType は、access token に期待する RFC 9068 の typ ヘッダ値です。
 // 根拠と ID Token 誤用拒否の扱いは docs/design/auth.md を参照してください。
 const accessTokenType = "at+jwt"
@@ -39,9 +36,9 @@ var errNoAuthenticatorForEnv = xerrors.New("no authenticator configured for envi
 type authenticatorParams struct {
 	fx.In
 
-	AppCfg      *config.ApplicationConfig
-	AuthCfg     *config.AuthConfig
-	EndpointCfg *config.EndpointConfig
+	AppCfg      config.ApplicationConfig
+	AuthCfg     config.AuthConfig
+	EndpointCfg config.EndpointConfig
 	Clock       clock.Clock
 	Logger      logging.Logger
 	HTTPClient  httpclient.Client
@@ -68,7 +65,7 @@ func AuthnModule() fx.Option {
 // provideAuthenticator は、環境に対応した Authenticator を選んで返します。
 // 対応する case が無い環境は誤った Authenticator を配線しないよう起動エラーにします（fail-closed）。
 func provideAuthenticator(p authenticatorParams) (authbd.Authenticator, error) {
-	logger := p.Logger.Named("core.authn").CallerSkip(callerSkipCount)
+	logger := p.Logger.Named("core.authn")
 
 	switch p.AppCfg.Env() {
 	case config.EnvCI, config.EnvTest:

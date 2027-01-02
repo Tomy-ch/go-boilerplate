@@ -13,6 +13,7 @@ import (
 	"go-boilerplate/scripts/agent/closed-loop/event"
 	"go-boilerplate/scripts/agent/closed-loop/report"
 	"go-boilerplate/scripts/agent/closed-loop/window"
+	"go-boilerplate/scripts/agent/closed-loop/zstdlog"
 )
 
 const logSuffix = ".jsonl"
@@ -49,9 +50,14 @@ func (s Source) Read(w window.Window) *Activity {
 		return nil
 	}
 
-	read := s.readCodex
-	if w.Client() == event.Claude {
+	var read func(window.Window, *membership, report.Period) (Activity, error)
+	switch w.Client() {
+	case event.Claude:
 		read = s.readClaude
+	case event.Codex:
+		read = s.readCodex
+	default:
+		return nil
 	}
 
 	activity, err := read(w, newMembership(s.Git, s.CommonDir), period)
@@ -191,9 +197,9 @@ func codexFiles(home, file string) ([]string, error) {
 	case inside(active, file):
 		moved := filepath.Join(archived, filepath.Base(file))
 
-		return []string{file, file + compressedSuffix, moved, moved + compressedSuffix}, nil
+		return []string{file, file + zstdlog.Suffix, moved, moved + zstdlog.Suffix}, nil
 	case inside(archived, file):
-		return []string{file, file + compressedSuffix}, nil
+		return []string{file, file + zstdlog.Suffix}, nil
 	default:
 		return nil, errUnidentified
 	}

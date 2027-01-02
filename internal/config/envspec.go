@@ -4,30 +4,30 @@ import "time"
 
 // Loader はアプリケーション全体の設定を環境変数から読み込むルートコンテナ。
 type Loader struct {
-	OS            OperatingSystem `envPrefix:"OS_"`
-	App           Application     `envPrefix:"APP_"`
-	Server        Server          `envPrefix:"SERVER_"`
-	Observability Observability   `envPrefix:"OBS_"`
-	Metrics       Metrics         `envPrefix:"METRICS_"`
-	Database      Database        `envPrefix:"DB_"`
-	DBConnection  DBConnection    `envPrefix:"DBCONN_"`
-	Security      Security        `envPrefix:"SECURITY_"`
-	SecureCookie  SecureCookie    `envPrefix:"SECURE_COOKIE_"`
-	Worker        Worker          `envPrefix:"WORKER_"`
-	ConsumerQueue ConsumerQueue   `envPrefix:"CONSUMER_QUEUE_"`
-	Outbox        Outbox          `envPrefix:"OUTBOX_"`
-	Auth          Auth            `envPrefix:"AUTH_"`
-	ObjectStorage ObjectStorage   `envPrefix:"OBJECT_STORAGE_"`
-	Realtime      Realtime        `envPrefix:"REALTIME_"`
-	Endpoint      Endpoint        `envPrefix:"ENDPOINT_"`
-	LocalSignIn   localSignInEnv  `envPrefix:"LOCAL_SIGN_IN_"`
+	OS            operatingSystemEnv `envPrefix:"OS_"`
+	App           applicationEnv     `envPrefix:"APP_"`
+	Server        serverEnv          `envPrefix:"SERVER_"`
+	Observability observabilityEnv   `envPrefix:"OBS_"`
+	Metrics       metricsEnv         `envPrefix:"METRICS_"`
+	Database      databaseEnv        `envPrefix:"DB_"`
+	DBConnection  dbConnectionEnv    `envPrefix:"DBCONN_"`
+	Security      securityEnv        `envPrefix:"SECURITY_"`
+	SecureCookie  secureCookieEnv    `envPrefix:"SECURE_COOKIE_"`
+	Worker        workerEnv          `envPrefix:"WORKER_"`
+	ConsumerQueue consumerQueueEnv   `envPrefix:"CONSUMER_QUEUE_"`
+	Outbox        outboxEnv          `envPrefix:"OUTBOX_"`
+	Auth          authEnv            `envPrefix:"AUTH_"`
+	ObjectStorage objectStorageEnv   `envPrefix:"OBJECT_STORAGE_"`
+	Realtime      realtimeEnv        `envPrefix:"REALTIME_"`
+	Endpoint      endpointEnv        `envPrefix:"ENDPOINT_"`
+	LocalSignIn   localSignInEnv     `envPrefix:"LOCAL_SIGN_IN_"`
 }
 
-// Endpoint は、このアプリが接続する外部サービスの所在をまとめて保持する。
+// endpointEnv は、このアプリが接続する外部サービスの所在をまとめて保持する。
 // この軸を分けている理由は env/README.md の "Endpoint" 節にある。
 // 全項目 required だが空文字を許容する。空の意味は接続先ごとに異なるため各フィールドに記す。
-type Endpoint struct {
-	// OTLP は OpenTelemetry Collector の送出先です。空なら送出しません。
+type endpointEnv struct {
+	// OTLP は OpenTelemetry Collector の送出先の土台になる URL です。exporter がすべて無効なら空でかまいません。
 	OTLP string `env:"OTLP,required"`
 	// JWKS は公開鍵の取得先です。空なら OIDC discovery で issuer から解決します。
 	JWKS string `env:"JWKS,required"`
@@ -49,9 +49,9 @@ type Endpoint struct {
 	// sample-api:end
 }
 
-// ObjectStorage は、画像等を格納する S3 互換オブジェクトストレージ（ローカルは Garage）の接続設定と
+// objectStorageEnv は、画像等を格納する S3 互換オブジェクトストレージ（ローカルは Garage）の接続設定と
 // アップロード上限を保持する。env 名は vendor 非依存にする（env/README.md「Object Storage」）。
-type ObjectStorage struct {
+type objectStorageEnv struct {
 	Region string `env:"REGION,required,notEmpty"`
 	Bucket string `env:"BUCKET,required,notEmpty"`
 	// AccessKeyID / SecretAccessKey は両方空なら SDK 既定の credential chain（IAM ロール等）へ委ねるため、
@@ -62,12 +62,12 @@ type ObjectStorage struct {
 	MaxUploadBytes  int64  `env:"MAX_UPLOAD_BYTES,required,notEmpty"`
 }
 
-// Realtime は、Realtime Delivery の EventLog / StreamTicket / InstanceLease を置く DynamoDB 互換 store と、
+// realtimeEnv は、Realtime Delivery の EventLog / StreamTicket / InstanceLease を置く DynamoDB 互換 store と、
 // serve instance への fan-out（SNS / SQS 互換）の接続設定を保持する。中立境界の実装は DynamoDB / SNS / SQS の
 // adapter だが、env 名は vendor 非依存にする。
 // table 名は固定名（realtime_event_log 等）に TableSuffix を付けた形で、queue 名は QueuePrefix に instance の
 // 識別子を付けた形で、どちらも環境ごとに分かれる。
-type Realtime struct {
+type realtimeEnv struct {
 	Region string `env:"REGION,required,notEmpty"`
 	// TableSuffix は table 名の末尾に付く環境識別子（例 local / ci / prd）。小文字・数字・アンダースコアで書く。
 	TableSuffix string `env:"TABLE_SUFFIX,required,notEmpty"`
@@ -87,8 +87,8 @@ type Realtime struct {
 	ReplayConcurrency int `env:"REPLAY_CONCURRENCY" envDefault:"16"`
 }
 
-// Auth は access token（JWT）検証の設定を保持する。
-type Auth struct {
+// authEnv は access token（JWT）検証の設定を保持する。
+type authEnv struct {
 	Issuer            string        `env:"ISSUER"             envDefault:""`
 	Audience          string        `env:"AUDIENCE"           envDefault:""`
 	AllowedAlgorithms []string      `env:"ALLOWED_ALGORITHMS" envDefault:"RS256" envSeparator:","`
@@ -100,8 +100,8 @@ type Auth struct {
 	JWKSUnknownKIDCooldown time.Duration `env:"JWKS_UNKNOWN_KID_COOLDOWN" envDefault:"60s"`
 }
 
-// Outbox は transactional outbox relay の設定を保持する。
-type Outbox struct {
+// outboxEnv は transactional outbox relay の設定を保持する。
+type outboxEnv struct {
 	// Publisher は publish 先の種別（"http" / "sqs"）です。ENV ではなくこの判別子で切り替え、
 	// 未知の値は DI で起動エラーにする（fail-closed）。
 	Publisher    string        `env:"PUBLISHER"     envDefault:"http"`
@@ -115,10 +115,10 @@ type Outbox struct {
 	QueueSecretAccessKey string `env:"QUEUE_SECRET_ACCESS_KEY" envDefault:""`
 }
 
-// ConsumerQueue は worker が consume する broker（SQS 互換）の adapter 設定を保持する。Worker とは別軸で、
+// consumerQueueEnv は worker が consume する broker（SQS 互換）の adapter 設定を保持する。Worker とは別軸で、
 // publish 端の Outbox.Queue* と対になる（軸を分ける理由は env/README.md「Consumer Queue」）。
 // 資格情報の既定は ObjectStorage と同じ。
-type ConsumerQueue struct {
+type consumerQueueEnv struct {
 	Region          string `env:"REGION"            envDefault:""`
 	URL             string `env:"URL"               envDefault:""`
 	AccessKeyID     string `env:"ACCESS_KEY_ID"     envDefault:""`
@@ -134,8 +134,8 @@ type ConsumerQueue struct {
 	VisibilityTimeout int32 `env:"VISIBILITY_TIMEOUT" envDefault:"30"`
 }
 
-// Worker は worker engine の engine-core 設定（broker 非依存）を保持する。
-type Worker struct {
+// workerEnv は worker engine の engine-core 設定（broker 非依存）を保持する。
+type workerEnv struct {
 	Concurrency               int           `env:"CONCURRENCY"                  envDefault:"4"`
 	MaxInFlight               int           `env:"MAX_IN_FLIGHT"                envDefault:"8"`
 	BatchSize                 int           `env:"BATCH_SIZE"                   envDefault:"4"`
@@ -152,13 +152,13 @@ type Worker struct {
 	NackBackoffMax            time.Duration `env:"NACK_BACKOFF_MAX"             envDefault:"30s"`
 }
 
-// OperatingSystem は OS レベルの設定を保持する。
-type OperatingSystem struct {
+// operatingSystemEnv は OS レベルの設定を保持する。
+type operatingSystemEnv struct {
 	Timezone string `env:"TZ,required,notEmpty"`
 }
 
-// Application はアプリケーション識別・動作モードおよびシャットダウン制御に関する設定を保持する。
-type Application struct {
+// applicationEnv はアプリケーション識別・動作モードおよびシャットダウン制御に関する設定を保持する。
+type applicationEnv struct {
 	Env             string        `env:"ENV,required"`
 	Name            string        `env:"NAME,required"`
 	Mode            string        `env:"MODE,required"`
@@ -166,8 +166,8 @@ type Application struct {
 	ShutdownTimeout time.Duration `env:"SHUTDOWN_TIMEOUT"   envDefault:"65s"`
 }
 
-// Server は HTTP サーバーのバインドアドレスおよび各種タイムアウトに関する設定を保持する。
-type Server struct {
+// serverEnv は HTTP サーバーのバインドアドレスおよび各種タイムアウトに関する設定を保持する。
+type serverEnv struct {
 	Host              string        `env:"HOST,required"`
 	Port              int           `env:"PORT,required"`
 	ReadHeaderTimeout time.Duration `env:"READ_HEADER_TIMEOUT" envDefault:"5s"`
@@ -178,17 +178,17 @@ type Server struct {
 	RequestTimeout    time.Duration `env:"REQUEST_TIMEOUT"     envDefault:"60s"`
 }
 
-// Metrics はメトリクスエンドポイント（Prometheus 等）への接続情報と認証情報を保持する。
-type Metrics struct {
+// metricsEnv はメトリクスエンドポイント（Prometheus 等）への接続情報と認証情報を保持する。
+type metricsEnv struct {
 	Host     string `env:"HOST,required"`
 	Port     int    `env:"PORT,required"`
 	UserName string `env:"USERNAME,required,notEmpty"`
 	Password string `env:"PASSWORD,required,notEmpty"`
 }
 
-// Observability は OTLP exporter 設定（trace/metric/log の送出先種別・エンドポイント・プロトコル）、
+// observabilityEnv は OTLP exporter 設定（trace/metric/log の送出先種別・プロトコル）、
 // DBクエリ引数マスク設定、およびトレース対象とする HTTP ステータスコード一覧を保持する。
-type Observability struct {
+type observabilityEnv struct {
 	TracesExporter    string `env:"TRACES_EXPORTER"`
 	MetricsExporter   string `env:"METRICS_EXPORTER"`
 	LogsExporter      string `env:"LOGS_EXPORTER"`
@@ -197,10 +197,9 @@ type Observability struct {
 	TargetStatusCodes []int  `env:"TARGET_STATUS_CODES,required"                             envSeparator:","`
 }
 
-// Database はデータベースへの接続先情報（ドライバ・ホスト・認証情報・SSL）および
+// databaseEnv はデータベースへの接続先情報（ホスト・認証情報・SSL）および
 // 接続確認タイムアウトやスロークエリ警告閾値を保持する。
-type Database struct {
-	Driver                 string        `env:"DRIVER"                    envDefault:"pgx"`
+type databaseEnv struct {
 	Host                   string        `env:"HOST,required"`
 	Port                   int           `env:"PORT,required"`
 	User                   string        `env:"USER,required"`
@@ -209,6 +208,8 @@ type Database struct {
 	SSLMode                string        `env:"SSL_MODE,required"`
 	PingTimeout            time.Duration `env:"PING_TIMEOUT,required"`
 	SlowQueryWarnThreshold time.Duration `env:"SLOW_QUERY_WARN_THRESHOLD" envDefault:"500ms"`
+	ExplainEnabled         bool          `env:"EXPLAIN_ENABLED"           envDefault:"false"`
+	ExplainUntil           string        `env:"EXPLAIN_UNTIL"             envDefault:""`
 	StatementTimeout       time.Duration `env:"STATEMENT_TIMEOUT"         envDefault:"30s"`
 	LockTimeout            time.Duration `env:"LOCK_TIMEOUT"              envDefault:"10s"`
 	TxMaxRetries           int           `env:"TX_MAX_RETRIES"            envDefault:"3"`
@@ -216,17 +217,17 @@ type Database struct {
 	TxRetryMaxBackoff      time.Duration `env:"TX_RETRY_MAX_BACKOFF"      envDefault:"100ms"`
 }
 
-// DBConnection はコネクションプールの上限・下限数とコネクションの最大生存時間・最大アイドル時間を保持する。
-type DBConnection struct {
+// dbConnectionEnv はコネクションプールの上限・下限数とコネクションの最大生存時間・最大アイドル時間を保持する。
+type dbConnectionEnv struct {
 	MaxConns    int32         `env:"MAX_CONNS"     envDefault:"10"`
 	MinConns    int32         `env:"MIN_CONNS"     envDefault:"5"`
 	MaxLifetime time.Duration `env:"MAX_LIFETIME"  envDefault:"30m"`
 	MaxIdleTime time.Duration `env:"MAX_IDLE_TIME" envDefault:"10m"`
 }
 
-// Security は CORS 許可オリジン・CIDR 制限・セキュリティヘッダー（HSTS・X-Frame-Options 等）・
+// securityEnv は CORS 許可オリジン・CIDR 制限・セキュリティヘッダー（HSTS・X-Frame-Options 等）・
 // Referrer Policy を保持する。
-type Security struct {
+type securityEnv struct {
 	AllowedOrigins        []string      `env:"ALLOWED_ORIGINS,required"         envSeparator:","`
 	CIDR                  string        `env:"CIDR,required"`
 	ContentTypeNosniff    string        `env:"CONTENT_TYPE_NOSNIFF,required"`
@@ -240,8 +241,8 @@ type Security struct {
 	CrossOriginResourcePolicy string `env:"CROSS_ORIGIN_RESOURCE_POLICY,required"`
 }
 
-// SecureCookie はセキュアクッキーの属性（Secure / SameSite / Domain）の上書き設定を保持する。
-type SecureCookie struct {
+// secureCookieEnv はセキュアクッキーの属性（Secure / SameSite / Domain）の上書き設定を保持する。
+type secureCookieEnv struct {
 	Secure   *bool  `env:"SECURE"`
 	SameSite string `env:"SAME_SITE"`
 	Domain   string `env:"DOMAIN"`

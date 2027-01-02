@@ -18,7 +18,7 @@ const (
 	codeNotFound = "NOT_FOUND"
 	// codeMethodNotAllowed は、パスに対して許可されていないHTTPメソッドが使われた場合に使用されるエラーコードです。
 	codeMethodNotAllowed = "METHOD_NOT_ALLOWED"
-	// codeResourceConflict は、既に存在するリソースとの競合が発生した場合に使用されるエラーコードです。
+	// codeResourceConflict は、リソースの現在の状態と競合して操作を完了できない場合に使用されるエラーコードです。
 	codeResourceConflict = "RESOURCE_CONFLICT"
 	// codeValidationFailed は、入力値の検証に失敗した場合に使用されるエラーコードです。
 	codeValidationFailed = "VALIDATION_FAILED"
@@ -54,14 +54,14 @@ const (
 	errorMessageNotFound = "お探しの情報が見つかりませんでした。"
 	// errorMessageMethodNotAllowed は、パスに対して許可されていないHTTPメソッドが使われた場合のエラーメッセージです。
 	errorMessageMethodNotAllowed = "許可されていないリクエスト方法です。"
-	// errorMessageResourceConflict は、既に存在するリソースとの競合が発生した場合に使用されるエラーメッセージです。
-	errorMessageResourceConflict = "既に同じ情報が登録されています。"
+	// errorMessageResourceConflict は、リソースの現在の状態と競合して操作を完了できない場合に使用されるエラーメッセージです。
+	errorMessageResourceConflict = "現在の状態では、この操作を完了できません。最新の状態を確認してください。"
 	// errorMessageValidationFailed は、入力値の検証に失敗した場合のエラーメッセージです。
 	errorMessageValidationFailed = "入力内容の検証に失敗しました。修正して再度お試しください。"
 	// errorMessageUnsupportedMediaType は、サポートされていないファイル形式・Content-Type の場合のエラーメッセージです。
 	errorMessageUnsupportedMediaType = "サポートされていないファイル形式です。形式をご確認のうえ再度お試しください。"
 	// errorMessagePayloadTooLarge は、リクエストペイロードが許容サイズを超える場合のエラーメッセージです。
-	errorMessagePayloadTooLarge = "ファイルサイズが大きすぎます。上限を超えないファイルで再度お試しください。"
+	errorMessagePayloadTooLarge = "送信する内容が大きすぎます。サイズを小さくして再度お試しください。"
 	// errorMessageTooManyRequests は、リクエストが多すぎる場合に使用されるエラーメッセージです。
 	errorMessageTooManyRequests = "リクエストが多すぎます。しばらくしてから再度お試しください。"
 	// errorMessageGone は、対象が既に失われ取り直しが必要な場合のエラーメッセージです。

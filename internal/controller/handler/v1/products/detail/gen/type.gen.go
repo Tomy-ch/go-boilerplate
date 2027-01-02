@@ -67,15 +67,15 @@ type ProductCategoryRef struct {
 // ProductDiscontinueImpactResponse 商品を廃番にしたときの影響の見積もり。押す前に規模を見せるための読み取りです。
 // **行をロックしないため、返した瞬間から古くなります。** 実行時の件数がこれと一致する保証はなく、
 // 実際に何が起きたかは実行の応答が返します。
-// affectedCartCount と affectedUserCount が一致しないのは実行時と同じ理由で、ゲストのカートは
-// 影響を受けますがクーポンの受給者にはならないためです。
+// affectedCartCount と affectedUserCount が一致するとは限らないのは実行時と同じ理由で、ゲストのカートは
+// 影響を受けますがクーポンの受給者にはならないためです。期限切れのカートは、どちらにも数えません。
 type ProductDiscontinueImpactResponse struct {
-	// AffectedCartCount この商品の明細を持つカートの件数。所有者が確定していないゲストのカートも含みます。
+	// AffectedCartCount この商品の明細を持つカートの件数。ゲストのカートも含み、期限切れのカートは含みません。
 	//
 	// Example: 12
 	AffectedCartCount int64 `json:"affectedCartCount"`
 
-	// AffectedUserCount クーポンの受給対象になる確定済みユーザーの数。ゲストのカートと退会済みユーザーは含みません。 そのため affectedCartCount 以下になります。
+	// AffectedUserCount クーポンの受給対象になる確定済みユーザーの数。ゲストのカート、退会済みユーザー、期限切れのカートの所有者は含みません。 そのため affectedCartCount 以下になります。
 	//
 	// Example: 9
 	AffectedUserCount int64 `json:"affectedUserCount"`
@@ -104,15 +104,16 @@ type ProductDiscontinuePostRequest struct {
 }
 
 // ProductDiscontinueResponse 商品廃番の実行結果。何が起きたかを件数で返します。
-// affectedCartCount と affectedUserCount は一致しません。カートは所有者が確定していなくても持てるため、
+// affectedCartCount と affectedUserCount は一致するとは限りません。カートは所有者が確定していなくても持てるため、
 // ゲストのカートは影響を受けますがクーポンの受給者にはなりません。退会済みユーザーも対象外です。
+// 期限切れのカートは、どちらにも数えません。
 type ProductDiscontinueResponse struct {
-	// AffectedCartCount この実行で影響を受けたカートの件数。所有者が確定していないゲストのカートも含みます。 明細は取り除かれず、以降の取得で discontinued の issue が立ちます。
+	// AffectedCartCount この実行で影響を受けたカートの件数。ゲストのカートも含み、期限切れのカートは含みません。 明細は取り除かれず、以降の取得で discontinued の issue が立ちます。
 	//
 	// Example: 12
 	AffectedCartCount int64 `json:"affectedCartCount"`
 
-	// AffectedUserCount この実行でクーポンの受給対象になった確定済みユーザーの数。ゲストのカートと退会済みユーザーは 含みません。そのため affectedCartCount 以下になります。
+	// AffectedUserCount この実行でクーポンの受給対象になった確定済みユーザーの数。ゲストのカート、退会済みユーザー、 期限切れのカートの所有者は含みません。そのため affectedCartCount 以下になります。
 	//
 	// Example: 9
 	AffectedUserCount int64 `json:"affectedUserCount"`
@@ -135,9 +136,9 @@ type ProductImageInput struct {
 	// Example: 1
 	DisplaySort int32 `json:"displaySort"`
 
-	// ImagePath 画像パス。画像アップロード（POST /v1/products/images）で得たパスを渡します。 アップロード API が採番したキーだけを受け付けるよう形式を固定しています。未参照オブジェクトの回収（product-image-gc）は、この値がストレージのキーと完全一致することを前提に孤児を判定するためです。UUID を小文字に限るのは、categoryId / statusId と違いこの値が UUID として解釈されず文字列のまま突き合わされるためで、大文字表記を許すと同じキーを指しながら一致せず、生きている画像を孤児と誤判定します。
+	// ImagePath 画像パス。画像アップロード（POST /v1/products/images）で得たパスを渡します。 アップロード API が採番したキーだけを受け付けるよう形式を固定しています。未参照オブジェクトの回収（product-image-gc）は、この値がストレージのキーと完全一致することを前提に孤児を判定するためです。UUID を小文字に限るのは、categoryId / statusId と違いこの値が UUID として解釈されず文字列のまま突き合わされるためで、大文字表記を許すと同じキーを指しながら一致せず、生きている画像を孤児と誤判定します。 新しく紐付けられるのは、アップロードから 23 時間以内のパスだけです。過ぎている場合は 422 を返すので、画像をアップロードし直してください。時刻はパスに含まれる UUIDv7 から読むため、UUIDv7 でないパスも 422 です。更新で、その商品に既に付いているパスを送る場合は、この制限を受けません。
 	//
-	// Example: products/b1d4e0f2-3c5a-4b6d-8e7f-1a2b3c4d5e6f.png
+	// Example: products/019b7d3c-5a00-7b6d-8e7f-1a2b3c4d5e6f.png
 	ImagePath string `json:"imagePath"`
 }
 
@@ -174,7 +175,7 @@ type ProductPatchRequest struct {
 	// Example: <p>ノイズキャンセリング対応の Bluetooth イヤホン</p>
 	Description nullable.Nullable[string] `json:"description"`
 
-	// Images 商品画像。送ると集合ごと置き換えます（差分更新ではありません）。null を指定すると画像を全て取り除きます。 置き換え後の枚数は 1 商品あたり 20 枚までです。 同じ商品の中で displaySort が重複する場合は業務不変条件違反として 422 を返します。 置き換えで外れた画像は、猶予期間の経過後に未参照オブジェクトの回収（product-image-gc）が ストレージから削除します。
+	// Images 商品画像。送ると集合ごと置き換えます（差分更新ではありません）。null を指定すると画像を全て取り除きます。 置き換え後の枚数は 1 商品あたり 20 枚までです。 同じ商品の中で displaySort が重複する場合は業務不変条件違反として 422 を返します。 置き換えで外れ、どの商品からも参照されなくなった画像は、アップロードから猶予期間（既定 24 時間）を過ぎていれば、 未参照オブジェクトの回収（product-image-gc）の対象になります。猶予期間は、外した時からは数えません。
 	Images nullable.Nullable[[]ProductImageInput] `json:"images"`
 
 	// Name 商品名
@@ -321,6 +322,9 @@ type MethodNotAllowed405 = ErrorResponse
 // NotFound404 エラーレスポンスの共通スキーマ（base）。 details は返さない。details を返すエンドポイントは ErrorResponseWithDetails を参照する。
 type NotFound404 = ErrorResponse
 
+// PayloadTooLarge413 エラーレスポンスの共通スキーマ（base）。 details は返さない。details を返すエンドポイントは ErrorResponseWithDetails を参照する。
+type PayloadTooLarge413 = ErrorResponse
+
 // ServiceUnavailable503 エラーレスポンスの共通スキーマ（base）。 details は返さない。details を返すエンドポイントは ErrorResponseWithDetails を参照する。
 type ServiceUnavailable503 = ErrorResponse
 
@@ -346,8 +350,8 @@ type PostProductsDiscontinueParams struct {
 	// このヘッダを宣言する操作は、ハンドラが必ず idempotency.Run 経由で処理する契約（完全性テストで機械検証）。
 	//
 	// キーの一意性は認証主体ごとに判定し、全操作で共通です。再送の扱いは次のとおりです。
-	// - 初回が成功していれば、同じキーと同じ本文の再送には初回の応答をそのまま返します。
-	// - 同じキーを別の操作や別の本文に使うと 422（code は IDEMPOTENCY_KEY_REUSED）です。
+	// - 初回が成功していれば、同じキーと同じ要求の再送には初回の応答をそのまま返します。同じ要求とは、メソッドと実際のパスが同じで、本文と、その操作がこの仕様で宣言するパラメータ（パス・クエリ・ヘッダー）の値がすべて同じ要求です。宣言の無いクエリやヘッダーは比べません。
+	// - 同じキーを別の要求に使うと 422（code は IDEMPOTENCY_KEY_REUSED）です。
 	// - 失敗した応答（4xx / 5xx）はキーを消費しません。本文を直して同じキーで再送すれば、新しく実行されます。
 	// - 初回の処理中に同じキーで再送すると 409（code は IDEMPOTENCY_KEY_IN_PROGRESS）です。時間をおいて再送してください。
 	// - キーは最初の要求を受け付けてから少なくとも 24 時間保持します。保持期間を過ぎて掃除された後の再送は、新しい実行として扱います。

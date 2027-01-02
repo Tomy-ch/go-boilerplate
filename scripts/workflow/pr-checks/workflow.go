@@ -8,23 +8,27 @@ import (
 )
 
 const (
-	triggerIndent = 2
-	titleFormat   = "pr={0} base={1} action={2}"
-	runNameLine   = "run-name: ${{ github.event.pull_request && format('" + titleFormat + "', " +
+	triggerIndent    = 2
+	pullRequestEvent = "pull_request"
+	titleFormat      = "pr={0} base={1} action={2}"
+	runNameLine      = "run-name: ${{ github.event.pull_request && format('" + titleFormat + "', " +
 		"github.event.pull_request.number, github.base_ref, github.event.action) || github.workflow }}"
 )
 
 var (
 	commentRe        = regexp.MustCompile(`(^|\s)#.*$`)
-	triggerRe        = regexp.MustCompile(`^\s*(- *)?['"]?pull_request['"]?\s*(:|$)`)
+	eventRe          = regexp.MustCompile(`^  ([a-z_]+):(\s|$)`)
 	inlineTriggerRe  = regexp.MustCompile(`\bpull_request\b`)
 	inlineEventsRe   = regexp.MustCompile(`^on:\s+(\w+|\[[\w, '"-]*\])$`)
 	triggerKeyRe     = regexp.MustCompile(`^\s+['"]?([A-Za-z_-]+)['"]?\s*:`)
 	plainRe          = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9._/-]*$`)
 	yamlWordRe       = regexp.MustCompile(`(?i)^(true|false|null|yes|no|on|off|y|n)$`)
-	setupMiseRe      = regexp.MustCompile(`^\s*(- )?uses:\s*['"]?\./\.github/actions/setup-mise/?['"]?\s*$`)
+	setupMiseRe      = regexp.MustCompile(`\./\.github/actions/setup-mise([^\w.-]|$)`)
+	usesRe           = regexp.MustCompile(`\buses['"]?\s*:(.*)$`)
+	usesValueRe      = regexp.MustCompile(`^\s+['"]?[\w./@:-]+['"]?$`)
 	concurrencyKeyRe = regexp.MustCompile(`^  (group|cancel-in-progress):\s*(.+)$`)
-	refRe            = regexp.MustCompile(`\bgithub\.ref\b`)
+	refRe            = regexp.MustCompile(`\$\{\{\s*(github\.ref|(github\.event_name == 'push' && '[^']*' \|\| )?` +
+		`format\('[^'{}]*\{0\}[^'{}]*',\s*github\.ref\))\s*\}\}`)
 
 	cancelsOnPullRequest = []string{"true", "${{ github.event_name == 'pull_request' }}"}
 	miseFiles            = []string{"mise.toml", ".github/actions/setup-mise/action.yaml"}
@@ -94,17 +98,31 @@ func (w workflow) trigger() (span, bool, error) {
 		}
 		return span{}, false, nil
 	}
+	var trigger span
+	started, found := false, false
 	for i := on.start + 1; i < on.end; i++ {
 		line := stripComment(w.lines[i])
-		if !triggerRe.MatchString(line) {
+		if line == "" || started && strings.HasPrefix(line, strings.Repeat(" ", triggerIndent+1)) {
 			continue
 		}
-		if line != strings.Repeat(" ", triggerIndent)+"pull_request:" {
+		started = true
+		event, readable := readEvent(line)
+		if !readable {
 			return span{}, false, &detailError{errTriggerForm, w.name + ": " + strings.TrimSpace(line)}
 		}
-		return w.triggerBody(i+1, on.end), true, nil
+		if event == pullRequestEvent {
+			trigger, found = w.triggerBody(i+1, on.end), true
+		}
 	}
-	return span{}, false, nil
+	return trigger, found, nil
+}
+
+func readEvent(line string) (string, bool) {
+	event := eventRe.FindStringSubmatch(line)
+	if event == nil {
+		return "", false
+	}
+	return event[1], event[1] != pullRequestEvent || strings.HasSuffix(line, pullRequestEvent+":")
 }
 
 func (w workflow) block(key string) (span, bool) {
@@ -153,9 +171,6 @@ func (w workflow) inspect(check *prCheck, trigger span) []error {
 	if check.paths != nil && !check.watched.matches(workflowDir+"/"+w.name) {
 		problems = append(problems, &detailError{errSelfUnwatched, w.name})
 	}
-	if check.paths != nil && w.usesMise() && !slices.ContainsFunc(miseFiles, check.watched.matches) {
-		problems = append(problems, &detailError{errMiseUnwatched, w.name})
-	}
 	if !w.cancelsStaleRuns() {
 		problems = append(problems, &detailError{errConcurrency, w.name})
 	}
@@ -163,7 +178,13 @@ func (w workflow) inspect(check *prCheck, trigger span) []error {
 }
 
 func (w workflow) usesMise() bool {
-	return slices.ContainsFunc(w.lines, func(line string) bool { return setupMiseRe.MatchString(stripComment(line)) })
+	on, _ := w.block("on")
+	outside := slices.Concat(w.lines[:on.start], w.lines[on.end:])
+	return slices.ContainsFunc(outside, func(line string) bool {
+		line = stripComment(line)
+		uses := usesRe.FindStringSubmatch(line)
+		return setupMiseRe.MatchString(line) || uses != nil && !usesValueRe.MatchString(uses[1])
+	})
 }
 
 func (w workflow) cancelsStaleRuns() bool {
@@ -187,8 +208,9 @@ func (w workflow) cancelsStaleRuns() bool {
 }
 
 func (w workflow) rewrite(check *prCheck, trigger span) workflow {
-	w.lines = slices.Concat(w.lines[:trigger.start], check.render(), w.lines[trigger.end:])
-	return w.titled()
+	rewritten := w
+	rewritten.lines = slices.Concat(w.lines[:trigger.start], check.render(), w.lines[trigger.end:])
+	return rewritten.titled()
 }
 
 func (w workflow) titled() workflow {

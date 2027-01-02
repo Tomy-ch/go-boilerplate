@@ -6,6 +6,7 @@ own them; this file says which command, path or document plays each part here.
 
 **Before any merge, read `.claude/skills/cluster-lead/references/local-merge.md`.** Here every batch needs the owner's answer first. The
 merge steps in the common files do not show that step.
+While this repository itself is being developed, *While this repository itself is developed* at the end of this file replaces parts of this. <!-- boilerplate-only:line -->
 
 ## Names
 
@@ -87,7 +88,7 @@ standing-answer row the owner did not answer, also waits. The proxy decides none
   slot's databases from the branch's migrations, so do not run it because a session resumed. A second assignment in the same
   worktree leases again before its first such step.
 - If `make ai-slot-acquire` fails, read the log of `make ai-slot-status` before retrying; the lease often succeeded.
-- By default another worktree can reclaim a lease 1800 seconds after its last heartbeat. `make serve` renews it. After a long wait, compare
+- By default another worktree can reclaim a lease 1800 seconds after its last heartbeat. `make dev-up` renews it. After a long wait, compare
   `.gobp-db-slot` with the log of `make ai-slot-status`.
 - **A worker here keeps one worktree across its assignments**, so `merge 済` normally says that the next assignment goes on in the same
   one, and the cleanup waits until no assignment is left for that window.
@@ -131,12 +132,13 @@ standing-answer row the owner did not answer, also waits. The proxy decides none
 - **Do not run the Go lint or tests locally, whatever the load**, not even the one run that `/cluster-worker` §6 allows for a failure
   CI reported. CI runs them. `make -s load-status` shows the load band, which no longer decides this.
 - The local checks are four: `commitlint` on every commit, and on a push the secret scan plus, when the push touches workflows, the
-  action-pin and egress checks. Every other check runs in CI (ADR-0089 (local-hooks-irreversible-only)).
+  action-pin and egress checks. Every other check runs in CI (ADR-0093 (local-hooks-irreversible-only)).
 - One heavy job at a time per window, subagents included.
 - **Never push with `--no-verify`.** The lead may approve excluding
   one hook stage for one push, never the secret scan; write the reason in the PR.
 - Commits run the hooks. Do not put `--no-verify` on any commit, merge commits included. `/commit` has no verification step at the end.
-- The declared required check is `ci-gate`. It waits for the checks that `.github/settings/checks.json` declares for the changed files.
+- The declared required check is `ci-gate`, but its green is not the verdict. `make ci-verdict PR=<n>` decides whether the checks that
+  `.github/settings/checks.json` declares for the changed files succeeded, and `merge 可` needs it to pass.
   Name the checks the diff should have started and confirm that each ran. After one workflow is rerun, rerun CI Gate as well.
 - The rule for a cancelled sibling run covers runs of the CI Gate workflow only (`.github/workflows/ci-gate.yaml`). Editing a PR
   starts it too, and it cancels its older run. A cancelled row of any other workflow sends the PR back, except when the lead stopped
@@ -165,7 +167,6 @@ questions of the issue, with who decides each.
 | Resource | Why |
 | --- | --- |
 | Adding a migration | Two branches can take the same number in files with different names, and git merges both. Take the base in, then choose the number |
-| DML under `database/dml/` | `database/gen/*.gen.sql` is a concatenation and goes stale on a clean merge |
 | `openapi/` | One edited line regenerates the bundle, the embedded spec and the HTML |
 | Append-only tables: the ADR index, the glossary, the pattern ledger | Both sides can claim the same number or term |
 | `mise.toml` and the pin lockfiles | Versions propagate to many files |
@@ -221,7 +222,7 @@ Run the rows that match what the queue contains.
 | The queue contains | Run |
 | --- | --- |
 | Migrations | `make ai-check-migration-up-version ai-check-migration-down-version ai-check-migration-up-gap ai-check-migration-down-gap` |
-| DML, `openapi/`, interfaces with mocks, `mise.toml` | The regeneration in `/resolve-merge` Step 4 |
+| Migrations, `openapi/`, interfaces with mocks, `mise.toml` | The regeneration in `/resolve-merge` Step 4 |
 | Workflow or image pins | `make ai-pin-actions-check ai-pin-images-check`, and `make ai-egress-check` for workflows |
 | Markdown, skills, ADRs | `make ai-md-doc-ref-lint ai-md-skill-lint` |
 | Go in the same packages | `go build` and `go vet` on those packages |
@@ -302,7 +303,7 @@ The lead does the read-only checks first. It then hands over one line that works
 - The lead may report what has merged since the last tag and what is open. To know whether a release is running, ask the owner.
 - Once the owner starts a release, merge nothing until the owner says it is done and `make -s base-branch` names the next line.
 - When a new line opens, list the open PRs on the old one and ask which move. After the owner decides, each worker merges the new
-  line into its branch. The check to confirm is `ci-gate`, from runs created after the base changed: earlier runs do not count,
+  line into its branch. Confirm with `make ci-verdict`, which counts only runs created after the base changed,
   and a push or closing and reopening the PR starts new ones (`.github/workflows/README.md`).
 
 ## Environment
@@ -319,7 +320,7 @@ The lead does the read-only checks first. It then hands over one line that works
 
 ## Files to regenerate
 
-- The table in `/resolve-merge` Step 2 is the source: `make gen-api`, `make gen-query`, `make merge-dml` with `make gen-sqlc`,
+- The table in `/resolve-merge` Step 2 is the source: `make gen-api`, `make gen-query`,
   `make sync-versions`, and `make pin-actions-resolve` or `make pin-images-resolve` followed by the matching `-apply`. Never merge a
   generated file or a pin lockfile by hand.
 - Regenerate after a clean merge too (`/resolve-merge` Step 4).
@@ -347,3 +348,29 @@ In a pattern, `\|` is how the table writes `|`. Do not write that the owner appr
 | --- | --- |
 | `.claude/skills/cluster-lead/references/local-merge.md` | Matching a PR to its holder and its files, automated PRs, what follows a merge, the questions to ask before the owner leaves (lead) |
 | `.claude/skills/cluster-worker/references/local-work.md` | Continuing an existing PR, an assignment with no issue, a second assignment in the same worktree (worker) |
+
+<!-- boilerplate-only:begin -->
+## While this repository itself is developed
+
+This section is in force only while one owner develops this repository itself. Setup removes it, and the stricter rules above then
+apply as written. Where it differs from another section of this file or from
+`.claude/skills/cluster-lead/references/local-merge.md`, this section wins. What it does not name stays in force.
+
+- **The rules *Merge*, *Plans* and *Closing finished issues* are not in force**, and neither is "Each merge batch" of *Stop
+  points*. The defaults of the three cluster skills apply instead: the lead merges a PR that passed every check of the merge queue,
+  approves every plan short of a stop point, and closes an issue that triage found already done.
+- **The owner answers once per cluster** whether workers push and open PRs and whether the lead merges. The ledger holds the
+  answer. Until it does, ask for each batch.
+- **These still reach the owner every time**, and the answer on merging covers none of them: a design, domain or policy decision; a
+  change to a protected or governing document; a new dependency; a release; an operation that cannot be undone; leaving a security
+  finding unfixed; and every item of *Stop points* that this section does not lift.
+- **A finding of medium weight that is not about security** may be left unfixed by the lead, but only when a model other than the
+  one that raised it judged that it need not be fixed. Write the finding and the reason in the PR. When the two disagree, or
+  no other model judged it, ask the owner.
+- **The checks and the reviews before a merge do not shrink.** After a batch, report to the owner what merged with the heads, how the
+  behavior changed, and which findings were left unfixed.
+- **While the owner is away**, "While the owner is away, merge nothing" does not apply.
+  `.claude/skills/cluster-lead/references/decisions-and-owner.md` §4 does. When the owner left the running to the lead, the answer
+  the owner gave on merging stays valid during the absence, within the same limits. Everything that §4 holds for the owner's return
+  waits, and only that one item stops.
+<!-- boilerplate-only:end -->

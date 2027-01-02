@@ -87,7 +87,7 @@ func testWorkflow(jobID string, inner ...string) string {
 	for _, l := range inner {
 		b.WriteString("          " + l + "\n")
 	}
-	b.WriteString("      - name: Checkout\n        uses: actions/checkout@x\n")
+	b.WriteString("      - name: Checkout\n        uses: actions/checkout@x\n        env:\n          GIT_COMMITTER_EMAIL: ci@example.invalid\n")
 	return b.String()
 }
 
@@ -140,7 +140,7 @@ func Test_run(t *testing.T) {
 				"b.yaml": bYAML,
 			})
 			require.NoError(t, run([]string{"apply"}, func() (string, error) { return root, nil }))
-			assert.NoError(t, run([]string{"check"}, func() (string, error) { return root, nil }))
+			require.NoError(t, run([]string{"check"}, func() (string, error) { return root, nil }))
 		})
 	})
 
@@ -163,6 +163,24 @@ func Test_run(t *testing.T) {
 			t.Parallel()
 			err := run([]string{"resolve"}, func() (string, error) { return "", nil })
 			require.ErrorIs(t, err, errUsage)
+		})
+
+		t.Run("check は with のずれを checkout の不備より先に弾き、書き換えない", func(t *testing.T) {
+			t.Parallel()
+			body := strings.Replace(testWorkflow("one", "egress-policy: block"), "GIT_COMMITTER_EMAIL", "OTHER", 1)
+			root := newTestRepo(t, map[string]string{"a.yaml": body, "b.yaml": bYAML})
+			require.ErrorIs(t, run([]string{"check"}, func() (string, error) { return root, nil }), errEgressDrift)
+			got, err := os.ReadFile(filepath.Join(root, ".github", "workflows", "a.yaml")) //nolint:gosec // path from t.TempDir
+			require.NoError(t, err)
+			assert.Equal(t, body, string(got))
+		})
+
+		t.Run("check は committer のメールの無い checkout を弾く", func(t *testing.T) {
+			t.Parallel()
+			body := strings.Replace(testWorkflow("one", "egress-policy: block"), "GIT_COMMITTER_EMAIL", "OTHER", 1)
+			root := newTestRepo(t, map[string]string{"a.yaml": body, "b.yaml": bYAML})
+			require.NoError(t, run([]string{"apply"}, func() (string, error) { return root, nil }))
+			require.ErrorIs(t, run([]string{"check"}, func() (string, error) { return root, nil }), errCheckoutEmail)
 		})
 
 		t.Run("作業ディレクトリの取得失敗を伝播する", func(t *testing.T) {

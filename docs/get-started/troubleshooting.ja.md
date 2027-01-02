@@ -67,10 +67,11 @@ root です。復旧コマンドは `repo-ops` スキルにあり、機構の説
 マイグレーション**とシード**を行います。マイグレーションだけのターゲットはスキーマを上げてもシードを
 入れないため、失敗はもっと後の、DB と無関係に見えるテストで表面化します。
 
-### `make gen-query` が `connection refused` で落ちる
+### データベースコンテナが起動していないと `make gen-query` が落ちる
 
-`gen-query` は生成前に `pg_dump` で**実データベース**のスキーマをダンプするため、データベースコンテナが
-起動している必要があります（`docker compose up -d database` または `make serve`）。
+`gen-query` は `local` のデータベースも `test` のデータベースも読みません。起動中の `database` コンテナの中に、
+マイグレーションから使い捨てデータベースを作るため、コンテナが起動している必要があります。起動して
+（`make infra-start`）から、もう一度実行してください。
 
 ### `CREATE DATABASE` が collation version mismatch で落ちる
 
@@ -88,7 +89,7 @@ ERROR: template database "template1" has a collation version mismatch (SQLSTATE 
 
 ### ローカルではビルドが通るのに CI が生成物で落ちる
 
-生成物はコミットされており、CI は再生成して差分があれば落とします。したがって OpenAPI 定義や SQL を
+生成物はコミットされており、CI は再生成して差分があれば落とします。したがって OpenAPI 定義や SQL マイグレーションを
 変更したあとに `make gen`（または個別の `make gen-api` / `make gen-query`）を回していないと、ビルド時
 ではなくそこで捕まります。再生成して結果をコミットしてください。生成ファイルの手編集は行いません。
 
@@ -97,12 +98,12 @@ ERROR: template database "template1" has a collation version mismatch (SQLSTATE 
 意図的です。`golangci-lint` は暗黙に `.golangci.yaml` を拾い、これはエディタの応答性に合わせた最小構成
 です。権威あるゲートは `.golangci.yaml` で、`make go-lint` / `make go-fix` が明示的に渡し、レイヤー境界の
 depguard ルールを持つのもこちらです。エディタが静かなことは根拠になりません。理由は
-[ADR-0088（layered-golangci-config）](../adr/0088-layered-golangci-config.ja.md)。
+[ADR-0092（layered-golangci-config）](../adr/0092-layered-golangci-config.ja.md)。
 
 ### ローカルのゲートが動かなくなったように見える
 
 意図した動作です。git フックが持つのは、push の後では直すのが手遅れになる検査だけで、残りはプルリクエストの
-CI が走らせます（[ADR-0089（local-hooks-irreversible-only）](../adr/0089-local-hooks-irreversible-only.ja.md)）。
+CI が走らせます（[ADR-0093（local-hooks-irreversible-only）](../adr/0093-local-hooks-irreversible-only.ja.md)）。
 手で走らせるときは `make` ターゲットを呼んでください。CPU をどれだけ使うかは `make load-status` が表示します。
 
 ### ブランチを切り替えたあとに `vendor/` の不整合が出る

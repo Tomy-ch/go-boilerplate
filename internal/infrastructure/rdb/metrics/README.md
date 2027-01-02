@@ -46,14 +46,14 @@ Namespace: `rdb` / Subsystem: `query`
 
 Label semantics (kept low-cardinality, never carrying secrets):
 
-- `query_name`: a stable app-managed name set via `driver.WithQueryName(ctx, "user.find_by_id")`. Unset → `unknown`.
+- `query_name`: the name given with `driver.WithQueryName(ctx, "user.find_by_id")`; pass only a fixed string. Without one → `unknown`.
 - `operation`: normalized from the SQL leading token only (`select` / `insert` / `update` / `delete` / `begin` / `commit` / `rollback` / `copy` / `other`).
 - `status`: `success` / `error`.
 - `error_class`: `constraint` / `timeout` / `retryable` / `connection` / `unknown`, derived from `pgerror` normalization. `retryable` covers `serialization_failure` (40001) / `deadlock_detected` (40P01) — retryable transaction conflicts.
 
 `pgx.ErrNoRows` is treated as `status=success` and is NOT counted in `rdb_query_errors_total` (it is a normal "not found" outcome decided by the upper layers).
 
-The raw SQL text, bind values, table / column / constraint names, and PII are intentionally never used as labels. Use the query log / OTel trace for that level of detail.
+The raw SQL text, bind values, and table / column / constraint names are intentionally never used as labels. `query_name` is recorded as given, so secrets and runtime values must be kept out of the name (see [driver](../driver/README.md)). Use the query log / OTel trace for that level of detail.
 
 ## Notes
 

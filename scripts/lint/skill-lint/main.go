@@ -98,6 +98,10 @@ func inspect(repo *repository) (inspection, error) {
 		), nil
 	}
 
+	makeDenies := func(repo *repository, _ environment) ([]finding, error) {
+		return inspectMakeDenies(repo, oneSidedDenies)
+	}
+
 	checks := []struct {
 		inspect func(*repository, environment) ([]finding, error)
 		target  environment
@@ -107,6 +111,7 @@ func inspect(repo *repository) (inspection, error) {
 		{inspectCodexSkills, codex},
 		{inspectCodexAgents, codex},
 		{parity, claude},
+		{makeDenies, claude},
 		{inspectClaudeMarkdown, claude},
 		{inspectCodexMarkdown, codex},
 	}

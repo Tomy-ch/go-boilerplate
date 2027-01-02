@@ -7,21 +7,22 @@ package messages
 import (
 	"context"
 	"net/http"
+	"strconv"
 
 	"github.com/labstack/echo/v5"
 
 	"go-boilerplate/internal/controller/ctxhelper"
 	"go-boilerplate/internal/controller/handler/v1/inquiries/me/messages/gen"
 	idempotencymw "go-boilerplate/internal/controller/httpstack/idempotency"
+	observabilitymw "go-boilerplate/internal/controller/httpstack/observability"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/idempotency"
 	inquiryuc "go-boilerplate/internal/usecase/inquiry"
 )
 
 type server struct {
-	tracer observability.LayerTracer
-	uc     inquiryuc.Usecase
-	idem   idempotency.Deps
+	uc   inquiryuc.Usecase
+	idem idempotency.Deps
 }
 
 // BindHandler は、自分の問い合わせの履歴と投稿のハンドラを Echo に登録します。冪等ミドルウェアを併用します。
@@ -32,19 +33,18 @@ func BindHandler(
 	idem idempotency.Deps,
 ) {
 	gen.RegisterHandlers(e, gen.NewStrictHandler(&server{
-		tracer: tf.Controller(),
-		uc:     uc,
-		idem:   idem,
-	}, []gen.StrictMiddlewareFunc{idempotencymw.StrictMiddleware[gen.StrictHandlerFunc]()}))
+		uc:   uc,
+		idem: idem,
+	}, []gen.StrictMiddlewareFunc{
+		observabilitymw.StrictMiddleware[gen.StrictHandlerFunc](tf.Controller()),
+		idempotencymw.StrictMiddleware[gen.StrictHandlerFunc](),
+	}))
 }
 
 // GetInquiriesMeMessages は、呼び出し主体自身の問い合わせ履歴を 1 ページ返します。
 func (s *server) GetInquiriesMeMessages(
 	ctx context.Context, request gen.GetInquiriesMeMessagesRequestObject,
 ) (gen.GetInquiriesMeMessagesResponseObject, error) {
-	ctx, endSpan := s.tracer.Start(ctx)
-	defer endSpan()
-
 	userID, err := ctxhelper.RequireUserID(ctx)
 	if err != nil {
 		return nil, err
@@ -66,14 +66,7 @@ func (s *server) GetInquiriesMeMessages(
 func (s *server) PostInquiriesMeMessages(
 	ctx context.Context, request gen.PostInquiriesMeMessagesRequestObject,
 ) (gen.PostInquiriesMeMessagesResponseObject, error) {
-	ctx, endSpan := s.tracer.Start(ctx)
-	defer endSpan()
-
-	authn, err := ctxhelper.RequireAuthn(ctx)
-	if err != nil {
-		return nil, err
-	}
-	userID, err := authn.UserID()
+	userID, err := ctxhelper.RequireUserID(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -81,9 +74,8 @@ func (s *server) PostInquiriesMeMessages(
 	result, _, err := idempotency.Run(ctx, s.idem, http.StatusCreated,
 		func(ctx context.Context) (inquiryuc.MessageView, error) {
 			return s.uc.AppendMessage(ctx, inquiryuc.AppendMessageParams{
-				UserID:  userID,
-				Subject: authn.Subject(),
-				Body:    request.Body.Body,
+				UserID: userID,
+				Body:   request.Body.Body,
 			})
 		})
 	if err != nil {
@@ -103,7 +95,7 @@ func toHistoryResponse(view *inquiryuc.HistoryView) gen.InquiryHistoryResponse {
 	response := gen.InquiryHistoryResponse{
 		Messages:          messages,
 		NextAfterSequence: view.NextAfterSequence,
-		StreamCursor:      view.StreamCursor,
+		StreamCursor:      strconv.FormatInt(view.StreamCursor, 10),
 	}
 	if !view.InquiryID.IsNil() {
 		id := view.InquiryID.ToPrimitive()

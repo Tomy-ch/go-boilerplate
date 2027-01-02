@@ -5,14 +5,14 @@ package realtime
 import (
 	"context"
 
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/system/model"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/system/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/pgerror"
-	"go-boilerplate/internal/infrastructure/rdb/sqlc/gen"
 	"go-boilerplate/internal/observability"
 	realtimebndry "go-boilerplate/internal/usecase/boundary/realtime"
-	"go-boilerplate/pkg/xerrors"
 
-	"github.com/jackc/pgx/v5"
+	"gorm.io/gorm/clause"
 )
 
 type allocator struct {
@@ -37,12 +37,23 @@ func (a *allocator) Allocate(ctx context.Context, streamID realtimebndry.StreamI
 	ctx, endSpan := a.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, a.db))
-	seq, err := db.AllocateStreamSequence(ctx, streamID.String())
+	q := query.Use(driver.Gorm(ctx, a.db))
+	row := &model.RealtimeStreamSequence{StreamID: streamID.String(), LastSequence: 1}
+	err := q.RealtimeStreamSequence.WithContext(driver.WithQueryName(ctx, "AllocateStreamSequence")).
+		Clauses(
+			clause.OnConflict{
+				Columns: []clause.Column{{Name: "stream_id"}},
+				DoUpdates: clause.Assignments(map[string]any{
+					"last_sequence": q.RealtimeStreamSequence.LastSequence.Add(1),
+				}),
+			},
+			clause.Returning{Columns: []clause.Column{{Name: "last_sequence"}}},
+		).
+		Create(row)
 	if err != nil {
 		return 0, pgerror.NormalizeError(err)
 	}
-	return realtimebndry.Sequence(seq), nil
+	return realtimebndry.Sequence(row.LastSequence), nil
 }
 
 // Current は、ストリームの現在位置を返します。まだ採番されていなければ ok=false を返します。
@@ -50,13 +61,15 @@ func (a *allocator) Current(ctx context.Context, streamID realtimebndry.StreamID
 	ctx, endSpan := a.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, a.db))
-	seq, err := db.CurrentStreamSequence(ctx, streamID.String())
+	q := query.Use(driver.Gorm(ctx, a.db))
+	row, err := q.RealtimeStreamSequence.WithContext(driver.WithQueryName(ctx, "CurrentStreamSequence")).
+		Where(q.RealtimeStreamSequence.StreamID.Eq(streamID.String())).
+		Take()
 	if err != nil {
-		if xerrors.Is(err, pgx.ErrNoRows) {
+		if pgerror.IsNoRows(err) {
 			return 0, false, nil
 		}
 		return 0, false, pgerror.NormalizeError(err)
 	}
-	return realtimebndry.Sequence(seq), true, nil
+	return realtimebndry.Sequence(row.LastSequence), true, nil
 }

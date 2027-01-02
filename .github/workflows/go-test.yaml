@@ -40,8 +40,6 @@ jobs:
     env:
       ENV: ci
       DB: test
-      DB_USER: postgres
-      DB_PASSWORD: postgres-password
     services:
       database:
         image: postgres:18.4-trixie@sha256:a02db8cac496f15b094798a38254f14d6e00741f709360e5e00bb6668ea31636
@@ -114,7 +112,6 @@ jobs:
             dl.google.com
             go.dev
             golang.org
-            downloads.sqlc.dev
             nodejs.org
             registry.npmjs.org
             get.pnpm.io
@@ -127,23 +124,12 @@ jobs:
             api.npmjs.org
             api.osv.dev
             npm.jsr.io
-            docker.io
-            index.docker.io
-            registry-1.docker.io
-            auth.docker.io
-            *.docker.io
-            production.cloudflare.docker.com
-            production.cloudfront.docker.com
-            docker-images-prod.s3.dualstack.us-east-1.amazonaws.com
-            mirror.gcr.io
-            ghcr.io
-            pkg-containers.githubusercontent.com
-            dl-cdn.alpinelinux.org
-            deb.debian.org
-            security.debian.org
+            endevco.github.io
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_COMMITTER_EMAIL: ci@example.invalid
         with:
           persist-credentials: false
 
@@ -151,31 +137,49 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false
+
+      # Read only: go-test-cache-warm.yaml saves the entry on the base branch. README.md, Cache safety.
+      - name: Restore the compiled tests
+        id: compiled
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-test-${{ runner.os }}-${{ runner.arch }}-${{ github.base_ref || github.ref_name }}-${{ hashFiles('go.mod', 'go.sum') }}-
+          restore-keys: |
+            go-test-${{ runner.os }}-${{ runner.arch }}-${{ github.base_ref || github.ref_name }}-
+            go-test-${{ runner.os }}-${{ runner.arch }}-${{ github.event.repository.default_branch }}-${{ hashFiles('go.mod', 'go.sum') }}-
+            go-test-${{ runner.os }}-${{ runner.arch }}-${{ github.event.repository.default_branch }}-
+
+      # A restore that fails half way leaves files behind, and Go does not check their contents.
+      - name: Discard an incomplete restore
+        if: steps.compiled.outputs.cache-matched-key == ''
+        run: go clean -cache -modcache
 
       - name: Setup DB
         uses: ./.github/actions/setup-postgres
         with:
           container_id: ${{ job.services.database.id }}
           db: ${{ env.DB }}
-          user: ${{ env.DB_USER }}
-          password: ${{ env.DB_PASSWORD }}
-          init_sql: docker/database/sql/004-init-extensions-test-db.sql
+          user: postgres
+          password: postgres-password
+          init_sql: docker/database/sql/lib/prepare-database.sql
 
       - name: Materialize ci env for embedding
         run: make materialize-env
 
       - name: Initialize Database Table
-        run: go run ./cmd/ migrate-up --database "$DB"
+        run: make db-migrate-ci-up DB="$DB"
 
       - name: Seed Database
-        run: go run ./cmd/ db-seed --database "$DB"
+        run: make db-seed-ci DB="$DB"
 
-      # The console gets the filtered stream, not the raw one. `go-test-cover-ci` hands every target
-      # package to `-coverpkg`, and `go test` repeats that whole list on each coverage report, so
-      # most of a passing run's output is lines that say only "this package passed". That is what
-      # anyone reading the run log pays, `gh run view` included -- `::group::` folds in the browser
-      # but leaves every byte in the fetched log, so folding would not have helped.
+      # The console gets the filtered stream, not the raw one. Why, and why folding is no substitute:
+      # .makefiles/README.md, `make go-test-fails`.
       #
       # `tee` keeps the raw log for the comment step below, which reads it from disk. Nothing unique
       # is dropped from the console: the per-package percentages live in `coverage.out`, which
@@ -213,6 +217,14 @@ jobs:
           make cover-gate 2>&1 | tee /tmp/go-test-gate.log
           echo "exit_code=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
           exit 0
+
+      - name: Test the packages left out of coverage
+        if: always()
+        run: make go-test-apperror-ci
+
+      - name: Coverage gate of the DAO check
+        if: always()
+        run: make go-dao-typecheck-cover-ci
 
       # always() rather than the implicit `success() &&`: the DB setup steps run before the tests, so
       # an earlier step failing outright is an ordinary path here, not only a cut-off. Skipping would
@@ -351,7 +363,7 @@ jobs:
       - name: Fail if Go tests failed
         if: always()
         shell: bash
-        # Read as environment for the same reason as the step above.
+        # Read as environment for the same reason as in `Build PR comment body`.
         env:
           COVER_CODE: ${{ steps.cover-test.outputs.exit_code }}
           GATE_CODE: ${{ steps.cover-gate.outputs.exit_code }}
@@ -359,18 +371,39 @@ jobs:
           cover_code="${COVER_CODE-}"
           gate_code="${GATE_CODE-}"
 
-          # Empty means the run never reached its own exit: the job was cut off, or a step before
-          # it failed outright.
-          if [ -z "$cover_code" ] || [ -z "$gate_code" ]; then
-            echo "a test step produced no exit code; see the steps above for how far the job got"
-            exit 1
-          fi
-          if [ "$cover_code" != "0" ]; then
+          failed=0
+          if [ -n "$cover_code" ] && [ "$cover_code" != "0" ]; then
             echo "make go-test-cover-ci failed with exit code $cover_code"
+            failed=1
           fi
-          if [ "$gate_code" != "0" ]; then
+          if [ -n "$gate_code" ] && [ "$gate_code" != "0" ]; then
             echo "make cover-gate failed with exit code $gate_code"
+            failed=1
           fi
-          if [ "$cover_code" != "0" ] || [ "$gate_code" != "0" ]; then
-            exit 1
+
+          # Known failures come first: the gate runs only after a clean test run, so a failed one
+          # always leaves the gate's code empty. An empty code with no known failure means the job
+          # was cut off, or a step before it failed outright.
+          if [ "$failed" = "0" ] && { [ -z "$cover_code" ] || [ -z "$gate_code" ]; }; then
+            echo "a test step produced no exit code; see the steps above for how far the job got"
+            failed=1
+          fi
+          exit "$failed"
+
+      - name: Check whether goaws crashed
+        if: failure()
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GOAWS_CONTAINER: ${{ job.services.goaws.id }}
+        run: |
+          set +e
+          timeout -k 5 30 docker logs "${GOAWS_CONTAINER}" 2>&1 | grep -a '^fatal error: concurrent map' | cat > /dev/null
+          codes=("${PIPESTATUS[@]}")
+          if [ "${codes[1]}" -eq 0 ]; then
+            echo "::error title=goaws crashed::The SNS / SQS emulator stopped on its own data race, which can fail this job whatever the change was. See .github/workflows/README.md, Notes."
+          elif [ "${codes[0]}" -ne 0 ] || [ "${codes[1]}" -ne 1 ]; then
+            echo "The goaws log could not be read, so whether goaws crashed is unknown."
+          else
+            echo "The goaws log shows no data race crash."
           fi

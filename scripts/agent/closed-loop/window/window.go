@@ -76,9 +76,14 @@ type Window struct {
 	BranchState BranchState
 	WorkCommits []string
 	// CodexTranscript は、Codex の記録のパスです。空文字は、記録の無い Codex の窓を表します。
-	CodexTranscript *string
-	CodexSessionID  *string
-	ClaudeSessionID *string
+	CodexTranscript   *string
+	CodexSessionID    *string
+	ClaudeSessionID   *string
+	OpenCodeSessionID *string
+	FeedbackNote      string
+	FeedbackFiltered  bool
+	Worker            bool
+	WorkerNote        string
 }
 
 // Phase は、隣り合う 2 つの打刻が張る区間です。
@@ -141,12 +146,18 @@ func Collect(marks fs.FS) ([]Window, error) {
 }
 
 func fromFiles(id string, files map[string]string) Window {
+	_, worker := files["worker"]
 	w := Window{
-		ID:              id,
-		Marks:           map[string][]int64{},
-		CodexTranscript: trimmed(files, "codexTranscript"),
-		CodexSessionID:  trimmed(files, "codexSessionId"),
-		ClaudeSessionID: trimmed(files, "claudeSessionId"),
+		ID:                id,
+		Marks:             map[string][]int64{},
+		CodexTranscript:   trimmed(files, "codexTranscript"),
+		CodexSessionID:    trimmed(files, "codexSessionId"),
+		ClaudeSessionID:   trimmed(files, "claudeSessionId"),
+		OpenCodeSessionID: trimmed(files, "opencodeSessionId"),
+		FeedbackNote:      files["feedbackNote"],
+		FeedbackFiltered:  files["feedbackFiltered"] == "true\n",
+		Worker:            worker,
+		WorkerNote:        files["workerNote"],
 	}
 
 	for _, name := range MarkOrder {
@@ -219,6 +230,10 @@ func observedBranch(content string) (string, BranchState, []string) {
 
 // Client は、窓を動かしたクライアントを返します。
 func (w Window) Client() event.Client {
+	if w.OpenCodeSessionID != nil {
+		return event.OpenCode
+	}
+
 	if w.CodexTranscript == nil && w.CodexSessionID == nil {
 		return event.Claude
 	}
@@ -289,7 +304,7 @@ func (w Window) SubstantiveMarks() []string {
 	})
 }
 
-// IsSubstantive は、送るに値する窓かどうかを返します。開始と終了のほかの打刻があるか、activity に発話、
+// IsSubstantive は、窓に実質的な活動の記録があるかを返します。開始と終了のほかの打刻があるか、activity に発話、
 // ツールの呼び出しか失敗、中断のどれかがあれば真です。activity が nil なら打刻だけで決めます。
 func (w Window) IsSubstantive(activity *event.Facts) bool {
 	if len(w.SubstantiveMarks()) > 0 {

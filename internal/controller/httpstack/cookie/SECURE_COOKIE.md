@@ -12,7 +12,7 @@
 
 ## NewSecurityCookie の方針（推奨）
 
-`NewSecurityCookie(p *config.SecureCookieConfig)` は、基本的に以下の思想で初期化します。
+`NewSecurityCookie(p config.SecureCookieConfig)` は、基本的に以下の思想で初期化します。
 
 - `applyToAll = true`（原則すべての `Set-Cookie` を対象にする）
 - `forceHTTPOnly = true`（原則 HttpOnly を付ける）
@@ -48,8 +48,8 @@
 - **意味**: `Secure` 属性を強制する（`nil` なら上書きしない）
 - **型**: `*bool`
 - **挙動**:
-  - `ptr.To(true)`  → 常に `Secure` を付与
-  - `ptr.To(false)` → 常に `Secure` を削除（※基本非推奨）
+  - `new(true)`  → 常に `Secure` を付与
+  - `new(false)` → 常に `Secure` を削除（※基本非推奨）
   - `nil`           → 既存値を尊重（ただし prefix の強制は別で入る）
 - **推奨**:
   - 本番/ステージング: `true`

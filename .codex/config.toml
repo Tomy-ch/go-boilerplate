@@ -6,6 +6,9 @@ sandbox_mode = "workspace-write"
 approval_policy = "on-request"
 allow_login_shell = false
 
+# ルートから作業ディレクトリまでの AGENTS.md を収めるため、指示の合計上限を 64 KiB にする。
+project_doc_max_bytes = 65536
+
 [sandbox_workspace_write]
 exclude_slash_tmp = true
 exclude_tmpdir_env_var = true

@@ -6,6 +6,8 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/domain/purchase/status"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
@@ -14,6 +16,16 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// insertStatus で入れる行の作成日時と更新日時は、DB の既定値になります。
+func insertStatus(ctx context.Context, t *testing.T, db driver.DatabaseDriver, row *model.PurchaseStatus) {
+	t.Helper()
+
+	q := query.Use(driver.Gorm(ctx, db))
+	require.NoError(t, q.PurchaseStatus.WithContext(driver.WithQueryName(ctx, "test.insert_status")).
+		Omit(q.PurchaseStatus.CreatedAt, q.PurchaseStatus.UpdatedAt).
+		Create(row))
+}
 
 func TestNew(t *testing.T) {
 	t.Parallel()
@@ -80,11 +92,7 @@ func Test_repository_FindAll(t *testing.T) {
 				id, err := uuid.Parse("00000000-0000-0000-0000-0000000000fc")
 				require.NoError(t, err)
 
-				_, execErr := driver.New(ctx, testDB).Exec(ctx,
-					"INSERT INTO purchase_statuses (id, name, code, sort_key) VALUES ($1,$2,$3,$4)",
-					id, "テスト対応検証ステータス", 99, 50,
-				)
-				require.NoError(t, execErr)
+				insertStatus(ctx, t, testDB, &model.PurchaseStatus{ID: id, Name: "テスト対応検証ステータス", Code: 99, SortKey: 50})
 
 				actual, err := repo.FindAll(ctx)
 				require.NoError(t, err)
@@ -107,8 +115,8 @@ func Test_repository_FindAll(t *testing.T) {
 			// エラーは返して再試行に委ねる（WithinTxE の doc 参照）。
 			txm.WithinTxE(func(ctx context.Context) error {
 				// purchase_statuses を参照する依存行（purchases など）ごと空にする（tx はロールバックされる）。
-				if _, execErr := driver.New(ctx, testDB).Exec(ctx, "TRUNCATE purchase_statuses CASCADE"); execErr != nil {
-					return execErr
+				if err := testkit.TruncateCascade(ctx, testDB, model.TableNamePurchaseStatus); err != nil {
+					return err
 				}
 
 				actual, err := repo.FindAll(ctx)
@@ -117,6 +125,27 @@ func Test_repository_FindAll(t *testing.T) {
 				assert.Empty(t, actual)
 
 				return nil
+			})
+		})
+
+		t.Run("並びは足した順でなくsortKeyで決まる", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				id, err := uuid.Parse("00000000-0000-0000-0000-0000000000fb")
+				require.NoError(t, err)
+				q := query.Use(driver.Gorm(ctx, testDB))
+				res, err := q.PurchaseStatus.WithContext(driver.WithQueryName(ctx, "test.shift_sort_keys")).
+					Where(q.PurchaseStatus.ID.IsNotNull()).
+					UpdateSimple(q.PurchaseStatus.SortKey.Add(100))
+				require.NoError(t, err)
+				require.Equal(t, int64(9), res.RowsAffected)
+				insertStatus(ctx, t, testDB, &model.PurchaseStatus{ID: id, Name: "テスト並び検証ステータス", Code: 98, SortKey: 1})
+
+				actual, err := repo.FindAll(ctx)
+				require.NoError(t, err)
+				require.Len(t, actual, 10)
+				assert.Equal(t, id, actual[0].ID())
 			})
 		})
 	})
@@ -143,11 +172,7 @@ func Test_repository_FindAll(t *testing.T) {
 				require.NoError(t, err)
 
 				// sort_key=0 は有効範囲(1..32767)外のため、ドメイン化に失敗する。
-				_, execErr := driver.New(ctx, testDB).Exec(ctx,
-					"INSERT INTO purchase_statuses (id, name, code, sort_key) VALUES ($1,$2,$3,$4)",
-					invalidID, "テスト無効ステータス", 99, 0,
-				)
-				require.NoError(t, execErr)
+				insertStatus(ctx, t, testDB, &model.PurchaseStatus{ID: invalidID, Name: "テスト無効ステータス", Code: 99, SortKey: 0})
 
 				actual, err := repo.FindAll(ctx)
 				assert.Nil(t, actual)

@@ -9,6 +9,7 @@ import (
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
+	otelhttpclient "go-boilerplate/internal/observability/httpclient"
 	"go-boilerplate/internal/usecase/boundary/objectstorage"
 	"go-boilerplate/pkg/fs"
 
@@ -86,7 +87,7 @@ func openSeedObjectStorage(logger logging.Logger, database string) (string, seed
 		context.Background(),
 		osCfg,
 		epCfg,
-		observability.NewDisabledOutboundHTTPClient(config.IsLocalClassEnv(appEnv)),
+		otelhttpclient.NewDisabledOutboundHTTPClient(config.IsLocalClassEnv(appEnv)),
 		observability.NewDisabledTracerFactory(),
 	)
 	if err != nil {
@@ -119,12 +120,12 @@ func openSeedDB(logger logging.Logger, database string) (driver.DatabaseDriver, 
 }
 
 // newConfigForSeed は seed 用の設定を読み込み、CLI オプションの DB 名上書きを反映します。
-func newConfigForSeed(logger logging.Logger, database string) (*config.Config, error) {
+func newConfigForSeed(logger logging.Logger, database string) (config.Config, error) {
 	cfg, err := newCLIConfig(database)
 	if err != nil {
 		// CLI 設定ロード時点では trace span は無いため context.Background() を用いる。
 		logger.Named("dbSeedRun.config").Error(context.Background(), "failed to load config", logging.Error(logging.ErrorKey, err))
-		return nil, err
+		return config.Config{}, err
 	}
 	return cfg, nil
 }

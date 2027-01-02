@@ -28,6 +28,8 @@ type ErrorResponse struct {
 }
 
 // InquiryListResponse 運営向け一覧 1 ページ。更新日時の新しい順。
+// streamCursor は items を読む前の更新フィードの現在位置で、items はこれより後の更新を含むことがある。
+// 更新がまだ 1 件も無ければ "0"。
 type InquiryListResponse struct {
 	Items []InquirySummary `json:"items"`
 
@@ -35,6 +37,13 @@ type InquiryListResponse struct {
 	//
 	// Example: MjAyNi0wOS0wMVQxMjozNDo1Ni43ODlaCjAxOThhMWIy
 	NextCursor *string `json:"nextCursor"`
+
+	// StreamCursor stream 内の位置（stream-local な単調増加 sequence）。JavaScript の数値精度に依存しないよう 10 進文字列で表します。
+	// business event の SSE `id` と同じ値で、`0` は stream の先頭を意味します。
+	//
+	//
+	// Example: 1001
+	StreamCursor StreamCursor `json:"streamCursor"`
 }
 
 // InquirySummary 運営向け一覧の 1 件。本文は含めない（一覧は問い合わせの行だけで組み立てる）。
@@ -59,6 +68,12 @@ type InquirySummary struct {
 	// Example: 550e8400-e29b-41d4-a716-446655440000
 	UserId openapi_types.UUID `json:"userId"`
 }
+
+// StreamCursor stream 内の位置（stream-local な単調増加 sequence）。JavaScript の数値精度に依存しないよう 10 進文字列で表します。
+// business event の SSE `id` と同じ値で、`0` は stream の先頭を意味します。
+//
+// Example: 1001
+type StreamCursor = string
 
 // CursorAfterParam defines model for CursorAfterParam.
 type CursorAfterParam = string

@@ -7,14 +7,14 @@ This directory defines configuration files used across the entire application.
 This package is responsible for reading application settings from environment variables and providing them as typed structures across the entire application. The main implementation flow is as follows.
 
 - Environment variables are parsed into a `Loader` (including a test `Loader`) and values are loaded using `env.ParseAs[Loader]()` (implementation files: `loader.go` / `envspec.go`).
-- The loaded values in `Loader` are converted into a `Config` type, and validation (`validateConfig()`) is performed internally as needed (implementation files: `config.go`, `model.go`).
-- The generated `*Config` is treated as immutable (no setters exposed) and is injected into the application via a setup function (`SetUpConfig`) for registering into the DI container (DI related: `internal/di/module/config.go`).
+- The loaded values in `Loader` are validated (`validateConfig()`) and then built into a `Config` type by `buildConfig()`, which copies the slices and pointers so that the input can no longer reach the finished `Config` (implementation files: `config.go`, `model.go`).
+- The generated `Config` is immutable (no setters exposed), is passed by value, and is obtained through a setup function (`SetUpConfig`). The command in `cmd/` calls it once and passes the result to the DI container (DI related: `internal/di/module/config.go`).
 
 Design points:
 
 - Configuration is loaded collectively at initialization and values are not changed during runtime (treated as immutable).
-- Missing required values are detected in `validateConfig()`, and startup failure (explicit error return) is triggered to prevent running in an invalid state.
-- Testing helpers and mocks (`config_testing_mock.go`, `config_testing_setter.go`) are provided to allow substituting environment variables and verifying the behavior of `New()` in test environments.
+- Missing required values are detected while parsing the environment variables (`env.ParseAs`), and inconsistent values in the validation that follows; either way, startup failure (explicit error return) is triggered to prevent running in an invalid state.
+- Testing helpers and mocks (`config_testing_fixtures.go`, `test_kit.go`) are provided to allow substituting environment variables and verifying the behavior of `New()` in test environments.
 
 ## Config Loading Flow
 
@@ -25,7 +25,7 @@ flowchart TB
     Env[".env files"]
     Load["Load (godotenv)"]
     Parse["env.ParseAs[Loader]()"]
-    Validate["validateConfig()"]
+    Validate["validateConfig() → validateLocalSignIn() → parseCIDR()"]
     Config["Config struct"]
     Sub["SubConfig Provider (NewServerConfig etc.)"]
     DI["DI (Uber Fx)"]
@@ -41,20 +41,21 @@ flowchart TB
 - **env.ParseAs[Loader]**
   - Maps environment variables into the `Loader` struct defined in `envspec.go`.
 
-- **validateConfig()**
-  - Validates port ranges, CIDR, timeout values, etc.
+- **validateConfig() → validateLocalSignIn() → parseCIDR()**
+  - Validates port ranges, timeout values, etc., then the development-only sign-in, and finally the CIDR by parsing it.
   - Returns an error at startup if there is invalid configuration.
 
 - **Config struct**
-  - Converts `Loader` values into internal structures (`model.go`).
-  - Treated as an **immutable configuration object** that cannot be modified externally.
+  - Each SubConfig (`model.go`) keeps its category's input struct in an unexported field, and its getters read from it. Only a value that needs conversion, such as the parsed CIDR, is held separately.
+  - Treated as an **immutable configuration object**: it has no exported fields and no setters, and nothing changes it after it is built.
+  - Passed by value, together with each SubConfig: assigning to a received value changes only the receiver's own copy. `internal/architest` fails the build when production code writes `*` in front of the name of a config type.
 
 - **SubConfig Provider**
   - Through functions such as `NewServerConfig` and `NewDatabaseConfig`
   - Injects only the necessary configuration into each component.
 
 - **DI (Uber Fx)**
-  - Registered via `fx.Provide` in `internal/di/module/config.go`
+  - `internal/di/module/config.go` supplies the `Config` it is given and registers the SubConfig providers via `fx.Provide`. It does not load configuration.
   - Used across the entire application.
 
 ## Design Principles
@@ -62,7 +63,7 @@ flowchart TB
 This Config package is implemented based on the following design principles.
 
 - **Configuration is immutable**
-  - Configuration is loaded only once at startup and is not changed during runtime.
+  - Configuration is loaded only once per application start, by the command that starts it, and is not changed during runtime.
 
 - **Configuration is loaded only at startup**
   - Initialized in the order `.env → Loader → validateConfig() → Config`.
@@ -79,7 +80,7 @@ This minimizes configuration dependency in the application and improves testabil
 ## Main Libraries Used
 
 - `github.com/caarlos0/env/v11` — Used to map environment variables to structs (tag-based, e.g., `env:"KEY,required"`).
-- Since the Uber Fx pattern is adopted for DI registration, configuration values are injected via `fx.Provide` (DI implementation: `internal/di/module/config.go`).
+- Since the Uber Fx pattern is adopted for DI registration, the loaded `Config` is injected via `fx.Supply` and the SubConfigs via `fx.Provide` (DI implementation: `internal/di/module/config.go`).
 - In tests, assertion libraries such as `testify/require` are used together with project-internal `config_testing_*` helpers to reliably verify environment-variable-based behavior.
 
 ## Importance
@@ -90,13 +91,13 @@ The following describes importance and expected impact in real-world operations.
 
 - Level: High
   - Reason: Values essential for operation such as database connection information, authentication information for external services, listening ports, CORS settings, and security settings (HSTS, etc.) are provided via environment variables, so failure to read them correctly leads to startup failure or critical issues.
-  - Countermeasure: Required fields should be validated by `validateConfig()` before startup, and an explicit error should be returned when missing.
+  - Countermeasure: Mark required fields with `required` (and `notEmpty` where an empty value is wrong) in `envspec.go`, so that they are checked before startup and an explicit error is returned when missing.
 
 ### Development / Test Importance
 
 - Level: High (however can be substituted with defaults or mocks)
   - Reason: In tests, behavior is verified by setting specific ENV values, so environment variable management is important. Since test helpers are available within the project, reproducibility can be achieved in CI and local tests by combining with `t.Setenv`.
-  - Example: Use `config_testing_setter.go` to inject test configuration and verify that `New()` binds correctly.
+  - Example: Set the variables with `t.Setenv` and verify that `New()` binds them correctly.
 
 ### Impact if Disabled
 
@@ -107,14 +108,12 @@ The following describes importance and expected impact in real-world operations.
 
 ### How to Add a New Category (e.g., AWS or GCP)
 
-1. Add a new struct for the category in `model.go` (e.g., `AWS` or `GCP`).  
+1. Add a new exported struct for the category in `model.go` (e.g., `AWSConfig` or `GCPConfig`) that keeps the input struct of step 3 in an unexported field.  
     - Example:
 
     ```go
-    type aws struct {
-        accessKey string
-        secretKey string
-        region    string
+    type AWSConfig struct {
+        env awsEnv
     }
     ```
 
@@ -123,126 +122,116 @@ The following describes importance and expected impact in real-world operations.
 
     ```go
     type Config struct {
-        server server
-        aws    aws // add new category
+        server ServerConfig
+        aws    AWSConfig // add new category
     }
     ```
 
-3. Define the new category struct in `envspec.go`.
+3. Define the input struct of the new category in `envspec.go`, unexported and named `<category>Env`.
     - Add `env` tags to each field and specify `required`, `envSeparator`, etc. as needed.
-    - Also add the public struct defined in `model.go` to `envspec.go`.
+    - Its fields are exported so that the environment parser can write them. The type itself stays unexported, because nothing outside this package names it.
     - Example:
 
     ```go
-    type AWS struct {
-        AccessKey string `env:"AWS_ACCESS_KEY,required"`
-        SecretKey string `env:"AWS_SECRET_KEY,required"`
-        Region    string `env:"AWS_REGION,required"`
+    type awsEnv struct {
+        AccessKey string `env:"ACCESS_KEY,required"`
+        SecretKey string `env:"SECRET_KEY,required"`
+        Region    string `env:"REGION,required"`
     }
     ```
 
-4. Add the new category struct as a field in the `Loader` struct.
+4. Add the input struct as a field in the `Loader` struct.
     - Example:
 
     ```go
     type Loader struct {
-        Server Server
-        AWS    AWS // add new category
+        Server serverEnv `envPrefix:"SERVER_"`
+        AWS    awsEnv    `envPrefix:"AWS_"` // add new category
     }
     ```
 
 5. In the `New` function of `config.go`, call `env.ParseAs[Loader]()` to automatically bind values from environment variables into `Loader`.
     - Implement validation for the added category inside the `validateConfig()` function if necessary.
-    - Finally, convert from `Loader` to `Config` and return the `Config` struct.
+    - Finally, add the category to `buildConfig()`, which builds `Config` from `Loader`. Assigning the input struct shares its slices, maps and pointers, so copy each of them first (`slices.Clone`, `maps.Clone`, or a new pointer to the value after a nil check). Hold a value that needs conversion in a separate field, and clear its source field. `TestEnvTypeReferenceFields` fails when a field that can be shared is added, as a reminder: list it there after you copy it, and check in `TestConfigIndependence` that changing the input or a returned value does not reach the `Config`.
+    - The excerpt below leaves out the existing categories. Add the `aws` line to the existing literal; do not replace the function.
 
     ```go
-    func New() (*Config, error) {
+    func New() (Config, error) {
         cfg, err := env.ParseAs[Loader]()
         if err != nil {
-            return nil, xerrors.Join(ErrFailedToParseConfig, err)
+            return Config{}, newParseConfigError(err)
         }
 
         if err := validateConfig(cfg); err != nil { // perform validation here
-            return nil, err
+            return Config{}, err
         }
 
-        return &Config{
-            server: ServerConfig{
-                host: cfg.Server.Host,
-                port: cfg.Server.Port,
-            },
-            aws: AWSConfig{
-                accessKey: cfg.AWS.AccessKey,
-                secretKey: cfg.AWS.SecretKey,
-                region:    cfg.AWS.Region,
-            },
-        }, nil
+        if err := validateLocalSignIn(cfg, embeddedAppEnv); err != nil {
+            return Config{}, err
+        }
+
+        cidr, err := parseCIDR(cfg.Security.CIDR)
+        if err != nil {
+            return Config{}, err
+        }
+
+        return buildConfig(cfg, cidr), nil
+    }
+
+    func buildConfig(cfg Loader, cidr *net.IPNet) Config {
+        security := cfg.Security
+        security.AllowedOrigins = slices.Clone(security.AllowedOrigins)
+        security.CIDR = ""
+
+        return Config{
+            server:   ServerConfig{env: cfg.Server},
+            security: SecurityConfig{env: security, cidr: cloneIPNet(cidr)},
+            aws:      AWSConfig{env: cfg.AWS}, // add new category
+            // ... the other categories stay as they are
+        }
     }
     ```
 
-6. Implement getter methods for each category as needed to allow external access to values.
+6. Implement getter methods for each category as needed to allow external access to values. Return a copy of a slice or pointer. Do not return a map, not even a copy; return the result of a lookup, as `IsTargetStatusCode` does.
     - Creating setter methods is prohibited. The purpose of config.go is limited to retrieving and binding values from environment variables, and modifying configuration values is not intended.
     - Example:
 
     ```go
-    func (c *Config) AWSAccessKey() string {
-        return c.aws.accessKey
-    }
+    func (a AWSConfig) AccessKey() string { return a.env.AccessKey }
 
-    func (c *Config) AWSSecretKey() string {
-        return c.aws.secretKey
-    }
+    func (a AWSConfig) SecretKey() string { return a.env.SecretKey }
 
-    func (c *Config) AWSRegion() string {
-        return c.aws.region
-    }
+    func (a AWSConfig) Region() string { return a.env.Region }
     ```
 
-7. Add test cases for the added category in `config_test.go`.
-    - In test cases, set environment variables and call `New()` to verify that values are correctly bound.
-    - Example:
+7. Add tests for the added category.
+    - Put the expected values in `config_testing_fixtures.go`, and add them to both `setEnvVarsForTesting()` and `mockLoader()`.
+    - Add the category to the expected values of `TestNew`, `TestMockConfigForTest` and `Test_mockLoader`, and the environment variables to `Test_setEnvVarsForTesting`.
+    - Add `"AWS": NewAWSConfig(cfg)` to `subConfigs` in `unreadFields` (`loader_test.go`), so that `TestGetterReadsItsOwnField` covers the category.
+    - Add the variables without a default to the files under `env/` as `env/README.md` describes; `TestEmbeddedEnvConsistency` fails when `env/.env` lacks one.
+    - Give `NewAWSConfig` and each getter a test of its own. Example:
 
     ```go
-    func TestNewAWSConfig(t *testing.T) {
-        expectedAccessKey := "test_access_key"
-        expectedSecretKey := "test_secret_key"
-        expectedRegion := "us-west-2"
-
-        t.Setenv("AWS_ACCESS_KEY", expectedAccessKey)
-        t.Setenv("AWS_SECRET_KEY", expectedSecretKey)
-        t.Setenv("AWS_REGION", expectedRegion)
-
-        cfg, err := New()
-        require.NoError(t, err)
-
-        require.Equal(t, expectedAccessKey, cfg.aws.accessKey)
-        require.Equal(t, expectedSecretKey, cfg.aws.secretKey)
-        require.Equal(t, expectedRegion, cfg.aws.region)
+    func TestAWSConfig_AccessKey(t *testing.T) {
+        t.Parallel()
+        t.Run("正常系", func(t *testing.T) {
+            t.Parallel()
+            t.Run("アクセスキーを取得できる", func(t *testing.T) {
+                t.Parallel()
+                aws := NewAWSConfig(MockConfigForTest(t))
+                assert.Equal(t, expectedAWSAccessKey, aws.AccessKey())
+            })
+        })
     }
     ```
 
     - Also add tests for validation inside the `validateConfig` function.
 
-8. Similar to existing `NewHogehogeConfig`, ensure the signature where DI receives `*config.Config` and returns a public type (`*config.AWSConfig`).
+8. Similar to existing `NewHogehogeConfig`, ensure the signature where DI receives `config.Config` and returns a public type (`config.AWSConfig`), both by value.
 
 ```go
-// internal/config/aws_config.go (example)
-package config
-
-type AWSConfig struct {
-    AccessKey string
-    SecretKey string
-    Region    string
-}
-
-// NewAWSConfig receives *config.Config from DI and returns a public type *config.AWSConfig used by services
-func NewAWSConfig(cfg *Config) *AWSConfig {
-    return &AWSConfig{
-        AccessKey: cfg.aws.accessKey,
-        SecretKey: cfg.aws.secretKey,
-        Region:    cfg.aws.region,
-    }
-}
+// NewAWSConfig receives config.Config from DI and returns the config.AWSConfig used by services.
+func NewAWSConfig(cfg Config) AWSConfig { return cfg.aws }
 ```
 
 Points:
@@ -257,59 +246,30 @@ Points:
 
 |Function|File|Description|
 |---|---|---|
-|`MockConfigForTest(t)`|`config_testing_mock.go`|Create a test `*Config` with default values for all fields|
+|`MockConfigForTest(t, edits...)`|`config_testing_fixtures.go`|Create a test `Config` with default values for all fields. Each `edits` function changes the input before the `Config` is built|
 |`NewTestLocation(t)`|`test_kit.go`|Create a test timezone `*time.Location`|
 |`ResolvedAuthIssuer(t)`|`test_kit.go`|Resolve `AUTH_ISSUER` for this run (runtime env first, embedded `env/.env` as fallback)|
 |`EnsureRepoRootAndEnv(t, env)`|`test_kit.go`|Move to repo root and set ENV environment variable|
 
-### Test Setters
+Give a test its own values through `edits`. Every call builds an independent `Config`, and the startup validation is not applied, so an out-of-range value can be given as well. Only a CIDR that cannot be parsed fails the test on the spot:
 
-Methods defined in `config_testing_setter.go` allow temporarily modifying SubConfig values during tests. Values are automatically restored via `t.Cleanup`.
-
-**Do not use in production code.**
-
-|Method|Target SubConfig|
-|---|---|
-|`SetApplicationMode`|`ApplicationConfig`|
-|`SetApplicationEnv`|`ApplicationConfig`|
-|`SetApplicationLogLevel`|`ApplicationConfig`|
-|`SetServerPort`|`ServerConfig`|
-|`SetObservabilityMaskedDBQueryArgs`|`ObservabilityConfig`|
-|`SetObservabilityTracesExporter`|`ObservabilityConfig`|
-|`SetObservabilityMetricsExporter`|`ObservabilityConfig`|
-|`SetObservabilityLogsExporter`|`ObservabilityConfig`|
-|`SetObservabilityOTLPProtocol`|`ObservabilityConfig`|
-|`SetObservabilityOTLPEndpoint`|`ObservabilityConfig`|
-|`SetDatabaseHost`|`DatabaseConfig`|
-|`SetDatabaseName`|`DatabaseConfig`|
-|`SetMetricsPort`|`MetricsConfig`|
-|`SetHealthListenAddr`|`WorkerConfig`|
-|`SetMaxConns`|`DBConnectionConfig`|
-|`SetCIDR`|`SecurityConfig`|
-|`SetOutboxBatchSize`|`OutboxConfig`|
-|`SetOutboxEndpoint`|`OutboxConfig`|
-|`SetOutboxPollInterval`|`OutboxConfig`|
-|`SetOutboxErrorBackoff`|`OutboxConfig`|
-|`SetOutboxPublisher`|`OutboxConfig`|
-|`SetOutboxQueue`|`OutboxConfig`|
-|`SetConsumerQueue`|`ConsumerQueueConfig`|
-|`SetAuthIssuer`|`AuthConfig`|
-|`SetAuthAudience`|`AuthConfig`|
-|`SetSameSite`|`SecureCookieConfig`|
-|`SetDomain`|`SecureCookieConfig`|
+```go
+cfg := config.MockConfigForTest(t, func(in *config.Loader) {
+    in.Outbox.BatchSize = 0
+})
+```
 
 ### Test exceptions (files not required to reach full unit coverage)
 
-Most of this package (SubConfig getters, `New()` binding, the test setters) is expected to
+Most of this package (SubConfig getters, `New()` binding, `MockConfigForTest`) is expected to
 stay near 100% unit coverage. The following are the **intentional exceptions**: their
 uncovered parts are error branches on the loading / composition boundary that cannot be
 exercised without failure injection, and the real path is already verified end-to-end by
-the boot-check CI (`app-di-startup-check` / `worker-boot-check` / `job-boot-check` /
-`outbox-relay-boot-check`, which run the actual binary through `SetUpConfig`).
+the boot-check CI (`entrypoint-boot-check`, which runs the actual binary through `SetUpConfig`).
 
 |File|Function|Why not unit-tested|
 |---|---|---|
-|`loader.go`|`Load`|The remaining branches are I/O failures on the **embedded** env file (`root.FS.ReadFile` / `godotenv.Parse` / `os.Setenv`). These effectively never fail at runtime and would need an injected failing FS / env to hit.|
+|`loader.go`|`Load`|The remaining branches return errors from loading the **embedded** env file (`root.FS.ReadFile` / `parseEnvFile` / `os.Setenv`). These effectively never fail at runtime and would need an injected failing FS / env to hit.|
 |`setup.go`|`SetUpConfig`|Composition-root glue called from `cmd/` (itself excluded from the coverage gate). Only the `Load()` error early-return is uncovered; startup is exercised by the boot-check CI.|
 
 > Do **not** add contrived failure-injection tests just to color these lines. If one of
@@ -331,6 +291,6 @@ Config is the one place that reads the process environment and the filesystem, s
 - **Env / CWD mutation is serial by necessity** — subjects that call `t.Setenv` / `t.Chdir` (config loading and the test-support helpers such as `EnsureRepoRootAndEnv`) cannot call `t.Parallel()`. Mark them `//nolint:paralleltest` with the one-line reason, per `docs/testing-conventions.md` §3. Do not work around this by mutating `os.Environ` directly.
 - **Loading precedence** — when a value can come from more than one source, assert which one wins, not merely that a value was produced.
 - **The embedded env file is checked against `envspec.go`, not transcribed** — an `.env` file is data that nothing compiles against, so a variable declared without an `envDefault` yet absent from the file and a key left stranded by a rename are both invisible to a behavior test. `TestEmbeddedEnvConsistency` derives the key set from `Loader`'s struct tags by reflection and asserts **key presence** against the parsed file in both directions. Derive that set — a hand-written key list is a copy of the file it is meant to check, and drifts along with it.
-- **Value drift is caught per key, not in bulk** — values cannot be compared wholesale, because the expectations in `config_testing_mock.go` are deliberately distinct sentinels (`APP_NAME` is the sentinel `TestApp`, never the value the embedded file carries) so that a test proves *which* key it read. Pin a value one key at a time, and only where the expectation is meant to mirror the file — `OBS_TARGET_STATUS_CODES` alone today; every other key can still drift undetected. The scope is the embedded file only, which is `env/.env` locally and `env/.env.ci` under `make materialize-env`; the deploy files (`dev` / `stg` / `prd`) hold different values by design and never become the embedded file under test. Whether such a difference is that design or a propagation miss is not this package's question — it is settled across the whole env file family by `TestEnvTargetStatusCodesPolicy` in `internal/architest`, against the per-environment policy documented in `env/README.md`.
+- **Value drift is caught per key, not in bulk** — values cannot be compared wholesale, because the expectations in `config_testing_fixtures.go` are deliberately distinct sentinels (`APP_NAME` is the sentinel `TestApp`, never the value the embedded file carries) so that a test proves *which* key it read. Pin a value one key at a time, and only where the expectation is meant to mirror the file — `OBS_TARGET_STATUS_CODES` alone today; every other key can still drift undetected. The scope is the embedded file only, which is `env/.env` locally and `env/.env.ci` under `make materialize-env`; the deploy files (`dev` / `stg` / `prd`) hold different values by design and never become the embedded file under test. Whether such a difference is that design or a propagation miss is not this package's question — it is settled across the whole env file family by `TestEnvTargetStatusCodesPolicy` in `internal/architest`, against the per-environment policy documented in `env/README.md`.
 - **The embedded env's provenance is captured, not merely loaded** — `Load` records the embedded `APP_ENV` into `embeddedAppEnv` *before* the runtime-env merge, and the production-mode provenance guard reads that captured value rather than the effective one. Assert the capture with a conflicting runtime `APP_ENV` in place and derive the expectation from the embedded file; a test that reads back the loaded value cannot distinguish the baked-in provenance from the injected one, which is the only thing the guard exists to tell apart.
-- **Test doubles are the ones this package ships** — other layers consume `MockConfigForTest(t)` and the `Set*(t, …)` setters rather than constructing a `Config` by hand; the setters restore via `t.Cleanup`, and that restoration is itself part of the contract to assert. See [Test Support](#test-support) for the inventory — do not duplicate it here.
+- **Test doubles are the ones this package ships** — other layers consume `MockConfigForTest(t, edits...)` rather than constructing a `Config` by hand. A value is given before the `Config` is built, and nothing rewrites it afterwards; `TestConfigHasNoSetter` in `internal/architest` keeps setters from coming back, and `TestMockConfigIsConfinedToTestSupport` keeps the helper to files that import `testing`. See [Test Support](#test-support) for the inventory — do not duplicate it here.

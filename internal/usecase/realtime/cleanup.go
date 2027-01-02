@@ -32,10 +32,11 @@ type SweepResult struct {
 }
 
 // OrphanSweeper は、死んだ instance が残した受信先を回収する seam です。回収は引き受けを条件付きで
-// 取った主体だけが行い、同時に走った掃除役のうち 1 つだけが 1 つの instance を回収します（ADR-0073）。
+// 取った主体だけが行い、同時に走った掃除役のうち 1 つだけが 1 つの instance を回収します（ADR-0077）。
 type OrphanSweeper interface {
 	// Sweep は、回収できる lease をすべて処理して内訳を返します。1 件の失敗では止まらず、
-	// 最後にまとめて返します。
+	// 最後にまとめて返します。次の lease に進む前に ctx が終わっていれば、残りには手を付けずに、
+	// 取り消しなら apperror.ErrCanceled、期限切れなら apperror.ErrUnavailable を加えて返し、その分は Detected にだけ数えます。
 	Sweep(ctx context.Context) (SweepResult, error)
 }
 
@@ -60,15 +61,14 @@ func NewOrphanSweeper(
 
 // Sweep は、期限切れが安全余裕を過ぎた lease を引き受けてから、受信先を片付け、lease を閉じます。
 // 順序が固定なのは、lease が受信先を辿る唯一の索引だからです。先に lease を閉じると、片付けに失敗した
-// 受信先を誰も見つけられなくなります（docs/design/realtime-delivery.md §2.5 / ADR-0073）。
+// 受信先を誰も見つけられなくなります（docs/design/realtime-delivery.md §2.5 / ADR-0077）。
 func (s *orphanSweeper) Sweep(ctx context.Context) (SweepResult, error) {
 	ctx, endSpan := s.tracer.Start(ctx)
 	defer endSpan()
 
-	now := s.clock.Now()
 	// 期限切れからさらに安全余裕を過ぎたものだけを対象にする。引き受けと閉じるときの条件式にも
-	// 同じ時刻を渡し、列挙と条件判定が別の基準を使わないようにする。
-	cutoff := now.Add(-LeaseCleanupMargin)
+	// 同じ締切を渡し、列挙と条件判定が別の基準を使わないようにする。
+	cutoff := s.clock.Now().Add(-LeaseCleanupMargin)
 
 	leases, err := s.leases.ListExpired(ctx, cutoff)
 	if err != nil {
@@ -79,7 +79,13 @@ func (s *orphanSweeper) Sweep(ctx context.Context) (SweepResult, error) {
 
 	var errs []error
 	for _, lease := range leases {
-		if err := s.sweepOne(ctx, lease.InstanceID, now, cutoff, &result); err != nil {
+		if err := ctx.Err(); err != nil {
+			errs = append(errs, interrupted(err))
+
+			break
+		}
+
+		if err := s.sweepOne(ctx, lease.InstanceID, cutoff, &result); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -87,10 +93,11 @@ func (s *orphanSweeper) Sweep(ctx context.Context) (SweepResult, error) {
 	return result, xerrors.Join(errs...)
 }
 
-// sweepOne は、1 つの instance を引き受けから lease の削除まで処理し、内訳を result へ加算します。
 func (s *orphanSweeper) sweepOne(
-	ctx context.Context, id rt.InstanceID, now, cutoff time.Time, result *SweepResult,
+	ctx context.Context, id rt.InstanceID, cutoff time.Time, result *SweepResult,
 ) error {
+	now := s.clock.Now()
+
 	claimed, err := s.leases.AcquireCleanup(ctx, rt.CleanupClaim{
 		InstanceID:    id,
 		Owner:         s.owner,

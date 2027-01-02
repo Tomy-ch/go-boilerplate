@@ -8,6 +8,7 @@ import (
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/controller/ctxhelper"
 	"go-boilerplate/internal/controller/handler/testkit/testassert"
+	"go-boilerplate/internal/controller/handler/testkit/testauth"
 	"go-boilerplate/internal/controller/handler/v1/carts/merge/gen"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/boundary/auth"
@@ -25,19 +26,6 @@ import (
 
 // testSessionToken は、ヘッダで受け取る引き継ぎ元のトークンのサンプル値。
 const testSessionToken = "abcdefghijklmnopqrstuvwxyz0123456789-_ABCDE"
-
-// authnContext は、内部ユーザー ID を解決済みの認証コンテキストを返すテストヘルパーです。
-func authnContext(t *testing.T, userID uuid.UUID) context.Context {
-	t.Helper()
-	ctx := ctxhelper.WithAuthn(context.Background())
-	authn, err := auth.New("subject", "issuer", nil, nil)
-	require.NoError(t, err)
-
-	resolved, err := authn.WithUserID(userID)
-	require.NoError(t, err)
-	require.True(t, ctxhelper.SetAuthn(ctx, *resolved))
-	return ctx
-}
 
 // newMergeRequest は、引き継ぎ元のトークンを載せたリクエストを組み立てるテストヘルパーです。
 func newMergeRequest() gen.PostCartsMeMergeRequestObject {
@@ -71,7 +59,7 @@ func Test_server_PostCartsMeMerge(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_cartuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			userID := uuidtestkit.NewTestFromSalt(t, "merge_h_user")
 			clamped := uuidtestkit.NewTestFromSalt(t, "merge_h_clamped")
@@ -82,7 +70,7 @@ func Test_server_PostCartsMeMerge(t *testing.T) {
 					return cartuc.MergeCartResult{Clamped: []uuid.UUID{clamped}}, nil
 				})
 
-			resp, err := s.PostCartsMeMerge(authnContext(t, userID), newMergeRequest())
+			resp, err := s.PostCartsMeMerge(testauth.MakeResolvedAuthn(context.Background(), t, "subject", userID), newMergeRequest())
 			require.NoError(t, err)
 
 			r, ok := resp.(gen.PostCartsMeMerge200JSONResponse)
@@ -102,7 +90,7 @@ func Test_server_PostCartsMeMerge(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			uc := mock_cartuc.NewMockUsecase(ctrl)
 			uc.EXPECT().MergeOnLogin(gomock.Any(), gomock.Any()).Times(0)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			_, err := s.PostCartsMeMerge(context.Background(), newMergeRequest())
 
@@ -115,7 +103,7 @@ func Test_server_PostCartsMeMerge(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			uc := mock_cartuc.NewMockUsecase(ctrl)
 			uc.EXPECT().MergeOnLogin(gomock.Any(), gomock.Any()).Times(0)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			ctx := ctxhelper.WithAuthn(context.Background())
 			authn, err := auth.New("subject", "issuer", nil, nil)
@@ -132,13 +120,13 @@ func Test_server_PostCartsMeMerge(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_cartuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			uc.EXPECT().MergeOnLogin(gomock.Any(), gomock.Any()).
 				Return(cartuc.MergeCartResult{}, apperror.ErrInternal)
 
 			userID := uuidtestkit.NewTestFromSalt(t, "merge_h_err")
-			_, err := s.PostCartsMeMerge(authnContext(t, userID), newMergeRequest())
+			_, err := s.PostCartsMeMerge(testauth.MakeResolvedAuthn(context.Background(), t, "subject", userID), newMergeRequest())
 
 			require.ErrorIs(t, err, apperror.ErrInternal)
 		})

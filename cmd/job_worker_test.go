@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go-boilerplate/internal/config"
 	"go-boilerplate/pkg/xerrors"
 )
 
@@ -159,6 +162,50 @@ func Test_newWorkerCommand(t *testing.T) {
 			_, err := executeCLICommand(t, workerCommandWithoutStart(t), "archive-worker", "--", "--unused")
 			require.ErrorContains(t, err, "arg(s)")
 		})
+	})
+}
+
+func Test_runJobCommand(t *testing.T) {
+	t.Run("異常系", func(t *testing.T) {
+		t.Run("設定が壊れていると、読み込みのエラーを包まずに返す", func(t *testing.T) {
+			restoreEnvAfterTest(t)
+			t.Setenv("APP_SHUTDOWN_TIMEOUT", "not-a-duration")
+
+			requireConfigLoadError(t, runJobCommand(t.Context(), "no-job", nil, 0))
+		})
+	})
+}
+
+func Test_runWorkerCommand(t *testing.T) {
+	t.Run("異常系", func(t *testing.T) {
+		t.Run("設定が壊れていると、読み込みのエラーを包まずに返す", func(t *testing.T) {
+			restoreEnvAfterTest(t)
+			t.Setenv("APP_SHUTDOWN_TIMEOUT", "not-a-duration")
+
+			requireConfigLoadError(t, runWorkerCommand(t.Context(), "no-worker"))
+		})
+	})
+}
+
+func requireConfigLoadError(t *testing.T, err error) {
+	t.Helper()
+
+	_, want := config.SetUpConfig()
+	require.ErrorIs(t, want, config.ErrFailedToParseConfig)
+	require.EqualError(t, err, want.Error())
+}
+
+func restoreEnvAfterTest(t *testing.T) {
+	t.Helper()
+
+	snapshot := os.Environ()
+	t.Cleanup(func() {
+		os.Clearenv()
+		for _, kv := range snapshot {
+			k, v, _ := strings.Cut(kv, "=")
+			//nolint:usetesting // テスト後の環境変数一括復元のため t.Setenv は使用できない
+			_ = os.Setenv(k, v)
+		}
 	})
 }
 

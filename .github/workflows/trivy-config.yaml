@@ -87,7 +87,6 @@ jobs:
             dl.google.com
             go.dev
             golang.org
-            downloads.sqlc.dev
             nodejs.org
             registry.npmjs.org
             get.pnpm.io
@@ -100,12 +99,15 @@ jobs:
             api.npmjs.org
             api.osv.dev
             npm.jsr.io
+            endevco.github.io
             mirror.gcr.io
             ghcr.io
             pkg-containers.githubusercontent.com
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_COMMITTER_EMAIL: ci@example.invalid
         with:
           persist-credentials: false
 
@@ -136,6 +138,7 @@ jobs:
           ' trivy-config.json)
 
           echo "count=${COUNT}" >> "$GITHUB_OUTPUT"
+          jq -n --argjson count "${COUNT}" '{count: $count}' > scan-result.json
 
           if [ "$COUNT" -eq 0 ]; then
             echo "title=## ✅ Config Scan: PASS (no HIGH+ misconfiguration)" >> "$GITHUB_OUTPUT"
@@ -160,6 +163,7 @@ jobs:
           path: |
             trivy-config.json
             trivy-config-summary.md
+            scan-result.json
 
       - name: Comment Trivy config result on PR
         if: always() && github.event_name == 'pull_request'

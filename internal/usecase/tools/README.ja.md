@@ -10,7 +10,7 @@
 |`search/`|検索キーワードのトークン化（分割、重複排除、上限制限）|[README](search/README.ja.md)|
 |`money/`|マネー計算（最小単位整数・レート適用 half-up）|[README](money/README.ja.md)|
 |`timewindow/`|注文日時の半開区間 `[After, Before)` と空区間の規則|[README](timewindow/README.md)|
-|`datetime/`|外へ出す時刻のワイヤ表現（UTC・RFC 3339 ナノ秒）|[README](datetime/README.ja.md)|
+|`datetime/`|外へ出す時刻のワイヤ表現（UTC・RFC 3339 ナノ秒）と、受け取る時刻の精度（マイクロ秒）|[README](datetime/README.ja.md)|
 
 ## 設計方針
 

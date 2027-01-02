@@ -387,12 +387,16 @@ func Test_workBeforePR(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("負の区間は0とみなす", func(t *testing.T) {
+		t.Run("前後した打刻を含む窓は比較できない", func(t *testing.T) {
 			t.Parallel()
 
-			got, ok := workBeforePR([]issue.Phase{{From: "openedAt", To: "prOpenedAt", Sec: -500}})
+			got, ok := workBeforePR([]issue.Phase{
+				{From: "openedAt", To: "commitAt", Sec: 20},
+				{From: "commitAt", To: "reviewStartedAt", Sec: -10},
+				{From: "reviewStartedAt", To: "prOpenedAt", Sec: 20},
+			})
 
-			assert.True(t, ok)
+			assert.False(t, ok)
 			assert.Zero(t, got)
 		})
 
@@ -404,6 +408,19 @@ func Test_workBeforePR(t *testing.T) {
 			assert.False(t, ok)
 		})
 	})
+}
+
+func TestReport_CountWorkers(t *testing.T) {
+	t.Parallel()
+	r := Report{Period: report.Period{From: 100, To: 200}}
+	r.CountWorkers(map[string]issue.Observation{
+		"w1": {ClosedAt: new(int64(150)), ToolCalls: new(2), ToolFailures: new(1), Interrupts: new(1)},
+		"w2": {ClosedAt: new(int64(200))},
+		"w3": {ClosedAt: new(int64(201)), ToolCalls: new(9)},
+		"w4": {},
+	})
+
+	assert.Equal(t, &WorkerTotals{Windows: 2, Measured: 1, ToolCalls: 2, Failures: 1, Interrupts: 1}, r.Workers)
 }
 
 func Test_failureRate(t *testing.T) {
@@ -465,6 +482,11 @@ func Test_feedback_mergeWait(t *testing.T) {
 		t.Run("mergeされていなければnilを返す", func(t *testing.T) {
 			t.Parallel()
 			assert.Nil(t, feedback{pull: &PullRequest{CreatedAt: 100}}.mergeWait())
+		})
+
+		t.Run("作成より前のmerge時刻ではnilを返す", func(t *testing.T) {
+			t.Parallel()
+			assert.Nil(t, feedback{pull: &PullRequest{CreatedAt: 100, MergedAt: new(int64(99))}}.mergeWait())
 		})
 	})
 }

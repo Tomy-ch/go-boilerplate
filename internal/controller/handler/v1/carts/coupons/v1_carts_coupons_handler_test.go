@@ -7,10 +7,9 @@ import (
 	"time"
 
 	"go-boilerplate/internal/apperror"
-	"go-boilerplate/internal/controller/ctxhelper"
+	"go-boilerplate/internal/controller/handler/testkit/testauth"
 	"go-boilerplate/internal/controller/handler/v1/carts/coupons/gen"
 	"go-boilerplate/internal/observability"
-	"go-boilerplate/internal/usecase/boundary/auth"
 	couponuc "go-boilerplate/internal/usecase/coupon"
 	mock_couponuc "go-boilerplate/internal/usecase/coupon/mock"
 	"go-boilerplate/pkg/decimal"
@@ -27,25 +26,11 @@ var (
 	testIssuedAt  = time.Date(2026, time.September, 1, 0, 0, 0, 0, time.UTC)
 )
 
-// authnContext は、内部ユーザー ID を解決済みの認証コンテキストを返すテストヘルパーです。
-func authnContext(t *testing.T) context.Context {
-	t.Helper()
-	ctx := ctxhelper.WithAuthn(context.Background())
-	authn, err := auth.New("subject", "issuer", nil, nil)
-	require.NoError(t, err)
-
-	resolved, err := authn.WithUserID(uuidtestkit.NewTestFromSalt(t, "coupons_user"))
-	require.NoError(t, err)
-	require.True(t, ctxhelper.SetAuthn(ctx, *resolved))
-
-	return ctx
-}
-
 func newServer(t *testing.T) (*server, *mock_couponuc.MockUsecase) {
 	t.Helper()
 	uc := mock_couponuc.NewMockUsecase(gomock.NewController(t))
 
-	return &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}, uc
+	return &server{uc: uc}, uc
 }
 
 // newCouponView は、カテゴリ限定の定率クーポンのビューを組み立てます。
@@ -96,7 +81,10 @@ func Test_server_GetCartsMeCoupons(t *testing.T) {
 				ListApplicableToMyCart(gomock.Any(), gomock.Any()).
 				Return([]couponuc.CartCouponView{{Coupon: view, DiscountAmount: 332}}, nil)
 
-			resp, err := s.GetCartsMeCoupons(authnContext(t), gen.GetCartsMeCouponsRequestObject{})
+			resp, err := s.GetCartsMeCoupons(
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "coupons_user")),
+				gen.GetCartsMeCouponsRequestObject{},
+			)
 			require.NoError(t, err)
 
 			actual, ok := resp.(gen.GetCartsMeCoupons200JSONResponse)
@@ -112,7 +100,10 @@ func Test_server_GetCartsMeCoupons(t *testing.T) {
 			s, uc := newServer(t)
 			uc.EXPECT().ListApplicableToMyCart(gomock.Any(), gomock.Any()).Return([]couponuc.CartCouponView{}, nil)
 
-			resp, err := s.GetCartsMeCoupons(authnContext(t), gen.GetCartsMeCouponsRequestObject{})
+			resp, err := s.GetCartsMeCoupons(
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "coupons_user")),
+				gen.GetCartsMeCouponsRequestObject{},
+			)
 			require.NoError(t, err)
 
 			actual, ok := resp.(gen.GetCartsMeCoupons200JSONResponse)
@@ -141,7 +132,10 @@ func Test_server_GetCartsMeCoupons(t *testing.T) {
 			s, uc := newServer(t)
 			uc.EXPECT().ListApplicableToMyCart(gomock.Any(), gomock.Any()).Return(nil, apperror.ErrCanceled)
 
-			resp, err := s.GetCartsMeCoupons(authnContext(t), gen.GetCartsMeCouponsRequestObject{})
+			resp, err := s.GetCartsMeCoupons(
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "coupons_user")),
+				gen.GetCartsMeCouponsRequestObject{},
+			)
 
 			assert.Nil(t, resp)
 			require.ErrorIs(t, err, apperror.ErrCanceled)
@@ -213,30 +207,15 @@ func Test_toCouponResponse(t *testing.T) {
 			require.NotNil(t, got.UsedAt)
 			assert.Equal(t, usedAt, *got.UsedAt)
 		})
-	})
-}
 
-func Test_toPrimitivePtr(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("値がある場合は生成型のポインタへ写す", func(t *testing.T) {
+		t.Run("適用範囲の対象が無ければ対象IDはnilになる", func(t *testing.T) {
 			t.Parallel()
 
-			id := uuidtestkit.NewTestFromSalt(t, "primitive")
+			view := newCouponView(t, "all_scope")
+			view.ScopeKind = "all"
+			view.ScopeTargetID = nil
 
-			got := toPrimitivePtr(&id)
-
-			require.NotNil(t, got)
-			assert.Equal(t, id.ToPrimitive(), *got)
-		})
-
-		t.Run("nilはnilのまま返す", func(t *testing.T) {
-			t.Parallel()
-
-			assert.Nil(t, toPrimitivePtr(nil))
+			assert.Nil(t, toCouponResponse(view).Scope.TargetId)
 		})
 	})
 }

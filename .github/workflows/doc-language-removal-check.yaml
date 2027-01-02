@@ -15,66 +15,16 @@ run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', 
 # `Every skill still carries its frontmatter` が検査する。
 
 on:
-  push:
-    branches:
-      - 'release/*'
-      - develop
-      - staging
-      - production
-    paths:
-      - '.github/workflows/doc-language-removal-check.yaml'
-      - 'scripts/setup/**'
-      - 'scripts/lint/**'
-      - 'scripts/lib/reporoot/**'
-      - 'scripts/package.json'
-      - 'scripts/pnpm-lock.yaml'
-      - '.makefiles/**'
-      - 'makefile'
-      - 'docs/portal/manifest.yaml'
-      - '.gitignore'
-      - '.gitleaksignore'
-      - '.graphifyignore'
-      - '.github/egress.toml'
-      - 'sonar-project.properties'
-      - '.agents/closed-loop/skill-meta.yaml'
-      - '.github/workflows/sync-versions-check.yaml'
-      - '.github/workflows/setup-scripts-check.yaml'
-      - 'scripts/docs/portal/**'
-      - 'pkg/exec/**'
-      - 'pkg/xerrors/**'
-      - 'go.mod'
-      - 'go.sum'
-      - '**/*.md'
   pull_request:
     paths:
-      - '.github/actions/setup-mise/**'
-      - 'mise.toml'
-      - 'mise.tool.toml'
+      - '.github/release/**'
       - '.github/workflows/doc-language-removal-check.yaml'
       - 'scripts/setup/**'
-      - 'scripts/lint/**'
-      - 'scripts/lib/reporoot/**'
-      - 'scripts/package.json'
-      - 'scripts/pnpm-lock.yaml'
-      - '.makefiles/**'
-      - 'makefile'
-      - 'docs/portal/manifest.yaml'
-      - '.gitignore'
-      - '.gitleaksignore'
-      - '.graphifyignore'
-      - '.github/egress.toml'
-      - 'sonar-project.properties'
-      - '.agents/closed-loop/skill-meta.yaml'
-      - '.github/workflows/sync-versions-check.yaml'
-      - '.github/workflows/setup-scripts-check.yaml'
-      - 'scripts/docs/portal/**'
-      - 'pkg/exec/**'
-      - 'pkg/xerrors/**'
-      - 'go.mod'
-      - 'go.sum'
-      - '**/*.md'
-      - '.github/settings/checks.json'
-      - 'scripts/workflow/pr-checks/**'
+      - '.makefiles/github/operation/setup-repository.mk'
+      - '.makefiles/setup/tools.mk'
+      - 'mise.toml'
+      - 'mise.tool.toml'
+      - '.github/actions/setup-mise/**'
   workflow_dispatch:
 
 permissions:
@@ -142,7 +92,6 @@ jobs:
             dl.google.com
             go.dev
             golang.org
-            downloads.sqlc.dev
             nodejs.org
             registry.npmjs.org
             get.pnpm.io
@@ -155,9 +104,12 @@ jobs:
             api.npmjs.org
             api.osv.dev
             npm.jsr.io
+            endevco.github.io
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_COMMITTER_EMAIL: ci@example.invalid
         with:
           persist-credentials: false
 
@@ -204,12 +156,18 @@ jobs:
         run: |
           set -euo pipefail
           BEFORE=$(git rev-parse HEAD)
+          WANT=$(git config user.email)
           make setup-remove-doc-language LANG_CHOICE=${{ matrix.lang }}
           if [ "$(git rev-parse HEAD)" = "${BEFORE}" ]; then
             echo "::error::撤去がコミットを積みませんでした"
             exit 1
           fi
           git log --oneline "${BEFORE}..HEAD"
+          GOT=$(git log --format=%ce "${BEFORE}..HEAD" | sort -u)
+          if [ "${GOT}" != "${WANT}" ]; then
+            echo "::error::a commit does not carry the committer email this job configured"
+            exit 1
+          fi
         shell: bash
 
       - name: No translation pair survives
@@ -237,11 +195,12 @@ jobs:
           fi
           # 改行込みで渡っても壊れないよう空白へ均してから配列にする。
           read -ra EXCLUDES <<< "$(tr '\n' ' ' <<< "${GENERATED_EXCLUDES}")"
-          LEFTOVER=$(git grep -nE '(//|#|%%|<!--) ?doc-pair:(begin|end|line|replace-)' -- . \
-            "${EXCLUDES[@]}" || true)
-          if [ -n "${LEFTOVER}" ]; then
+          if git grep -nE '(//|#|%%|<!--) ?doc-pair:(begin|end|line|replace-)' -- . \
+            "${EXCLUDES[@]}"; then
             echo "::error::言語選択のマーカーが解決されずに残っています"
-            echo "${LEFTOVER}"
+            exit 1
+          elif [ $? -ne 1 ]; then
+            echo "::error::The search failed, so leftovers could not be ruled out"
             exit 1
           fi
           PORTAL_DOCS_DIR="$RUNNER_TEMP/lang-fold-preview" make gen-portal-docs-ci
@@ -273,18 +232,20 @@ jobs:
           set -euo pipefail
           # 改行込みで渡っても壊れないよう空白へ均してから配列にする。
           read -ra EXCLUDES <<< "$(tr '\n' ' ' <<< "${GENERATED_EXCLUDES}")"
-          LEFTOVER=$(git grep -nE 'setup-remove-doc-language|remove-doc-language|LANG_CHOICE' -- . \
-            ':!docs/adr' "${EXCLUDES[@]}" || true)
-          if [ -n "${LEFTOVER}" ]; then
+          if git grep -nE 'setup-remove-doc-language|remove-doc-language|LANG_CHOICE' -- . \
+            ':!docs/adr' "${EXCLUDES[@]}"; then
             echo "::error::自消滅したツールへの言及が残っています"
-            echo "${LEFTOVER}"
+            exit 1
+          elif [ $? -ne 1 ]; then
+            echo "::error::The search failed, so leftovers could not be ruled out"
             exit 1
           fi
-          LEFTOVER=$(git grep -nE '(//|#|%%|<!--) ?lang-choice:(begin|end|line|replace-)' -- . \
-            "${EXCLUDES[@]}" || true)
-          if [ -n "${LEFTOVER}" ]; then
+          if git grep -nE '(//|#|%%|<!--) ?lang-choice:(begin|end|line|replace-)' -- . \
+            "${EXCLUDES[@]}"; then
             echo "::error::ツールに紐づくマーカーが解決されずに残っています"
-            echo "${LEFTOVER}"
+            exit 1
+          elif [ $? -ne 1 ]; then
+            echo "::error::The search failed, so leftovers could not be ruled out"
             exit 1
           fi
           echo "retire: nothing declares the tool"
@@ -340,7 +301,7 @@ jobs:
           make gen-portal-docs-ci
           make gen-portal-build-ci
           grep -F "<html lang=\"${EXPECTED}\">" "${PORTAL_DOCS_DIR}/portal/index.html"
-          FOUND=$({ grep -oF '<section id="ja" lang="ja">' "${PORTAL_DOCS_DIR}/portal/index.html" || true; } | wc -l | tr -d ' ')
+          FOUND=$({ grep -oF '<section id="ja" lang="ja">' "${PORTAL_DOCS_DIR}/portal/index.html" || [ $? -eq 1 ]; } | wc -l | tr -d ' ')
           if [ "${FOUND}" != "${JAPANESE_SECTIONS}" ]; then
             echo "::error::expected ${JAPANESE_SECTIONS} Japanese section(s) in the index, found ${FOUND}"
             exit 1

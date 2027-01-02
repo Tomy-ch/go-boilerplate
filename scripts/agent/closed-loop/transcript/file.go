@@ -1,28 +1,17 @@
 package transcript
 
 import (
-	"bytes"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"syscall"
 
-	"github.com/klauspost/compress/zstd"
-
 	"go-boilerplate/pkg/xerrors"
+	"go-boilerplate/scripts/agent/closed-loop/zstdlog"
 )
 
-const (
-	compressedSuffix = ".zst"
-	// expandedLimit は、圧縮された記録を展開する大きさの上限です。
-	expandedLimit = 512 << 20
-)
-
-var (
-	errNotRegular = xerrors.New("セッションの記録が、リンクを含まないパスの通常ファイルではありません")
-	errTooLarge   = xerrors.New("展開したセッションの記録が大きすぎます")
-)
+var errNotRegular = xerrors.New("セッションの記録が、リンクを含まないパスの通常ファイルではありません")
 
 // readFirst は、files のうち最初に存在するものを読みます。存在するのに読めなければ、次を試さずに失敗します。
 func readFirst(files []string) (string, error) {
@@ -50,8 +39,8 @@ func readRegular(file string) (string, error) {
 		return "", err
 	}
 
-	if filepath.Ext(file) == compressedSuffix {
-		return expand(f, expandedLimit)
+	if filepath.Ext(file) == zstdlog.Suffix {
+		return zstdlog.Expand(f)
 	}
 
 	content, err := io.ReadAll(f)
@@ -81,27 +70,4 @@ func verify(f *os.File, file string) error {
 	}
 
 	return nil
-}
-
-// expand は、zstd の r を展開します。limit バイトを超えれば失敗します。
-func expand(r io.Reader, limit int64) (string, error) {
-	decoder, err := zstd.NewReader(r, zstd.WithDecoderConcurrency(1))
-	if err != nil {
-		return "", err
-	}
-
-	defer decoder.Close()
-
-	var content bytes.Buffer
-
-	size, err := io.Copy(&content, io.LimitReader(decoder, limit+1))
-	if err != nil {
-		return "", err
-	}
-
-	if size > limit {
-		return "", errTooLarge
-	}
-
-	return content.String(), nil
 }

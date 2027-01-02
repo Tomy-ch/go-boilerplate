@@ -9,6 +9,7 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/controller/ctxhelper"
+	"go-boilerplate/internal/controller/handler/testkit/testauth"
 	"go-boilerplate/internal/controller/handler/v1/purchases/detail/gen"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/boundary/auth"
@@ -17,7 +18,6 @@ import (
 	"go-boilerplate/pkg/decimal"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
 	"go-boilerplate/pkg/safecast"
-	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 
 	"github.com/labstack/echo/v5"
@@ -25,19 +25,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 )
-
-// authnContext は、内部ユーザー ID を解決済みの認証コンテキストを返すテストヘルパーです。
-func authnContext(t *testing.T, userID uuid.UUID) context.Context {
-	t.Helper()
-	ctx := ctxhelper.WithAuthn(context.Background())
-	authn, err := auth.New("subject", "issuer", nil, nil)
-	require.NoError(t, err)
-
-	resolved, err := authn.WithUserID(userID)
-	require.NoError(t, err)
-	require.True(t, ctxhelper.SetAuthn(ctx, *resolved))
-	return ctx
-}
 
 // detailViewFixture は、購入詳細ビューを生成するテストヘルパーです。
 func detailViewFixture(t *testing.T) purchaseuc.PurchaseGetDetailView {
@@ -88,7 +75,7 @@ func Test_server_GetPurchasesDetail(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_purchaseuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			userID := uuidtestkit.NewTestFromSalt(t, "hd_user")
 			const purchaseCode = "hd-code"
@@ -102,9 +89,12 @@ func Test_server_GetPurchasesDetail(t *testing.T) {
 					return view, nil
 				})
 
-			resp, err := s.GetPurchasesDetail(authnContext(t, userID), gen.GetPurchasesDetailRequestObject{
-				PurchaseCode: purchaseCode,
-			})
+			resp, err := s.GetPurchasesDetail(
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", userID),
+				gen.GetPurchasesDetailRequestObject{
+					PurchaseCode: purchaseCode,
+				},
+			)
 			require.NoError(t, err)
 
 			r, ok := resp.(gen.GetPurchasesDetail200JSONResponse)
@@ -124,7 +114,7 @@ func Test_server_GetPurchasesDetail(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_purchaseuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			_, err := s.GetPurchasesDetail(context.Background(), gen.GetPurchasesDetailRequestObject{
 				PurchaseCode: "hd-code-noauth",
@@ -137,15 +127,18 @@ func Test_server_GetPurchasesDetail(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_purchaseuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			uc.EXPECT().GetPurchaseDetail(gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(purchaseuc.PurchaseGetDetailView{}, apperror.ErrNotFound)
 
 			userID := uuidtestkit.NewTestFromSalt(t, "hd_user_err")
-			_, err := s.GetPurchasesDetail(authnContext(t, userID), gen.GetPurchasesDetailRequestObject{
-				PurchaseCode: "hd-code-err",
-			})
+			_, err := s.GetPurchasesDetail(
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", userID),
+				gen.GetPurchasesDetailRequestObject{
+					PurchaseCode: "hd-code-err",
+				},
+			)
 			require.ErrorIs(t, err, apperror.ErrNotFound)
 		})
 
@@ -154,16 +147,19 @@ func Test_server_GetPurchasesDetail(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_purchaseuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			view := detailViewFixture(t)
 			view.Details[0].Quantity = math.MaxInt32 + 1
 			uc.EXPECT().GetPurchaseDetail(gomock.Any(), gomock.Any(), gomock.Any()).Return(view, nil)
 
 			userID := uuidtestkit.NewTestFromSalt(t, "hd_user_overflow")
-			_, err := s.GetPurchasesDetail(authnContext(t, userID), gen.GetPurchasesDetailRequestObject{
-				PurchaseCode: "hd-code-overflow",
-			})
+			_, err := s.GetPurchasesDetail(
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", userID),
+				gen.GetPurchasesDetailRequestObject{
+					PurchaseCode: "hd-code-overflow",
+				},
+			)
 			require.ErrorIs(t, err, safecast.ErrOverflow)
 		})
 	})
@@ -207,10 +203,11 @@ func Test_toPurchaseGetDetailResponse(t *testing.T) {
 			view := detailViewFixture(t)
 			view.DiscountAmount = 16000
 			view.AppliedCoupon = &purchaseuc.AppliedCouponView{
-				ID:            couponID,
-				DiscountKind:  "rate",
-				DiscountValue: decimaltestkit.MustParse(t, "0.10"),
-				ScopeKind:     "all",
+				ID:                couponID,
+				DiscountKind:      "rate",
+				DiscountValue:     decimaltestkit.MustParse(t, "0.10"),
+				DiscountMaxAmount: new(int64(17000)),
+				ScopeKind:         "all",
 			}
 
 			r, err := toPurchaseGetDetailResponse(view)
@@ -220,6 +217,7 @@ func Test_toPurchaseGetDetailResponse(t *testing.T) {
 			require.NotNil(t, r.AppliedCoupon)
 			assert.Equal(t, couponID.ToPrimitive(), r.AppliedCoupon.Id)
 			assert.Equal(t, gen.CouponDiscountKind("rate"), r.AppliedCoupon.Discount.Kind)
+			assert.Equal(t, new(int64(17000)), r.AppliedCoupon.Discount.MaxAmount)
 			assert.Equal(t, gen.CouponScopeKind("all"), r.AppliedCoupon.Scope.Kind)
 		})
 
@@ -267,11 +265,12 @@ func Test_toAppliedCouponResponse(t *testing.T) {
 			require.NoError(t, err)
 			target := uuidtestkit.NewTestFromSalt(t, "applied_category")
 			view := &purchaseuc.AppliedCouponView{
-				ID:            uuidtestkit.NewTestFromSalt(t, "applied_coupon"),
-				DiscountKind:  "rate",
-				DiscountValue: value,
-				ScopeKind:     "category",
-				ScopeTargetID: &target,
+				ID:                uuidtestkit.NewTestFromSalt(t, "applied_coupon"),
+				DiscountKind:      "rate",
+				DiscountValue:     value,
+				DiscountMaxAmount: new(int64(2000)),
+				ScopeKind:         "category",
+				ScopeTargetID:     &target,
 			}
 
 			got := toAppliedCouponResponse(view)
@@ -280,12 +279,13 @@ func Test_toAppliedCouponResponse(t *testing.T) {
 			assert.Equal(t, view.ID.ToPrimitive(), got.Id)
 			assert.Equal(t, gen.CouponDiscountKind("rate"), got.Discount.Kind)
 			assert.Equal(t, "0.1", got.Discount.Value)
+			assert.Equal(t, new(int64(2000)), got.Discount.MaxAmount)
 			assert.Equal(t, gen.CouponScopeKind("category"), got.Scope.Kind)
 			require.NotNil(t, got.Scope.TargetId)
 			assert.Equal(t, target.ToPrimitive(), *got.Scope.TargetId)
 		})
 
-		t.Run("全体の適用範囲は対象IDをnilで返す", func(t *testing.T) {
+		t.Run("上限の無い値引きと全体の適用範囲は、上限と対象IDをnilで返す", func(t *testing.T) {
 			t.Parallel()
 
 			value, err := decimal.Parse("5")
@@ -300,6 +300,7 @@ func Test_toAppliedCouponResponse(t *testing.T) {
 			got := toAppliedCouponResponse(view)
 
 			require.NotNil(t, got)
+			assert.Nil(t, got.Discount.MaxAmount)
 			assert.Nil(t, got.Scope.TargetId)
 		})
 

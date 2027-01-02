@@ -13,7 +13,6 @@ import (
 	"go-boilerplate/internal/usecase/boundary/auth"
 	productuc "go-boilerplate/internal/usecase/product"
 	mock_product "go-boilerplate/internal/usecase/product/mock"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/safecast"
 	"go-boilerplate/pkg/uuid"
 
@@ -68,14 +67,14 @@ func Test_server_GetProductsCount(t *testing.T) {
 					return productuc.ProductCountView{Count: 4}, nil
 				},
 			)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: mockUC}
+			s := &server{uc: mockUC}
 
 			resp, err := s.GetProductsCount(context.Background(), gen.GetProductsCountRequestObject{
 				Params: gen.GetProductsCountParams{
-					CategoryId: ptr.To(categoryID.ToPrimitive()), StatusId: ptr.To(statusID.ToPrimitive()),
-					Keyword:  ptr.To("phone"),
-					MinPrice: ptr.To("10.50"), MaxPrice: ptr.To("99.99"),
-					MinQuantity: ptr.To[int32](2), MaxQuantity: ptr.To[int32](20),
+					CategoryId: new(categoryID.ToPrimitive()), StatusId: new(statusID.ToPrimitive()),
+					Keyword:  new("phone"),
+					MinPrice: new("10.50"), MaxPrice: new("99.99"),
+					MinQuantity: new(int32(2)), MaxQuantity: new(int32(20)),
 				},
 			})
 
@@ -93,10 +92,12 @@ func Test_server_GetProductsCount(t *testing.T) {
 				func(_ context.Context, _ *auth.Authn, params productuc.CountProductsParams) (productuc.ProductCountView, error) {
 					assert.Equal(t, []int16{1, 2}, params.CategoryCodes)
 					assert.Equal(t, []int16{7}, params.StatusCodes)
+					assert.Nil(t, params.CategoryID)
+					assert.Nil(t, params.StatusID)
 					return productuc.ProductCountView{Count: 3}, nil
 				},
 			)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: mockUC}
+			s := &server{uc: mockUC}
 			categoryCodes := gen.CategoryCodesParam{1, 2}
 			statusCodes := gen.StatusCodesParam{7}
 
@@ -114,11 +115,10 @@ func Test_server_GetProductsCount(t *testing.T) {
 		t.Run("categoryCodesがint16の範囲を超える場合、ErrOverflowを返す", func(t *testing.T) {
 			t.Parallel()
 
-			// spec の maximum が先に弾くため通常は到達しないが、spec を迂回した呼び出しでは
-			// 切り捨てずに落ちることがこの経路の契約。
+			// spec の maximum が先に弾くため通常は到達しない。
 			mockUC := mock_product.NewMockUsecase(gomock.NewController(t))
 			mockUC.EXPECT().CountProducts(gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: mockUC}
+			s := &server{uc: mockUC}
 			codes := gen.CategoryCodesParam{math.MaxInt16 + 1}
 
 			_, err := s.GetProductsCount(context.Background(), gen.GetProductsCountRequestObject{
@@ -132,7 +132,7 @@ func Test_server_GetProductsCount(t *testing.T) {
 
 			mockUC := mock_product.NewMockUsecase(gomock.NewController(t))
 			mockUC.EXPECT().CountProducts(gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: mockUC}
+			s := &server{uc: mockUC}
 			codes := gen.StatusCodesParam{math.MaxInt16 + 1}
 
 			_, err := s.GetProductsCount(context.Background(), gen.GetProductsCountRequestObject{
@@ -146,7 +146,7 @@ func Test_server_GetProductsCount(t *testing.T) {
 
 			mockUC := mock_product.NewMockUsecase(gomock.NewController(t))
 			mockUC.EXPECT().CountProducts(gomock.Any(), gomock.Any(), gomock.Any()).Return(productuc.ProductCountView{}, apperror.ErrInternal)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: mockUC}
+			s := &server{uc: mockUC}
 
 			resp, err := s.GetProductsCount(context.Background(), gen.GetProductsCountRequestObject{})
 

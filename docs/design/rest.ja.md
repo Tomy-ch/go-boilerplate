@@ -13,7 +13,7 @@ REST は **「request-in driving adapter」、Usecase 層への同期 HTTP 入�
 | 構成要素 | 層 | 責務 | 持たないもの |
 | --- | --- | --- | --- |
 | **HTTP サーバ**（`server.NewAppServer` / `server.NewHTTPServer`） | controller | Echo インスタンスとそれを配信する `http.Server`：read·write·idle タイムアウト / 生成 `RegisterHandlers` によるルート表 | 業務ロジック・middleware 方針 |
-| **middleware チェーン**（`httpstack/*`） | controller | 固定順の横断関心事：uri(pre) → timeout(pre) → bodyLimit(pre) → requestID → observability → recovery → cors → security → openapi → forcejson → httpredmetrics → logging → cookie | 業務ロジック |
+| **middleware チェーン**（`httpstack/*`） | controller | 固定順の横断関心事：uri(pre) → timeout(pre) → bodyLimit(pre) → requestID → observability → recovery → cors → security → httpredmetrics → openapi → forcejson → logging → cookie | 業務ロジック |
 | **handler**（`controller/handler/**`） | controller | 型付きリクエスト解釈（`StrictHandler`）→ usecase を**1 メソッド**呼ぶ → DTO → `gen` 応答へ変換 | 業務ロジック・永続化・tx |
 | **error handler**（`httpstack/errorhandler`） | controller | `apperror` / Echo / OpenAPI エラー → HTTP ステータス＋コード、統一エラーボディ | 業務方針 |
 | **usecase** | usecase | **すべての**業務ロジック・トランザクション境界・ドメインオーケストレーション・エラー方針 | HTTP・フレームワーク・表現 |
@@ -34,9 +34,12 @@ REST は **「request-in driving adapter」、Usecase 層への同期 HTTP 入�
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Building: NewApplicationCore() → fx.New (config→logging→o11y→db→infra→usecase→controller→server)
+    [*] --> Building: NewApplicationCore → fx.New (config→logging→o11y→db→infra→usecase→controller→server)
     Building --> Wired: BindHandler×N (RegisterHandlers) ＋ ApplyExtends (middleware ソート＆適用) ＋ RegisterHTTPServerHooks
     Wired --> Listening: fx OnStart → net listen port → go srv.Serve(ln)
+    Wired --> RollingBack: serve の起動フックが失敗
+    RollingBack --> [*]: 起動済みの participant、続いて fx の OnStop フック → プロセス終了（エラーがあれば返す）
+    Wired --> RollingBack: HTTP を開く前に SIGINT/SIGTERM を観測 → participant の起動を終え、HTTP は開かない
     Listening --> Serving: request → middleware チェーン → handler → 応答（常駐）
     Serving --> Listening: 応答送出
     Listening --> Draining: SIGINT/SIGTERM → RunServer の ctx.Done()
@@ -44,10 +47,10 @@ stateDiagram-v2
     Stopped --> [*]: fx OnStop 完了 → プロセス終了
 
     note right of Draining
-      stopCtx は停止開始時点から計る新規 context（稼働時間に消費されない）。
+      停止の猶予は 1 つで、RunServer がシグナルを観測した時か serve の起動フックが失敗した時の、早い方から始まり（稼働時間に消費されない）、始め直さない。HTTP を開く前にシグナルを観測したら、participant の起動を終えてから、HTTP を開かずに巻き戻す。起動の残り・巻き戻し・停止がこの猶予を分け合い、尽きると、片付けが終わる前にプロセスが終わることがある。
     end note
     note right of Building
-      メトリクスサーバは非本番モードでのみ起動（ResolveMetricsStop）。
+      メトリクスサーバは非本番モードでのみ起動（StartMetricsAndResolveStop）。
     end note
 ```
 
@@ -75,10 +78,10 @@ stateDiagram-v2
     Observability --> Recovery: 3 recovery（defer/recover → 500）
     Recovery --> CORS: 4 cors（origin / preflight）
     CORS --> Security: 5 security（HSTS, X-Frame-Options, …）
-    Security --> OpenAPI: 6 openapi（リクエストスキーマ＋認証検証）
-    OpenAPI --> ForceJSON: 7 forcejson（Content-Type）
-    ForceJSON --> HTTPREDMetrics: 8 httpredmetrics（RED メトリクス）
-    HTTPREDMetrics --> Logging: 9 logging（開始時刻＋遅延応答ログ）
+    Security --> HTTPREDMetrics: 6 httpredmetrics（RED メトリクス）
+    HTTPREDMetrics --> OpenAPI: 7 openapi（リクエストスキーマ＋認証検証）
+    OpenAPI --> ForceJSON: 8 forcejson（Content-Type）
+    ForceJSON --> Logging: 9 logging（開始時刻＋遅延応答ログ）
     Logging --> Cookie: 10 cookie（Secure/SameSite 強制）
     Cookie --> Handler: StrictHandler.<Op>
     Handler --> Usecase: 型付きリクエスト解釈 → s.uc.<Method>(ctx, …)
@@ -90,7 +93,7 @@ stateDiagram-v2
       検証/認証失敗はここで短絡 → error handler（400/401）。
     end note
     note right of Handler
-      採用 handler は NewStrictHandler に StrictMiddleware（例: 冪等性）を差す。
+      NewStrictHandler で登録する handler は、どれもそこに観測の StrictMiddleware を渡し、採用 handler はその後ろにほかのもの（例: 冪等性）を足す。
     end note
 ```
 
@@ -127,7 +130,7 @@ flowchart TD
         CMD["cmd/serve.go<br/>newServeCommand / config ＋ signals ＋ RunServer"]
     end
     subgraph cliL["internal/cli/server"]
-        CLI["server.go: RunServer / ResolveMetricsStop<br/>start → signal 待ち → graceful stop"]
+        CLI["server.go: RunServer / StartMetricsAndResolveStop<br/>start → signal 待ち → graceful stop"]
     end
     subgraph diL["internal/di"]
         DIA["server.go: NewApplicationCore / NewApplicationServer (fx.App)"]
@@ -193,8 +196,8 @@ sequenceDiagram
     participant EH as ErrorHandler
     C->>E: HTTP リクエスト
     E->>E: middleware チェーン（uri→…→cookie）, span 開始, リクエスト検証
-    E->>H: 型付き <Op>RequestObject
-    H->>H: tracer.Start, リクエスト解釈/変換
+    E->>H: controller の span 開始（StrictMiddleware）, 型付き <Op>RequestObject
+    H->>H: リクエスト解釈/変換
     H->>U: s.uc.<Method>(ctx, params)
     alt 成功
         U-->>H: DTO
@@ -232,7 +235,7 @@ flowchart LR
 | --- | --- | --- | --- |
 | ① | OpenAPI ソースにパス / operation / スキーマを定義し再 bundle | `openapi/**/*.yaml` → `openapi/openapi.gen.yaml` | 既存パス |
 | ② | サーバ interface ＋ 型を再生成 | `make gen-api` → `internal/controller/handler/<path>/gen/` | — |
-| ③ | `BindHandler(echo, tracerFactory, usecase, …)` ＋ `operationId` ごと 1 メソッド（tracer span → 解釈 → usecase → 応答）を実装 | `internal/controller/handler/<path>/*_handler.go` | `scaffold-controller`, 既存のハンドラ |
+| ③ | `BindHandler(echo, tracerFactory, usecase, …)` ＋ `operationId` ごと 1 メソッド（解釈 → usecase → 応答）を実装。観測の `StrictMiddleware` をスライスの先頭に登録する。冪等性を使うときは 2 番目に登録し、controller の span の開始より前に動くようにする | `internal/controller/handler/<path>/*_handler.go` | `scaffold-controller`, 既存のハンドラ |
 | ④ | usecase メソッドを実装（無ければ）、domain → DTO へ写像 | `internal/usecase/<feature>/` | `scaffold-usecase` |
 | ⑤ | handler を配線：`fx.Invoke(<pkg>.BindHandler)` | `internal/di/module/controller.go` | 既存の invoke |
 
@@ -247,16 +250,16 @@ flowchart LR
 | **driving adapter** | usecase 層を駆動する入口。REST（HTTP）が同期、[worker](worker.ja.md)（キュー）・[job](job.ja.md)（CLI）が兄弟。 |
 | **Echo** | HTTP フレームワーク。`server.NewAppServer()` が `*echo.Echo` を構築し、`server.NewHTTPServer(e, ServerConfig)` が timeouts を持つ `http.Server` で包む。ルートは生成コードが登録。 |
 | **ServerInterface / StrictServerInterface** | OpenAPI 生成のルート interface / その強型（request-object, response-object）版。handler は strict 版を実装。 |
-| **RegisterHandlers / NewStrictHandler** | 生成関数：Echo にルート登録 / strict handler を `StrictMiddlewareFunc` スライス（例: 冪等性）で包む。 |
-| **BindHandler** | handler パッケージのコンストラクタ：`server{}`（tracer ＋ usecase）を作り `RegisterHandlers(e, NewStrictHandler(...))` を呼ぶ。`fx.Invoke` で配線。 |
-| **handler / `server{}`** | `operationId` ごと 1 メソッドの薄い controller 型：tracer span → リクエスト解釈 → usecase 1 メソッド → DTO → `gen` 応答へ変換。 |
+| **RegisterHandlers / NewStrictHandler** | 生成関数：Echo にルート登録 / strict handler を `StrictMiddlewareFunc` スライス（観測、その後に例: 冪等性。最後のものが最も外側）で包む。 |
+| **BindHandler** | handler パッケージのコンストラクタ：`server{}`（依存）を作り、観測の `StrictMiddleware` を渡して `RegisterHandlers(e, NewStrictHandler(...))` を呼ぶ。`fx.Invoke` で配線。 |
+| **handler / `server{}`** | `operationId` ごと 1 メソッドの薄い controller 型：リクエスト解釈 → usecase 1 メソッド → DTO → `gen` 応答へ変換。 |
 | **presenter** | DTO → `gen.<Op><Status>JSONResponse` 変換。handler メソッド内にインラインで実装。 |
 | **middleware (Use) / Pre** | priority 順に適用される per-request 横断関数（`Use`）と、ルーティング前に走る `Pre`（パス正規化・リクエスト期限・ボディサイズ上限）。 |
-| **priority** | 各 middleware の `*_di.go` の整数で extension エンジンがソート（uri-pre 1, timeout-pre 2, bodyLimit-pre 3; requestID 1, observability 2, recovery 3, cors 4, security 5, openapi 6, forcejson 7, httpredmetrics 8, logging 9, cookie 10）。 |
+| **priority** | 各 middleware の `*_di.go` の整数で extension エンジンがソート（uri-pre 1, timeout-pre 2, bodyLimit-pre 3; requestID 1, observability 2, recovery 3, cors 4, security 5, httpredmetrics 6, openapi 7, forcejson 8, logging 9, cookie 10）。 |
 | **extension エンジン**（`ApplyExtends`） | `Pre`/`Use`/`SrvCfg` provider を集約し priority でソートして Echo に適用。非 middleware の構成器（IP extractor, error handler）も適用。 |
 | **error handler** | Echo に設定する `HTTPErrorHandler`。`apperror` と、ステータスを持つエラー（`echo.HTTPError` / OpenAPI 検証エラー）を統一 `HTTPErrorResponse`（status ＋ code 写像付き）へ正規化。 |
 | **apperror** | フレームワーク非依存のエラー分類。error handler が HTTP ステータスへ写像（例 `ErrConflict`→409, `ErrValidation`→422, `ErrInvalidArgument`→400）。 |
-| **graceful shutdown** | SIGINT/SIGTERM で `RunServer` が受付停止し `srv.Shutdown(stopCtx)` で in-flight を `shutdownTimeout` 内に drain（停止開始時点から計る）。 |
+| **graceful shutdown** | SIGINT/SIGTERM で、`RunServer` がアプリの停止関数を 1 つの期限（シグナルから `shutdownTimeout` 後）で呼ぶ。serve の停止フックは、先に participant を止め、その後の `srv.Shutdown` でリスナーを閉じて in-flight のリクエストを待つ。期限を過ぎると、それらが終わる前にプロセスが終わることがある。 |
 | **lifecycle / Registrar** | fx フックの seam：`RegisterHTTPServerHooks` が OnStart（listen ＋ serve）と OnStop（shutdown）を登録。 |
 | **ServerConfig** | host / port / read-header / read / write / idle タイムアウト（`SERVER_*`）。`NewHTTPServer` に注入。 |
 | **冪等性 middleware** | 採用 handler が非冪等書き込みを安全にするために差す `StrictMiddleware` スロット。[idempotency.ja.md](idempotency.ja.md) 参照。 |

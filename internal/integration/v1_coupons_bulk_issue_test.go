@@ -10,6 +10,7 @@ import (
 	"go-boilerplate/internal/apperror"
 	couponsbulkissue "go-boilerplate/internal/controller/handler/v1/coupons/bulkissue"
 	couponsbulkissuegen "go-boilerplate/internal/controller/handler/v1/coupons/bulkissue/gen"
+	domaincoupon "go-boilerplate/internal/domain/coupon"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/boundary/auth"
 	clocktest "go-boilerplate/internal/usecase/boundary/clock/testkit"
@@ -104,7 +105,9 @@ func TestV1CouponsBulkIssue_Integration(t *testing.T) {
 
 			couponsbulkissue.BindHandler(e, tf, mockUC, newIdempotencyDeps(t, 1, 1))
 
-			actual := StartServer(t, e).DoJSON(http.MethodPost, couponsBulkIssuePath, newBody(), availableAdmin(t, e, "ok-basic"))
+			reqBody := newBody()
+			reqBody.Discount.MaxAmount = new(int64(2000))
+			actual := StartServer(t, e).DoJSON(http.MethodPost, couponsBulkIssuePath, reqBody, availableAdmin(t, e, "ok-basic"))
 			assert.Equal(t, http.StatusOK, actual.StatusCode)
 			var body couponsbulkissuegen.CouponBulkIssueResponse
 			require.NoError(t, json.NewDecoder(actual.Body).Decode(&body))
@@ -115,6 +118,7 @@ func TestV1CouponsBulkIssue_Integration(t *testing.T) {
 			assert.Equal(t, int64(1204), body.IssuedCouponCount)
 			assert.Equal(t, "rate", captured.DiscountKind)
 			assert.Equal(t, "0.15", captured.DiscountValue.String())
+			assert.Equal(t, new(int64(2000)), captured.MaxAmount)
 			assert.Equal(t, "all", captured.ScopeKind)
 			assert.Nil(t, captured.ScopeTargetID)
 			assert.Equal(t, expiresAt, captured.ExpiresAt)
@@ -197,6 +201,32 @@ func TestV1CouponsBulkIssue_Integration(t *testing.T) {
 
 			actual := StartServer(t, e).DoJSON(http.MethodPost, couponsBulkIssuePath, newBody(), availableAdmin(t, e, "forbidden"))
 			AssertErrorResponse(t, actual, http.StatusConflict)
+		})
+
+		t.Run("値引きの上限の検証エラーは422を返し、応答を保存しない", func(t *testing.T) {
+			t.Parallel()
+
+			e := echo.New()
+			UseAppErrorHandler(t, e)
+			tf := observability.NewNoopTracerFactory(t)
+
+			mockUC := mock_coupon.NewMockUsecase(gomock.NewController(t))
+			mockUC.EXPECT().IssuePromotionalCoupons(gomock.Any(), gomock.Any(), gomock.Any()).
+				DoAndReturn(func(
+					_ context.Context, _ *auth.Authn, params couponuc.IssuePromotionalCouponsParams,
+				) (couponuc.IssuePromotionalCouponsView, error) {
+					assert.Equal(t, new(int64(0)), params.MaxAmount)
+
+					return couponuc.IssuePromotionalCouponsView{}, domaincoupon.ErrInvalidMaxAmount
+				})
+
+			couponsbulkissue.BindHandler(e, tf, mockUC, newIdempotencyDeps(t, 1, 0))
+
+			body := newBody()
+			body.Discount.MaxAmount = new(int64(0))
+
+			actual := StartServer(t, e).DoJSON(http.MethodPost, couponsBulkIssuePath, body, availableAdmin(t, e, "bad-max-amount"))
+			AssertErrorResponse(t, actual, http.StatusUnprocessableEntity)
 		})
 
 		t.Run("適用範囲が指す対象が存在しない場合は404を返す", func(t *testing.T) {

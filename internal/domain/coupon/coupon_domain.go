@@ -175,7 +175,7 @@ func (c *Coupon) IsHeldBy(userID uuid.UUID) bool { return c.userID == userID }
 // 最低購入金額が見るのは購入の小計で、値引き上限は丸めたあとの額に効きます
 // （根拠は docs/spec/domain/coupon.md の Behavior Methods > DiscountFor）。
 //
-// 丸めはこのメソッドでのみ行います（[Discount.Apply] は丸めません。ADR-0038 (two-scale-quantity-model)）。
+// 丸めはこのメソッドでのみ行います（[Discount.Apply] は丸めません。ADR-0041 (two-scale-quantity-model)）。
 func (c *Coupon) DiscountFor(lines []Line) (int, error) {
 	subtotal := decimal.FromInt(0)
 	eligible := decimal.FromInt(0)
@@ -217,14 +217,8 @@ func (c *Coupon) SatisfiesMinPurchase(subtotalCents int64) bool {
 // 既に使用済みなら ErrAlreadyUsed、渡された時点で失効しているなら ErrExpired、
 // 利用開始日時より前なら ErrNotYetUsable を返し、状態を変えません。
 func (c *Coupon) Redeem(now time.Time) error {
-	if c.IsUsed() {
-		return ErrAlreadyUsed
-	}
-	if c.IsExpired(now) {
-		return ErrExpired
-	}
-	if c.IsNotYetUsable(now) {
-		return ErrNotYetUsable
+	if err := c.checkRedeemable(now); err != nil {
+		return err
 	}
 
 	c.usedAt = &now
@@ -259,4 +253,22 @@ func (c *Coupon) IsExpired(now time.Time) bool { return !now.Before(c.expiresAt)
 // （区間の閉じ方は docs/spec/domain/coupon.md の Behavior Methods）。
 func (c *Coupon) IsNotYetUsable(now time.Time) bool {
 	return c.usableFrom != nil && now.Before(*c.usableFrom)
+}
+
+// IsRedeemable は、渡された時点で [Coupon.Redeem] が成功するかどうかを返します。状態は変えません。
+// 値引き額が 0 になるかどうかは見ません（[Coupon.DiscountFor] が決めます）。
+func (c *Coupon) IsRedeemable(now time.Time) bool { return c.checkRedeemable(now) == nil }
+
+func (c *Coupon) checkRedeemable(now time.Time) error {
+	if c.IsUsed() {
+		return ErrAlreadyUsed
+	}
+	if c.IsExpired(now) {
+		return ErrExpired
+	}
+	if c.IsNotYetUsable(now) {
+		return ErrNotYetUsable
+	}
+
+	return nil
 }

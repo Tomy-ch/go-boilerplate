@@ -96,7 +96,7 @@ allOf:
 2 つのエラーエンベロープ。`ErrorResponse` は base（`details` なし）で大半のエラーステータスが
 使う。`ErrorResponseWithDetails` は `details` を追加し、意図的に露出するレスポンスだけが参照する。
 どの operation が `ErrorResponseWithDetails` を参照するかが、details 露出の**エンドポイントごとの
-opt-in スイッチ**（edge で fail-closed に強制 — [ADR-0049 (error-details-opt-in-gate)](../../../docs/adr/0049-error-details-opt-in-gate.md) 参照）。
+opt-in スイッチ**（edge で fail-closed に強制 — [ADR-0052 (error-details-opt-in-gate)](../../../docs/adr/0052-error-details-opt-in-gate.md) 参照）。
 
 ```yaml
 # ErrorResponse.yaml (base)
@@ -148,7 +148,7 @@ content:
 |`Forbidden403`|403|`ErrPermissionDenied`|認証ミドルウェア|
 |`NotFound404`|404|`ErrNotFound`|リソース不在|
 |`Conflict409`|409|`ErrConflict`|`ErrAlreadyDeleted`（削除）または unique 違反 `23505`（作成・更新、例：email 重複）|
-|`PayloadTooLarge413`|413|`ErrPayloadTooLarge`|アップロードサイズ上限を超えた場合の usecase 検証|
+|`PayloadTooLarge413`|413|`ErrPayloadTooLarge`|リクエスト本文が `SERVER_BODY_LIMIT_MB` を超えた場合、またはアップロードが usecase のサイズ上限を超えた場合|
 |`UnsupportedMediaType415`|415|`ErrUnsupportedMediaType`|許可しない `Content-Type` に対する usecase 検証|
 |`UnprocessableEntity422`|422|`ErrValidation`|OpenAPI スキーマで捕まらない domain 検証（例：email 形式）|
 |`TooManyRequests429`|429|`ErrTooManyRequests`|レートリミット|
@@ -156,6 +156,8 @@ content:
 |`InternalServerError500`|500|`ErrInternal`|予期しないサーバエラー|
 |`NotImplemented501`|501|`ErrUnimplemented`|未実装オペレーション|
 |`ServiceUnavailable503`|503|`ErrUnavailable`|DB の一時障害（`40001`/`40P01`/`57014`/接続）を `pgerror` 経由|
+
+`ClientClosedRequest499` は一覧をそろえるために載せており、どの operation も宣言しません。リクエストが取り消されたことを表し、多くはクライアントの切断で起きるため、呼び出し側が受け取って扱う応答ではありません。主にログ・トレース・メトリクスで見ます。
 
 どのオペレーションからも `$ref` されていないフラグメントは `redocly bundle` がバンドルに含めないため `no-unused-components` にも掛かりません。そのステータスを返す経路ができたら、オペレーションの `responses` に `'<コード>': { $ref: ... }` を足すだけで使えます。
 

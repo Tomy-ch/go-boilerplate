@@ -120,7 +120,7 @@ The relaxation is bounded, and the bound is the plan:
 Hard-protected even during this skill (never touch, regardless of what the issue asks):
 
 - `AGENTS.md` / `CLAUDE.md`
-- Generated files: `**/*.gen.go`, `*.sql.go`, `*_mock.go`, `**/openapi.gen.yaml`, and generated content
+- Generated files: `**/*.gen.go`, `*_mock.go`, `**/openapi.gen.yaml`, and generated content
   under `docs/` (`docs/openapi/**`, `docs/coverage/**`, `docs/db-schema/**`, `docs/godoc/**`, and portal build outputs). Regenerating through a `make` target is fine;
   hand-editing is not.
 - Anything under `permissions.deny` in `.claude/settings.json`
@@ -261,7 +261,7 @@ it rather than merely mentioning it — a seam that announces an option nobody a
 and the record has already made everything downstream recoverable, so there is no case for holding
 context here.
 
-**At the PR seam, ask.** Everything after it — `make serve`, the curl transcripts, the traces, the CI
+**At the PR seam, ask.** Everything after it — `make dev-up`, the curl transcripts, the traces, the CI
 logs — is the heaviest reading left in the run, so this is where compacting pays most and where an
 unread notice costs most. The one exception is a run under standing full delegation with the user
 away: there, announce it and continue, because a question nobody is present to answer stalls the run
@@ -378,7 +378,7 @@ cat .gobp-db-slot 2>/dev/null || echo 'slot: none'
 
 A missing or malformed slot is a fact to report, not a fault to fix on the spot. Lease one with
 `make slot-acquire` immediately before DB-backed work actually begins — the first `make go-test`,
-`make serve`, or `psql` — and not before. `go mod vendor` is the same: run it when `vendor/` is absent
+`make dev-up`, or `psql` — and not before. `go mod vendor` is the same: run it when `vendor/` is absent
 and a build is imminent, not as a resume ritual.
 
 **Never acquire a slot or reinitialize a database because a session resumed.** `slot-acquire` and the
@@ -505,18 +505,17 @@ The generation make targets wrap `docker compose run … make <target>-ci`, and 
 the host with mise-installed tools. When the container runtime is unavailable, call them directly:
 
 ```bash
-make merge-dml-ci work-dir="."     # DML concatenation
-make sqlc-generate-ci              # sqlc
 make gen-bundle-oapi-ci            # OpenAPI bundle
 make gen-api-docs-ci               # docs/openapi/index.html
 cd <pkg> && mockgen -source=<f>.go -destination=mock/mock_<f>.go.gen.go -package=mock_<pkg>
 ```
 
-Only `make dump-schema` truly needs the container, and only when a migration was added.
+Only `make gen-query` truly needs the container, because it reads a database built from the migrations, and only
+when a migration was added.
 
-One trap. `merge-dml-ci` runs `go run ./cmd/`, so a Repository method added before its query exists
-deadlocks the build — stub the implementation for the duration of generation, then restore it (`cp`
-the file first). The `//go:generate` lines take the spec by a path relative to their package, so
+One trap. `make gen-query` runs `go run ./cmd/`, which compiles the Repositories, so code that uses a table or a column
+before its DAO exists stops the generation. Add the migration, run `make gen-query`, then write the Repository. If the code
+is already there, stub it for the duration of the generation, then restore it (`cp` the file first). The `//go:generate` lines take the spec by a path relative to their package, so
 `go generate` works from the host as well as inside the container:
 
 ```bash
@@ -595,7 +594,7 @@ and the issue URL.
 Exercise the real HTTP path against the running system. No mode relaxes this.
 
 ```bash
-make serve                                    # API on 8080+N, mock-auth on 2010+N
+make dev-up                                   # API on 8080+N, mock-auth on 2010+N
 
 TOKEN=$(curl -fsS -X POST http://localhost:201N/default/token \
   -d 'grant_type=password' \
@@ -648,7 +647,9 @@ status, or unverified check back to the shared procedure.
 Before asking to merge, return to `submit-pr` to recheck the Development links for the issues the PR
 fulfils and resolve any pending verification within the authorized scope. Then ask before merging. Row 5 of the stopping list puts the merge itself with the user, so green
 checks are the precondition for the question rather than the answer to it: report what CI said and
-what runtime verification found, and merge with `gh pr merge <n> --merge` once that is approved.
+what runtime verification found, and once that is approved, run `make ci-verdict PR=<n>` from a checkout of the pull
+request's base, because the command runs the code of the checkout. Merge with
+`gh pr merge <n> --merge --match-head-commit <head>` only when it passes and prints the head you reported.
 
 ## Step 9 — Close out
 
@@ -678,6 +679,24 @@ Finally, record in a PR comment any call not already visible in a commit message
 description. **Read the run record and the planning-stage sidecar, and work down both**; every
 trip-wire recorded rather than halted on lands here, and these files are the only place they all
 survive.
+
+### Temporary databases and files this run created
+
+When you create a temporary schema, database or directory for a comparison or a check, write its exact
+name and the command that created it, without any credential, in the run record at that moment. At the
+end of the run, delete an item only when all of these hold:
+
+- The run record says that this run created it. A matching name or prefix is not proof.
+- Nothing uses it any more.
+- The command names that one item. No wildcard, no prune, no force.
+
+Never delete the databases of a slot, the shared infrastructure and its volumes, anything in another
+worktree or in the user's checkout, or anything that existed before this run. When you are not sure,
+leave it and list it in the handover.
+
+This section grants no permission. A command that is denied or waits for a confirmation stays so: do not
+look for another way to do it, and list what remains. The record stops counting when the run ends; a
+later run asks before it deletes anything left behind.
 
 ## Delegating without double-asking
 

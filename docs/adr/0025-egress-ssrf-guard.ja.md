@@ -17,7 +17,7 @@ accepted
 
 本アプリケーション特有の主要な脅威ベクター：
 
-**クラウドメタデータサービス。** クラウドプロバイダーは通常`169.254.169.254`（リンクローカルユニキャスト）でインスタンスメタデータ（一時的な認証情報を含む）を公開している。`http://169.254.254.169/latest/meta-data/iam/security-credentials/`のようなURLは到達された場合に認証情報を返す。標準HTTPライブラリはこのアドレスをブロックしない。
+**クラウドメタデータサービス。** クラウドプロバイダーは通常`169.254.169.254`（リンクローカルユニキャスト）でインスタンスメタデータ（一時的な認証情報を含む）を公開している。`http://169.254.169.254/latest/meta-data/iam/security-credentials/`のようなURLは到達された場合に認証情報を返す。標準HTTPライブラリはこのアドレスをブロックしない。
 
 **DNSリバインディング。** DNSレスポンスが意図しないプライベートIPにホスト名を解決することがある。URLパース時にホスト名をブロックするだけでは不十分で、接続時に見えるIPがDNS解決後に異なる可能性があるためである。ガードはDNS後・ダイヤル時に解決済みIPに対して実行しなければならない。
 
@@ -29,7 +29,7 @@ GoのデフォルトHTTPライブラリはこれらのベクターを何もブ�
 
 ## 決定
 
-すべてのアウトバウンドHTTPトランスポートは`internal/observability.HTTPClientTransport`を経由する。これはベースの`*http.Transport`を`net.Dialer`でラップし、その`ControlContext`に`guardedDialControl`を設定する。ガードは**DNS後・ダイヤル時**に実行される。URLのオリジナルホスト名ではなく、名前解決後にカーネルが渡す`address`引数内の解決済みIPアドレスを検査するため、DNSリバインディング攻撃も防ぐ。
+すべてのアウトバウンドHTTPトランスポートは`internal/observability/httpclient.HTTPClientTransport`を経由する。これはベースの`*http.Transport`を`net.Dialer`でラップし、その`ControlContext`に`guardedDialControl`が返す関数を設定する。ガードは**DNS後・ダイヤル時**に実行される。URLのオリジナルホスト名ではなく、名前解決後にカーネルが渡す`address`引数内の解決済みIPアドレスを検査するため、DNSリバインディング攻撃も防ぐ。
 
 **適用範囲: egress であって資格情報の解決ではない。** ここでいう「アウトバウンドHTTP」とは、このアプリケーションが**どこか他所へ**行う呼び出し — 背景の節が列挙した、いずれも operator / user の影響下にある宛先 — を指す。AWS SDK の credential chain は対象外である。あれはプロセスが既に載っているプラットフォームに対して「自分は誰か」を問い合わせるものであり、SDK 自身のトランスポートをそのまま使う。ガードをそこへ広げることがなぜ誤りかは[AWS の credential chain をガードする](#aws-の-credential-chain-をガードする)に、その結果ガードの外に何が残るかは[`internal/infrastructure/awsclient/README.ja.md`](../../internal/infrastructure/awsclient/README.ja.md)に記す。
 
@@ -37,9 +37,9 @@ GoのデフォルトHTTPライブラリはこれらのベクターを何もブ�
 
 **常にブロック（設定によらず）:**
 
-- リンクローカルユニキャストおよびリンクローカルマルチキャスト（`169.254.0.0/16`・`fe80::/10`）— クラウドメタデータサービスおよび類似の内部エンドポイント。
+- リンクローカルユニキャスト（`169.254.0.0/16`・`fe80::/10`）およびリンクローカルマルチキャスト（`224.0.0.0/24`と、`ff02::/16`などスコープが2のIPv6マルチキャスト）— クラウドメタデータサービスおよび類似の内部エンドポイント。
 - 未指定アドレス（`0.0.0.0`・`::`）— 有効な宛先でない。
-- 正当な公開宛先となり得ないボゴン / 予約済み範囲：Future Use（`240.0.0.0/4`）・IETF Protocol Assignments（`192.0.0.0/24`）・TEST-NET-1/2/3（`192.0.2.0/24`・`198.51.100.0/24`・`203.0.113.0/24`）・Benchmarking（`198.18.0.0/15`）・IPv6 Documentation（`2001:db8::/32`）。
+- 正当な公開宛先となり得ないボゴン / 予約済み範囲：「このネットワーク」（`0.0.0.0/8`）・Future Use（`240.0.0.0/4`）・IETF Protocol Assignments（`192.0.0.0/24`）・TEST-NET-1/2/3（`192.0.2.0/24`・`198.51.100.0/24`・`203.0.113.0/24`）・Benchmarking（`198.18.0.0/15`）・IPv6 Documentation（`2001:db8::/32`）。
 
 **デフォルトでブロック、ダウンストリームごとに許可リスト化可能:**
 
@@ -49,7 +49,7 @@ GoのデフォルトHTTPライブラリはこれらのベクターを何もブ�
 
 内部サービスを正当に呼び出すダウンストリーム（例：内部ゲートウェイ）は`Profile`で`AllowPrivateNetwork = true`を設定する。外向きのダウンストリーム（例：outboxパブリッシャー）は`AllowPrivateNetwork = false`を明示的に設定する。このフラグは`Profile`から試行ごとのコンテキスト値（`allowPrivateNetworkKey`）として`httpclient.Client`によって伝播されるため、各試行のダイヤルは正しいポスチャを継承する。
 
-さらに、リダイレクトはたどらない（`CheckRedirect`で`http.ErrUseLastResponse`を返す）。公開エンドポイントがプライベートIPにリダイレクトするケースのリダイレクトベースSSRFを防ぐ。
+さらに、`httpclient`基盤はリダイレクトをたどらない（`CheckRedirect`で`http.ErrUseLastResponse`を返す）。公開エンドポイントがプライベートIPにリダイレクトするケースのリダイレクトベースSSRFを防ぐ。外部SDKへ渡すクライアントは、AWS SDK自身のクライアントがたどるステータスと同じ307と308だけをたどる。転送された要求はクライアントのプライベートネットワークの設定を引き継ぎ、転送先へ新しく張る接続はダイヤル時に検査される。転送が元のホストを離れるときは、AWS SDK自身のクライアントと同じく、AWSの資格情報や顧客の鍵を運ぶヘッダを外す。`HTTPClientTransport`は`AllowPrivateNetwork`の値ごとに接続プールを分けるため、設定の異なる要求が同じ接続を使うことはない。
 
 `HTTPClientTransport`はOpenTelemetryインストルメンテーション（`otelhttp`）および条件付きトレース伝播フィルターもベーストランスポートにラップするため、ガードはすべてのアウトバウンド呼び出しで使用される単一の正規トランスポートの一部として組み込まれる（[ADR-0024](0024-outbound-http-resilience.ja.md)参照）。
 
@@ -60,14 +60,14 @@ GoのデフォルトHTTPライブラリはこれらのベクターを何もブ�
 - ガードはDNS後に実行されるため、URLパース時にホスト名が無害に見えてもDNSリバインディング攻撃がブロックされる。
 - すべての egress 呼び出しが1つのトランスポートインスタンスを共有するため、新しいゲートウェイやパブリッシャー実装がガードを誤って省略することができない。唯一そこへ届かないのが資格情報の解決だが、それは下に記録した決定であって、新しい実装が繰り返しうる省略ではない。
 - リンクローカル（`169.254.x.x`）およびボゴン予約済み範囲は無条件にブロックされ、いかなる設定ミスでも再有効化できない。
-- `AllowPrivateNetwork`フラグはダウンストリームごとであり内部サービスはデフォルト`true`のため、手動の許可リスト化なしに内部から内部への呼び出しが機能する。
-- リダイレクトをたどらないことで第2のSSRFクラス（内部IPへのリダイレクトチェーン）を防ぐ。
+- `AllowPrivateNetwork`フラグはダウンストリームごとでありデフォルトは`false`のため、設定していない、または登録されていないダウンストリームは、ループバック・プライベート・CGNATのアドレスへ新しく接続できない。
+- 基盤はリダイレクトをたどらないため、第2のSSRFクラス（内部IPへのリダイレクトチェーン）を防ぐ。SDK用のクライアントがたどる場合は、転送先へ新しく張る接続を検査する。
 
 ### ネガティブな影響
 
 - 内部サービスを呼び出す新しいゲートウェイは`DownstreamProfile`で`AllowPrivateNetwork = true`を設定することを忘れてはならない。忘れると内部IPへのダイヤルが失敗する。
-- ガードはダイヤル時に同期的に発火し、ブロックされたダイヤルは`httpclient`基盤が`ErrInvalidArgument`に正規化するエラーになる。呼び出し元はこのケースを一時的な障害ではなく設定エラーとして扱わなければならない。
-- ローカルテストサーバーに対するアウトバウンド呼び出しのテストには、パーミッシブなダイヤルコントロール（テストビルドのみ利用可能な`permissiveDialControl`）かテストプロファイルで`AllowPrivateNetwork = true`を設定するかのいずれかが必要である。
+- ガードはダイヤル時に同期的に発火し、ブロックされたダイヤルは`httpclient`基盤が`ErrUnavailable`に正規化するエラーになり、原因がDNSの一時的な誤りでも再試行しない。AWS SDKも1回の呼び出しの中では再試行しない。この判定は1回の呼び出しについてのもので、outboxの行についてのものではない。行は`pending`のまま残り、バックオフの後に送り直される（[ADR-0062](0062-outbox-dead-on-permanent-error.ja.md)）。
+- ローカルテストサーバーに対するアウトバウンド呼び出しのテストには、パーミッシブなダイヤルコントロール（`permissiveDialControl`。非公開で、トランスポートへ渡すのは`*testing.T`を取るテスト用の補助だけである。どちらかをテスト用でないファイルが使うと、アーキテクチャテストが失敗する）かテストプロファイルで`AllowPrivateNetwork = true`を設定するかのいずれかが必要である。
 - **ガードは環境変数由来のプロキシを無効化する**（`base.Proxy = nil`）。プロキシがあるとダイヤル先がプロキシの IP になり、検査が最終宛先ではない相手に当たってしまうためである。直接 egress を遮断して forward proxy を必須にした環境では、この結果として outbound HTTP が全断する。`HTTP_PROXY` を注入しても復活しないため、ネットワーク層で吸収する必要がある。
 
 ## 検討した代替案
@@ -82,7 +82,7 @@ GoのデフォルトHTTPライブラリはこれらのベクターを何もブ�
 
 ### リダイレクトガードなし
 
-`http.Client`がリダイレクトをたどることを許可する（デフォルト動作）。公開HTTPエンドポイントがプライベートIPへの3xxリダイレクトを発行することで、最初のリクエストのダイヤルガードを迂回できるため却下。最後のレスポンスを返す（`http.ErrUseLastResponse`）ことで、リダイレクトをたどるかどうかの判断を呼び出し元に委ね、アプリケーション層で判断を保持する。
+基盤の`http.Client`がリダイレクトをたどることを許可する（デフォルト動作）。公開HTTPエンドポイントがプライベートIPへの3xxリダイレクトを発行することで、最初のリクエストのダイヤルガードを迂回できるため却下。最後のレスポンスを返す（`http.ErrUseLastResponse`）ことで、リダイレクトをたどるかどうかの判断を呼び出し元に委ね、アプリケーション層で判断を保持する。
 
 ### AWS の credential chain をガードする
 
@@ -102,9 +102,10 @@ GoのデフォルトHTTPライブラリはこれらのベクターを何もブ�
 
 ## 補足
 
-- ガード実装: `internal/observability/http_client_transport.go`（`guardedDialControl`・`reservedPrefixes`・`cgnatPrefix`・`allowPrivateNetworkFromContext`）。
+- ガード実装: `internal/observability/httpclient/egress_guard.go`（`guardedDialControl`・`reservedPrefixes`・`cgnatPrefix`・`allowPrivateNetworkFromContext`）。
 - トランスポート構築: `NewHTTPClientTransport`が`guardedDialControl`をベーストランスポートに組み込み`otelhttp`でラップする。
 - 外向きダウンストリームで`AllowPrivateNetwork = false`を設定するコンシューマー: `internal/infrastructure/publisher/http_publisher.go`（`NewDownstreamProfile`）。
-- 試行ごとに`AllowPrivateNetwork`コンテキストフラグを伝播するレジリエンス基盤: `internal/infrastructure/httpclient/client.go`（`attempt`）。
+- 試行ごとに`AllowPrivateNetwork`コンテキストフラグを伝播するレジリエンス基盤: `internal/infrastructure/httpclient/attempt.go`（`attempt`）。
+- 拒否した宛先の再試行の判定: `internal/infrastructure/httpclient/retry.go`の`RetryableOutcome`。HTTPで配送するoutboxの行については`internal/infrastructure/publisher/classify.go`。
 - 関連: [ADR-0024](0024-outbound-http-resilience.ja.md)（このトランスポートをホストするレジリエンス基盤）。
-- source: `internal/observability/http_client_transport.go`；`internal/infrastructure/httpclient/README.md`（§ "Design Policy"・セキュリティデフォルト）。
+- source: `internal/observability/httpclient/egress_guard.go`；`internal/infrastructure/httpclient/README.md`（§ "Design Policy"・セキュリティデフォルト）。

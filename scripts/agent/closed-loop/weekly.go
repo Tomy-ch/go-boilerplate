@@ -25,6 +25,8 @@ var errBlocked = xerrors.New("統合を最後まで進められませんでし�
 type weeklyOptions struct {
 	from, to                               *string
 	json, consolidate, consolidationStatus bool
+	draftPrompt                            bool
+	publishDrafts                          *string
 }
 
 func parseWeeklyOptions(args []string) (weeklyOptions, error) {
@@ -36,14 +38,49 @@ func parseWeeklyOptions(args []string) (weeklyOptions, error) {
 	flags.BoolVar(&opts.json, "json", false, "")
 	flags.BoolVar(&opts.consolidate, "consolidate", false, "")
 	flags.BoolVar(&opts.consolidationStatus, "consolidation-status", false, "")
+	flags.BoolVar(&opts.draftPrompt, "draft-prompt", false, "")
+	optionalString(flags, "publish-drafts", &opts.publishDrafts)
 
-	return opts, parseFlags(flags, args)
+	if err := parseFlags(flags, args); err != nil {
+		return opts, err
+	}
+
+	if (opts.draftPrompt || opts.publishDrafts != nil) &&
+		(opts.json || opts.consolidate || opts.consolidationStatus || opts.from != nil || opts.to != nil ||
+			(opts.draftPrompt && opts.publishDrafts != nil)) {
+		return opts, errUsage
+	}
+
+	return opts, nil
 }
 
 func runWeekly(ctx context.Context, opts weeklyOptions, env environment, out io.Writer) error {
 	github, err := weekly.Connect(ctx, env.git(ctx), env.runner, env.root)
 	if err != nil {
 		return err
+	}
+
+	if opts.draftPrompt {
+		prompt, err := github.DraftPrompt(ctx)
+		if err != nil {
+			return err
+		}
+
+		_, err = io.WriteString(out, prompt)
+
+		return err
+	}
+
+	if opts.publishDrafts != nil {
+		answer, err := os.ReadFile(*opts.publishDrafts)
+		if err != nil {
+			return err
+		}
+
+		numbers, err := github.PublishDrafts(ctx, string(answer))
+		_, writeErr := fmt.Fprintf(out, "統合案: %s\n", weekly.References(numbers))
+
+		return xerrors.Join(err, writeErr)
 	}
 
 	if !opts.consolidationStatus && (!opts.consolidate || opts.json) {
@@ -120,6 +157,14 @@ func summarize(ctx context.Context, opts weeklyOptions, env environment, github 
 		return err
 	}
 
+	workers, err := github.WorkerObservations(ctx)
+	if err != nil {
+		return xerrors.Wrap(err, "worker 観測を読めません")
+	}
+	if workers != nil {
+		summary.CountWorkers(workers)
+	}
+
 	if summary.PullRequestsUnreadable {
 		_, _ = fmt.Fprintf(env.errOut, "closed-loop: PR の時刻を読めません: %v\n", summary.PullRequestsError)
 	}
@@ -158,6 +203,16 @@ func askConcerns(ctx context.Context, env environment, github weekly.GitHub, out
 		}
 	}
 
+	if len(targets) == 0 {
+		return nil, nil
+	}
+
+	integrations, err := github.Integrations(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	targets = weekly.UncoveredSources(targets, integrations)
 	if len(targets) == 0 {
 		return nil, nil
 	}

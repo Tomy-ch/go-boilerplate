@@ -24,7 +24,7 @@ stateDiagram-v2
     [*] --> pending: Emit (業務 tx 内)
     pending --> published: relay ClaimPending (FOR UPDATE SKIP LOCKED) + publish 成功
     pending --> pending: 一時失敗, next_attempt_at 以降の poll で再送
-    pending --> dead: 恒久失敗（エラー分類。ADR-0058）
+    pending --> dead: 恒久失敗（エラー分類。ADR-0062）
     published --> [*]: SweepPublished (GC) でエントリ削除
     dead --> pending: ReplayDead
 ```
@@ -74,17 +74,22 @@ stateDiagram-v2
   止めることはありません。
 - `RelayBatch(ctx, batchSize) (RelayResult, error)` は当該チャネルの pending のエントリを
   最大 `batchSize` 件 claim して publish します。すべて **1 トランザクション** 内で
-  行うため、複数の relay インスタンスが同一行を二重 publish しません。
+  行うため、複数の relay インスタンスが同一行を同時に持つことはありません。配送は
+  at-least-once のままで、送信済みの行も、後の失敗でバッチが巻き戻ると再送され得ます。
   `batchSize <= 0` は `DefaultBatchSize`（100）にフォールバックします。
   `RelayResult` は `Claimed` と `Published` を報告します。
   - **publish 失敗はトランザクションを巻き戻しません**。次に何が起きるかは失敗の分類で
-    決まり、試行回数では決まりません（[ADR-0058](../../../docs/adr/0058-outbox-dead-on-permanent-error.md)）:
+    決まり、試行回数では決まりません（[ADR-0062](../../../docs/adr/0062-outbox-dead-on-permanent-error.md)）:
     恒久失敗（`apperror.ErrPermanent`）は理由を記録してエントリを `dead` にマークし、
-    `Metrics.IncDead` を計上して warning をログ出力します。それ以外は — 分類を一切
+    トランザクションの確定後に `Metrics.IncDead` を計上して warning をログ出力します。それ以外は — 分類を一切
     持たないエラーも含めて — エントリを `pending` のまま残し、次に claim してよい時刻を
     上限 60 秒の指数バックオフ + full jitter だけ先へ進めます。
-  - **DB アクセス失敗**（claim / mark）のみ、トランザクションを巻き戻すエラー
+  - **DB アクセス失敗**（claim / mark / commit）のみ、トランザクションを巻き戻すエラー
     として返します。
+  - 巻き戻った試行の `dead` は計上もログ出力もせず、自動再試行で成功したバッチは確定した試行の分だけを
+    報告します。そのため `RelayBatch` は最外のトランザクションを開く必要があります。既存のトランザクションの
+    中では、確定の前に報告してしまいます。確定から報告までの間にプロセスが止まると、その分の計上は
+    失われます。
 - `RecordLag(ctx) error` は当該チャネルの最古 pending エントリの経過時間を outbox lag SLI
   として `Metrics.SetLagSeconds` に記録します。pending のエントリが無ければ `0` を記録
   します。バックオフ待ちのエントリも未配送であることに変わりはないため除外しません。
@@ -139,4 +144,3 @@ payload を本文へ、イベント種別と `message_id` を名前付きのメ�
 | boundary（`Store`） | `internal/usecase/boundary/outbox/` |
 | usecase | `internal/usecase/outbox/`（本パッケージ） |
 | infrastructure | `internal/infrastructure/rdb/system_cqrs/outbox/` |
-| sqlc DML | `database/dml/system_cqrs/outbox/` |

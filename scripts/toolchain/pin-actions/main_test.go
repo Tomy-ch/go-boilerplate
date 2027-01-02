@@ -1,17 +1,23 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
 	"go-boilerplate/pkg/xerrors"
+	"go-boilerplate/scripts/lib/pinlock"
 	"go-boilerplate/scripts/lib/pinselection"
 
 	"github.com/stretchr/testify/assert"
@@ -175,62 +181,55 @@ func Test_readLock(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("コメント行と空行は読み飛ばして repo@tag→SHA を読み込む", func(t *testing.T) {
+		t.Run("repo@tag→SHA を読み込む", func(t *testing.T) {
 			t.Parallel()
-			body := "# comment\n" +
-				"\n" +
-				"\"actions/checkout@v7.0.0\" = \"" + shaCheckout + "\"\n" +
-				"\"actions/setup-go@v6\" = \"" + shaSetupGo + "\"\n"
 
-			lock, err := readLock(writeLockFile(t, body))
+			lock, err := readLock(writeLockFile(t, "\"actions/checkout@v7.0.0\" = \""+shaCheckout+"\"\n"))
 
 			require.NoError(t, err)
-			assert.Equal(t, map[string]string{
-				"actions/checkout@v7.0.0": shaCheckout,
-				"actions/setup-go@v6":     shaSetupGo,
-			}, lock)
+			assert.Equal(t, map[string]string{"actions/checkout@v7.0.0": shaCheckout}, lock)
+		})
+
+		t.Run("値の後ろの余計な文字は無視する", func(t *testing.T) {
+			t.Parallel()
+
+			lock, err := readLock(writeLockFile(t, "\"actions/checkout@v7.0.0\" = \""+shaCheckout+"\" 余分\n"))
+
+			require.NoError(t, err)
+			assert.Equal(t, map[string]string{"actions/checkout@v7.0.0": shaCheckout}, lock)
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("ファイルが存在しなければエラーを返す", func(t *testing.T) {
+		t.Run("sha256 の digest は値として受け付けず、自分の直し方を挙げて失敗する", func(t *testing.T) {
 			t.Parallel()
-			_, err := readLock(filepath.Join(t.TempDir(), "absent.toml"))
-			require.Error(t, err)
+
+			_, err := readLock(writeLockFile(t, "\"actions/checkout@v7.0.0\" = \"sha256:"+strings.Repeat("a", 64)+"\"\n"))
+
+			require.ErrorIs(t, err, pinlock.ErrInvalidLine)
+			require.ErrorContains(t, err, "make pin-actions-resolve を実行するか")
 		})
 
-		t.Run("代入として解釈できない行があれば行番号付きでエラーを返す", func(t *testing.T) {
+		t.Run("桁の足りない SHA は値として受け付けず、自分の直し方を挙げて失敗する", func(t *testing.T) {
 			t.Parallel()
-			body := "\"actions/checkout@v7.0.0\" = \"" + shaCheckout + "\"\n" +
-				"invalid line\n"
 
-			_, err := readLock(writeLockFile(t, body))
+			_, err := readLock(writeLockFile(t, "\"actions/checkout@v7.0.0\" = \""+strings.Repeat("a", 39)+"\"\n"))
 
-			require.ErrorIs(t, err, errLockInvalidLine)
-			require.ErrorContains(t, err, "2 行目")
+			require.ErrorIs(t, err, pinlock.ErrInvalidLine)
+			require.ErrorContains(t, err, "make pin-actions-resolve を実行するか")
 		})
 
-		t.Run("先頭行がいきなり不正でも行番号を 1 と報告する", func(t *testing.T) {
+		t.Run("キーが重複していれば、自分の直し方を挙げて失敗する", func(t *testing.T) {
 			t.Parallel()
 
-			_, err := readLock(writeLockFile(t, "invalid line\n"))
+			line := "\"actions/checkout@v7.0.0\" = \"" + shaCheckout + "\"\n"
 
-			require.ErrorIs(t, err, errLockInvalidLine)
-			require.ErrorContains(t, err, "1 行目")
-		})
+			_, err := readLock(writeLockFile(t, line+line))
 
-		t.Run("キーが重複していれば後勝ちにせずエラーを返す", func(t *testing.T) {
-			t.Parallel()
-			body := "\"actions/checkout@v7.0.0\" = \"" + shaCheckout + "\"\n" +
-				"\"actions/checkout@v7.0.0\" = \"" + shaSetupGo + "\"\n"
-
-			_, err := readLock(writeLockFile(t, body))
-
-			require.ErrorIs(t, err, errLockDuplicateKey)
-			require.ErrorContains(t, err, "2 行目")
-			require.ErrorContains(t, err, "actions/checkout@v7.0.0")
+			require.ErrorIs(t, err, pinlock.ErrDuplicateKey)
+			require.ErrorContains(t, err, "make pin-actions-resolve を実行するか")
 		})
 	})
 }
@@ -398,35 +397,6 @@ func Test_selectSHA(t *testing.T) {
 			out := headSHA + "\trefs/heads/main\n"
 			_, err := selectSHA(out, tag)
 			require.ErrorIs(t, err, errRefNotFound)
-		})
-	})
-}
-
-func Test_isIgnorableLockErr(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("nil は無視可能", func(t *testing.T) {
-			t.Parallel()
-			assert.True(t, isIgnorableLockErr(nil))
-		})
-
-		t.Run("ファイル不在は無視可能", func(t *testing.T) {
-			t.Parallel()
-			_, err := os.Open(filepath.Join(t.TempDir(), "absent.toml"))
-			require.Error(t, err)
-			assert.True(t, isIgnorableLockErr(err))
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("不在以外のエラーは無視不可（fail-close）", func(t *testing.T) {
-			t.Parallel()
-			assert.False(t, isIgnorableLockErr(errAge))
 		})
 	})
 }
@@ -1291,15 +1261,20 @@ func Test_githubGet(t *testing.T) {
 		})
 
 		//nolint:paralleltest // 親が t.Setenv を使用するため並列化できない
-		t.Run("接続できなければエラーを返す", func(t *testing.T) {
-			srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-			url := srv.URL
-			srv.Close()
+		t.Run("応答を得られなければステータスを返さずエラーにする", func(t *testing.T) {
+			var reached atomic.Int32
+			base := githubAPIStub(t, func(http.ResponseWriter, *http.Request) {
+				reached.Add(1)
+				panic(http.ErrAbortHandler)
+			})
 
 			var out payload
-			_, err := githubGet(t.Context(), url, &out)
+			st, err := githubGet(t.Context(), base, &out)
 
-			require.Error(t, err)
+			var failure *url.Error
+			require.ErrorAs(t, err, &failure)
+			assert.Equal(t, int32(1), reached.Load())
+			assert.Zero(t, st)
 		})
 
 		//nolint:paralleltest // 親が t.Setenv を使用するため並列化できない
@@ -1416,13 +1391,18 @@ func Test_refAgeDays(t *testing.T) {
 
 		t.Run("Release の取得で通信に失敗したらエラーを返す", func(t *testing.T) {
 			t.Parallel()
-			srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-			base := srv.URL
-			srv.Close()
+			var reached atomic.Int32
+			base := githubAPIStub(t, func(http.ResponseWriter, *http.Request) {
+				reached.Add(1)
+				panic(http.ErrAbortHandler)
+			})
 
 			_, err := refAgeDays(t.Context(), base, repo, tag, shaCheckout)
 
-			require.ErrorContains(t, err, "/releases/tags/"+tag)
+			var failure *url.Error
+			require.ErrorAs(t, err, &failure)
+			assert.Equal(t, base+"/repos/"+repo+"/releases/tags/"+tag, failure.URL)
+			assert.Equal(t, int32(1), reached.Load())
 		})
 
 		t.Run("commit の取得で通信に失敗したらエラーを返す", func(t *testing.T) {
@@ -1470,6 +1450,23 @@ func Test_resolveSHA(t *testing.T) {
 
 			require.ErrorIs(t, err, context.Canceled)
 			assert.Empty(t, sha)
+		})
+
+		//nolint:paralleltest // t.Setenv を使うため並列化できない
+		t.Run("取り消すと、出力を持った子が残っていても戻る", func(t *testing.T) {
+			dir := t.TempDir()
+			pidFile := filepath.Join(dir, "pid")
+			script := "#!/bin/sh\nsleep 60 &\necho $! > \"${0%/*}/pid\"\nwait\n"
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "git"), []byte(script), 0o755)) //nolint:gosec // 実行可能スタブ
+			t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+			err := cancelWithLiveChild(t, pidFile, func(ctx context.Context) error {
+				_, err := resolveSHA(ctx, "actions/checkout", "v7.0.0")
+
+				return err
+			})
+
+			require.ErrorContains(t, err, "git ls-remote")
 		})
 	})
 }
@@ -2064,10 +2061,44 @@ func useGitStub(t *testing.T) {
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
-// githubAPIStub は GitHub API の代わりに応答するテストサーバを立て、その base URL を返す。
+// cancelWithLiveChild は、run の下で動く子の番号が pidFile に書かれるのを待ってから ctx を取り消し、run の結果を返す。
+// 子は 60 秒動く物とし、その間に run が戻ったことも確かめる。
+func cancelWithLiveChild(t *testing.T, pidFile string, run func(ctx context.Context) error) error {
+	t.Helper()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	done := make(chan error, 1)
+	go func() { done <- run(ctx) }()
+
+	var child int
+	require.Eventually(t, func() bool {
+		content, err := os.ReadFile(pidFile) //nolint:gosec // テストの一時フォルダの中
+		if err != nil || !bytes.HasSuffix(content, []byte("\n")) {
+			return false
+		}
+		child, err = strconv.Atoi(strings.TrimSpace(string(content)))
+
+		return err == nil
+	}, time.Minute, 10*time.Millisecond)
+	t.Cleanup(func() { _ = syscall.Kill(child, syscall.SIGKILL) })
+
+	cancel()
+
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(30 * time.Second):
+		require.FailNow(t, "子が動いている間に戻ること")
+
+		return nil
+	}
+}
+
+// githubAPIStub は GitHub API の代わりに要求を h に渡すテストサーバを立て、その base URL を返す。
 // keep-alive は無効にする。githubGet が使う http.DefaultClient の接続プールはプロセス共有で、
-// httptest.Server.Close() はそのプールの idle 接続をまとめて閉じるため、接続が残っていると
-// 別の並列サブテストのサーバ終了が進行中のリクエストを切る。
+// 並列のサブテストが httptest.Server.Close() を呼ぶと、そのプールの idle 接続もまとめて閉じられるため。
 func githubAPIStub(t *testing.T, h http.HandlerFunc) string {
 	t.Helper()
 	srv := httptest.NewUnstartedServer(h)

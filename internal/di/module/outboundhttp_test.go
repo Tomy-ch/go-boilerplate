@@ -4,20 +4,24 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"go-boilerplate/internal/config"
-	"go-boilerplate/internal/observability"
+	"go-boilerplate/internal/infrastructure/httpclient"
+	"go-boilerplate/internal/infrastructure/system"
+	otelhttpclient "go-boilerplate/internal/observability/httpclient"
+	otelmetrics "go-boilerplate/internal/observability/metrics"
+	clocktestkit "go-boilerplate/internal/usecase/boundary/clock/testkit"
 )
 
-// newAppCfgForEnv は、指定 env のアプリケーション設定を返します。
-func newAppCfgForEnv(t *testing.T, env string) *config.ApplicationConfig {
+func newAppCfgForEnv(t *testing.T, env string) config.ApplicationConfig {
 	t.Helper()
-	appCfg := config.NewApplicationConfig(config.MockConfigForTest(t))
-	appCfg.SetApplicationEnv(t, env)
+	appCfg := config.NewApplicationConfig(config.MockConfigForTest(t, func(in *config.Loader) { in.App.Env = env }))
 
 	return appCfg
 }
@@ -62,30 +66,59 @@ func Test_provideOutboundHTTPClient(t *testing.T) {
 			}))
 			defer srv.Close()
 
-			// transport を共有すると接続プールも共有され、許可側が張った接続を拒否側が再利用して
-			// dial 時のガードが発火しない。方針ごとに transport を分けて判定する。
+			transport := otelhttpclient.NewGuardedHTTPClientTransport(t)
 			localErr := getWith(
 				t,
-				provideOutboundHTTPClient(observability.NewGuardedHTTPClientTransport(t), newAppCfgForEnv(t, config.EnvLocal)),
+				provideOutboundHTTPClient(transport, newAppCfgForEnv(t, config.EnvLocal)),
 				srv.URL,
 			)
 			prdErr := getWith(
 				t,
-				provideOutboundHTTPClient(observability.NewGuardedHTTPClientTransport(t), newAppCfgForEnv(t, config.EnvProduction)),
+				provideOutboundHTTPClient(transport, newAppCfgForEnv(t, config.EnvProduction)),
 				srv.URL,
 			)
 
 			require.NoError(t, localErr, "local で private 網宛てが拒否されている")
-			require.Error(t, prdErr, "prd で private 網宛てが許可されており、env の方針が下流へ効いていない")
+			require.True(t, otelhttpclient.IsDestinationBlocked(prdErr), "prd で private 網宛てが許可されており、env の方針が下流へ効いていない")
+		})
+
+		t.Run("社内を許可した下流と transport を共有しても、許可しない SDK 用の client は拒否する", func(t *testing.T) {
+			t.Parallel()
+
+			var hits atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				hits.Add(1)
+				w.WriteHeader(http.StatusNoContent)
+			}))
+			t.Cleanup(srv.Close)
+			transport := otelhttpclient.NewGuardedHTTPClientTransport(t)
+			profile := httpclient.DefaultProfile()
+			profile.AllowPrivateNetwork = true
+			downstream := httpclient.New(
+				transport,
+				clocktestkit.NewNoopSleeper(t),
+				system.NewClock(),
+				httpclient.NewRegistry(map[httpclient.Downstream]httpclient.Profile{"internal": profile}),
+				otelmetrics.NewNoopHTTPClientMetrics(t),
+			)
+			_, err := downstream.Do(context.Background(), httpclient.NewRequest(httpclient.MethodGet(), "internal", srv.URL))
+			require.NoError(t, err)
+
+			err = getWith(t, provideOutboundHTTPClient(transport, newAppCfgForEnv(t, config.EnvProduction)), srv.URL)
+
+			require.True(t, otelhttpclient.IsDestinationBlocked(err))
+			assert.Equal(t, int32(1), hits.Load())
 		})
 	})
 }
 
 // getWith は、指定クライアントで url へ GET し、その結果のエラーだけを返します。
-func getWith(t *testing.T, client *observability.OutboundHTTPClient, url string) error {
+func getWith(t *testing.T, client *otelhttpclient.OutboundHTTPClient, url string) error {
 	t.Helper()
 
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, url, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	require.NoError(t, err)
 	resp, err := client.Do(req)
 	if err != nil {

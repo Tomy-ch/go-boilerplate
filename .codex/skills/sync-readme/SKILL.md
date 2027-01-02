@@ -60,7 +60,7 @@ Compare the README's documented entries against the actual entries:
 
 - Hidden files/dirs (`.git`, `.DS_Store`, `.gitkeep`, etc.) unless the README clearly documents them.
 - Build artifacts and ignored files (anything matched by `.gitignore` at or above the scope root).
-- Generated files (`**/*.gen.go`, `*.sql.go`, `*_mock.go`, `**/openapi.gen.yaml`, `vendor/`).
+- Generated files (`**/*.gen.go`, `*_mock.go`, `**/openapi.gen.yaml`, `vendor/`).
 - Nested directory internals when that directory has its own README.
 
 ## Repo Conventions
@@ -80,7 +80,7 @@ Per the "Exception: Skill Execution" clause in AGENTS.md, the normal AI Modifica
 The following remain protected even during skill execution:
 
 - `AGENTS.md`
-- Generated files (`**/*.gen.go`, `*.sql.go`, `*_mock.go`, `**/openapi.gen.yaml`, generated content under `docs/`)
+- Generated files (`**/*.gen.go`, `*_mock.go`, `**/openapi.gen.yaml`, generated content under `docs/`)
 - All other files and directories under the scope root (the skill reads them but never modifies them).
 
 ## Execution Steps

@@ -82,11 +82,11 @@ func (k DiscountKind) Name() string { return k.name }
 // IsZero は、未設定の値引き種別かどうかを返します。
 func (k DiscountKind) IsZero() bool { return k.code == 0 }
 
-// NewFlatDiscount は、定額の値引きを生成します。amount は正の十進量である必要があります。
-// 0 以下は値引きにならないため ErrInvalidDiscountValue を返します。
+// NewFlatDiscount は、定額の値引きを生成します。amount は 0.01 USD（決済通貨の最小単位）以上である
+// 必要があります。それ未満は値引きにならないため ErrInvalidDiscountValue を返します。
 func NewFlatDiscount(amount decimal.Decimal) (Discount, error) {
-	if amount.Sign() <= 0 {
-		return Discount{}, xerrors.Wrap(ErrInvalidDiscountValue, "flat discount amount must be positive")
+	if amount.Truncate(minorUnitDigits).Sign() <= 0 {
+		return Discount{}, xerrors.Wrap(ErrInvalidDiscountValue, "flat discount amount must be at least one minor unit")
 	}
 	return Discount{kind: DiscountKindFlat, value: amount}, nil
 }
@@ -165,7 +165,7 @@ func (d Discount) IsZero() bool { return d.kind.IsZero() }
 // 対象額が 0 以下なら差し引く額も 0 です。
 //
 // 丸めません。決済スケールへの丸めは [Coupon.DiscountFor] が 1 箇所で行います
-// （ADR-0038 (two-scale-quantity-model)）。
+// （ADR-0041 (two-scale-quantity-model)）。
 func (d Discount) Apply(eligible decimal.Decimal) decimal.Decimal {
 	if eligible.Sign() <= 0 {
 		return decimal.FromInt(0)

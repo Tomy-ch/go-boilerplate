@@ -70,10 +70,11 @@ The test suite assumes `make db-init` has run — it migrates **and seeds** both
 databases. A bare migration target brings the schema up without the seed data, which fails later and
 further away, in a test that looks unrelated to the DB.
 
-### `make gen-query` fails with `connection refused`
+### `make gen-query` fails because the database container is not running
 
-`gen-query` dumps the **live** schema with `pg_dump` before generating, so the database container has
-to be running. Start it (`docker compose up -d database`, or `make serve`) and re-run.
+`gen-query` reads neither your `local` nor your `test` database. It builds a throwaway database from the
+migrations inside the running `database` container, so the container has to be up. Start it
+(`make infra-start`) and re-run.
 
 ### `CREATE DATABASE` fails with a collation version mismatch
 
@@ -92,7 +93,7 @@ command, plus why the shared instance makes this bite twice, is in
 ### CI fails on a generated artifact, but the code compiles locally
 
 The generated artifacts are committed, and CI regenerates them and fails on any diff — so a change to
-the OpenAPI document or the SQL files that was not followed by `make gen` (or the narrower `make
+the OpenAPI document or the SQL migrations that was not followed by `make gen` (or the narrower `make
 gen-api` / `make gen-query`) is caught there rather than at build time. Regenerate, commit the
 result, and never hand-edit a generated file.
 
@@ -102,13 +103,13 @@ By design. `golangci-lint` picks up `.golangci.yaml` implicitly, which is a deli
 tuned for editor responsiveness; the authoritative gate is `.golangci.yaml`, which `make go-lint`
 and `make go-fix` pass explicitly and which carries the depguard layer rules. An editor that stays quiet
 is not evidence. Rationale:
-[ADR-0088 (layered-golangci-config)](../adr/0088-layered-golangci-config.md).
+[ADR-0092 (layered-golangci-config)](../adr/0092-layered-golangci-config.md).
 
 ### Local gates seem to have stopped running
 
 By design. The git hooks hold only the checks that are too late to fix after a push, and CI runs the
 rest on the pull request
-([ADR-0089 (local-hooks-irreversible-only)](../adr/0089-local-hooks-irreversible-only.md)). To run a
+([ADR-0093 (local-hooks-irreversible-only)](../adr/0093-local-hooks-irreversible-only.md)). To run a
 gate by hand, call its `make` target; `make load-status` prints how much of the CPU it will take.
 
 ### A `vendor/` inconsistency after switching branches

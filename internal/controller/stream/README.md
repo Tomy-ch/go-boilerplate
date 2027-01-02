@@ -6,17 +6,17 @@ connection registry that runs everything after commit (admission, replay, catch-
 control events, drain).
 
 Design reference: `docs/design/realtime-delivery.md` §2.3 (connection lifecycle) and §3.1 (package
-placement); ADR-0074 (query-ticket-stream-authentication).
+placement); ADR-0078 (query-ticket-stream-authentication).
 
 ## What happens on connect
 
 | Order | Step | Where | Refusal |
 | --- | --- | --- | --- |
-| 1 | The query `ticket` is verified against the path `destination` and its bindings are placed in the `StreamGrant` context slot | `auth/` — the `StreamTicket` security scheme, run by the OpenAPI validator before any parameter validation | 401 (`UNAUTHORIZED`) — unknown, expired, revoked and wrong-destination tickets are indistinguishable |
+| 1 | The query `ticket` is verified against the path `destination` and its bindings are placed in the `StreamGrant` context slot | `auth/` — the `StreamTicket` security scheme, run by the OpenAPI validator before any parameter validation | 401 (`UNAUTHORIZED`) — unknown, expired, revoked and wrong-destination tickets are indistinguishable; 503 + `Retry-After` when the ticket or its revocation cannot be read |
 | 2 | `after` / `Last-Event-ID` are checked against the spec pattern | OpenAPI validator | 400 (`BAD_REQUEST`) |
 | 3 | The cursor is resolved: `Last-Event-ID` → `after` → the ticket's initial cursor | `cursor.go` | 400 (`INVALID_STREAM_CURSOR`) for a negative or out-of-range value |
 | 4 | The cursor is checked against the replay floor | `usecase/realtime.CursorValidator` | 410 (`STREAM_CURSOR_EXPIRED`) when replay can no longer start there; 503 when the EventLog cannot be read |
-| 5 | The verified `StreamRequest` is handed to `Streamer`, which indexes the connection and then verifies the ticket **once more** | `registry.go` | 503 (`SERVICE_UNAVAILABLE`) + `Retry-After` when the instance is at its connection cap, has no initial-replay slot within the bounded wait, is draining, or is not receiving fan-out notifications |
+| 5 | The verified `StreamRequest` is handed to `Streamer`, which indexes the connection and then verifies the ticket **once more** | `registry.go` | 503 (`SERVICE_UNAVAILABLE`) + `Retry-After` when the instance is at its connection cap, has no initial-replay slot within the bounded wait, is draining, or is not receiving fan-out notifications, and when the second verification cannot read the store; 401 when that verification refuses the ticket |
 
 Step 5's second verification exists because steps 1 and 4 are separated by external I/O. A revocation
 that lands in that gap finds nothing to close — the connection is not in the registry's index yet —
@@ -24,7 +24,7 @@ and `AccessRevoker` invalidates tickets before it notifies, so re-checking after
 either way: verified after the invalidation, the connection is refused; verified before it, the
 connection was indexed before it too, and the notification finds it. Without this, a subject whose
 access was withdrawn keeps receiving events until the connection lifetime expires, which
-[ADR-0074](../../../docs/adr/0074-query-ticket-stream-authentication.md) names as a reason for
+[ADR-0078](../../../docs/adr/0078-query-ticket-stream-authentication.md) names as a reason for
 rejecting an alternative design.
 
 Every refusal is an ordinary HTTP error answered by the shared error handler; nothing here writes a
@@ -58,6 +58,11 @@ kept twice — by stream, because a wakeup names a stream, and by subject, becau
 subject. Neither is a feature word: the mechanism never learns which subject is a user and which is an
 operator.
 
+`RevocationReconciler` reads the same index for the consumer engine: it checks the connections open at one
+moment against the revocation records and closes with `STOP` those whose own ticket is covered. It judges
+each connection rather than each subject × destination, because a subject granted access again can hold a
+newer connection beside a revoked one.
+
 Each committed connection runs two goroutines that share nothing but channels:
 
 | Goroutine | Owns | Does |
@@ -65,11 +70,16 @@ Each committed connection runs two goroutines that share nothing but channels:
 | **fetcher** | the position read so far | initial replay, then re-reads on a wakeup or the jittered 30 s catch-up, taking a slot from the shared replay semaphore each time |
 | **pump** (the handler's own goroutine) | the wire | writes events, control events and the 15 s heartbeat, resetting the write deadline before each write |
 
-Three consequences worth knowing before changing any of it:
+Five consequences worth knowing before changing any of it:
 
 - **The initial-replay slot is taken before the response is committed**, and the fetcher keeps holding
   it through the first read. Waiting after commit would produce a connection that opened and then sat
   silent, which reads to a client as a hang rather than as backpressure.
+- **Waiting for that slot ends for one of four reasons, and only running out of time is a slot
+  shortage.** `realtime.replay.admission_timeouts` and `rejected{reason=admission}` count that case
+  alone. A drain refuses at once with 503 as `draining`, a revocation with 401, and a request that
+  ended is reported as `apperror.ErrCanceled` without counting as a refusal. When two coincide, the
+  one that closed the connection first decides both the answer and the `closed` reason.
 - **A full send buffer closes the connection instead of dropping an event.** The buffer is one replay
   page (`ucrealtime.ReplayPageLimit`), and the events are still in the EventLog, so a reconnect replays
   from the client's own `Last-Event-ID`. Dropping instead would break the contiguous-prefix invariant
@@ -77,6 +87,10 @@ Three consequences worth knowing before changing any of it:
 - **A read failure does not close the connection.** When the EventLog is unreachable the fetcher logs
   and waits for the next catch-up (design §2.6). Closing every connection on a dependency blip turns
   the recovery into a reconnect storm.
+- **A re-read never skips a position.** The fetcher buffers the events that continue from the last
+  one and, when the next is missing, repeated or out of order, closes with `RESYNC` instead — unless
+  the buffer filled up first, which closes as above. A read
+  that returns nothing says nothing about a gap, so this holds for the events that were returned.
 
 The `pump` takes a queued control event ahead of any buffered event, so a `STOP` never waits behind a
 full buffer. Control events carry no SSE `id`, which is what keeps `Last-Event-ID` a pure function of
@@ -110,7 +124,7 @@ head row is visible to the relay, not to a connection.
 negative value falls back to the default, so a graph that builds `Settings` itself still gets a bounded
 instance.
 
-The package records the connection, replay and delivery halves of `observability.RealtimeMetrics`
+The package records the connection, replay and delivery halves of `otelmetrics.RealtimeMetrics`
 (`realtime.connections.*`, `realtime.replay.*`, `realtime.delivery.latency_ms`). Two counts that look
 interchangeable are deliberately separate: `active` follows membership of the index, while `accepted`
 counts only connections whose response was committed — a connection can enter the index and still be
@@ -160,16 +174,19 @@ returns ([design §2.6](../../../docs/design/realtime-delivery.md)). The judgeme
   an error and a real `ResponseWriter` always flushes. The behaviour is pinned one level down, on
   `sseWriter.commit` against a bare non-flushable writer, rather than by reaching for it through
   `Stream`.
-- `sse_test.go`, `registry_test.go` and `connection_test.go` cover the post-commit half. Two rules
-  shape them. **No test waits on real time**: the heartbeat, the lifetime and the catch-up all go
+- `sse_test.go`, `registry_test.go`, `connection_test.go`, `fetcher_test.go`, `pump_test.go` and
+  `control_test.go` cover the post-commit half. Two rules shape them. **No test waits on real time**: the heartbeat, the lifetime and the catch-up all go
   through `clock.Sleeper`, and the tests supply one that blocks until the test names which tick to
-  release, so a scheduling decision is asserted rather than timed. **Anything that flushes or sets a
-  write deadline runs over `httptest.Server`**: `httptest.ResponseRecorder` implements neither, so a
-  recorder-based test of the writer would assert against a writer the production path never uses.
+  release, so a scheduling decision is asserted rather than timed. A wait bounded by `context` — the
+  initial-replay slot — and the catch-up lag run under `testing/synctest`, whose clock is virtual.
+  **Anything that flushes or sets a write deadline runs over `httptest.Server`**:
+  `httptest.ResponseRecorder` has no write deadline, so a recorder-based test of the writer would
+  assert against a writer the production path never uses.
 - **The instrumentation call sites are pinned here, not left to an integration test.** This package
   decides *when* a Realtime metric is recorded and *with which* label — the refusal reason, the
   replay trigger, the connection counted at registration versus at commit — and those are contracts
-  of this layer. `observability.NewObservedRealtimeMetrics` reads the recorded values back, so a
+  of this layer. `otelmetrics.NewObservedRealtimeMetrics` and
+  `testkit.MetricRecorder` read the recorded values back, so a
   subtest asserts the label and the count directly; `CounterValue` returns `-1` for an absent series
   so "never recorded" stays distinguishable from "recorded zero". An integration test sees only the
   aggregate and cannot tell a missing call from one made with the wrong reason.
@@ -181,6 +198,6 @@ returns ([design §2.6](../../../docs/design/realtime-delivery.md)). The judgeme
   `Last-Event-ID` untouched, and `STOP` / `REAUTHENTICATE` / `RESYNC` make the client close before the
   server's EOF.
 - Acceptance criterion 9 is split deliberately. That a saturated connection **closes** is pinned in
-  `connection_test.go`, where the buffer can be filled deterministically; that **no event is lost** is
+  `fetcher_test.go`, where the buffer can be filled deterministically; that **no event is lost** is
   pinned in `internal/integration`, by reconnecting and receiving what the first connection never read.
   Filling a real socket buffer over the loopback interface would make the first half a timing test.

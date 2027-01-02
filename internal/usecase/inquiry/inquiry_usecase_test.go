@@ -11,6 +11,7 @@ import (
 
 	domaininquiry "go-boilerplate/internal/domain/inquiry"
 	mock_inquiry "go-boilerplate/internal/domain/inquiry/mock"
+	mock_user "go-boilerplate/internal/domain/user/mock"
 	"go-boilerplate/internal/observability"
 	mock_authz "go-boilerplate/internal/usecase/boundary/authz/mock"
 	clocktestkit "go-boilerplate/internal/usecase/boundary/clock/testkit"
@@ -29,10 +30,20 @@ var baseTime = time.Date(2026, time.September, 1, 10, 0, 0, 0, time.UTC)
 // deps は、テストで差し替える依存の束です。
 type deps struct {
 	repo      *mock_inquiry.MockRepository
+	userRepo  *mock_user.MockRepository
 	sequences *mock_realtime.MockSequenceAllocator
 	emit      *mock_outbox.MockEmitUsecase
 	tickets   *mock_ucrealtime.MockTicketIssuer
 	authz     *mock_authz.MockAuthorizer
+}
+
+// txMarkKey は、newPassthroughTx が tx の中の context に付ける印のキーです。
+type txMarkKey struct{}
+
+// txMark は、何本目の tx かと、その tx がまだ終わっていないかを表します。
+type txMark struct {
+	number int
+	active bool
 }
 
 // newTestUsecase は、すべての依存をモックにしたユースケースを組み立てます。
@@ -41,6 +52,7 @@ func newTestUsecase(t *testing.T) (*usecase, deps) {
 	ctrl := gomock.NewController(t)
 	d := deps{
 		repo:      mock_inquiry.NewMockRepository(ctrl),
+		userRepo:  mock_user.NewMockRepository(ctrl),
 		sequences: mock_realtime.NewMockSequenceAllocator(ctrl),
 		emit:      mock_outbox.NewMockEmitUsecase(ctrl),
 		tickets:   mock_ucrealtime.NewMockTicketIssuer(ctrl),
@@ -51,6 +63,7 @@ func newTestUsecase(t *testing.T) (*usecase, deps) {
 		txm:        newPassthroughTx(t),
 		clock:      clocktestkit.NewMockClock(t, baseTime),
 		repo:       d.repo,
+		userRepo:   d.userRepo,
 		sequences:  d.sequences,
 		emit:       d.emit,
 		tickets:    d.tickets,
@@ -59,12 +72,26 @@ func newTestUsecase(t *testing.T) (*usecase, deps) {
 	}, d
 }
 
-// newPassthroughTx は、渡された関数をそのまま実行する tx マネージャを組み立てます。
+// inTx は、終わっていない 1 本目の tx の context だけに一致します。
+func inTx() gomock.Matcher {
+	return gomock.Cond(func(ctx context.Context) bool {
+		mark, ok := ctx.Value(txMarkKey{}).(*txMark)
+		return ok && mark.active && mark.number == 1
+	})
+}
+
+// newPassthroughTx は、渡された関数を、txMark を付けた context でそのまま実行する tx マネージャを組み立てます。
 func newPassthroughTx(t *testing.T) tx.Manager {
 	t.Helper()
+	started := 0
 	m := mock_tx.NewMockManager(gomock.NewController(t))
 	m.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(
-		func(ctx context.Context, fn func(context.Context) error) error { return fn(ctx) },
+		func(ctx context.Context, fn func(context.Context) error) error {
+			started++
+			mark := &txMark{number: started, active: true}
+			defer func() { mark.active = false }()
+			return fn(context.WithValue(ctx, txMarkKey{}, mark))
+		},
 	).AnyTimes()
 	return m
 }
@@ -112,6 +139,7 @@ func TestNew(t *testing.T) {
 				Txm:        mock_tx.NewMockManager(ctrl),
 				Clock:      clocktestkit.NewMockClock(t, baseTime),
 				Repo:       mock_inquiry.NewMockRepository(ctrl),
+				UserRepo:   mock_user.NewMockRepository(ctrl),
 				Sequences:  mock_realtime.NewMockSequenceAllocator(ctrl),
 				Emit:       mock_outbox.NewMockEmitUsecase(ctrl),
 				Tickets:    mock_ucrealtime.NewMockTicketIssuer(ctrl),
@@ -125,6 +153,7 @@ func TestNew(t *testing.T) {
 			assert.Equal(t, d.Txm, u.txm)
 			assert.Equal(t, d.Clock, u.clock)
 			assert.Equal(t, d.Repo, u.repo)
+			assert.Equal(t, d.UserRepo, u.userRepo)
 			assert.Equal(t, d.Sequences, u.sequences)
 			assert.Equal(t, d.Emit, u.emit)
 			assert.Equal(t, d.Tickets, u.tickets)

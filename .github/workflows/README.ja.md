@@ -11,10 +11,14 @@
 | CI チェック | 各ワークフローの PR 条件に従う | 宣言から割り出した必要な検査と、ほかに起動した検査を CI Gate が待つ |
 | セキュリティ | ツールごとのマトリクス（後述） | コード / 依存 / イメージ / ワークフロー定義 / コミット済みシークレットの問題を surface |
 | デプロイ | `production` / `staging` / `develop` への push | 成果物ビルド、マイグレーション実行、アプリ / docs portal をデプロイ |
-| ドキュメント | `release/*` への push | OpenAPI / ER / portal ドキュメントを再生成し auto-sync PR を作成 |
+| ドキュメント | `release/*` への push | OpenAPI ドキュメントを再生成し auto-sync PR を作成 |
 | アシスタント | プルリクエストでの `@claude` メンション | オンデマンドで回答・調査する。書き込み権限を持つアカウントに限定 |
 
 `gen-*-artifacts-check` 系のワークフローが守る不変条件は「コミットされた生成物が生成器から再現できる」ことです。この不変条件は「入力が変わったのに生成物が再生成されていない」「生成物が直接書き換えられた」の 2 方向で崩れるため、各ワークフローの `pull_request.paths` には**入力と生成物の双方**を列挙する必要があります。入力側だけを見張ると、生成物のみを触った PR に対して構造的に盲目になり、壊れた生成物がそのままベースブランチへ入って次の無関係な PR が代わりに赤くなります。
+
+どの生成器ももう書かないファイルも、この不変条件を崩します。しかも、上から再生成しただけでは差分が出ません。そのため `gen-go-artifacts-check.yaml` と `gen-db-artifacts-check.yaml` は、生成の前に生成済みの Go ファイルを消します。こうしたファイルは、差分に削除として現れます。したがって、ある生成器が、ほかの生成器の書く Go ファイルを読んではいけません。ローカルの `make gen-go-code` は何も消しません。
+
+合否を決めるのは、差分の一覧だけです。その後に `scripts/workflow/gen-diff-report` が、ブランチを切った後に PR が変えたものから原因を推し量り、コメントを書きます。同じ文はジョブのサマリーにも載るので、手動の実行でも読めます。これが失敗しても合否は変わらず、コメントには結果が作られなかったと出ます。
 
 これらのワークフローは生成器のバージョンを `mise.toml` で固定しているため、同ファイルは多くの検査にとって入力です。`paths` フィルタはファイル単位でしか判定できないので、この共有ロックファイル内の無関係なツールを更新しただけでも検査が起動します（Postgres を伴う `gen-db` ジョブを含む）。この過剰起動は意図的に受け入れています。生成器のバージョン更新こそ再検証すべき変更であり、トリガを絞るために `mise.toml` を分割するコストの方が、たまの余分な実行より大きいためです。
 
@@ -29,6 +33,7 @@
 | `name` | CI Gate の要約に出る名前。必須で、重複できない |
 | `workflow` | workflow のファイル名。必須で、重複できない |
 | `paths` | 変更したファイルが当たれば起動する。書き方は GitHub の `paths` フィルタと同じで、`!` だけは使えない |
+| `pathsReason` | `paths` に当たる変更が無いときに、飛ばしてよい理由。任意で、広げると起動が増える重い検査に書く。`paths` が要る |
 | `absentPaths` | `paths` のうちリポジトリに実在しないものと、それぞれの理由 |
 | `branches` | ベースがこれらのブランチのときだけ起動する。`paths` と併用できる |
 | `always` | すべての pull request で起動する。値はその理由で、`paths` や `branches` とは併用できない |
@@ -40,15 +45,16 @@
 
 `make pr-checks-check` は次のものも落とします。
 
-- workflow 自身のファイルに当たらない `paths`、または `setup-mise` を使うのに mise の設定に当たらない `paths`
+- workflow 自身のファイルに当たらない `paths`、または workflow 自身かその呼び出し先が `setup-mise` を使うのに mise の設定に当たらない `paths`
 - `paths` のうち実在しないもの。`absentPaths` に理由があれば通す。記号の無い path はファイルを指し、パターンは実在するディレクトリから始まらなければならない
 - pull request で飛ばされうる job。`skippableJobs` に理由があれば通す。`needs` で待つ job が飛ばされると、待つ側も飛ばされる。呼び出す workflow の job も、呼び出す側の job の名前で調べる
 - ほかの event でだけ走る job。通知のように別の job を待っていれば通す。理由を書いても通らない
 - 別のリポジトリの workflow の呼び出し。その job をこの検査が読めないため。理由を書いても通らない
 - `continue-on-error` を付けた job。失敗しても run が成功のままになるため
 - 複数行の `if:` など、この検査が読めない形で書いた `jobs`
+- `? pull_request` や引用符で囲んだイベントの名前など、この検査が読めない形で書いた `on`
 - `types` や `paths-ignore` など、`pull_request` の下のほかのキー
-- 同じ pull request の古い run を取り消さない `concurrency`
+- 同じ pull request の古い run を取り消さない `concurrency`。`group` は `${{ github.ref }}` か `${{ format('…{0}…', github.ref) }}` を含める。後者の前には `github.event_name == 'push' && '…' ||` を置ける
 - `workflow_dispatch` の無い workflow。エントリに `skipUnfilteredRun` があれば除く
 - 知らないキー、重複したキー、空の配列、空の理由
 - `paths` に無い `absentPaths` と、飛ばされることの無い job に書いた `skippableJobs`
@@ -135,15 +141,21 @@ PR 会話のコメントとインラインレビューのスレッドは別々�
 | --- | --- | --- |
 | `auto-generate-docs.yaml` `generate-docs` | 25 | 実測 約 7 分 |
 | `go-test.yaml` `go-test` | 20 | 実測 約 5 分 |
+| `go-test-cache-warm.yaml` `go-test-cache-warm` | 30 | 作成時に設定。計測できる run がまだ無く、最初の run は空のキャッシュからすべてをコンパイルする |
 | `image-scan.yaml` `build`、`deploy-app.yaml` `build` | 15 | レイヤキャッシュが冷えたイメージビルドは実測を大きく超えて振れる |
 | `deploy-app.yaml` `deploy` | 30 | 現状はプレースホルダ。作成先が実デプロイを配線したときに 10 分の上限へ当てない |
 | `fuzz.yaml`、`scorecard.yaml`、`notify.yaml`、`osv-release-gate.yaml`、`checkov.yaml`、`closed-loop-weekly.yaml`、`scan-issue-report.yaml` | 15 | 直近に完了実行が無く実測できない |
 | `zap-api-scan.yaml` `dast` | 30 | 完了実行が無く実測できないうえ、スキャンの前にアプリケーションをビルドして起動し、スキャン自体の長さは OpenAPI 定義の規模で決まる |
 | `code-ql.yaml` `codeql` | 30 | 上限は matrix の最も遅い leg に掛かるが、`go` 以外の leg には完了実行が無く実測できない。加えて `security-extended` は従前の値を測ったスイートより大きい |
-| `secret-scan.yaml`、`trufflehog.yaml` | 15 | 実測は差分を見る PR 実行のみ。週次は全履歴を走査するが、その完了実行が一度も無く実測できない |
+| `secret-scan.yaml` | 30 | ステップごとの上限の合計に余裕を足した値。gitleaks は 15 分のままにしている。手動で起こした全履歴の走査は 38 秒で終わったが、履歴は増える一方のため。その前のステップにも専用の上限があるので、Trivy が止まっても gitleaks の時間は残る。ステップの時間切れなら、もう一方の走査の結果と判定は残る。ジョブ全体が時間切れになった場合は残らない |
+| `trivy-fs.yaml` | 30 | ステップごとの上限の合計より大きい値。片方のスキャンが時間切れになっても、もう片方の時間が残る |
+| `workflow-ssot-check.yaml` | 25 | step の上限の合計が 18 分なので、1 つの検査が時間切れになっても、ほかの検査の時間が残る。残りは、上限を持たないランナーのハードニングと後片付けの分 |
+| `md-lint.yaml` `md-lint` | 25 | step の上限の合計が 22 分なので、commitlint が時間切れになっても、文書の検査の時間が残る。残りは同上 |
+| `trufflehog.yaml` | 15 | 実測は差分を見る PR 実行のみ。週次は全履歴を走査するが、その完了実行が一度も無く実測できない |
 | `bearer.yaml` `bearer` | 20 | 完了実行が無く実測できないうえ、報告の前に自前ツリー全体のデータフローモデルを構築する |
 | `sonarqube.yaml` `sonarqube` | 15 | ベンダー側の解析キューが最大 10 分待つため。テストとカバレッジのゲートはそれぞれの所有ワークフローで実行する |
-| `app-di-startup-check.yaml`、`gen-go-artifacts-check.yaml` | 15 | 式より前から存在する値。動いている上限を下げてもリスクしか増えないためそのまま |
+| `gen-go-artifacts-check.yaml` | 15 | 式より前から存在する値。動いている上限を下げてもリスクしか増えないためそのまま |
+| `entrypoint-boot-check.yaml` `entrypoint-boot-check` | 25 | 中の検査それぞれの上限の合計（20 分）と準備より長くする必要がある。短いと、1 つのハングで後の検査まで打ち切られる |
 | `claude.yaml`、`go-lint.yaml`、`sample-removal-check.yaml` | 30 | 同上。`go-lint` は golangci-lint 自身の timeout を無効化して走らせているため、これがそのジョブ唯一の打ち切り点でもある |
 | `graphify-extract.yaml` `graphify-extract` | 60 | 変更されたドキュメントの数だけアシスタントを走らせるうえ、後述の理由で `--max-turns` を持たないため、これがこのジョブ唯一の上限になる |
 | `setup-scripts-check.yaml`、`doc-language-removal-check.yaml` | 20 | 実測できる実行が無い作成時点で置いた値。いずれも撤去を通しで実行したうえで撤去後のリポジトリを検証し直す |
@@ -160,28 +172,24 @@ PR 会話のコメントとインラインレビューのスレッドは別々�
 
 |ワークフロー|ファイル|説明|
 |---|---|---|
-|Go Lint|`go-lint.yaml`|golangci-lint による Go コードの静的解析|
+|Go Lint|`go-lint.yaml`|golangci-lint による Go コードの静的解析と、生成された DAO を許した形だけで使っているかの検査|
 |Go Test|`go-test.yaml`|Go テスト実行とカバレッジレポート。`scripts/` ツールのテストは Scripts Check で実行する|
 |Module Tidy Check|`tidy-check.yaml`|go.mod / go.sum の整合性検証|
-|SQL Lint|`sql-lint.yaml`|sqlfluff による migration / DML / seed SQL の検証|
+|SQL Lint|`sql-lint.yaml`|sqlfluff による migration / seed SQL の検証|
 |Actions Lint|`actions-lint.yaml`|actionlint によるワークフロー定義の検証、composite action の `run:` スクリプトの shellcheck 検査、PR コメント本文への secret 混入・固定長フェンスの検査、ジョブ打ち切り時の振る舞いの検査、宣言した pull request の起動条件との照合（[pull request の起動条件](#pull-request-の起動条件)を参照）|
 |Migration Check|`migration-check.yaml`|マイグレーションファイルの検証（重複、欠番、up/down ペア）|
 |Sync Versions Check|`sync-versions-check.yaml`|mise.toml のバージョンが go.mod / 各 Dockerfile / README へ伝播済みか検証|
 |Generated Go Artifacts Check|`gen-go-artifacts-check.yaml`|生成済み Go コードとコミット済み成果物の一致検証|
-|Generated Database Artifacts Check|`gen-db-artifacts-check.yaml`|生成済み sqlc コードとコミット済み成果物の一致検証|
+|Generated Database Artifacts Check|`gen-db-artifacts-check.yaml`|生成済みの DAO、スキーマダンプ、DB スキーマのページが、コミット済み成果物と一致するかの検証|
 |Generated OpenAPI Artifacts Check|`gen-oapi-artifacts-check.yaml`|OpenAPI バンドルとドキュメントの一致検証|
-|Scripts Check|`scripts-check.yaml`|リポジトリの TypeScript 補助スクリプト（`scripts/**/*.ts`）の型検査と単体テストを実行し、文書の静的目次を生成した後、Go ツールの単体テストとそのカバレッジゲートを実行します|
-|OpenAPI Lint|`oapi-lint.yaml`|OpenAPI 定義を `redocly lint` で検証（命名 / casing / description / 未使用コンポーネント）|
-|App Boot Check|`app-di-startup-check.yaml`|DB 付きでアプリケーションサーバが正常に起動するか検証|
-|Job Boot Check|`job-boot-check.yaml`|ジョブのエントリポイントが起動し、未知のジョブを拒否するか検証|
-|Worker Boot Check|`worker-boot-check.yaml`|worker のエントリポイントが起動（DI / DB）し、未知の worker を拒否するか検証|
-|Outbox Relay Boot Check|`outbox-relay-boot-check.yaml`|outbox relay が各チャネル（`realtime` / `http`）で起動（DI / DB）し、正常にシャットダウンするか検証|
+|Scripts Check|`scripts-check.yaml`|リポジトリの TypeScript 補助スクリプト（`scripts/**/*.ts`）の型検査と単体テストを実行し、文書の静的目次を生成した後、Go ツールの単体テストとそのカバレッジゲートを実行します。Go Test はほかのワークフローだけの変更では起動しないため、全ワークフローを読むタイムゾーンのテスト 2 件もここで実行します|
+|OpenAPI Lint|`oapi-lint.yaml`|1 つのジョブの中の 2 つの検査で、判定は別々。OpenAPI 定義を `redocly lint` で検証（命名 / casing / description / 未使用コンポーネント）し、フロントエンドのジェネレータの契約も検査する。後者は、利用側のジェネレータ（orval）が SSE の契約のコンポーネントを型にできることを確かめる。redocly と Spectral は仕様を文書として見るため、どちらもこれには答えられない（[`scripts/codegen/README.md`](../../scripts/codegen/README.md) の `openapi-client-check/` の行を参照）|
+|Entrypoint Boot Check|`entrypoint-boot-check.yaml`|サーバー、job、worker、各チャネルの outbox relay を 1 つの job で起動し、`cmd` のユニットテストと `make worker` の引数の検査も実行。1 つ失敗しても次の検査は止まらず、それぞれの結果を job の要約に並べる|
 |Dockerfile Lint|`docker-lint.yaml`|hadolint による Dockerfile の検証（go_tool_runner 経由）|
-|Markdown Lint|`md-lint.yaml`|markdownlint による Markdown 体裁の検証、実 mermaid パーサによる ` ```mermaid ` フェンスの構文検証、`.claude/**` のスキル / エージェント定義の実態一致と `.codex/**` との存在対応の検証|
-|Commitlint|`commitlint.yaml`|PR が base ブランチへ加えるコミットのメッセージを検証（`commit-msg` フックを飛ばした経路を担う）|
-|Pin Actions Check|`pin-actions-check.yaml`|GitHub Actions が SHA でピン留めされているか検証（サプライチェーン対策）|
+|Markdown and Document References|`doc-references.yaml`, `md-lint.yaml`|参照とスキルの検査を PR のたびに走らせる。Markdown や体裁の道具を変えたときは、同じ job で markdownlint と Mermaid の検証も行う。メッセージは `commit-msg` フックを飛ばせるので、PR が base ブランチへ加えるコミットの範囲にも、同じ job で commitlint をかける。検査ごとの結果は job の要約に並べる。|
+|Removal Marker Baseline|`doc-references.yaml`, `md-lint.yaml`|`scripts/setup/lib/markerbaseline` が除くディレクトリの外にある撤去の印を、`scripts/lint/marker-baseline/baseline.json` と PR のたびに照合する。上の job の 1 つの手順として走る。違いは PR のコメントではなく、その手順のログに出る<!-- boilerplate-only:line -->|
 |Pin Images Check|`pin-images-check.yaml`|Docker base image が lockfile 通り digest でピン留めされているか検証（サプライチェーン対策）|
-|Egress Check|`egress-check.yaml`|各ジョブの bullfrog ステップが SSOT 通りか検証（[ランナーのハードニング](#ランナーのハードニング)を参照）|
+|Workflow SSOT Check|`workflow-ssot-check.yaml`|1 つの job で 3 つの検査を行い、判定は検査ごとに出す。外部の action が lockfile の SHA に固定されているか、各 job の bullfrog の step が SSOT と一致するか（[ランナーのハードニング](#ランナーのハードニング)を参照）、`make pin-images-check` が通るか（対象は [`.makefiles/README.md`](../../.makefiles/README.ja.md) を参照）。最後の検査は Pin Images Check と同じもので、Pin Images Check は、ほかの workflow か composite action だけの変更では起動しないため、ここでも走らせる。job の要約にすべての結果を並べ、終わらなかった検査は `no result` と出す|
 |Graphify Check|`graphify-check.yaml`|Graphify 出力ディレクトリ配下の Git 追跡ファイルを拒否する|
 |Setup Scripts Check|`setup-scripts-check.yaml`|文書化されたローカライズ手順を実際に走らせ、結果を検証する。dry run が何も書かないこと、再実行で何も起きないこと、ツールとその `make` ターゲットが揃って自爆すること、サンプル撤去がまだ必要とする共有モジュールは残ること、識別情報の撤去の後もサンプル撤去が動くこと<!-- boilerplate-only:line -->|
 |Sample Removal Check|`sample-removal-check.yaml`|テンプレートをローカライズし、同じ checkout でサンプル API を撤去して、縮んだ spec から再生成する。build / lint / test / migrate に通り、参照の取りこぼしがなく、`GET /ready` に応答することを検証する。ローカライズ済みのプロジェクトではローカライズ手順だけが消え、サンプル撤去の検証は残る。<!-- sample-api:line -->|
@@ -192,7 +200,11 @@ PR 会話のコメントとインラインレビューのスレッドは別々�
 表の末尾にある初期化・撤去系の検査は、他と性質が違います。テンプレートから作られたリポジトリが
 一度だけ走らせるツールを実際に動かすもので、どれもこのリポジトリを守りません。対象のコードが
 走るのは他人の checkout の中で一度きりであり、そこで失敗してもこちらでは何も赤くなりません。
-通常のチェックとして走らせることが、まだ直せる人の目の前へその失敗を出す唯一の手段になります。
+ここで走らせることが、まだ直せる人の目の前へその失敗を出す手段になります。起動するのは、PR が
+セットアップのツール、その検査自身、mise の設定、リリースノートのどれかを変えたときです。新しい
+リリースノートを運ぶ昇格では、4 つとも走ります。どれも変えない昇格では、起動しません。
+昇格の前には毎回、[昇格の前の絞らない実行](#昇格の前の絞らない実行)に従ってください。この 4 つも
+含まれます。直しを確かめるときは、その branch で workflow を手動で起動します。
 いずれも撤去を本当に実行したうえで撤去後のリポジトリを検証し直します。壊れるのは、撤去が持ち
 去った生成物を前提に書かれた検査の側だからです。各検査は自分が動かすツールと一緒に落ちるので、
 作成先は対応する判断を下すたびに 1 本ずつ失っていきます。
@@ -203,14 +215,14 @@ PR 会話のコメントとインラインレビューのスレッドは別々�
 |ワークフロー|ファイル|説明|
 |---|---|---|
 |CodeQL Scan|`code-ql.yaml`|`security-extended` スイートでの CodeQL 解析。言語ごとに matrix を分け、`go` / `javascript-typescript`（scripts）/ `actions`（ワークフロー定義そのもの）を対象とする|
-|Dependency Scan|`trivy-fs.yaml`|Trivy によるライブラリ脆弱性スキャン(開発者向け)|
+|Dependency Scan|`trivy-fs.yaml`|1 つのジョブの中の、報告専用の 2 つのスキャンで、判定は別々。Trivy によるライブラリ脆弱性スキャン(開発者向け)と、依存ライセンスの一覧|
 |Release Dependency Scan|`trivy-release-gate.yaml`|develop/staging/production 向け PR での Trivy 依存スキャン|
 |Grype Scan|`grype.yaml`|Trivy と同じ依存マニフェストを、別の脆弱性 DB と別のマッチャで走査する Anchore Grype のファイルシステムスキャン|
 |Image Scan|`image-scan.yaml`|Docker イメージビルド + SBOM 生成（SPDX-JSON と CycloneDX-JSON の両形式）+ Trivy スキャン + ビルド済みイメージへの Dockle のプラクティス検査 + CycloneDX SBOM への `trivy sbom` による再照合|
 |Vulnerability Scan|`vulnerability-check.yaml`|govulncheck による Go パッケージ脆弱性検出|
 |OSV Scan|`osv-scanner.yaml`|OSV データベースによる Go モジュール / npm lockfile 横断の脆弱性スキャン|
 |Release OSV Scan|`osv-release-gate.yaml`|develop/staging/production 向け PR での OSV スキャン。HIGH 以上で fail|
-|Secret Scan|`secret-scan.yaml`|ワーキングツリーに対する 2 系統の独立したシークレット検出。gitleaks（正規表現 / エントロピーの広い網）と Trivy（誤検知の少ない固定ルール）を、判定を分けた別ジョブとして実行する|
+|Secret Scan|`secret-scan.yaml`|ワーキングツリーに対する 2 系統の独立したシークレット検出。gitleaks（正規表現 / エントロピーの広い網）と Trivy（誤検知の少ない固定ルール）を、1 つのジョブの中で、判定を分けて実行する|
 |Secret Scan (TruffleHog)|`trufflehog.yaml`|TruffleHog による**検証済み**シークレット（実際に有効なクレデンシャル）の検出|
 |Actions Static Analysis|`zizmor.yaml`|zizmor によるワークフロー / composite action 定義自体の静的解析|
 |Dependency Review|`dependency-review.yaml`|PR が新たに持ち込む脆弱な依存をマージ前にブロック|
@@ -234,7 +246,7 @@ PR 会話のコメントとインラインレビューのスレッドは別々�
 |Capability Diff|`capability-diff.yaml`|capslock による Go 依存グラフの capability 差分報告（report-only）|
 |Agent Config Scan|`trustabl.yaml`|AI エージェント設定—— `.claude/` 配下の subagent / skill 宣言と MCP サーバー宣言——に対する trustabl のスキャン（報告専用。[エージェント設定スキャン](#エージェント設定スキャン)を参照）|
 |Notify|`notify.yaml`|定期実行の失敗、および非ブロッキングなスキャナの検出を人へ届ける `workflow_call` の再利用ワークフロー|
-|Scan Issue Report|`scan-issue-report.yaml`|完了したスキャナの報告をツールごとの `Code Scan Report: <tool>` issue へ集約し、件数が 0 になったらその issue を閉じる。PR にとってのコメントに当たる、定期実行にとっての常設の記録（[検出通知のトリガー](#検出通知のトリガー)を参照）|
+|Scan Issue Report|`scan-issue-report.yaml`|完了したスキャナの報告をツールごとの `Code Scan Report: <tool>` issue へ集約し、件数が 0 になったらその issue を閉じる。PR にとってのコメントに当たる、定期実行にとっての常設の記録（[検出通知のトリガー](#検出通知のトリガー)と[スキャンの報告](#スキャンの報告)を参照）|
 
 各スキャナは可能な限り SARIF を GitHub code scanning へ送り、検出は共通の `upsert-pr-comment` アクションで PR にコメントします（そもそもコメントを書くのがどういうときかは [結果コメント](#結果コメント) を参照）。
 
@@ -267,7 +279,7 @@ PR 会話のコメントとインラインレビューのスレッドは別々�
 | DevSkim | 全 PR | `develop` / `staging` / `production` / `release/*` | 週次 |
 | Bearer | Go / TypeScript 変更 PR | 同上 | 週次 |
 | ESLint（security） | TypeScript ワークスペース変更 PR | 同上 | 週次 |
-| SonarQube Cloud | Go / JavaScript / TypeScript、スキャナ設定、ワークフローの変更 | — | — （下記参照） |
+| SonarQube Cloud | Go / JavaScript / TypeScript、Dockerfile、スキャナ設定、ワークフローの変更 | — | — （下記参照） |
 | lockfile-lint | lockfile 変更 PR | 不要 | 不要 |
 | Spectral（OpenAPI） | spec 変更 PR | `release/*` / デプロイ先ブランチ | 不要 |
 | capslock | `go.mod` 変更 PR | 不要 | 不要 |
@@ -275,9 +287,9 @@ PR 会話のコメントとインラインレビューのスレッドは別々�
 | OWASP ZAP（DAST） | `zap-api-scan.yaml` / `.github/zap/**` 変更時 | `develop` / `staging` / `production` / `release/*` | 週次 |
 | trustabl（エージェント設定） | — | — | 週次 |
 
-週次実行は月曜未明（UTC）に **15 分刻み**で 1 スロット 1 本ずつずらしています。同一時刻に全スキャナが並ぶのを避けるためです。スロットの割り当ては `00:00` Trivy FS、`00:15` govulncheck、`00:30` TruffleHog、`00:45` OSV-Scanner、`01:00` Scorecard、`01:15` CodeQL、`01:30` Image Scan、`01:45` gitleaks（全履歴）、`02:00` zizmor（オンライン監査）、`02:15` Go cooldown、`02:30` Opengrep、`02:45` fuzz、`03:00` ZAP（DAST）、`03:15` Grype、`03:30` DevSkim、`03:45` ESLint、`04:00` Bearer、`04:15` Checkov、`04:30` trustabl、`04:45` tool cooldown、`05:00` pnpm cooldown、`05:15` Closed Loop Weekly、`05:30` Pinned Dependency Updates。
+週次実行は月曜未明（UTC）に **15 分刻み**で 1 スロット 1 本ずつずらしています。同一時刻に全スキャナが並ぶのを避けるためです。スロットの割り当ては `00:00` Trivy FS、`00:15` govulncheck、`00:30` TruffleHog、`00:45` OSV-Scanner、`01:00` Scorecard、`01:15` CodeQL、`01:30` Image Scan、`01:45` gitleaks（全履歴）、`02:00` zizmor（オンライン監査）、`02:15` Go cooldown（月曜だけでなく毎日）、`02:30` Opengrep、`02:45` fuzz、`03:00` ZAP（DAST）、`03:15` Grype、`03:30` DevSkim、`03:45` ESLint、`04:00` Bearer、`04:15` Checkov、`04:30` trustabl、`04:45` tool cooldown、`05:00` pnpm cooldown、`05:15` Closed Loop Weekly、`05:30` Pinned Dependency Updates、`05:45` Tool Version Report。
 
-刻みが 1 時間でなく 15 分なのは、対象が 21 本まで増えたためです。1 時間刻みだと最後の 1 本が翌日の夜まで始まらず、並べて読むべき検出どうしが 1 日離れてしまいます。定期実行のワークフローを追加するときは次の空きスロットを取ります。2 本が同じスロットを共有しているのは好みの問題ではなく欠陥です。順序には意図があるので、追加は末尾ではなく相応しい位置へ入れます。
+刻みが 1 時間でなく 15 分なのは、対象が 24 本まで増えたためです。1 時間刻みだと最後の 1 本が 23:00（UTC）まで始まらず、並べて読むべき検出どうしがほぼ 1 日離れてしまいます。定期実行のワークフローを追加するときは次の空きスロットを取ります。2 本が同じスロットを共有しているのは好みの問題ではなく欠陥です。順序には意図があるので、追加は末尾ではなく相応しい位置へ入れます。
 
 GitHub は指定時刻を厳密には守らず、負荷次第でスロットよりかなり遅れて始まることがあります。このずらしは重なりを減らすものであって無くすものではありません。スケジューラが保証しない間隔を細かく調整しても意味がありません。
 
@@ -287,7 +299,7 @@ SonarQube Cloud は pull request でのみ実行し、対象 PR の所見を取�
 
 #### 検出通知のトリガー
 
-週次スケジュールを持つスキャナは、ジョブが `failure` または `cancelled` で終わったときに `notify.yaml` を呼び出します。PR の失敗は作成者に見えていますが、定期実行の失敗は誰にも見えないためです。`cancelled` を含めるのは、タイムアウトやランナー障害で打ち切られたジョブが `failure` ではなくこちらになるからです。
+定期実行を持つワークフローはすべて、定期実行のジョブが `failure` または `cancelled` で終わったときに `notify.yaml` を呼び出します。PR の失敗は作成者に見えていますが、定期実行の失敗は誰にも見えないためです。`cancelled` を含めるのは、タイムアウトやランナー障害で打ち切られたジョブが `failure` ではなくこちらになるからです。
 
 押し出す価値があるのは失敗だけではありません。報告専用のスキャナは検出してもジョブが green で終わるため、失敗モードは検出に対して決して発火しません。それらは代わりに `notify.yaml` を検出モードで呼び出し、actor / ref / commit と検出内容そのものを添えて通知します。どちらのモードも webhook secret が未設定なら送信をスキップして run を green のままにするため、送信先を持たない作成先が通知のせいで落ちることはありません。
 
@@ -302,6 +314,16 @@ SonarQube Cloud は pull request でのみ実行し、対象 PR の所見を取�
 | `devskim.yaml` | 検出あり | schedule |
 
 他の定期実行スキャナに検出通知は不要です。gitleaks / Trivy secret / TruffleHog / Opengrep / zizmor（high）/ image-scan のゲート / fuzzing はいずれも検出時にジョブが落ちるため、失敗モードが既に届けています。意図的に未接続のものが 4 つあります。Trivy のライセンス集計は「まだ誰も問題だと合意していないライセンス」を並べるもので（SARIF を書かないのと同じ理由）、CodeQL と Scorecard は結果を code scanning ダッシュボードへ publish するだけでワークフロー側に検出件数が出てきません。Scorecard の「スコア低下」通知には加えて前回スコアの保持が要りますが、それを持つ仕組みはここにありません。Checkov も同じ条件で未接続です。このリポジトリに対するベースラインが 20 件あり、その大半は 1 つのルールがワークフローファイルごとに 1 回ずつ出ているものです。Dockle と `trivy sbom` は自前の配線が要りません。どちらも `image-scan.yaml` の中で走り、その定期実行の失敗は既に人へ届きます。ESLint と Bearer と trustabl は理由が別で未接続です。ベースラインが 0 件ではない（ESLint は 100 件超の warning、Bearer は 14 件の検出、trustabl は `.claude/agents/` 配下の読み取り専用 subagent 1 本につき high が 1 件）ため「検出あり」で発火する通知は変更の内容によらず毎週鳴り続けます。それは人が読まなくなる形の通知です。SonarQube Cloud はもっと単純な理由で未接続です。通知の元になる定期実行を持っていません。
+
+#### スキャンの報告
+
+`scan-issue-report.yaml` は、完了した run の成果物から件数を読みます。読むのは SARIF か、`{"count": N}` だけを持つ `scan-result.json` です。要約の Markdown は人が読む文なので、件数の元にはしません。どちらも持たない対象は `codeScanningTargets` に分けて書いてあり、code scanning の開いている警告から数えます。Fuzz は run の結論で決めます。スキャナを足すときは、どちらかのファイルを成果物に入れ、`workflow_run` の一覧と `targets` の両方に登録します。
+
+- **issue を閉じるのは、0 件を確認できたときだけです。** run が成功し、ファイルを全部読めたときに限ります。結果が無い、読めない、成功しなかった run が 0 件、のどれかなら、その旨の issue を作るか、開いている issue にコメントします。
+- **報告かどうかは、題、本文の先頭の目印、作成者 `github-actions[bot]` で見分けます。** `tool-outdated-report.yaml` も同じです。当てはまる issue が 2 件開いていれば、job は失敗し、どちらも変えません。片方を手で閉じてください。別のアカウントで issue を作るリポジトリでは、両方の workflow の作成者を変えます。
+- **報告するのは、デフォルトブランチの run だけです。** 古い run がきっかけでも、完了した最新の run を読んで報告します。
+- **受け入れ済みの指摘は Issue 報告時に照合します。** 本リポジトリで除外する Scorecard の指摘は、記録済みのブランチと設定の警告、単独保守に伴うレビューのスコア、バッジの未取得に限ります。Bearer の指摘は規則、ファイル、行の指紋で照合します。新しい指摘は報告し、元の SARIF は監査用に保持します。 [#2344](https://github.com/CompBaseline/go-boilerplate/issues/2344)・[#2376](https://github.com/CompBaseline/go-boilerplate/issues/2376)
+- **`scan-result.json` には検出の中身を入れません。** シークレットのスキャナの検出は、場所も issue に出してはいけません。
 
 #### 検知が重なる面
 
@@ -462,8 +484,20 @@ OSV ゲートの深刻度は advisory 自身の評価を使い、無ければ os
 - **PR の変更が 3,000 ファイルを超える。** GitHub が起動しなかった検査があるかもしれません。
   [手順](../../docs/get-started/setup-repository.ja.md#pull-request-の変更が-3000-ファイルを超えるとき)を参照してください。
 
+`make ci-verdict PR=<番号>` は、同じ規則で検査を選んで実行の合否を決めます。手元から、待たずに 1 回だけ行い、
+通れば head の SHA を出します。gate より厳しい点が 3 つあります。base の今の先端へ merge した木で検査を選び、
+宣言が両方の側に在ることを求め、最後に開き直した後、かつ head を最後に強制 push した後に作られた実行だけを数えます。同じ秒に作られた実行は
+数えないので、起動していないと出たら PR を閉じて開き直すか、push します。
+
+<!-- boilerplate-only:begin -->
+上流のボイラープレートでは、このジョブは何も読まずにすぐ成功します。`ci-gate` が緑でも、ほかの検査が
+通ったことにはなりません。gate が赤いときの上の手順は当てはまらず、再実行しても変わりません。宣言と workflow の照合は、代わりに `doc-references` の
+ジョブで走ります。merge と昇格の前に、毎回 `make ci-verdict` を実行します。理由は
+[ボイラープレート限定の規約](../../docs/get-started/boilerplate-only-conventions.ja.md#ci-gate-が結果を読まずに成功する)にあります。
+
+<!-- boilerplate-only:end -->
 gate が捕まえないものと、この仕組みにした理由は
-[ADR-0116 (declared-ci-gate)](../../docs/adr/0116-declared-ci-gate.ja.md) にあります。
+[ADR-0102 (declared-ci-gate)](../../docs/adr/0102-declared-ci-gate.ja.md) にあります。
 
 `make required-check-lint` は、各 ruleset の必須チェックが、`pull_request` にフィルタがなく、
 `opened`・`synchronize`・`reopened`・`edited` を挙げたワークフロー内のちょうど1つのジョブから
@@ -490,7 +524,7 @@ Go には `min-release-age` に当たるものがありません。`go get` に�
 
 緊急の解除は [`go-cooldown-bypass.toml`](../go-cooldown-bypass.toml) が受け、エントリは必ず期限を持ちます。期限切れ・3 ヶ月より先の期限・`go.mod` の何にも当たらないエントリは検査を落とします。無効なエントリは効力も失うので、失効したバイパスが黙ってモジュールを通し続けることはありません。期限は `go.mod` が変わらなくても訪れます。定期実行があるのはそのためで、PR トリガーだけでは失効を一度も見られません。
 
-定期実行はもう半分です。全 require を監査し、窓では決して落とさず、PR トリガーだけでは到来を見られないバイパスの期限を回収するために存在します。
+定期実行はもう半分です。全 require を監査し、窓では決して落とさず、PR トリガーだけでは到来を見られないバイパスの期限を回収するために存在します。毎日動かすのは、[キャッシュの安全性](#キャッシュの安全性) に書いた保存物も残すためです。
 
 3 つのパッケージはいずれも pnpm で解決します。`minimumReleaseAge` は窓内のバージョンを記録して後から警告するのではなく、解決の時点で拒否します（`minimumReleaseAgeStrict` により、窓が黙って外れるのではなくハード失敗になります）。事後に監査する対象が残らないため、この半分には監査ツールがありません。そのぶん重みは `pnpm-workspace.yaml` 自体のレビューへ全て乗るので、[`CODEOWNERS`](../CODEOWNERS) に登録しています。
 
@@ -518,36 +552,39 @@ SARIF アップロードと sticky な PR コメントはどちらも切って�
 
 #### ランナーのハードニング
 
-このディレクトリのうちステップを持つ全ジョブは、`bullfrogsec/bullfrog` を先頭に置いています。`trufflehog` 以外は `egress-policy: block` で動き、許可ドメインと名前解決をジョブごとに制限します（`dns-policy: allowed-domains-only`）。これらのジョブは、ランナーホストからの未許可の外向き接続を遮断します。決定の記録とベンダーについて受け入れた限界は [ADR-0093](../../docs/adr/0093-multi-layer-security-scanning.ja.md) の決定 3 にあり、Docker bridge の実測した限界は下に記します。
+このディレクトリのうちステップを持つ全ジョブは、`bullfrogsec/bullfrog` を先頭に置いています。`trufflehog` 以外は `egress-policy: block` で動き、許可ドメインと名前解決をジョブごとに制限します（`dns-policy: allowed-domains-only`）。これらのジョブは、ランナーホストからの未許可の外向き接続を遮断します。決定の記録とベンダーについて受け入れた限界は [ADR-0097](../../docs/adr/0097-multi-layer-security-scanning.ja.md) の決定 3 にあり、Docker bridge の実測した限界は下に記します。
 
 このステップは**全ジョブにインラインのまま置きます**。これは好みではなく制約です。ローカルの composite action（`uses: ./.github/actions/*`）はリポジトリが checkout 済みでなければ解決できず、bullfrog は checkout の**前**に走る必要があります。checkout 自体が外向き通信であり、それを守るのが目的だからです。括り出せば、塞ごうとしている窓がそのまま開きます。この案は繰り返し再提案されますが、答えは「検討して見送った」ではなく「そもそも成立しない」です。
 
-**固定されていないのは、その一覧を何処から持ってくるかです。** 正本は [`.github/egress.toml`](../egress.toml) です。`make egress-apply` が各ジョブの bullfrog ステップの `with:` ブロックへ書き込みます。`make egress-check` は、ステップが正本からずれたとき、ステップを持つジョブの先頭に bullfrog ステップが無いとき、どのジョブにも一致しない宣言があるときに落とします（pre-push フックと `egress-check.yaml` の両方）。宛先はポートを付けないドメイン名です。`*.example.com` はサブドメインだけに一致し、apex には一致しません。
+**固定されていないのは、その一覧を何処から持ってくるかです。** 正本は [`.github/egress.toml`](../egress.toml) です。`make egress-apply` が各ジョブの bullfrog ステップの `with:` ブロックへ書き込みます。`make egress-check` は、ステップが正本からずれたとき、ステップを持つジョブの先頭に bullfrog ステップが無いとき、どのジョブにも一致しない宣言があるときに落とします（pre-push フックと `workflow-ssot-check.yaml` の両方）。宛先はポートを付けないドメイン名です。`*.example.com` はサブドメインだけに一致し、apex には一致しません。
 
 **ジョブが宣言するのは能力クラスであって、ホストの列挙ではありません。** ジョブが何処へ到達するかは、そのジョブが**何をするか**（ツールを入れる / イメージを作る）から決まり、ジョブそれ自体の性質ではありません。実行は `make` → docker → コンテナ内 `mise` と潜っていくため、必要な宛先はジョブの YAML には現れません。ジョブは該当するクラスを名指しします。
 
 | クラス | エンドポイント | 対象 |
 | --- | --- | --- |
 | `base` | GitHub の API / web / codeload、`objects` / `raw` / `release-assets.githubusercontent.com`、`*.actions.githubusercontent.com`、`*.blob.core.windows.net` | **全ジョブへ暗黙に適用**（checkout、action の取得、artifact のアップロード）。`classes` へは書きません |
-| `mise` | mise 自身の配布元と、`mise.toml` が解決に使う全 backend: aqua / GitHub リリース、Go のツールチェーンと module proxy、`downloads.sqlc.dev`、npm レジストリと `get.pnpm.io`、`astral.sh` と PyPI。加えて Sigstore（mise は各ツールの GitHub artifact attestation をここで検証します） | ツールを入れる全ジョブ。`setup-go` しか使わないジョブもこのクラスを名指しします。module proxy はここに居り、Go 専用の細いクラスを設ければ判定を 1 つ増やすだけだからです |
+| `mise` | mise 自身の配布元と、`mise.toml` が解決に使う全 backend: aqua / GitHub リリース、Go のツールチェーンと module proxy、npm レジストリと `get.pnpm.io`、mise の npm インストーラが確かめる advisory の情報源、`astral.sh` と PyPI。加えて Sigstore（mise は各ツールの GitHub artifact attestation をここで検証します） | ツールを入れる全ジョブ。`setup-go` しか使わないジョブもこのクラスを名指しします。module proxy はここに居り、Go 専用の細いクラスを設ければ判定を 1 つ増やすだけだからです |
+| `uv` | GitHub の TUF の信頼の元（`tuf-repo.github.com`。mise が uv の attestation を検証するときに読みます）と、uv が Python を取る既定の配布元 `releases.astral.sh` | mise で `uv` を入れ、それで環境を作るジョブ。`mise` も併せて名指しします |
 | `image` | Docker Hub の各ホストと、イメージを配る CDN 2 種と S3 のホスト、`mirror.gcr.io`、`ghcr.io`、`pkg-containers.githubusercontent.com`、および Alpine / Debian のパッケージミラー。`mise` を継承します（イメージのビルドがコンテナ内で `mise install` を走らせるため） | ハードニングの後にイメージを pull または build するジョブ。Docker を起動する `make` ターゲットも含む |
 | `claude` | Anthropic の API とサービスのホスト、Statsig、Sentry | Claude Code Action を実行するジョブ |
 
 本当にそのジョブ固有のものは、当該ジョブの `extra` に書きます。スキャナのデータソース（`semgrep.dev`、`api.osv.dev`、`vuln.go.dev`）、デプロイ先、通知の `hooks.slack.com`、DAST の `zaproxy.org`（ZAP は起動時に add-on のマニフェストを解決します）などです。 2 つ目のジョブの `extra` にも現れたホストは、クラスへ移すべきものです。
 
-**クラスは意図的に粗く保ちます。** 細かく割れば allowlist は締まりますが、そのぶん分類の判定点が増えます。そしてこの仕組みが取り除こうとしている失敗は、まさにジョブのクラス判定を誤ることです。必要より少し広いクラスでも、その外側は依然として全部遮断されます。クラスを取り違えたジョブは落ちます。
+**クラスは意図的に粗く保ちます。** 細かく割れば allowlist は締まりますが、そのぶん分類の判定点が増えます。そしてこの仕組みが取り除こうとしている失敗は、まさにジョブのクラス判定を誤ることです。必要より少し広いクラスでも、その外側は依然として全部遮断されます。クラスが足りないジョブは、道具がその宛先を必要とすれば落ちます。そうでなければ、ジョブサマリの遮断の一覧に現れるだけです。
+
+**checkout のステップには、必ず committer のメールを書きます。** git は ref を動かした人を記録し、メールの設定が無いとランナー自身のホスト名を引きます。一部のランナーではフィルタがその名前を拒み、1 回の名前解決に約 20 秒かかることを測りました。そのため、すべての `actions/checkout` ステップの `env:` で `GIT_COMMITTER_EMAIL` を設定し、欠けていれば `make egress-check` が落とします。変数はそのステップの中だけで効くので、後の commit の名義はジョブが設定したまま変わりません。後のステップで ref を動かすときも同じように待つので、その git のコマンドにだけ変数を付けます。
 
 エンドポイントを足すときは `.github/egress.toml` を直します。能力から導けるものはクラスへ、導けないものはそのジョブの `extra` へ。そのうえで `make egress-apply` を実行し、生成されたブロックをコミットします。生成されたブロックを手で書き換えてはいけません。`make egress-check` が弾きます。
 
-遮断された接続は run のジョブサマリに現れます。bullfrog の post ステップが、すべての接続を判定付きで並べます。ジョブ自身のログからは理由が読めない失敗のとき読むべきはそこです。ジョブが解決した名前をすべて見るには、デバッグログを有効にして再実行します。agent のログはデバッグ出力としてしかジョブログに出ないからです。対処はクラスか `extra` を広げることであり、`audit` へ戻すことではありません。温まった run だけでなく、キャッシュを外してイメージを pull する run でも測ってください。
+遮断された接続は run のジョブサマリに現れます。bullfrog の post ステップが、すべての接続を判定付きで並べます。ジョブ自身のログからは理由が読めない失敗のとき、または数十秒のあいだ何も出力しないとき、読むべきはそこです。拒否された名前の問い合わせには返事が無いので、クライアントは自分の時間切れまで待ちます（2026-12-28 に測った run では、名前ごとに約 20 秒）。その宛先を任意と扱う道具は、その後エラーを出さずに先へ進みます。許可した宛先の転送先も、同じ一覧で確かめてください。利用状況を受け取るだけの宛先なら、許可せずに送信を止めてください。ジョブが解決した名前をすべて見るには、デバッグログを有効にして再実行します。agent のログはデバッグ出力としてしかジョブログに出ないからです。対処はクラスか `extra` を広げることであり、`audit` へ戻すことではありません。温まった run だけでなく、キャッシュを外してイメージを pull する run でも測ってください。
 
 **全ジョブが許可するランナー内部の IP は `127.0.0.100` です。** `[ip."…"]` セクションに理由と外す条件を付けて宣言します。`172.18.0.0/16` は service container を使うジョブだけに、`172.17.0.0/16` は既定の `docker0` bridge 上で mock OIDC コンテナを動かす DAST だけに適用します。`jobs` を省略した IP セクションは全ジョブに適用されます。以前の全ジョブ共通の `172.16.0.0/12` 許可は削除しました。ホステッドランナーの CI で、限定したアドレス帯でも service container に接続できることを確認しています。bullfrog の `allowed-ips` は IPv4 しか受け付けません。そのため `localhost` が `::1` へ解決されるとジョブサマリーに遮断として記録されますが、害が無いのは `127.0.0.1` へ切り替えるクライアントだけです。`setup-postgres` は service container 内のクライアントを使います。
 
-**[2026-12-06 のホステッドランナー実測](https://github.com/Tomy-ch/go-boilerplate/actions/runs/47613461010)では、カスタム Docker bridge からの通信がホストのフィルタをすり抜けました。** ランナーは `10.1.0.0/20`、既定の `docker0` は `172.17.0.0/16`、新しく作った bridge は `172.18.0.0/16` を使っていました。bullfrog が有効な状態で、ホストから `1.1.1.1:443` への接続は拒否されましたが、同じ宛先へのカスタム bridge 上のコンテナからの接続は成功しました。コンテナの公開ポートへ `127.0.0.1` から接続することもできました。したがって、ドメインと IP の許可リストをカスタム bridge 上のコンテナ内プロセスの境界とみなすことはできません。この実測だけでは、すべての Docker ネットワークや将来の bullfrog agent の動作までは確定しません。
+**[2026-12-06 のホステッドランナー実測](https://github.com/CompBaseline/go-boilerplate/actions/runs/47613461010)では、カスタム Docker bridge からの通信がホストのフィルタをすり抜けました。** ランナーは `10.1.0.0/20`、既定の `docker0` は `172.17.0.0/16`、新しく作った bridge は `172.18.0.0/16` を使っていました。bullfrog が有効な状態で、ホストから `1.1.1.1:443` への接続は拒否されましたが、同じ宛先へのカスタム bridge 上のコンテナからの接続は成功しました。コンテナの公開ポートへ `127.0.0.1` から接続することもできました。したがって、ドメインと IP の許可リストをカスタム bridge 上のコンテナ内プロセスの境界とみなすことはできません。この実測だけでは、すべての Docker ネットワークや将来の bullfrog agent の動作までは確定しません。
 
 **sudo は既定で外します（`enable-sudo: false`）。** sudo があればステップはフィルタを外せます。sudo が無ければ、bullfrog は Docker API 経由の特権コンテナ、ホストパスのマウント、ホストの名前空間も拒否します。これらが無いと動かないジョブだけが、自分のセクションの `sudo = "<reason>"` 行で sudo を残します。ジョブを消せば例外も一緒に消えます。そうしたジョブには長期のシークレットを渡しません。`auto-generate-docs.yaml` が別の `open-pr` ジョブから pull request を開くのはそのためです。`open-pr` ジョブは、渡されたパッチのうち生成物のパスだけを取り込みます。
 
-**bullfrog の 2 つの挙動がジョブの形を決めています。** 拒否された IPv6 接続は reset を返さずに捨てられます。そのため `127.0.0.1` より先に `::1` を試すクライアントは、自分の接続タイムアウトまで止まります。ZAP のドライバは呼び出しのたびに `localhost` へ繋ぐので、`zap-api-scan.yaml` はフィルタの直後に loopback の IPv6 を無効にします。また、生成側はすべてのステップに `collect-process-info: false` を書き込みます。判定ごとのプロセス検索は、ビルドコンテナからのパケットごとに Docker API を問い合わせます。これはジョブを止めるほど遅いので、ジョブサマリは接続を並べるだけで、接続元のプロセスは示しません。
+**bullfrog の 3 つの挙動がジョブの形を決めています。** 拒否された IPv6 接続は reset を返さずに捨てられます。そのため `127.0.0.1` より先に `::1` を試すクライアントは、自分の接続タイムアウトまで止まります。ZAP のドライバは呼び出しのたびに `localhost` へ繋ぐので、`zap-api-scan.yaml` はフィルタの直後に loopback の IPv6 を無効にします。同じワークフローは、ランナー自身の名前も `/etc/hosts` に書きます。AWS のランナーでは、この名前がフィルタの拒む DNS 名で、1 回引くたびに約 20 秒待つためです。また、生成側はすべてのステップに `collect-process-info: false` を書き込みます。判定ごとのプロセス検索は、ビルドコンテナからのパケットごとに Docker API を問い合わせます。これはジョブを止めるほど遅いので、ジョブサマリは接続を並べるだけで、接続元のプロセスは示しません。
 
 **1 つだけ失敗の出方が逆転しているジョブがあり、その旨は当該ファイルに書いてあります。** `trufflehog.yaml` は候補の資格情報を発行元サービスへ問い合わせて検証しますが、その発行元の集合には上限がありません。ここでのエンドポイント漏れはジョブを赤くせず、本物の漏洩を「未検証」に変えます。このワークフローは検証済みのみを報告するため、結果として黙って緑になります。TruffleHog の検出が消えたときは allowlist の漏れをまず疑ってください。`egress-policy: audit` を持つ唯一のジョブで、SSOT 上もそう宣言してあるため、そのステップは許可ドメインを一切持ちません。両者が食い違えば `make egress-check` が落ちます。
 
@@ -559,6 +596,12 @@ SARIF アップロードと sticky な PR コメントはどちらも切って�
 |---|---|---|---|
 |Deploy App|`deploy-app.yaml`|production/staging/develop への push|Docker イメージのビルド・プッシュ（cosign による image 署名 + provenance / SBOM attestation）、マイグレーション実行、デプロイ|
 |Deploy Docs|`deploy-docs.yaml`|ドキュメント・マイグレーション・生成入力を変更する production への push、ビルドに影響する PR、手動プレビュー|静的目次と SchemaCrawler レポートを生成する。GitHub Pages への公開は production への push 時のみ|
+
+### キャッシュ（Push）
+
+|ワークフロー|ファイル|トリガー|説明|
+|---|---|---|---|
+|Go Test Cache Warm|`go-test-cache-warm.yaml`|`release/*`、`epic/*` への push|Go Test がコンパイルする物を、試験を走らせずにコンパイルして保存し、Go Test に復元させる。[キャッシュの安全性](#キャッシュの安全性) 参照|
 
 ### ドキュメント生成（Push）
 
@@ -610,8 +653,9 @@ Claude は `CLAUDE_CODE_TOKEN` が無ければ静かにスキップする。派�
   開発経緯・言い換えは書かず、非自明な Why は残す
 - `auto-generate-docs.yaml` は `auto/docs-update/<base>` というブランチ名で auto-PR を作成（release base ごとに 1 ブランチを `delete-branch: true` で再利用）。再帰実行を避けるため自己ブランチでは workflow をスキップ
 - **アプリケーションや Realtime Delivery の contract test を起動するジョブは、service container を 2 つ追加する。** `dynamodb_local` は Realtime Delivery のストア、`goaws` はそのファンアウトが publish する先の SNS / SQS エミュレータで、それぞれ `docker-compose.yaml` 上の同名サービスと同じバージョンへ固定し、CI とローカル開発を乖離させない。service container は command も config file も受け取れないため、両者ともイメージの既定値で動く。そのため `dynamodb_local` は compose が与える永続ボリュームではなく `-inMemory` になり、`goaws` は compose が設定する `000000000000` ではなくイメージに焼き込まれたアカウント id `100010001000` で応答する。`env/.env` の topic ARN をそのまま CI ジョブへ持ち込んでも解決しないのはこのためである
+- **`goaws` は、ジョブの途中で停止することがある。** topic と queue の map の一部をロックなしで読むため、呼び出しが重なると `fatal error: concurrent map ...` でプロセスが停止し得る。その後の SNS / SQS の呼び出しは失敗し、変更の内容に関係なく、テストが `context deadline exceeded` で落ちることがある。`goaws` を使うジョブが失敗すると、`Check whether goaws crashed` ステップがこの行を探し、見つかった・見つからない・ログが読めず分からない、のどれかを表示する。`goaws crashed` のエラーが出ていれば、ほかの理由の失敗が無いことを確かめてから、`gh run rerun <run-id> --failed` か、run のページの *Re-run failed jobs* で走らせ直す。テンプレートから作ったリポジトリでは、CI Gate がすでに失敗していたら、通った後に CI Gate も走らせ直す（「required check は全 pull request で報告される」節を参照）。このステップはログを出さず、ジョブの結果も変えない。取り消されたジョブでは走らない。時間の上限に達したジョブも、これに当たる。
 - **Realtime Delivery を結線した実サーバーを起動するジョブは、先に `go run ./cmd/ realtime-init` を走らせる。** この一回限りの処理が起動時プローブの参照するテーブルとトピックを作る。結線なしで起動できることを検証する場合は、残った依存を見逃さないよう、それらのリソースを初期化しない。
-- **docs の auto-PR は GitHub App のトークンを使う。** ワークフロー自身のトークンで開いた pull request に対して、GitHub はワークフローの実行を抑止する。docs の更新ジョブは、更新ブランチの push と pull request の作成に絞った installation token を発行する。
+- **docs の auto-PR は GitHub App のトークンを使う。** ワークフローが `GITHUB_TOKEN` で pull request を開くか更新すると、GitHub は[書き込み権限のある人が承認するまで、ワークフローの実行を止めておく](https://docs.github.com/en/actions/concepts/security/github_token)。App のトークンなら自動で始まる。docs の更新ジョブは、更新ブランチの push と pull request の作成に絞った installation token を発行する。
 - Graphify Extract はモデルを呼び出すため手動で実行する。抽出の上限はジョブの timeout が担い、モデルのターン数を固定して途中で打ち切ることはしない。
 - Graphify Extract Smoke は通常の抽出とは別に実行します。固定した Graphify で、Claude のサブエージェントが合成文書1件を抽出し、後述の読み取りの検査に通り、キャッシュから再読込できることを確認します。`CLAUDE_CODE_TOKEN` が必要です。実行結果は件数で出力し、グラフや会話ログは公開しません。
 - Graphify Sync と Extract は同じブランチ上の更新を直列化する。公開に成功した各実行は、閲覧用バンドルと再生成用の seed を 90 日間提供する。
@@ -641,19 +685,19 @@ Claude は `CLAUDE_CODE_TOKEN` が無ければ静かにスキップする。派�
 - `trufflehog.yaml` は**検証済み**シークレットのみを報告し、生のシークレット値をジョブログ / PR コメント / artifact のいずれにも出さない。正規表現ベースの検知は `--redact` 付きの gitleaks が担当
 - **PR にコメントするジョブには secret を渡さない**。シークレットマスキングが効くのは、ランナーがジョブ出力をログ表示用に捕捉する経路だけ。ステップが `tee` でファイルへ落としたバイトはそこを通らず、`upsert-pr-comment` は本文をまさにそのファイルから読む。つまりログ上はマスク済みに見える値が、公開コメントには生のまま載る。現状どの検査ステップにも secret は渡っていないが、それを維持するのが `make actions-comment-secret-lint` で、当該アクションを使うジョブに `GITHUB_TOKEN` 以外が渡ると失敗する。検査ステップに secret が要るなら、コメントしないジョブへ分離する。なお検査が読むのは secrets の直接参照だけなので、`needs.<job>.outputs` を経由すればすり抜ける。支えているのは lint ではなく規約の側
 - **`upsert-pr-comment` は「投稿者が bot」かつ「本文冒頭がマーカー」で自分のコメントを同定する**。公開リポジトリではマーカー入りのコメントを誰でも投稿でき、しかも本リポジトリのワークフローはすべて同じ bot で投稿するため、マーカーだけでも投稿者だけでもコメントは同定できない。PR 提出者が、あるワークフローのログに別のワークフローのマーカーを混ぜられれば、その別ワークフローを誤ったコメントへ誘導できてしまう。アクションが書いた本文は必ずマーカーで始まるが、混入させたマーカーはそうならない。したがって `github-token` は bot として投稿するトークン（`GITHUB_TOKEN` か GitHub App トークン）である必要がある。PAT はユーザーとして投稿するので自分のコメントを見つけられず、実行のたびに新規コメントが増える
-- zizmor の例外設定は `.github/zizmor.yml`。`ignore` はファイル単位であり、同じ audit を踏む新規ワークフローは意図どおり落ちる。恒久的な allowlist ではなく、元の指摘を直したらエントリを消す運用。全体を無効にしている audit は `self-repository` の 1 つだけで、理由と外す条件はそのエントリに書いてある
+- zizmor の例外設定は `.github/zizmor.yml`。`ignore` はファイル単位であり、同じ audit を踏む新規ワークフローは引き続き報告される。ゲートで落ちるのは `high` の指摘だけ（`.makefiles/security/zizmor.mk` の `ZIZMOR_GATE_SEVERITY`）で、それより低い指摘は code scanning へ上げる SARIF に入る。恒久的な allowlist ではなく、元の指摘を直したらエントリを消す運用。全体を無効にしている audit は `self-repository` の 1 つだけで、理由と外す条件はそのエントリに書いてある
 - **`run:` 本文へ展開された式はコードであり、それを見ているのは zizmor だけ**。`${{ }}` の置換はシェルが構文を解釈するより前に起きるため、未クオートの `github.event.*` はコマンドを終わらせて攻撃者のコマンドを始められる。shellcheck を通すゲート群は構造的にこれを見られない（理由は [`scripts/workflow/README.md`](../../scripts/workflow/README.md) の `actions-shellcheck/` の行を参照）。zizmor の `template-injection` は代わりに展開位置そのものを判定し、式の出自が攻撃者制御可能かで重み付けする。`make actions-zizmor` を `make actions-lint` に含めず別のターゲットにしているのはこのため。式を `env:` へ束ねてシェル側では `"$VAR"` を読む形にすれば、値はデータとして届く
 - GitHub は 60 日コミットが無いとスケジュール実行のワークフローを自動的に、しかも黙って無効化する。これを回避し続けることは本テンプレートの責任範囲外であり keepalive ジョブは用意しない。動きが止まった作成先では Actions タブから再有効化が必要になる前提で扱う
 - テンプレート由来のリポジトリは全ワークフローが `disabled_fork` 状態で作られ、この状態では何も動かない。`make enable-workflows` が列挙して一括で有効化する（冪等なので再実行して差し支えない）
 - **`claude.yaml` の認可**。誰が Claude を呼べるかはワークフロー側の allowlist ではなく action 自身の書き込み権限チェックで決まる。代替案はいずれも fork で破綻する。アカウントをワークフローに直書きすると fork 先のオーナーが自分のリポジトリで締め出され、リポジトリ変数に持たせても変数は fork に引き継がれないため空に解決されて誰も呼べない。権限チェックはワークフローが動いているリポジトリに対して解決されるので、どこでも設定なしで正しく振る舞う。これを無効化する 2 つの input は意図的に未設定である。`allowed_non_write_users` はチェック自体をバイパスし、`allowed_bots` はインストールも書き込み権限も不要な App を通す。ワークフローの `if:` は `github` コンテキストしか読まず、無関係なコメントで runner を起動させないためのものであって権限を与えない。なお「誰が呼べるか」を絞っても fork PR に仕込まれたプロンプトインジェクションは防げない（呼ぶ人間は信頼できても Claude が読む diff は信頼できない）。`contents` を read のまま据え置いているのはそのためである
-- `.spectral.yaml` と `.trivyignore.yaml` は `.github/zizmor.yml` と同じ方針。一括無効化はせず、各エントリに根拠となる ADR か実装を書き、抑止はパス（または JSON ポインタ）単位に閉じる。これにより同じルールを踏む新規ファイルは引き続き落ちる
+- `.spectral.yaml` の抑止は 2 通りで、どのエントリにも根拠となる ADR か実装を書く。この API に合わないルールは全体を `off` にし、そのルールの指摘は何も報告されない。個別に許容した指摘は JSON ポインタに絞り、ほかの場所ではルールが元の重大度のまま残る。`.trivyignore.yaml` は後者だけで、各エントリがパスを名指しするため、同じ検査を踏む新規ファイルは対象にならない。何で落ちるかは各ゲートが決める。Spectral は `error`、Trivy は各ゲートが定める重大度
 - `fuzz.yaml` は PR ではなく定期実行。fuzz はランダムな corpus を探索するため、マージ可否をそれに賭けさせないための判断。クラッシュの再現入力は `testdata/fuzz/` へコミットされ、通常の回帰テストとして再生される
 
 ### PR コメントのフェンス
 
 **攻撃者が内容を制御できるテキストを囲むフェンスは、そのテキストから長さを決める。固定長にはしない**。`upsert-pr-comment` は本文中の最長バッククォート連 + 1 をフェンス長とするが、これが働くのは `details-summary` 経路だけである。この入力が無い呼び出しでは本文を素通しする — 見出し・表・自前の `<details>` をそのままレンダリングさせたい呼び出しが複数あるためで、一律フェンスは表示を壊す。したがって素通し経路で本文の一部を自前でフェンスする呼び出しは、フェンスの責任を自分で負う。固定 3 連は、ソース行をそのまま再現する本文には閉じられる — lint が PR 提出者の書いたファイルを引用すればブロック内に 3 連が入り、以降が bot 名義の生 Markdown としてレンダリングされる。`sql-lint.yaml` は自前でフェンスを組むためログごとに長さを計算し、`capability-diff.yaml` はフェンスをアクションへ委ね step summary だけを包む。あわせて本文はアクションの `max-length` を下回るよう呼び出し側で切り詰める。この切り詰めはフェンスより**前**に適用されるため、そこで削られた本文は閉じフェンスを失う。機械的に判定できる 3 点 — `run:` からリテラルのフェンスを出さないこと、複製された `fence_for` が同一であること、素通しのワークフローが inline code span へ値を補間しないこと — は `make actions-comment-fence-lint` が見るが、「その本文が攻撃者制御か」は判定できないので、支えているのは規約の側
 
-**同じ規則は inline code span にも及ぶ。span は長さ 1 のフェンスでしかない**。補間した値にバッククォートが 1 つあれば span はそこで閉じ、以降は生 Markdown に戻る。刺さるのはパスの場合である。パスに使えない文字は NUL と `/` だけなので、バッククォート・`@`・リンク構文はいずれも使え、`git diff --name-only` で得たファイル名は手を加えられないままコメントへ届く（`core.quotePath` がエスケープするのは非 ASCII と制御文字であって、これらではない）。したがって素通しの呼び出しは、リポジトリ由来のパスを span にも裸の Markdown にも置かず、上と同じく一覧全体をその一覧から決めた長さのフェンスで包む。`gen-*-artifacts-check.yaml` 4 本と `sync-versions-check.yaml` のファイル一覧はこの形。本文をレンダリングさせ続ける必要がある場合、本文全体を包む解は採れない。`image-scan.yaml` の SBOM summary が見出しと強調ラベルから始まるのは、この本文がログではなくレビュアーが読むインベントリだからである。そこではテンプレートを生の Markdown のまま残し、代わりに値ごとに長さを値自身から決める。スカラーは自身の最長バッククォート連 + 1 の span へ入れ（CommonMark が剥がす空白で両端を埋めるので、値がバッククォートで始まっても終わってもよい）、一覧は上と同じくその一覧から決めた長さのフェンスで包み、digest は `^[0-9a-f]{64}$` に一致しなければ `unknown` へ落とす。SBOM 由来の文字列はパスと違って何にも有界でないため、長い連を潰し、値ごとに長さの上限を掛けてからフェンス長を決める。この上限こそが仕組み全体の土台である。フェンスから閉じ行を奪う `max-length` の切り詰めは、span からも同じように閉じデリミタを奪い、閉じられなかった span は以降の本文を生 Markdown へ戻すからである。したがって本文に寄与するものはすべて、合計が上限の内側に収まるよう有界にしてある。lint はこれらのいずれにも乗っていない本文のために、ファイル単位の除外機構を残している。運用は `.github/zizmor.yml` と同じで、エントリは追跡 issue を明記し、その指摘を直したら消す。恒久的な allowlist ではない。変数経由や `jq` の連結で組んだ span は検査から見えないので、ここでも規約が lint を上回る。なお検査は `details-summary` のキーの有無ではなく**値**を読む。この入力が空だとアクションは本文を素通しへ落とすためで、したがって `details-summary` には静的な非空文字列を渡す。空になり得る式は素通し扱いとして検査対象に含める
+**同じ規則は inline code span にも及ぶ。span は長さ 1 のフェンスでしかない**。補間した値にバッククォートが 1 つあれば span はそこで閉じ、以降は生 Markdown に戻る。刺さるのはパスの場合である。パスに使えない文字は NUL と `/` だけなので、バッククォート・`@`・リンク構文はいずれも使え、`git diff --name-only` で得たファイル名は手を加えられないままコメントへ届く（`core.quotePath` がエスケープするのは非 ASCII と制御文字であって、これらではない）。したがって素通しの呼び出しは、リポジトリ由来のパスを span にも裸の Markdown にも置かず、上と同じく一覧全体をその一覧から決めた長さのフェンスで包む。`sync-versions-check.yaml` のファイル一覧と、`gen-*-artifacts-check.yaml` 3 本のコメントを書く `scripts/workflow/gen-diff-report` のファイル一覧はこの形。本文をレンダリングさせ続ける必要がある場合、本文全体を包む解は採れない。`image-scan.yaml` の SBOM summary が見出しと強調ラベルから始まるのは、この本文がログではなくレビュアーが読むインベントリだからである。そこではテンプレートを生の Markdown のまま残し、代わりに値ごとに長さを値自身から決める。スカラーは自身の最長バッククォート連 + 1 の span へ入れ（CommonMark が剥がす空白で両端を埋めるので、値がバッククォートで始まっても終わってもよい）、一覧は上と同じくその一覧から決めた長さのフェンスで包み、digest は `^[0-9a-f]{64}$` に一致しなければ `unknown` へ落とす。SBOM 由来の文字列はパスと違って何にも有界でないため、長い連を潰し、値ごとに長さの上限を掛けてからフェンス長を決める。この上限こそが仕組み全体の土台である。フェンスから閉じ行を奪う `max-length` の切り詰めは、span からも同じように閉じデリミタを奪い、閉じられなかった span は以降の本文を生 Markdown へ戻すからである。したがって本文に寄与するものはすべて、合計が上限の内側に収まるよう有界にしてある。lint はこれらのいずれにも乗っていない本文のために、ファイル単位の除外機構を残している。運用は `.github/zizmor.yml` と同じで、エントリは追跡 issue を明記し、その指摘を直したら消す。恒久的な allowlist ではない。変数経由や `jq` の連結で組んだ span は検査から見えないので、ここでも規約が lint を上回る。なお検査は `details-summary` のキーの有無ではなく**値**を読む。この入力が空だとアクションは本文を素通しへ落とすためで、したがって `details-summary` には静的な非空文字列を渡す。空になり得る式は素通し扱いとして検査対象に含める
 
 ### Mise のセットアップ
 
@@ -663,6 +707,20 @@ mise 管理下のツールを要するワークフローはすべて [`.github/a
 
 ### キャッシュの安全性
 
-**キャッシュの安全性**。キャッシュは branch-scoped であり、run が復元できるのは自分の ref とデフォルトブランチのキャッシュだけなので、pull request の run が後続の `release/*` push が読むキャッシュを書くことはできない。通常の CI ワークフローでキャッシュを有効なままにしているのはこのため。`generate-docs`、`deploy-app` の build、`graphify-sync`、`govulncheck` の各ジョブは、公開物を作るか PR コメントを書けるトークンを持つため、`setup-go` のキャッシュを無効にする。`graphify-sync` と `govulncheck` は `setup-mise` に `cache-enabled: false` も渡す。ほかの 2 ジョブは `setup-mise` を呼び出さない。`deploy-app` の build は Buildx バイナリのキャッシュを無効にし、BuildKit の GitHub Actions キャッシュ入力も指定しない。依存物とビルドレイヤーは実行ごとに取得または再構築する。
+**キャッシュの安全性**。キャッシュは branch-scoped であり、run が復元できるのは自分の ref とデフォルトブランチ、pull request ではさらに base のブランチのキャッシュだけなので、pull request の run が後続の `release/*` push が読むキャッシュを書くことはできない。通常の CI ワークフローでキャッシュを有効なままにしているのはこのため。`generate-docs`、`deploy-app` の build、`graphify-sync`、`govulncheck` の各ジョブは、公開物を作るか PR コメントを書けるトークンを持つため、`setup-go` のキャッシュを無効にする。`graphify-sync` と `govulncheck` は `setup-mise` に `cache-enabled: false` も渡す。ほかの 2 ジョブは `setup-mise` を呼び出さない。`deploy-app` の build は Buildx バイナリのキャッシュを無効にし、BuildKit の GitHub Actions キャッシュ入力も指定しない。依存物とビルドレイヤーは実行ごとに取得または再構築する。
 
 汚染が成立しうるのは、信頼できない PR のコードを信頼された scope で実行しながらキャッシュを保存する場合である。`pull_request_target` と `workflow_run` は base ref の scope で動くため、その中で PR head を checkout するワークフローは、特権 run が読む場所にキャッシュを残してしまう。この 2 つを組み合わせてはならず、信頼できないコードを扱うワークフローではキャッシュを無効にする。mise のキャッシュを使う箇所では、バイナリを実行前に固定 SHA256 と照合するため、低権限のワークフローが復元されたバイナリを、`security-events: write` 権限を持つジョブの実行入力に変えることはできない。
+
+**Go Test のキャッシュは、base のブランチでだけ保存する**。`go-test-cache-warm.yaml` は `release/*` と `epic/*` への push で動き、コンパイル済みのパッケージを保存する。`go-test.yaml` はそれを復元するだけで、保存しない。キーは `setup-go` のものと分けている。`setup-go` のキャッシュを有効にしたジョブは、依存が同じなら 1 つのキーを共有する。そのため最初に終わったジョブが中身を決め、それはたいてい少ししかコンパイルしないジョブだからである。
+
+- **保存するとき**。キーは、ブランチ、`go.mod` と `go.sum` のハッシュ、run の UTC の日付からなる。そのキーがまだ無いときだけ保存するので、ブランチごとに 1 日におよそ 1 回と、依存が変わったときに保存する。
+- **Go Test が復元する物**。pull request の base のブランチの物。無ければデフォルトブランチの物。どちらでも、依存が同じ物を優先し、無ければ最も新しい物を使う。
+- **使われる条件**。Go がコンパイル済みのパッケージを使い回すのは、引数が同じときだけである。そのため `make go-test-cover-ci` と `make go-test-warm-ci` は、`.makefiles/go/test.mk` の同じ変数から命令を作る。
+- **保存した物が無いとき**。Go Test は最初からコンパイルする。復元に失敗したときと、3 分を超えたときも、途中まで展開したファイルを捨ててから同じようにする。判定は変わらず、時間が延びるだけである。温める run が失敗しても、pull request は止まらない。
+
+**`setup-go` が共有する物は、毎日の Go Cooldown の run が残す**。キーは `go.mod` とランナーのイメージで決まり、`setup-go` のキャッシュを有効にしたジョブは、自分のキーの物を復元できなかったとき、成功した後に保存を試みる。base のブランチにもデフォルトブランチにも無いと、pull request が 1 本ごとに自分の分を保存し、それがリポジトリのキャッシュの上限を埋めて、まだ使っている物まで消えることがある。定期の run は、その 1 個をデフォルトブランチに保存する。
+
+- **無い間**。`go.mod` が変わってから次の定期の run が成功するまで、pull request は自分の分を保存する。期限の切れたバイパスなどで失敗した run は、何も保存しない。直した後は、デフォルトブランチで Go Cooldown を手動で起動する。
+- **`go.mod` が違う base のブランチ**。定期の run はデフォルトブランチでしか動かない。その base の `go.mod` が変わったら、そこで Go Cooldown を手動で起動する。
+- **かかる費用**。入っているのは、そのジョブが取得してコンパイルした物だけである。ほかのジョブは足りないモジュールを取得し、同じ pull request の 2 回目以降の run は、自分の分に入っていたはずの物をもう一度コンパイルする。
+- **Sample Removal Check の手動の run は、`setup-go` のキャッシュを復元も保存もしない**。保存すると約 800 MB になり、作業用のブランチに置いても、使うのはほぼ同じブランチの後の run だけである。 <!-- sample-api:line -->

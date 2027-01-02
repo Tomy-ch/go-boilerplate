@@ -11,7 +11,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"flag"
@@ -20,7 +19,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -28,14 +26,16 @@ import (
 	"time"
 
 	"go-boilerplate/pkg/xerrors"
+	"go-boilerplate/scripts/lib/command"
 	"go-boilerplate/scripts/lib/ghfiles"
+	"go-boilerplate/scripts/lib/pinlock"
 	"go-boilerplate/scripts/lib/pinselection"
 	"go-boilerplate/scripts/lib/yamlblock"
 )
 
 const (
 	lockFile     = ".github/actions-pin.toml"
-	filePerm     = 0o644
+	filePerm     = 0o600
 	repoSegments = 2 // owner/repo
 	// dockerScheme は uses: が取りうる 3 種の記法のうち、GitHub リポジトリを指さない唯一のもの。
 	dockerScheme    = "docker://"
@@ -72,10 +72,6 @@ var (
 	errRefDateUnavailable = xerrors.New("解決先の日時を取得できません")
 	// errLooseUses は、厳密パターンで解釈できない記法の外部アクション参照を検出した場合のエラー。
 	errLooseUses = xerrors.New("固定対象として解釈できない記法の uses: があります")
-	// errLockInvalidLine は、lockfile に代入として解釈できない行があった場合のエラー。
-	errLockInvalidLine = xerrors.New("lockfile に解釈できない行があります")
-	// errLockDuplicateKey は、lockfile に同一キーが複数回現れた場合のエラー。
-	errLockDuplicateKey = xerrors.New("lockfile にキーの重複があります")
 	// errLockOrphanKey は、lockfile にあるがどの uses: からも参照されないエントリがあった場合のエラー。
 	errLockOrphanKey = xerrors.New("lockfile に参照されていないエントリがあります")
 	// errLockMissingKey は、uses: の参照が lockfile に登録されていない場合のエラー。
@@ -329,7 +325,7 @@ func resolveApproved(
 	// lockfile 不在（初回）は空マップで続行するが、それ以外の読み込み失敗は握り潰さず fail-close する
 	// （既存ピンが lock から脱落し供給網ガードの維持保証が破れるのを防ぐ。applyOrCheck と対称）。
 	existing, err := readLock(filepath.Join(root, lockFile))
-	if !isIgnorableLockErr(err) {
+	if !pinlock.IsIgnorable(err) {
 		return xerrors.Wrap(err, "read lockfile")
 	}
 
@@ -691,7 +687,7 @@ func resolveSHA(ctx context.Context, repo, tag string) (string, error) {
 	defer cancel()
 	url := "https://github.com/" + repo
 	// --end-of-options 以降を確実に ref 名として扱わせ、`-` 始まりの tag のオプション誤解釈を防ぐ。
-	out, err := exec.CommandContext(cctx, "git", "ls-remote", url, "--end-of-options", tag, tag+"^{}").Output() //nolint:gosec // 参照名は workflow 由来
+	out, err := command.New(cctx, "git", "ls-remote", url, "--end-of-options", tag, tag+"^{}").Output()
 	if err != nil {
 		return "", xerrors.Wrap(err, "git ls-remote")
 	}
@@ -744,40 +740,9 @@ func writeLock(path string, lock map[string]string) error {
 	return os.WriteFile(path, []byte(b.String()), filePerm)
 }
 
-// isIgnorableLockErr は、lockfile 読み込みエラーのうち無視して続行してよいものを判定する。
-// nil（成功）と「ファイル不在」（初回 resolve）のみ true。それ以外（権限エラー・読み取り失敗等）は fail-close 対象。
-func isIgnorableLockErr(err error) bool {
-	return err == nil || xerrors.Is(err, os.ErrNotExist)
-}
-
-// readLock は lockfile を repo@tag→SHA として読む。空行とコメント行以外で代入として解釈できない行、
-// および既出キーの再定義はエラーにする。読み飛ばしや後勝ちの上書きは、そのエントリが「存在しない」
-// あるいは「行順で決まる」状態を警告なく作り、lockfile が SSOT として機能しなくなる。
+// readLock は、lockfile を repo@tag→SHA として読む。
 func readLock(path string) (map[string]string, error) {
-	f, err := os.Open(path) //nolint:gosec // path is constructed from cwd + literal filename
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = f.Close() }()
-	lock := map[string]string{}
-	sc := bufio.NewScanner(f)
-	for lineNo := 1; sc.Scan(); lineNo++ {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		m := lockRe.FindStringSubmatch(line)
-		if m == nil {
-			return nil, xerrors.Wrap(errLockInvalidLine,
-				fmt.Sprintf("%d 行目: %q（make pin-actions-resolve を実行するか該当行を削除してください）", lineNo, line))
-		}
-		if _, dup := lock[m[1]]; dup {
-			return nil, xerrors.Wrap(errLockDuplicateKey,
-				fmt.Sprintf("%d 行目: %q（make pin-actions-resolve を実行するか重複行を削除してください）", lineNo, m[1]))
-		}
-		lock[m[1]] = m[2]
-	}
-	return lock, sc.Err()
+	return pinlock.Read(path, lockRe, "make pin-actions-resolve")
 }
 
 func rel(root, p string) string {

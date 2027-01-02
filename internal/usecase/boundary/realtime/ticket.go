@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// TicketHash は、ticket の生値を一方向 hash した保存形です。生値そのものは保存しません（ADR-0074）。
+// TicketHash は、ticket の生値を一方向 hash した保存形です。生値そのものは保存しません（ADR-0078）。
 type TicketHash string
 
 // StreamTicket は、subject が destination へ接続してよいことの記録です。
@@ -25,7 +25,19 @@ type StreamTicket struct {
 	InitialCursor Sequence
 	// IssuedAt は、発行時刻です。
 	IssuedAt time.Time
-	// ExpiresAt は、この ticket で新しい接続を始められる期限です。
+	// ExpiresAt は、この ticket で新しい接続を始められる期限です。保存側が秒未満を保つとは限りません。
+	ExpiresAt time.Time
+}
+
+// TicketRevocation は、subject × destination の失効の記録です。
+type TicketRevocation struct {
+	// Subject は、権利を失った subject です。
+	Subject string
+	// Destination は、購読できなくなった stream です。
+	Destination StreamID
+	// RevokedUntil は、無効にする発行時刻の上限です。この時刻ちょうどに発行された ticket も無効です。
+	RevokedUntil time.Time
+	// ExpiresAt は、記録を保持する期限です。
 	ExpiresAt time.Time
 }
 
@@ -40,16 +52,21 @@ type StreamGrant struct {
 	Scope string
 	// InitialCursor は、cursor 無しで接続したときの開始位置です。
 	InitialCursor Sequence
+	// IssuedAt は、ticket の発行時刻です。
+	IssuedAt time.Time
 }
 
 // StreamTicketStore は、発行済み ticket の保存境界です。失敗は apperror sentinel で返します。
 type StreamTicketStore interface {
 	// Save は、ticket を保存します。同じ Hash への再保存は上書きです。
 	Save(ctx context.Context, ticket StreamTicket) error
-	// Find は、hash に対応する ticket を返します。無い、または asOf 時点で ExpiresAt を過ぎている
-	// ものは ok=false を返します（期限切れの掃除は保存側の都合であり、判定の正本ではありません）。
-	Find(ctx context.Context, hash TicketHash, asOf time.Time) (StreamTicket, bool, error)
-	// Invalidate は、subject × destination に発行された ticket をすべて無効にします。
-	// 該当が無くてもエラーになりません。
-	Invalidate(ctx context.Context, subject string, destination StreamID) error
+	// Find は、hash に対応する ticket を返します。無い、destination が違う、asOf 時点で ExpiresAt に達している、
+	// または失効しているものは ok=false を返します（期限切れの掃除は保存側の都合であり、判定の正本ではありません）。
+	// 失効を確かめられなければエラーを返しますが、それより前に ok=false と決まるものはエラーにしません。
+	Find(ctx context.Context, hash TicketHash, destination StreamID, asOf time.Time) (StreamTicket, bool, error)
+	// Invalidate は、revocation の subject × destination に RevokedUntil までに発行された ticket を無効にします。
+	// 呼び出しの後に保存されたものも含みます。RevokedUntil が同じか新しい記録が既にあれば、それを残して成功します。
+	Invalidate(ctx context.Context, revocation TicketRevocation) error
+	// RevokedUntil は、subject × destination の失効の記録にある RevokedUntil を返します。記録が無ければ ok=false です。
+	RevokedUntil(ctx context.Context, subject string, destination StreamID) (time.Time, bool, error)
 }

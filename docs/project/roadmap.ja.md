@@ -30,18 +30,18 @@ v1 の線は、動く API サーバをチームが採用できるものにする
 察するものではなくルールとして述べられ、契約は手で保つのではなく生成され、セットアップとリリース運用は
 リポジトリ自身が持つようになりました。
 
-- **[v1.0.0](https://github.com/Tomy-ch/go-boilerplate/releases/tag/v1.0.0)** が土台を据えました。
+- **[v1.0.0](https://github.com/CompBaseline/go-boilerplate/releases/tag/v1.0.0)** が土台を据えました。
   正本文書（`architecture` / `rules` / `development-flow`）、エージェント契約、`pgx/v5` への移行、
   ドキュメントポータル、セットアップヘルパー、リリース中心のブランチ運用。
-- **[v1.1.0](https://github.com/Tomy-ch/go-boilerplate/releases/tag/v1.1.0)** は最初の採用
+- **[v1.1.0](https://github.com/CompBaseline/go-boilerplate/releases/tag/v1.1.0)** は最初の採用
   フィードバックへの応答です。セットアップスクリプトの堅牢化と、以後維持している README 日英対の整備。
-- **[v1.2.0](https://github.com/Tomy-ch/go-boilerplate/releases/tag/v1.2.0)** は 1 つの機能を全層に
+- **[v1.2.0](https://github.com/CompBaseline/go-boilerplate/releases/tag/v1.2.0)** は 1 つの機能を全層に
   一度に通し（ユーザーの詳細取得 / 更新 / 論理削除）、ツールチェーンを単一の出所へ固定し、最初の
   セキュリティ検査と生成物ドリフト検知を入れました。
-- **[v1.3.0](https://github.com/Tomy-ch/go-boilerplate/releases/tag/v1.3.0)** は意図的にほとんど
+- **[v1.3.0](https://github.com/CompBaseline/go-boilerplate/releases/tag/v1.3.0)** は意図的にほとんど
   何も足していません。リポジトリ全体の品質レビューと、その指摘を実装・コメント・エラー分類へ
   書き戻す線でした。
-- **[v1.4.0](https://github.com/Tomy-ch/go-boilerplate/releases/tag/v1.4.0)** は、学べて剥がせる状態に
+- **[v1.4.0](https://github.com/CompBaseline/go-boilerplate/releases/tag/v1.4.0)** は、学べて剥がせる状態に
   することで線を閉じました。1 機能をゼロから作るチュートリアル、多階層のドキュメントポータル、
   CI のサプライチェーン層、そしてサンプル API を削除するツール。
 
@@ -51,10 +51,10 @@ v2 の線は、リクエスト / レスポンスの往復には現れないも�
 状態、何が起きたかを見る手段 — を扱う線です。もう 1 つの主題は**自己完結**であり、開発者が起動する
 スタックが、クラウドのアカウント無しで動く部分ではなくシステム全体であることを目指しています。
 
-- **[v2.0.0](https://github.com/Tomy-ch/go-boilerplate/releases/tag/v2.0.0)** が準分散の土台を
+- **[v2.0.0](https://github.com/CompBaseline/go-boilerplate/releases/tag/v2.0.0)** が準分散の土台を
   入れました。ワーカー基盤、Transactional Outbox、冪等なリクエスト処理、認可、レジリエントな外向き
   HTTP、そしてそれを受けるローカルのコレクタスタックを伴う OpenTelemetry。
-- **[v2.1.0](https://github.com/Tomy-ch/go-boilerplate/releases/tag/v2.1.0)** は同じサブシステムを
+- **[v2.1.0](https://github.com/CompBaseline/go-boilerplate/releases/tag/v2.1.0)** は同じサブシステムを
   拡張ではなく堅牢化し、API 契約そのものの質を上げました。エラーのメタ情報と詳細露出の opt-in 化、
   ドメイン入力の値オブジェクト化と collect-all 検証、SSRF / 冪等性 / relay のハードニング。
 - **現在の線**は、残る外部依存をローカルでエミュレートすることで自己完結スタックを完成させます —

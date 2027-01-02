@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"go-boilerplate/internal/apperror"
@@ -29,10 +30,11 @@ func Test_normalizeError(t *testing.T) {
 		t.Run("context_CanceledはErrCanceledへ正規化する", func(t *testing.T) {
 			t.Parallel()
 
-			err := normalizeError(context.Canceled)
+			err := normalizeError(xerrors.Wrap(context.Canceled, "responsemark"))
 
 			require.ErrorIs(t, err, apperror.ErrCanceled)
 			require.ErrorIs(t, err, context.Canceled) // 原因も保持する
+			assert.NotContains(t, err.Error(), "responsemark")
 		})
 
 		t.Run("その他のbroker由来エラーはErrUnavailableへ正規化する", func(t *testing.T) {

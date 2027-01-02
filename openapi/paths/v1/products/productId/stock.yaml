@@ -43,6 +43,8 @@ patch:
       $ref: '../../../../components/schemas/errors/MethodNotAllowed405.yaml'
     '409':
       $ref: '../../../../components/schemas/errors/Conflict409.yaml'
+    '413':
+      $ref: '../../../../components/schemas/errors/PayloadTooLarge413.yaml'
     '422':
       $ref: '../../../../components/schemas/errors/UnprocessableEntity422.yaml'
     '500':

@@ -49,6 +49,10 @@ if [ -z "${session_id}" ] && [ -n "${GBP_CLAUDE_SESSION_ID:-}" ]; then
   client="claude"
   session_id=${GBP_CLAUDE_SESSION_ID}
 fi
+if [ -z "${session_id}" ] && [ -n "${OPENCODE_SESSION_ID:-}" ]; then
+  client="opencode"
+  session_id=${OPENCODE_SESSION_ID}
+fi
 transcript=""
 staged_branch=""
 
@@ -105,6 +109,10 @@ Usage:
   marks.sh --names    Print the writable mark names
   marks.sh --checkout Record a branch switch in the open windows working in this checkout
   marks.sh --collect  File the marks a sandbox left in this checkout
+  marks.sh --feedback-note  Save the current session's finding from stdin
+  marks.sh --worker-start             Open an assignment and print its window ID
+  marks.sh --worker-note <window-id>  Read the finding from stdin and replace the checkpoint
+  marks.sh --worker-finish <window-id> Close the assignment
   marks.sh --hook <event>
                       Called from a hook. <event> is one of:
                         session-start  rotate when `source` ends a window, else continue
@@ -146,11 +154,12 @@ record_codex_transcript() {
   transcript_file="${LOOP_DIR}/marks/$1/codexTranscript"
   case "${transcript}" in
     /*.jsonl)
-      printf '%s\n' "${transcript}" >"${transcript_file}.tmp.$$"
-      mv "${transcript_file}.tmp.$$" "${transcript_file}"
+      { printf '%s\n' "${transcript}" >"${transcript_file}.tmp.$$" &&
+        mv "${transcript_file}.tmp.$$" "${transcript_file}"; } 2>/dev/null ||
+        rm -f "${transcript_file}.tmp.$$" 2>/dev/null || :
       ;;
     *)
-      [ -f "${transcript_file}" ] || touch "${transcript_file}"
+      [ -f "${transcript_file}" ] || touch "${transcript_file}" 2>/dev/null || :
       ;;
   esac
 }
@@ -183,7 +192,7 @@ open_window() {
 
 open_window_locked() {
   opening_at=$1
-  close_window "${opening_at}"
+  close_or_stage "${opening_at}"
   create_window "${opening_at}"
   # ポインタは最後に、一時ファイル経由で差し替える。窓の中身が揃う前にポインタだけが
   # 新窓を指す瞬間を作らないため。同一ディレクトリ内の mv は原子的に置き換わる。
@@ -203,11 +212,26 @@ create_window() {
 
 # Stamping the outgoing window is what makes a window a closed interval. Without it the last
 # phase of every window would run to infinity, and no duration could be computed for it.
+close_or_stage() {
+  ended_at=$1
+  close_window "${ended_at}" || stage_mark closedAt "${id}" "${ended_at}"
+}
+
+# Closes window $2, or the current one, at $1. Fails only when the end could not be written.
 close_window() {
-  id=$(current_window_unsafe) || return 0
+  closing_at=$1
+  if [ -n "${2:-}" ]; then id=$2; else id=$(current_window_unsafe) || return 0; fi
   dir="${LOOP_DIR}/marks/${id}"
-  [ -d "${dir}" ] || return 0
+  if [ ! -d "${dir}" ]; then
+    # Without access to the parent, a window that exists looks as if it were gone.
+    [ -x "${LOOP_DIR}/marks" ]
+    return
+  fi
   [ -f "${dir}/closedAt" ] && return 0
+  # A failed close is tried again, so the branch is recorded only once the end can be written. The
+  # end goes in last, because a reader takes a closed window as complete.
+  # `mv` would move it into a directory of that name and succeed.
+  if [ -d "${dir}/closedAt" ] || ! printf '%s\n' "${closing_at}" 2>/dev/null >"${dir}/.closedAt"; then return 1; fi
   if [ -f "${dir}/branchObservations" ]; then
     # A hook runs from the checkout the session started in, which need not be where it worked.
     worked_in=$(last_checkout "${dir}")
@@ -222,7 +246,7 @@ close_window() {
       append_branch_observation "${dir}"
     fi
   fi
-  printf '%s\n' "$1" >>"${dir}/closedAt"
+  mv "${dir}/.closedAt" "${dir}/closedAt" 2>/dev/null
 }
 
 last_checkout() {
@@ -323,7 +347,7 @@ stamp_mark() {
     esac
   fi
   case "${name}" in
-    closedAt) close_window "${now}" ;;
+    closedAt) close_or_stage "${now}" ;;
     openedAt) printf '%s\n' "${now}" >>"${LOOP_DIR}/marks/${id}/openedAt" ;;
     *)
       read_branch "${REPO_ROOT}" "${name}"
@@ -343,13 +367,60 @@ write_work_mark() {
 }
 
 # One file per mark, renamed into place, so writing needs no lock and a reader never sees half.
+# $2 is the window the mark belongs to, where the caller knows it, and $3 its time.
 stage_mark() {
-  staging_mark=$1
+  staging_mark=$1 staging_window=${2:-} staging_at=${3:-$(date +%s)}
   read_branch "${REPO_ROOT}" "${staging_mark}"
   mkdir -p "${STAGED_DIR}" 2>/dev/null &&
-    { printf '%s\t%s\n%s\n%s\n' "${branch}" "${commit}" "${transcript}" "${REPO_ROOT}" >"${STAGED_DIR}/.$$"; } 2>/dev/null &&
-    mv "${STAGED_DIR}/.$$" "${STAGED_DIR}/$(date +%s).${staging_mark}.$$" ||
+    { printf '%s\t%s\n%s\n%s\n%s\n' "${branch}" "${commit}" "${transcript}" "${REPO_ROOT}" "${staging_window}" >"${STAGED_DIR}/.$$"; } 2>/dev/null &&
+    mv "${STAGED_DIR}/.$$" "${STAGED_DIR}/${staging_at}.${staging_mark}.$$" ||
     echo "打刻の置き場にも一時置き場にも書けないため、打刻しません。" >&2
+}
+
+record_feedback_note() {
+  [ -n "${session_id}" ] || {
+    echo "所見を記録するセッションを確認できません。" >&2
+    return 1
+  }
+  note_id=$(current_window_unsafe) || note_id=""
+  case "${note_id}" in
+    ''|*[!a-zA-Z0-9_-]*) return 1 ;;
+    *) ;;
+  esac
+  if is_window_closed "${note_id}"; then
+    echo "窓が閉じているため、所見を記録できません。" >&2
+    return 1
+  fi
+
+  [ ! -L "${STAGED_ROOT}" ] && [ ! -L "${STAGED_DIR}" ] || return 1
+  mkdir -p "${STAGED_DIR}"
+  note_tmp="${STAGED_DIR}/.feedbackNote.$$"
+  (umask 077; head -c 4097 >"${note_tmp}") || return 1
+  if [ "$(wc -c <"${note_tmp}")" -gt 4096 ]; then
+    rm -f "${note_tmp}"
+    echo "所見は 4096 バイト以下で入力してください。" >&2
+    return 1
+  fi
+  mv -f "${note_tmp}" "${STAGED_DIR}/feedbackNote.${note_id}"
+  if writable && acquire_lock; then
+    collect_staged
+    release_lock
+  fi
+}
+
+collect_feedback_note() {
+  note_source=$1
+  note_id=${note_source##*.}
+  case "${note_id}" in
+    ''|*[!a-zA-Z0-9_-]*) return 0 ;;
+    *) ;;
+  esac
+  note_dir="${LOOP_DIR}/marks/${note_id}"
+  [ -n "${session_id}" ] && [ -d "${note_dir}" ] && [ ! -L "${note_dir}" ] || return 0
+  [ "$(cat "${note_dir}/${client}SessionId" 2>/dev/null || :)" = "${session_id}" ] || return 0
+  [ ! -d "${note_dir}/feedbackNote" ] || return 0
+  mv -f "${note_source}" "${note_dir}/feedbackNote" &&
+    rm -f "${note_dir}/feedbackFiltered"
 }
 
 # The caller holds the lock.
@@ -359,21 +430,27 @@ collect_staged() {
   for entry in "${STAGED_DIR}"/*; do
     [ -f "${entry}" ] && [ ! -L "${entry}" ] || continue
     staged=${entry##*/}
+    case "${staged}" in
+      feedbackNote.*) collect_feedback_note "${entry}"; continue ;;
+      *) ;;
+    esac
     staged_at=${staged%%.*}
     staged=${staged#*.}
     staged_name=${staged%%.*}
     case "${staged_at}" in ''|*[!0-9]*) continue ;; *) ;; esac
     is_known "${staged_name}" || continue
-    staged_branch=- staged_commit=- staged_from="" transcript=""
+    staged_branch=- staged_commit=- staged_from="" staged_window="" transcript=""
     {
       IFS='	' read -r staged_branch staged_commit || :
       IFS= read -r transcript || :
       IFS= read -r staged_from || :
-    } <"${entry}"
+      IFS= read -r staged_window || :
+    } 2>/dev/null <"${entry}" || continue
     # `tmp` can be a link that another repository shares, and its marks must not enter this clone.
     [ "${staged_from}" = "${REPO_ROOT}" ] || continue
+    unfiled=0
     file_staged_mark
-    rm -f "${entry}"
+    [ "${unfiled}" -eq 1 ] || rm -f "${entry}" 2>/dev/null || :
   done
   transcript=${hook_transcript} staged_branch=""
   rmdir "${STAGED_DIR}" 2>/dev/null || :
@@ -391,7 +468,13 @@ file_staged_mark() {
       fi
       ;;
     closedAt)
-      if [ -n "${id}" ] && [ "${id}" = "${current}" ]; then close_window "${staged_at}"; fi
+      # A later window can have opened in the same second, so the time alone may find the wrong one.
+      case "${staged_window}" in
+        '') [ "${id}" = "${current}" ] || id="" ;;
+        *[!a-zA-Z0-9-]*) id="" ;;
+        *) id=${staged_window} ;;
+      esac
+      [ -z "${id}" ] || close_window "${staged_at}" "${id}" || unfiled=1
       ;;
     *)
       [ -n "${id}" ] || open_staged_window
@@ -448,6 +531,7 @@ collect_all() {
     case "${staged_key}" in
       .codex.*) session_id=${staged_key#.codex.} ;;
       .claude.*) client=claude session_id=${staged_key#.claude.} ;;
+      .opencode.*) client=opencode session_id=${staged_key#.opencode.} ;;
       *) ;;
     esac
     case "${session_id}" in *[!a-zA-Z0-9_-]*) continue ;; *) ;; esac
@@ -467,6 +551,48 @@ last_staged_name() {
     last=${last%%.*}
   done
   printf '%s' "${last}"
+}
+
+worker_task() {
+  worker_action=$1
+  worker_requested_id=${2:-}
+  if [ -z "${session_id}" ] || ! writable || ! acquire_lock; then
+    echo "worker のセッションまたは打刻の書き込み先を確認できません。" >&2
+    return 1
+  fi
+  collect_staged
+  id=$(current_window_unsafe) || id=""
+  if [ "${worker_action}" = "--worker-start" ]; then
+    if [ ! -f "${LOOP_DIR}/marks/${id}/worker" ] || is_window_closed "${id}"; then
+      now=$(date +%s)
+      close_window "${now}" || return 1
+      create_window "${now}"
+      touch "${LOOP_DIR}/marks/${id}/worker"
+      printf '%s\n' "${id}" >"${CURRENT_FILE}.tmp.$$"
+      mv "${CURRENT_FILE}.tmp.$$" "${CURRENT_FILE}"
+    fi
+    printf '%s\n' "${id}"
+  else
+    [ -n "${id}" ] && [ "${id}" = "${worker_requested_id}" ] && [ -f "${LOOP_DIR}/marks/${id}/worker" ] || {
+      echo "現在の worker の担当 ID を指定してください。" >&2
+      return 1
+    }
+    if [ "${worker_action}" = "--worker-finish" ]; then
+      close_window "$(date +%s)" "${id}"
+    elif ! is_window_closed "${id}"; then
+      dir="${LOOP_DIR}/marks/${id}"
+      head -c 4097 >"${dir}/.workerNote.$$" || return 1
+      if [ "$(wc -c <"${dir}/.workerNote.$$")" -gt 4096 ]; then
+        rm "${dir}/.workerNote.$$"
+        echo "worker の記録は 4096 バイト以下で入力してください。" >&2
+        return 1
+      fi
+      mv "${dir}/.workerNote.$$" "${dir}/workerNote"
+    else
+      return 1
+    fi
+  fi
+  release_lock
 }
 
 case "${1:-}" in
@@ -498,6 +624,18 @@ case "${1:-}" in
   --collect)
     collect_all
     ;;
+  --feedback-note)
+    [ "$#" -eq 1 ] || exit 2
+    record_feedback_note
+    ;;
+  --worker-start)
+    [ "$#" -eq 1 ] || exit 2
+    worker_task "$1"
+    ;;
+  --worker-note | --worker-finish)
+    [ "$#" -eq 2 ] || exit 2
+    worker_task "$1" "$2"
+    ;;
   --list)
     id=$(current_window_unsafe) || id=""
     for known in ${KNOWN_MARKS}; do
@@ -516,7 +654,7 @@ case "${1:-}" in
     ;;
   --hook)
     client=${3:-claude}
-    case "${client}" in claude | codex) ;; *) exit 0 ;; esac
+    case "${client}" in claude | codex | opencode) ;; *) exit 0 ;; esac
     session_id=""
     field=""
     case "${2:-}" in
@@ -528,17 +666,24 @@ case "${1:-}" in
 
     value=""
     payload=""
-    if command -v jq >/dev/null 2>&1; then
+    if [ "${client}" = opencode ]; then
+      session_id=${GBP_OPENCODE_SESSION_ID:-}
+      case "${session_id}" in
+        ses_*) ;;
+        *) exit 0 ;;
+      esac
+      [ "${2}" != pre-compact ] || value=${GBP_OPENCODE_COMPACTION_REASON:-}
+    elif command -v jq >/dev/null 2>&1; then
       payload=$(cat 2>/dev/null) || payload=""
       if [ -n "${payload}" ] && [ -n "${field}" ]; then
         value=$(printf '%s' "${payload}" | jq -r "${field} // empty" 2>/dev/null || printf '')
       fi
     fi
-    [ -n "${payload}" ] || exit 0
+    [ "${client}" = opencode ] || [ -n "${payload}" ] || exit 0
     if [ "${client}" = "codex" ]; then
       session_id=$(printf '%s' "${payload}" | jq -r 'select(.subagent == null) | .session_id | strings' 2>/dev/null || printf '')
       transcript=$(printf '%s' "${payload}" | jq -r '.transcript_path | strings' 2>/dev/null || printf '')
-    else
+    elif [ "${client}" = "claude" ]; then
       session_id=$(printf '%s' "${payload}" | jq -r '.session_id | strings' 2>/dev/null || printf '')
     fi
     select_current_file
@@ -563,7 +708,23 @@ case "${1:-}" in
       if [ "${can_write}" -eq 0 ]; then
         stage_mark closedAt
       elif [ -n "${id}" ] && acquire_lock && [ "$(current_window_unsafe || :)" = "${id}" ]; then
-        close_window "$(date +%s)"
+        close_or_stage "$(date +%s)"
+      fi
+      exit 0
+    fi
+
+    if [ "${client}" = opencode ] && [ "${2}" = "${SESSION_START}" ]; then
+      if [ "${can_write}" -eq 1 ]; then
+        if acquire_lock; then
+          id=$(current_window_unsafe) || id=""
+          if [ -z "${id}" ] || is_window_closed "${id}"; then
+            open_window_locked "$(date +%s)"
+          fi
+          release_lock
+        fi
+      elif [ "$(last_staged_name)" = closedAt ] ||
+          { [ ! -f "${CURRENT_FILE}" ] && [ -z "$(last_staged_name)" ]; }; then
+        stage_mark openedAt
       fi
       exit 0
     fi
@@ -579,7 +740,11 @@ case "${1:-}" in
         fi
         ;;
       pre-compact)
-        [ "${value}" = "manual" ] && rotate=1
+        if [ "${value}" = "manual" ]; then
+          if [ "${client}" != opencode ] || [ -n "${id}" ] || [ -n "$(last_staged_name)" ]; then
+            rotate=1
+          fi
+        fi
         ;;
       *)
         # 知らないフックからは窓を回さない。開くべきかどうかを判断できない以上、

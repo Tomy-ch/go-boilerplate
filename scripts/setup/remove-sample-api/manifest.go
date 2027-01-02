@@ -7,10 +7,19 @@ var (
 		{
 			name:        "user",
 			description: "サンプル User API（フルスタック）",
+			residues: []string{
+				"usercount", "userpurge", "withdrawalarchive",
+				"domain/user", "usecase/user", "usecase/withdrawal", "dao/gen/app", "repository/user", "service/user",
+				"handler/v1/users",
+			},
 			paths: []string{
 				"internal/domain/user",
 				"internal/usecase/user",
+				"internal/usecase/withdrawal",
 				"internal/infrastructure/rdb/repository/user",
+				"internal/infrastructure/rdb/command_service/user",
+				// 基盤の表のほかは、すべてサンプルの表の DAO。
+				"internal/infrastructure/rdb/dao/gen/app",
 				"internal/controller/handler/v1/users",
 				"internal/controller/job/usercount",
 				"internal/controller/job/userpurge",
@@ -29,10 +38,6 @@ var (
 				"internal/integration/v1_users_search_test.go",
 				"internal/integration/v1_users_feed_test.go",
 
-				// サンプル専用の生成物は再生成で復活しないため明示削除する
-				"internal/infrastructure/rdb/sqlc/gen/user_repository.gen.sql.go",
-				"database/gen/user_repository.gen.sql",
-
 				"openapi/paths/v1/users.yaml",
 				"openapi/paths/v1/users",
 				"openapi/components/parameters/user",
@@ -43,7 +48,6 @@ var (
 				"openapi/components/schemas/UserBaseInputRequest.yaml",
 				"openapi/components/schemas/UserResponse.yaml",
 
-				"database/dml/repository/user",
 				"database/migrations/000004_create_users.up.sql",
 				"database/migrations/000004_create_users.down.sql",
 				"database/migrations/000017_add_users_table_search_text_column.up.sql",
@@ -64,6 +68,7 @@ var (
 		{
 			name:        "userRole",
 			description: "サンプル 認可基盤（user_roles テーブル + user_roles ベース Authorizer）。user サンプルに同梱削除される",
+			residues:    []string{"userrole", "user_roles"},
 			paths: []string{
 				// 本番相当環境の Authorizer 実装（詳細は internal/infrastructure/authz/userrole/README.md 参照）
 				"internal/infrastructure/authz/userrole",
@@ -79,10 +84,9 @@ var (
 				"database/seed/000003_user_roles.sql",
 				"database/seed/000004_user_roles_additional.sql",
 
-				// domain(role.go 等) / infra repository(user_role_repository.go) / dml(select_roles_by_user_id.sql)
+				// domain(role.go 等) / infra repository(user_role_repository.go)
 				// は user ドメインのディレクトリ配下にあり、user エントリの削除で同時に消えるため個別指定は不要。
-				// roles / user_roles を含む共有生成物（schema.gen.sql / models.gen.go / user_repository.gen.*）は
-				// 削除後の再生成（db-init → gen-query）で最新化される。
+				// 共有の schema.gen.sql は、削除後の再生成（db-init → gen-query）で最新化される。
 			},
 		},
 		{
@@ -90,33 +94,27 @@ var (
 			description: "サンプル 認証アイデンティティ連携（user_identities テーブル + IdentityResolver / IdentityRegistrar の DB 実装）。" +
 				"user サンプルに同梱削除され、削除後は DI が passthrough resolver（core）へ差し替わる。passthrough は解決だけを担い、" +
 				"結び付ける先のユーザーストアを持たないため、結び付けを配線する DI モジュールごと消える",
+			residues: []string{"useridentity"},
 			paths: []string{
-				"internal/infrastructure/auth/useridentity",
+				"internal/infrastructure/rdb/repository/useridentity",
 				"internal/di/module/identity.go",
 				"internal/di/module/identity_test.go",
-				"database/dml/repository/user_identity",
 				"database/migrations/000007_create_user_identities.up.sql",
 				"database/migrations/000007_create_user_identities.down.sql",
 				"database/seed/000005_user_identities.sql",
 				"database/seed/000006_user_identities_additional.sql",
-
-				"internal/infrastructure/rdb/sqlc/gen/user_identity_repository.gen.sql.go",
-				"database/gen/user_identity_repository.gen.sql",
 			},
 		},
 		{
 			name:        "prefecture",
 			description: "サンプル 都道府県マスタ（user サンプルが住所で参照する依存ドメイン。日本固有データ。GET /v1/prefectures の一覧 API を含む）",
+			residues:    []string{"prefecture"},
 			paths: []string{
 				"internal/domain/prefecture",
 				"internal/usecase/prefecture",
 				"internal/infrastructure/rdb/repository/prefecture",
 				"internal/controller/handler/v1/prefectures",
 				"internal/integration/v1_prefectures_test.go",
-				"database/dml/repository/prefecture",
-
-				"internal/infrastructure/rdb/sqlc/gen/prefecture_repository.gen.sql.go",
-				"database/gen/prefecture_repository.gen.sql",
 
 				"openapi/paths/v1/prefectures.yaml",
 				"openapi/components/responses/prefecture",
@@ -137,6 +135,10 @@ var (
 				"商品カテゴリマスタ一覧 / GET /v1/products 公開商品一覧〈cursor + フィルタ + keyword + sort〉 / GET /v1/products/" +
 				"{productId} 公開商品詳細〈未存在・非公開は 404 秘匿〉 / PATCH /v1/products/{productId}/stock 在庫の増減〈admin・" +
 				"行ロックで直列化〉 / GET /v1/products/low-stock 在庫僅少一覧〈admin・閾値以下 top-N〉）",
+			residues: []string{
+				"productimagegc", "domain/product", "usecase/product", "repository/product", "handler/v1/products",
+				"service/product", "lexicon/money", "service/discontinuation",
+			},
 			paths: []string{
 				// ドメイン語彙の唯一の占有者。product と order の双方から使われるが撤去は一括なので、
 				// 最初の利用者である product 側に置けば足りる。非サンプルの import 元は存在しない。
@@ -148,10 +150,6 @@ var (
 				"internal/infrastructure/rdb/repository/productstatus",
 				"internal/controller/handler/v1/products/statuses",
 				"internal/integration/v1_products_statuses_test.go",
-				"database/dml/repository/product_status",
-
-				"internal/infrastructure/rdb/sqlc/gen/product_status_repository.gen.sql.go",
-				"database/gen/product_status_repository.gen.sql",
 
 				"openapi/paths/v1/products/statuses.yaml",
 				"openapi/components/responses/products/status",
@@ -166,10 +164,6 @@ var (
 				"internal/infrastructure/rdb/repository/product_category",
 				"internal/controller/handler/v1/products/categories",
 				"internal/integration/v1_products_categories_test.go",
-				"database/dml/repository/product_category",
-
-				"internal/infrastructure/rdb/sqlc/gen/product_category_repository.gen.sql.go",
-				"database/gen/product_category_repository.gen.sql",
 
 				"openapi/paths/v1/products/categories.yaml",
 				"openapi/components/responses/products/category",
@@ -194,13 +188,6 @@ var (
 				"internal/integration/v1_products_discontinue_test.go",
 				"internal/integration/v1_products_ranking_test.go",
 				"internal/integration/v1_products_low_stock_test.go",
-				"database/dml/repository/product",
-				"database/dml/query_service/product",
-
-				"internal/infrastructure/rdb/sqlc/gen/product_repository.gen.sql.go",
-				"database/gen/product_repository.gen.sql",
-				"internal/infrastructure/rdb/sqlc/gen/product_query_service.gen.sql.go",
-				"database/gen/product_query_service.gen.sql",
 
 				"openapi/paths/v1/products.yaml",
 				"openapi/paths/v1/products/count.yaml",
@@ -249,12 +236,6 @@ var (
 				"internal/usecase/product/query/mock/mock_discontinue_impact_query_service.go.gen.go",
 				"internal/infrastructure/rdb/command_service/product",
 				"internal/infrastructure/rdb/query_service/product/discontinue_impact_query_service.go",
-				"database/dml/command_service/product",
-				"database/dml/query_service/product/count_discontinue_impact_carts.sql",
-				"database/dml/query_service/product/count_discontinue_impact_users.sql",
-				"database/dml/query_service/product/count_discontinue_impact_in_progress_purchases.sql",
-				"database/gen/product_command_service.gen.sql",
-				"internal/infrastructure/rdb/sqlc/gen/product_command_service.gen.sql.go",
 				"database/migrations/000019_add_products_created_at_id_index.up.sql",
 				"database/migrations/000019_add_products_created_at_id_index.down.sql",
 				"database/seed/000007_products_electronic_equipment_01.sql",
@@ -282,6 +263,7 @@ var (
 			name: "order",
 			description: "サンプル 購入 API（POST /v1/purchases・集約を跨ぐ書き込みを usecase + Repository で分解する正例 / GET /v1/" +
 				"purchases/shippable・単一集約 Domain Service 正例 / GET /v1/purchases/statuses 購入ステータスマスタ一覧。フルスタック）",
+			residues: []string{"purchase", "usecase/checkout", "service/membership", "service/dispatch"},
 			paths: []string{
 				// DB スキーマ
 				"database/migrations/000012_create_purchase_statuses.up.sql",
@@ -331,16 +313,6 @@ var (
 				"internal/integration/v1_purchases_statuses_test.go",
 				"internal/integration/v1_purchases_code_contract_test.go",
 				"internal/integration/v1_users_me_purchases_summary_test.go",
-				"database/dml/repository/purchase",
-				"database/dml/repository/purchase_status",
-				"database/dml/query_service/purchase",
-				// 生成物（sqlc。openapi.yaml / DI 各ファイルの登録はマーカーで除去される）
-				"internal/infrastructure/rdb/sqlc/gen/purchase_repository.gen.sql.go",
-				"internal/infrastructure/rdb/sqlc/gen/purchase_status_repository.gen.sql.go",
-				"internal/infrastructure/rdb/sqlc/gen/purchase_query_service.gen.sql.go",
-				"database/gen/purchase_repository.gen.sql",
-				"database/gen/purchase_status_repository.gen.sql",
-				"database/gen/purchase_query_service.gen.sql",
 				"openapi/paths/v1/purchases.yaml",
 				"openapi/paths/v1/purchases",
 				"openapi/components/requests/purchases",
@@ -368,6 +340,7 @@ var (
 				"openapi/components/schemas/PurchaseSubGroupResponse.yaml",
 				"docs/spec/domain/purchase.md",
 				"docs/spec/usecase/purchase.md",
+				"docs/spec/usecase/checkout.md",
 				"docs/spec/domain/purchase/status.md",
 				"docs/spec/usecase/purchase/status.md",
 			},
@@ -375,6 +348,7 @@ var (
 		{
 			name:        "coupon",
 			description: "サンプル クーポン集約（廃番の代替として一括発行される。値引きと適用範囲を直交する 2 つの値オブジェクトで表す）",
+			residues:    []string{"coupon"},
 			paths: []string{
 				"database/migrations/000024_create_coupons.up.sql",
 				"database/migrations/000024_create_coupons.down.sql",
@@ -384,9 +358,6 @@ var (
 				// cart / product を直接参照する。カートのレスポンス片も同様なので、両者と生死を共にする。
 				"internal/usecase/coupon",
 				"internal/infrastructure/rdb/repository/coupon",
-				"database/dml/repository/coupon",
-				"database/gen/coupon_repository.gen.sql",
-				"internal/infrastructure/rdb/sqlc/gen/coupon_repository.gen.sql.go",
 				"database/migrations/000025_add_purchases_coupon_columns.up.sql",
 				"database/migrations/000025_add_purchases_coupon_columns.down.sql",
 				// coupons を ALTER するため、クーポン集約と運命を共にする（残すと撤去後の
@@ -409,11 +380,8 @@ var (
 				"openapi/components/parameters/idempotency/IdempotencyKeyRequiredParam.yaml",
 
 				// 販促クーポンの一括発行。受給者を識別子で名指しできない書き込みの実例なので、
-				// クーポン集約と生死を共にする（ADR-0114 の branch 3b）。
+				// クーポン集約と生死を共にする（ADR-0037 の branch 3b）。
 				"internal/infrastructure/rdb/command_service/coupon",
-				"database/dml/command_service/coupon",
-				"database/gen/coupon_command_service.gen.sql",
-				"internal/infrastructure/rdb/sqlc/gen/coupon_command_service.gen.sql.go",
 				"internal/controller/handler/v1/coupons",
 				"internal/integration/v1_coupons_bulk_issue_test.go",
 				"openapi/paths/v1/coupons",
@@ -429,6 +397,7 @@ var (
 		{
 			name:        "campaign",
 			description: "サンプル キャンペーン集約（コードを配り、受け取った利用者へクーポンを 1 枚ずつ配る。クーポン集約を前提とする）",
+			residues:    []string{"campaign"},
 			paths: []string{
 				"database/migrations/000027_create_campaigns.up.sql",
 				"database/migrations/000027_create_campaigns.down.sql",
@@ -438,9 +407,6 @@ var (
 				"internal/domain/campaign",
 				"internal/usecase/campaign",
 				"internal/infrastructure/rdb/repository/campaign",
-				"database/dml/repository/campaign",
-				"database/gen/campaign_repository.gen.sql",
-				"internal/infrastructure/rdb/sqlc/gen/campaign_repository.gen.sql.go",
 
 				"internal/controller/handler/v1/campaigns",
 				"internal/integration/v1_campaigns_test.go",
@@ -461,6 +427,7 @@ var (
 		{
 			name:        "cart",
 			description: "サンプル カート API（/v1/carts/me・ゲストカートの所有者確定 / 明細ごとの再評価 / 期限切れ掃除ジョブ）",
+			residues:    []string{"cart", "boundary/token", "infrastructure/token"},
 			paths: []string{
 				"database/migrations/000015_create_carts.up.sql",
 				"database/migrations/000015_create_carts.down.sql",
@@ -469,9 +436,6 @@ var (
 
 				"internal/domain/cart",
 				"internal/infrastructure/rdb/repository/cart",
-				"database/dml/repository/cart",
-				"database/gen/cart_repository.gen.sql",
-				"internal/infrastructure/rdb/sqlc/gen/cart_repository.gen.sql.go",
 
 				// token 境界はカートのセッション追跡のためだけに存在するため、カートと生死を共にする。
 				// 2 人目の利用者が現れた時点でここから外す。
@@ -488,6 +452,8 @@ var (
 				"openapi/components/schemas/carts",
 
 				"internal/usecase/cart",
+				"internal/controller/job/cartgc",
+				"internal/di/job_cart_gc_test.go",
 				"internal/controller/handler/v1/carts",
 				"internal/integration/v1_carts_me_test.go",
 				"internal/integration/v1_carts_items_test.go",
@@ -501,20 +467,17 @@ var (
 			name: "inquiry",
 			description: "サンプル 問い合わせ API（/v1/inquiries・Realtime Delivery の最初の consumer / append-only / 2 " +
 				"destination へ emit）",
+			residues: []string{"inquiry", "inquiries"},
 			paths: []string{
 				"database/migrations/000021_create_inquiries.up.sql",
 				"database/migrations/000021_create_inquiries.down.sql",
 				"database/migrations/000022_create_inquiry_messages.up.sql",
 				"database/migrations/000022_create_inquiry_messages.down.sql",
+				"database/migrations/000029_add_inquiry_messages_author_subject_id_index.up.sql",
+				"database/migrations/000029_add_inquiry_messages_author_subject_id_index.down.sql",
 
 				"internal/domain/inquiry",
 				"internal/infrastructure/rdb/repository/inquiry",
-				"database/dml/repository/inquiry",
-				"database/dml/repository/inquiry_message",
-				"database/gen/inquiry_repository.gen.sql",
-				"database/gen/inquiry_message_repository.gen.sql",
-				"internal/infrastructure/rdb/sqlc/gen/inquiry_repository.gen.sql.go",
-				"internal/infrastructure/rdb/sqlc/gen/inquiry_message_repository.gen.sql.go",
 
 				// OpenAPI（components/ 直下は個別列挙。理由は userRole エントリの RoleRef.yaml 注記を参照）
 				"openapi/paths/v1/inquiries.yaml",
@@ -528,6 +491,7 @@ var (
 				"internal/controller/handler/v1/inquiries",
 				"internal/integration/v1_inquiries_test.go",
 				"internal/integration/v1_inquiries_me_messages_test.go",
+				"internal/integration/v1_inquiries_me_messages_db_test.go",
 				"internal/integration/v1_inquiries_me_stream_ticket_test.go",
 				"internal/integration/v1_inquiries_detail_messages_test.go",
 				"internal/integration/v1_inquiries_feed_stream_ticket_test.go",
@@ -544,6 +508,7 @@ var (
 			name: "exchangeRate",
 			description: "サンプル 為替レート換算 API（GET /v1/exchange-rates。外部 gateway + TTL キャッシュ decorator + " +
 				"reference_amount + degrade）",
+			residues: []string{"exchangerate"},
 			paths: []string{
 				"internal/usecase/exchangerate",
 				"internal/usecase/boundary/exchangerate",
@@ -569,6 +534,7 @@ var (
 			name: "address",
 			description: "サンプル 郵便番号住所補完 API（GET /v1/addresses。外部 gateway 経由の zipcloud lookup + prefecture_id 変換 + " +
 				"degrade〈外部障害時 200 + 空候補〉）",
+			residues: []string{"usecase/address", "boundary/address", "webapi/address", "handler/v1/addresses"},
 			paths: []string{
 				"internal/usecase/address",
 				"internal/usecase/boundary/address",
@@ -587,16 +553,13 @@ var (
 		{
 			name:        "dashboard",
 			description: "サンプル admin ダッシュボード集計 API（GET /v1/dashboard/summary・backend 合成/1画面1API。購入と商品を横断する集計 read）",
+			residues:    []string{"dashboard"},
 			paths: []string{
 				// Go 各層
 				"internal/usecase/dashboard",
 				"internal/infrastructure/rdb/query_service/dashboard",
 				"internal/controller/handler/v1/dashboard",
 				"internal/integration/v1_dashboard_summary_test.go",
-				"database/dml/query_service/dashboard",
-				// 生成物（sqlc。詳細は order エントリ参照）
-				"internal/infrastructure/rdb/sqlc/gen/dashboard_query_service.gen.sql.go",
-				"database/gen/dashboard_query_service.gen.sql",
 				"openapi/paths/v1/dashboard",
 				"openapi/components/responses/dashboard",
 				"openapi/components/schemas/dashboard",
@@ -608,10 +571,19 @@ var (
 			name: "outboxBroker",
 			description: "outbox を SQS 互換 broker へ向ける配線のみ削除する（engine / seam / SQS adapter 本体・ローカル broker・config は " +
 				"object storage と同様に core に残す）。詳細と ADR 根拠は internal/infrastructure/publisher/README.md と " +
-				"ADR-0053 (broker-sdk-isolation-measured-as-coupling) を参照。",
+				"ADR-0056 (broker-sdk-isolation-measured-as-coupling) を参照。",
+			residues: []string{"newQueueConfig"},
 			paths: []string{
 				"internal/infrastructure/publisher/queue_config.go",
 				"internal/infrastructure/publisher/queue_config_test.go",
+			},
+		},
+		{
+			name:        "sampleTableGrants",
+			description: "サンプルの表に対する、アプリのグループ役割の権限（基盤の表の権限は別の Migration に在り、残す）",
+			paths: []string{
+				"database/migrations/000032_grant_app_readwrite_on_sample_tables.up.sql",
+				"database/migrations/000032_grant_app_readwrite_on_sample_tables.down.sql",
 			},
 		},
 		{

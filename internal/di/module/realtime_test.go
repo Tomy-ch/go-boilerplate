@@ -1,37 +1,27 @@
 package module
 
 import (
-	"context"
-	"net/http"
-	"net/http/httptest"
-	"sync"
 	"testing"
 	"time"
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/config"
-	"go-boilerplate/internal/controller/ctxhelper"
 	oapiauth "go-boilerplate/internal/controller/httpstack/oapi/auth"
 	ctrlrealtime "go-boilerplate/internal/controller/realtime"
-	mock_ctrlrealtime "go-boilerplate/internal/controller/realtime/mock"
-	"go-boilerplate/internal/controller/stream"
-	streamauth "go-boilerplate/internal/controller/stream/auth"
 	"go-boilerplate/internal/di/lifecycle"
 	"go-boilerplate/internal/di/server/hook"
 	"go-boilerplate/internal/infrastructure/dynamodbclient/testkit"
 	realtimeinfra "go-boilerplate/internal/infrastructure/realtime"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
+	otelhttpclient "go-boilerplate/internal/observability/httpclient"
+	otelmetrics "go-boilerplate/internal/observability/metrics"
 	mock_clock "go-boilerplate/internal/usecase/boundary/clock/mock"
 	rt "go-boilerplate/internal/usecase/boundary/realtime"
 	mock_rt "go-boilerplate/internal/usecase/boundary/realtime/mock"
 	ucrealtime "go-boilerplate/internal/usecase/realtime"
-	mock_realtime "go-boilerplate/internal/usecase/realtime/mock"
 	"go-boilerplate/pkg/xerrors"
 
-	awssdk "github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/getkin/kin-openapi/openapi3"
-	"github.com/getkin/kin-openapi/openapi3filter"
 	"github.com/labstack/echo/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -45,10 +35,9 @@ func realtimeDeps() []fx.Option {
 	return append(commonDeps(), clockModule(), realtimeModule(), fx.Provide(echo.New))
 }
 
-// realtimeRunDeps は、constructor を実際に走らせて value group を集めるための依存です。ConfigModule /
-// ObservabilityModule / DatabaseModule は global（設定の読み込みと prometheus の既定 registry）へ触るため、
-// 並列テストと競合する。realtime が要るのは設定 3 つと Logger / TracerFactory / outbound クライアントだけ
-// なので、いずれも test 用の実装を直接差し込む。
+// realtimeRunDeps は、constructor を実際に走らせて value group を集めるための依存です。
+// ObservabilityModule / DatabaseModule は global（prometheus の既定 registry）へ触るため、並列テストと
+// 競合する。ここで構築する値が要る依存だけを、test 用の実装で直接差し込む。
 func realtimeRunDeps(t *testing.T) fx.Option {
 	t.Helper()
 
@@ -56,30 +45,18 @@ func realtimeRunDeps(t *testing.T) fx.Option {
 
 	return fx.Options(
 		lifecycle.Module(), clockModule(), realtimeModule(),
-		fx.Provide(func() *config.ApplicationConfig { return config.NewApplicationConfig(cfg) }),
-		fx.Provide(func() *config.EndpointConfig { return config.NewEndpointConfig(cfg) }),
-		fx.Provide(func() *config.RealtimeConfig { return config.NewRealtimeConfig(cfg) }),
+		fx.Provide(func() config.ApplicationConfig { return config.NewApplicationConfig(cfg) }),
+		fx.Provide(func() config.EndpointConfig { return config.NewEndpointConfig(cfg) }),
+		fx.Provide(func() config.RealtimeConfig { return config.NewRealtimeConfig(cfg) }),
 		fx.Provide(func() logging.Logger { return logging.NewTestLogger(t) }),
 		fx.Provide(func() observability.TracerFactory { return observability.NewNoopTracerFactory(t) }),
-		fx.Provide(func() *observability.OutboundHTTPClient { return observability.NewDisabledOutboundHTTPClient(true) }),
+		fx.Provide(func() *otelhttpclient.OutboundHTTPClient { return otelhttpclient.NewDisabledOutboundHTTPClient(true) }),
 		fx.Provide(echo.New),
 		fx.Replace(testFanout(t)),
 		// 計装は MeterProvider を要るが、ObservabilityModule は global の registry を触るため
 		// 並列テストと競合する。noop の実体で差し替えて構築子ごと迂回する。
-		fx.Replace(observability.NewNoopRealtimeMetrics(t)),
+		fx.Replace(otelmetrics.NewNoopRealtimeMetrics(t)),
 	)
-}
-
-// testFanout は、emulator の endpoint を向いた fan-out の依存を返します（接続はしない）。
-func testFanout(t *testing.T) realtimeFanout {
-	t.Helper()
-
-	clients, err := realtimeinfra.NewClients(t.Context(), realtimeinfra.ClientConfig{
-		Endpoint: "http://localhost:4100", Region: "us-east-1", AccessKeyID: "k", SecretAccessKey: "s",
-	})
-	require.NoError(t, err)
-
-	return realtimeFanout{clients: clients, topicARN: "arn:aws:sns:us-east-1:000000000000:realtime-test"}
 }
 
 func Test_realtimeModule_GraphIsValid(t *testing.T) {
@@ -184,20 +161,13 @@ func Test_provideRealtimeClient(t *testing.T) {
 					mock,
 				),
 				config.NewEndpointConfig(mock),
-				observability.NewDisabledOutboundHTTPClient(true),
+				otelhttpclient.NewDisabledOutboundHTTPClient(true),
 			)
 			require.NoError(t, err)
 			assert.Nil(t, c.Options().BaseEndpoint, "テスト設定の endpoint は空＝SDK 既定の解決")
 			assert.Equal(t, config.NewRealtimeConfig(mock).Region(), c.Options().Region)
 		})
 	})
-}
-
-func Test_provideEventLogStore(t *testing.T) {
-	t.Parallel()
-
-	cfg := config.NewRealtimeConfig(config.MockConfigForTest(t))
-	assert.NotNil(t, provideEventLogStore(testkit.NewTestClient(t), cfg, observability.NewNoopTracerFactory(t)))
 }
 
 func Test_provideStreamTicketStore(t *testing.T) {
@@ -207,710 +177,56 @@ func Test_provideStreamTicketStore(t *testing.T) {
 	assert.NotNil(t, provideStreamTicketStore(testkit.NewTestClient(t), cfg, observability.NewNoopTracerFactory(t)))
 }
 
-func Test_provideInstanceLeaseStore(t *testing.T) {
-	t.Parallel()
-
-	cfg := config.NewRealtimeConfig(config.MockConfigForTest(t))
-	assert.NotNil(t, provideInstanceLeaseStore(testkit.NewTestClient(t), cfg, observability.NewNoopTracerFactory(t)))
-}
-
 func Test_provideRealtimeSecretGenerator(t *testing.T) {
 	t.Parallel()
 
 	assert.NotNil(t, provideRealtimeSecretGenerator())
 }
 
-func Test_provideCursorValidator(t *testing.T) {
-	t.Parallel()
-
-	cfg := config.NewRealtimeConfig(config.MockConfigForTest(t))
-	log := provideEventLogStore(testkit.NewTestClient(t), cfg, observability.NewNoopTracerFactory(t))
-	assert.NotNil(
-		t,
-		provideCursorValidator(
-			log,
-			mock_clock.NewMockClock(gomock.NewController(t)),
-			observability.NewNoopTracerFactory(t),
-		),
-	)
-}
-
 func Test_provideTicketIssuer(t *testing.T) {
 	t.Parallel()
 
-	cfg := config.NewRealtimeConfig(config.MockConfigForTest(t))
-	store := provideStreamTicketStore(testkit.NewTestClient(t), cfg, observability.NewNoopTracerFactory(t))
-	clk := mock_clock.NewMockClock(gomock.NewController(t))
-	assert.NotNil(
-		t,
-		provideTicketIssuer(store, provideRealtimeSecretGenerator(), clk, observability.NewNoopTracerFactory(t)),
-	)
-}
+	provide := func(t *testing.T, root config.Config) (ucrealtime.TicketIssuer, error) {
+		t.Helper()
 
-func Test_provideTicketVerifier(t *testing.T) {
-	t.Parallel()
+		store := provideStreamTicketStore(
+			testkit.NewTestClient(t), config.NewRealtimeConfig(root), observability.NewNoopTracerFactory(t),
+		)
 
-	cfg := config.NewRealtimeConfig(config.MockConfigForTest(t))
-	store := provideStreamTicketStore(testkit.NewTestClient(t), cfg, observability.NewNoopTracerFactory(t))
-	assert.NotNil(
-		t,
-		provideTicketVerifier(
-			store,
-			mock_clock.NewMockClock(gomock.NewController(t)),
-			observability.NewNoopTracerFactory(t),
-		),
-	)
-}
-
-func Test_provideStreamTicketScheme(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("StreamTicket scheme を担当する認証器を返す", func(t *testing.T) {
-			t.Parallel()
-
-			ctrl := gomock.NewController(t)
-			v := mock_realtime.NewMockTicketVerifier(ctrl)
-			v.EXPECT().Verify(gomock.Any(), "raw", rt.StreamID("d")).Return(rt.StreamGrant{Subject: "s"}, nil)
-
-			s := provideStreamTicketScheme(v)
-			assert.Equal(t, streamauth.SchemeName, s.Scheme())
-
-			// 受け取った verifier がそのまま認証器に渡っていること（検証が mock に届く）。
-			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/streams/d?ticket=raw", nil)
-			req = req.WithContext(ctxhelper.WithStreamGrant(req.Context()))
-			in := &openapi3filter.AuthenticationInput{
-				RequestValidationInput: &openapi3filter.RequestValidationInput{
-					Request:    req,
-					PathParams: map[string]string{"destination": "d"},
-				},
-				SecuritySchemeName: streamauth.SchemeName,
-				SecurityScheme:     &openapi3.SecurityScheme{Type: "apiKey", In: "query", Name: "ticket"},
-			}
-			require.NoError(t, s.Authenticate(context.Background(), in))
-		})
-	})
-}
-
-func Test_provideRealtimeFanout(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("topic の ARN と SNS / SQS の endpoint を設定から写し、SDK は outbound クライアントで呼ぶ", func(t *testing.T) {
-			t.Parallel()
-
-			mock := config.MockConfigForTest(t)
-			cfg := config.NewRealtimeConfig(mock)
-			epCfg := config.NewEndpointConfig(mock)
-			cfg.SetTopic(t, "arn:aws:sns:us-east-1:000000000000:realtime")
-			epCfg.SetRealtimePubSub(t, "http://localhost:4100")
-			outbound := observability.NewDisabledOutboundHTTPClient(true)
-
-			f, err := provideRealtimeFanout(cfg, epCfg, outbound)
-			require.NoError(t, err)
-			assert.Equal(t, "arn:aws:sns:us-east-1:000000000000:realtime", f.topicARN)
-			assert.Equal(t, "http://localhost:4100", awssdk.ToString(f.clients.SNS.Options().BaseEndpoint))
-			assert.Equal(t, "http://localhost:4100", awssdk.ToString(f.clients.SQS.Options().BaseEndpoint))
-			assert.Equal(t, cfg.Region(), f.clients.SNS.Options().Region)
-			assert.Same(t, outbound, f.clients.SNS.Options().HTTPClient)
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("テスト設定は topic の ARN が空なので ErrRealtimeTopicNotConfigured（fail-closed）", func(t *testing.T) {
-			t.Parallel()
-
-			mock := config.MockConfigForTest(t)
-			_, err := provideRealtimeFanout(
-				config.NewRealtimeConfig(mock),
-				config.NewEndpointConfig(mock),
-				observability.NewDisabledOutboundHTTPClient(true),
-			)
-			require.ErrorIs(t, err, ErrRealtimeTopicNotConfigured)
-		})
-	})
-}
-
-func Test_newRealtimeFanout(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("topic の ARN と接続設定からクライアントを組み立てる", func(t *testing.T) {
-			t.Parallel()
-
-			f, err := newRealtimeFanout(t.Context(), "arn:aws:sns:us-east-1:000000000000:realtime-test", realtimeinfra.ClientConfig{
-				Endpoint: "http://localhost:4100", Region: "us-east-1", AccessKeyID: "k", SecretAccessKey: "s",
-			})
-			require.NoError(t, err)
-			assert.Equal(t, "arn:aws:sns:us-east-1:000000000000:realtime-test", f.topicARN)
-			assert.NotNil(t, f.clients.SNS)
-			assert.NotNil(t, f.clients.SQS)
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("topic の ARN が空なら ErrRealtimeTopicNotConfigured", func(t *testing.T) {
-			t.Parallel()
-
-			_, err := newRealtimeFanout(t.Context(), "", realtimeinfra.ClientConfig{Region: "us-east-1"})
-			require.ErrorIs(t, err, ErrRealtimeTopicNotConfigured)
-		})
-
-		t.Run("資格情報が片方だけなら構築に失敗する", func(t *testing.T) {
-			t.Parallel()
-
-			_, err := newRealtimeFanout(t.Context(), "arn:topic", realtimeinfra.ClientConfig{Region: "us-east-1", AccessKeyID: "k"})
-			require.Error(t, err)
-		})
-	})
-}
-
-func Test_provideRevocationNotifier(t *testing.T) {
-	t.Parallel()
-
-	assert.NotNil(t, provideRevocationNotifier(testFanout(t), observability.NewNoopTracerFactory(t)))
-}
-
-func Test_provideAccessRevoker(t *testing.T) {
-	t.Parallel()
-
-	ctrl := gomock.NewController(t)
-	assert.NotNil(
-		t,
-		provideAccessRevoker(
-			mock_rt.NewMockStreamTicketStore(ctrl),
-			mock_rt.NewMockRevocationNotifier(ctrl),
-			observability.NewNoopTracerFactory(t),
-		),
-	)
-}
-
-func Test_provideInstanceID(t *testing.T) {
-	t.Parallel()
-
-	a, err := provideInstanceID()
-	require.NoError(t, err)
-	b, err := provideInstanceID()
-	require.NoError(t, err)
-
-	assert.Regexp(t, `^[0-9a-f-]{36}$`, string(a))
-	assert.NotEqual(t, a, b, "起動ごとに別の識別子")
-}
-
-func Test_provideInstanceQueueAttributes(t *testing.T) {
-	t.Parallel()
-
-	cfg := config.NewRealtimeConfig(config.MockConfigForTest(t))
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		// buildFor は、env の実装が組み立てる属性を返す。
-		buildFor := func(t *testing.T, env string) map[string]string {
-			t.Helper()
-
-			attrs, err := provideInstanceQueueAttributes(newAppCfgForEnv(t, env), cfg)
-			require.NoError(t, err)
-
-			built, err := attrs.Build("arn:q")
-			require.NoError(t, err)
-
-			return built
-		}
-
-		t.Run("local は timings だけの属性", func(t *testing.T) {
-			t.Parallel()
-
-			built := buildFor(t, config.EnvLocal)
-			assert.NotContains(t, built, "Policy")
-			assert.Contains(t, built, "VisibilityTimeout")
-		})
-
-		t.Run("ci は timings だけの属性", func(t *testing.T) {
-			t.Parallel()
-
-			built := buildFor(t, config.EnvCI)
-			assert.NotContains(t, built, "Policy")
-			assert.Contains(t, built, "VisibilityTimeout")
-		})
-
-		t.Run("test は timings だけの属性", func(t *testing.T) {
-			t.Parallel()
-
-			built := buildFor(t, config.EnvTest)
-			assert.NotContains(t, built, "Policy")
-			assert.Contains(t, built, "VisibilityTimeout")
-		})
-
-		t.Run("dast は timings だけの属性", func(t *testing.T) {
-			t.Parallel()
-
-			built := buildFor(t, config.EnvDast)
-			assert.NotContains(t, built, "Policy")
-			assert.Contains(t, built, "VisibilityTimeout")
-		})
-
-		t.Run("dev は policy を含む全属性", func(t *testing.T) {
-			t.Parallel()
-
-			built := buildFor(t, config.EnvDevelopment)
-			assert.Contains(t, built, "Policy")
-			assert.Contains(t, built, "SqsManagedSseEnabled")
-		})
-
-		t.Run("stg は policy を含む全属性", func(t *testing.T) {
-			t.Parallel()
-
-			built := buildFor(t, config.EnvStaging)
-			assert.Contains(t, built, "Policy")
-			assert.Contains(t, built, "SqsManagedSseEnabled")
-		})
-
-		t.Run("prd は policy を含む全属性", func(t *testing.T) {
-			t.Parallel()
-
-			built := buildFor(t, config.EnvProduction)
-			assert.Contains(t, built, "Policy")
-			assert.Contains(t, built, "SqsManagedSseEnabled")
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("名指ししない環境は ErrInvalidArgument", func(t *testing.T) {
-			t.Parallel()
-
-			_, err := provideInstanceQueueAttributes(newAppCfgForEnv(t, "unknown"), cfg)
-			require.ErrorIs(t, err, apperror.ErrInvalidArgument)
-		})
-	})
-}
-
-func Test_provideInstanceSubscription(t *testing.T) {
-	t.Parallel()
-
-	cfg := config.NewRealtimeConfig(config.MockConfigForTest(t))
-	assert.NotNil(
-		t,
-		provideInstanceSubscription(
-			testFanout(t),
-			cfg,
-			realtimeinfra.NewEmulatorQueueAttributes(),
-			observability.NewNoopTracerFactory(t),
-		),
-	)
-}
-
-func Test_provideLeaseKeeper(t *testing.T) {
-	t.Parallel()
-
-	ctrl := gomock.NewController(t)
-	assert.NotNil(
-		t,
-		provideLeaseKeeper(
-			mock_rt.NewMockInstanceLeaseStore(ctrl),
-			mock_clock.NewMockClock(ctrl),
-			observability.NewNoopTracerFactory(t),
-		),
-	)
-}
-
-func Test_provideRealtimeConsumer(t *testing.T) {
-	t.Parallel()
-
-	ctrl := gomock.NewController(t)
-	deps := ctrlrealtime.EngineDeps{
-		Sub:         mock_rt.NewMockInstanceSubscription(ctrl),
-		Reprovision: mock_ctrlrealtime.NewMockReprovisioner(ctrl),
-		Fanout:      mock_ctrlrealtime.NewMockFanoutObserver(ctrl),
-		Wakeups:     mock_ctrlrealtime.NewMockWaker(ctrl),
-		Revocations: mock_ctrlrealtime.NewMockRevoker(ctrl),
-		Sleeper:     mock_clock.NewMockSleeper(ctrl),
-		Logging:     logging.NewTestLogger(t),
-		Tracer:      observability.NewNoopTracerFactory(t),
-		Metrics:     observability.NewNoopRealtimeMetrics(t),
+		return provideTicketIssuer(
+			config.NewServerConfig(root), store, provideRealtimeSecretGenerator(),
+			mock_clock.NewMockClock(gomock.NewController(t)), observability.NewNoopTracerFactory(t),
+		)
 	}
-	requireNoZeroField(t, deps)
-
-	engine := provideRealtimeConsumer(realtimeConsumerIn{
-		Sub:         deps.Sub,
-		Reprovision: deps.Reprovision,
-		Fanout:      deps.Fanout,
-		Wakeups:     deps.Wakeups,
-		Revocations: deps.Revocations,
-		Sleeper:     deps.Sleeper,
-		Logging:     deps.Logging,
-		Tracer:      deps.Tracer,
-		Metrics:     deps.Metrics,
-	})
-
-	requireNoZeroField(t, engine)
-	assert.Equal(t, ctrlrealtime.NewEngine(deps, ctrlrealtime.Settings{}), engine)
-}
-
-func Test_provideRealtimeHeartbeat(t *testing.T) {
-	t.Parallel()
-
-	ctrl := gomock.NewController(t)
-	assert.NotNil(t, provideRealtimeHeartbeat(
-		mock_realtime.NewMockLeaseKeeper(
-			ctrl,
-		),
-		"inst-1",
-		mock_clock.NewMockSleeper(ctrl),
-		logging.NewTestLogger(t),
-		observability.NewNoopTracerFactory(t),
-		observability.NewNoopRealtimeMetrics(t),
-	))
-}
-
-func Test_provideRealtimeStartupProbe(t *testing.T) {
-	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("EventLog の読み取りが通れば到達可能", func(t *testing.T) {
+		t.Run("制限時間が上限ちょうどの設定で組み立てる", func(t *testing.T) {
 			t.Parallel()
 
-			log := mock_rt.NewMockEventLogStore(gomock.NewController(t))
-			log.EXPECT().Latest(gomock.Any(), gomock.Any()).Return(rt.DeliveryEvent{}, false, nil)
+			root := config.MockConfigForTest(t)
+			require.Equal(t, ucrealtime.MaxIssueRequestTimeout, config.NewServerConfig(root).RequestTimeout())
 
-			p := provideRealtimeStartupProbe(provideRealtimeHealth(log))
-			assert.Equal(t, realtimeParticipantName, p.Name)
-			require.NoError(t, p.Probe(t.Context()))
+			issuer, err := provide(t, root)
+
+			require.NoError(t, err)
+			assert.NotNil(t, issuer)
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("store に届かなければその失敗を返す", func(t *testing.T) {
+		t.Run("制限時間が上限を超える設定では組み立てに失敗する", func(t *testing.T) {
 			t.Parallel()
 
-			log := mock_rt.NewMockEventLogStore(gomock.NewController(t))
-			log.EXPECT().
-				Latest(gomock.Any(), gomock.Any()).
-				Return(rt.DeliveryEvent{}, false, apperror.ErrUnavailable)
-
-			probe := provideRealtimeStartupProbe(provideRealtimeHealth(log))
-
-			require.ErrorIs(t, probe.Probe(t.Context()), apperror.ErrUnavailable)
-		})
-	})
-}
-
-func Test_provideRealtimeProvisioner(t *testing.T) {
-	t.Parallel()
-
-	errBoom := xerrors.New("boom")
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("起動は lease → 受信先、片付けは 受信先 → lease の順", func(t *testing.T) {
-			t.Parallel()
-
-			ctrl := gomock.NewController(t)
-			sub := mock_rt.NewMockInstanceSubscription(ctrl)
-			keeper := mock_realtime.NewMockLeaseKeeper(ctrl)
-			gomock.InOrder(
-				keeper.EXPECT().Beat(gomock.Any(), rt.InstanceID("inst-1")).Return(nil),
-				sub.EXPECT().Provision(gomock.Any(), rt.InstanceID("inst-1")).Return(nil),
-				sub.EXPECT().Teardown(gomock.Any()).Return(nil),
-				keeper.EXPECT().Release(gomock.Any(), rt.InstanceID("inst-1")).Return(nil),
-			)
-
-			p := provideRealtimeProvisioner(sub, keeper, "inst-1")
-			assert.Equal(t, realtimeParticipantName, p.Name)
-			require.NoError(t, p.Provision(t.Context()))
-			require.NoError(t, p.Teardown(t.Context()))
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("lease が書けなければ受信先を作らない", func(t *testing.T) {
-			t.Parallel()
-
-			ctrl := gomock.NewController(t)
-			sub := mock_rt.NewMockInstanceSubscription(ctrl)
-			keeper := mock_realtime.NewMockLeaseKeeper(ctrl)
-			keeper.EXPECT().Beat(gomock.Any(), gomock.Any()).Return(errBoom)
-
-			require.ErrorIs(t, provideRealtimeProvisioner(sub, keeper, "inst-1").Provision(t.Context()), errBoom)
-		})
-
-		t.Run("受信先を作れなければ、片付けてから lease を取り消して失敗する", func(t *testing.T) {
-			t.Parallel()
-
-			ctrl := gomock.NewController(t)
-			sub := mock_rt.NewMockInstanceSubscription(ctrl)
-			keeper := mock_realtime.NewMockLeaseKeeper(ctrl)
-			gomock.InOrder(
-				keeper.EXPECT().Beat(gomock.Any(), gomock.Any()).Return(nil),
-				sub.EXPECT().Provision(gomock.Any(), gomock.Any()).Return(errBoom),
-				sub.EXPECT().Teardown(gomock.Any()).Return(nil),
-				keeper.EXPECT().Release(gomock.Any(), gomock.Any()).Return(nil),
-			)
-
-			require.ErrorIs(t, provideRealtimeProvisioner(sub, keeper, "inst-1").Provision(t.Context()), errBoom)
-		})
-
-		t.Run("受信先を作れず片付けにも失敗したら lease は残す", func(t *testing.T) {
-			t.Parallel()
-
-			ctrl := gomock.NewController(t)
-			sub := mock_rt.NewMockInstanceSubscription(ctrl)
-			keeper := mock_realtime.NewMockLeaseKeeper(ctrl)
-			gomock.InOrder(
-				keeper.EXPECT().Beat(gomock.Any(), gomock.Any()).Return(nil),
-				sub.EXPECT().Provision(gomock.Any(), gomock.Any()).Return(errBoom),
-				sub.EXPECT().Teardown(gomock.Any()).Return(apperror.ErrUnavailable),
-			)
-
-			err := provideRealtimeProvisioner(sub, keeper, "inst-1").Provision(t.Context())
-			require.ErrorIs(t, err, errBoom)
-			require.ErrorIs(t, err, apperror.ErrUnavailable)
-		})
-
-		t.Run("片付けに失敗したら lease は残す（orphan cleanup が辿れるようにする）", func(t *testing.T) {
-			t.Parallel()
-
-			ctrl := gomock.NewController(t)
-			sub := mock_rt.NewMockInstanceSubscription(ctrl)
-			keeper := mock_realtime.NewMockLeaseKeeper(ctrl)
-			sub.EXPECT().Teardown(gomock.Any()).Return(errBoom)
-
-			require.ErrorIs(t, provideRealtimeProvisioner(sub, keeper, "inst-1").Teardown(t.Context()), errBoom)
-		})
-
-		t.Run("片付けの後に lease の取り消しが失敗すればその失敗を返す", func(t *testing.T) {
-			t.Parallel()
-
-			ctrl := gomock.NewController(t)
-			sub := mock_rt.NewMockInstanceSubscription(ctrl)
-			keeper := mock_realtime.NewMockLeaseKeeper(ctrl)
-			sub.EXPECT().Teardown(gomock.Any()).Return(nil)
-			keeper.EXPECT().Release(gomock.Any(), gomock.Any()).Return(apperror.ErrUnavailable)
-
-			require.ErrorIs(t, provideRealtimeProvisioner(sub, keeper, "inst-1").Teardown(t.Context()), apperror.ErrUnavailable)
-		})
-	})
-}
-
-func Test_provideRealtimeConsumerRunner(t *testing.T) {
-	t.Parallel()
-
-	ctrl := gomock.NewController(t)
-	sub := mock_rt.NewMockInstanceSubscription(ctrl)
-	ran := make(chan struct{})
-	var once sync.Once
-	sub.EXPECT().
-		Receive(gomock.Any(), gomock.Any()).
-		DoAndReturn(func(ctx context.Context, _ int) ([]rt.Notification, error) {
-			once.Do(func() { close(ran) })
-			<-ctx.Done()
-
-			return nil, ctx.Err()
-		}).
-		MinTimes(1)
-	fanout := mock_ctrlrealtime.NewMockFanoutObserver(ctrl)
-	// runner は engine を実際に回すので、受信のたびに観測が届きます（値の検証は engine 側のテスト）。
-	fanout.EXPECT().ObserveFanout(gomock.Any()).AnyTimes()
-
-	engine := provideRealtimeConsumer(realtimeConsumerIn{
-		Sub:         sub,
-		Reprovision: mock_ctrlrealtime.NewMockReprovisioner(ctrl),
-		Fanout:      fanout,
-		Wakeups:     mock_ctrlrealtime.NewMockWaker(ctrl),
-		Revocations: mock_ctrlrealtime.NewMockRevoker(ctrl),
-		Sleeper:     mock_clock.NewMockSleeper(ctrl),
-		Logging:     logging.NewTestLogger(t),
-		Tracer:      observability.NewNoopTracerFactory(t),
-		Metrics:     observability.NewNoopRealtimeMetrics(t),
-	})
-
-	r := provideRealtimeConsumerRunner(engine)
-	assert.Equal(t, "realtime-consumer", r.Name)
-
-	start, stop := r.Runner.Bind()
-	require.NoError(t, start(t.Context()))
-	<-ran // Body が engine を回している
-	require.NoError(t, stop(t.Context()))
-}
-
-func Test_provideRealtimeHeartbeatRunner(t *testing.T) {
-	t.Parallel()
-
-	ctrl := gomock.NewController(t)
-	keeper := mock_realtime.NewMockLeaseKeeper(ctrl)
-	ran := make(chan struct{})
-	var once sync.Once
-	keeper.EXPECT().Beat(gomock.Any(), gomock.Any()).DoAndReturn(func(context.Context, rt.InstanceID) error {
-		once.Do(func() { close(ran) })
-
-		return nil
-	}).MinTimes(1)
-	sleeper := mock_clock.NewMockSleeper(ctrl)
-	sleeper.EXPECT().Sleep(gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, _ time.Duration) error {
-		<-ctx.Done()
-
-		return ctx.Err()
-	}).AnyTimes()
-	heartbeat := provideRealtimeHeartbeat(
-		keeper,
-		"inst-1",
-		sleeper,
-		logging.NewTestLogger(t),
-		observability.NewNoopTracerFactory(t),
-		observability.NewNoopRealtimeMetrics(t),
-	)
-
-	r := provideRealtimeHeartbeatRunner(heartbeat)
-	assert.Equal(t, "realtime-heartbeat", r.Name)
-
-	start, stop := r.Runner.Bind()
-	require.NoError(t, start(t.Context()))
-	<-ran // Body が heartbeat を回している
-	require.NoError(t, stop(t.Context()))
-}
-
-// newTestRegistry は、provider が返す registry を組み立てます（依存はすべて test 用）。
-func newTestRegistry(t *testing.T) *stream.Registry {
-	t.Helper()
-
-	ctrl := gomock.NewController(t)
-
-	return provideConnectionRegistry(
-		config.NewRealtimeConfig(config.MockConfigForTest(t)),
-		mock_realtime.NewMockReplayer(ctrl),
-		mock_clock.NewMockSleeper(ctrl),
-		logging.NewTestLogger(t),
-		observability.NewNoopTracerFactory(t),
-		observability.NewNoopRealtimeMetrics(t),
-		provideRealtimeHealth(mock_rt.NewMockEventLogStore(ctrl)),
-	)
-}
-
-func Test_newStreamSettings(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("接続数上限と replay 同時実行数がそれぞれの設定へ写る", func(t *testing.T) {
-			t.Parallel()
-
-			cfg := config.NewRealtimeConfig(config.MockConfigForTest(t))
-			// 2 つの値が違うことが、取り違えを検出できる前提そのもの。
-			require.NotEqual(t, cfg.MaxConnections(), cfg.ReplayConcurrency())
-
-			set := newStreamSettings(cfg)
-
-			assert.Equal(t, cfg.MaxConnections(), set.MaxConnections)
-			assert.Equal(t, cfg.ReplayConcurrency(), set.ReplayConcurrency)
-		})
-	})
-}
-
-func Test_provideReplayer(t *testing.T) {
-	t.Parallel()
-
-	assert.NotNil(t, provideReplayer(
-		mock_rt.NewMockEventLogStore(gomock.NewController(t)),
-		observability.NewNoopTracerFactory(t),
-	))
-}
-
-func Test_provideConnectionRegistry(t *testing.T) {
-	t.Parallel()
-
-	assert.NotNil(t, newTestRegistry(t))
-}
-
-func Test_provideStreamer(t *testing.T) {
-	t.Parallel()
-
-	registry := newTestRegistry(t)
-
-	assert.Same(t, registry, provideStreamer(registry), "registry がそのまま Streamer として出ること")
-}
-
-func Test_provideWaker(t *testing.T) {
-	t.Parallel()
-
-	registry := newTestRegistry(t)
-
-	assert.Same(t, registry, provideWaker(registry), "Streamer と同じ registry が wakeup の受け口になること")
-}
-
-func Test_provideRevoker(t *testing.T) {
-	t.Parallel()
-
-	registry := newTestRegistry(t)
-
-	assert.Same(t, registry, provideRevoker(registry), "Streamer と同じ registry が失効の受け口になること")
-}
-
-func Test_provideRealtimeStreamDrainer(t *testing.T) {
-	t.Parallel()
-
-	d := provideRealtimeStreamDrainer(newTestRegistry(t))
-
-	assert.Equal(t, "realtime-stream", d.Name)
-	require.NotNil(t, d.Drain)
-	require.NoError(t, d.Drain(t.Context()), "接続が 1 本も無ければ drain は即座に終わる")
-}
-
-func Test_provideRealtimeReprovisioner(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("lease を書き直してから受信先を作り直す", func(t *testing.T) {
-			t.Parallel()
-
-			ctrl := gomock.NewController(t)
-			sub := mock_rt.NewMockInstanceSubscription(ctrl)
-			keeper := mock_realtime.NewMockLeaseKeeper(ctrl)
-
-			// この順序が逆になると、lease に指されない queue ができて orphan cleanup から辿れなくなる。
-			gomock.InOrder(
-				keeper.EXPECT().Beat(gomock.Any(), rt.InstanceID("inst-1")).Return(nil),
-				sub.EXPECT().Provision(gomock.Any(), rt.InstanceID("inst-1")).Return(nil),
-			)
-
-			require.NoError(t, provideRealtimeReprovisioner(sub, keeper, "inst-1").Reprovision(t.Context()))
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("lease を書き直せなければ受信先を作らない", func(t *testing.T) {
-			t.Parallel()
-
-			ctrl := gomock.NewController(t)
-			sub := mock_rt.NewMockInstanceSubscription(ctrl)
-			keeper := mock_realtime.NewMockLeaseKeeper(ctrl)
-			keeper.EXPECT().Beat(gomock.Any(), gomock.Any()).Return(apperror.ErrUnavailable)
-
-			err := provideRealtimeReprovisioner(sub, keeper, "inst-1").Reprovision(t.Context())
-			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			issuer, err := provide(t, config.MockConfigForTest(t, func(in *config.Loader) {
+				in.Server.RequestTimeout = ucrealtime.MaxIssueRequestTimeout + time.Second
+			}))
+
+			require.ErrorIs(t, err, ErrIssueRequestTimeoutOutOfRange)
+			assert.Nil(t, issuer)
 		})
 	})
 }

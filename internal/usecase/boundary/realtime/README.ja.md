@@ -31,8 +31,9 @@ type EventLogStore interface {
 
 type StreamTicketStore interface {
     Save(ctx context.Context, ticket StreamTicket) error
-    Find(ctx context.Context, hash TicketHash, asOf time.Time) (StreamTicket, bool, error)  // 期限切れは ok=false
-    Invalidate(ctx context.Context, subject string, destination StreamID) error
+    Find(ctx context.Context, hash TicketHash, destination StreamID, asOf time.Time) (StreamTicket, bool, error)  // 別の destination、期限切れ、失効は ok=false
+    RevokedUntil(ctx context.Context, subject string, destination StreamID) (time.Time, bool, error)  // 失効の記録が無ければ ok=false
+    Invalidate(ctx context.Context, revocation TicketRevocation) error            // RevokedUntil までに発行された ticket すべて。保存の前後を問わない
 }
 
 type InstanceLeaseStore interface {
@@ -72,11 +73,12 @@ type Notification struct {            // Kind がどちらに値が入ってい�
 
 | 不変条件 | 強制される場所 |
 | --- | --- |
-| 直列化した event は `MaxSerializedBytes`（64 KiB）以下 — payload 単体でなく封筒全体 | `DeliveryEvent.Validate`。emit する adapter が outbox に書く前に呼び、`EventLogStore.Append` の実装も保存前に呼ぶ |
-| `Sequence` は wire 上 10 進、stream 内で gap 無し、0 値に意味は無い — 「未採番」は `SequenceAllocator.Current` の `ok` であって番兵値ではない | `Sequence.String`、allocator と ADR-0072 |
-| 同じ位置への同じ `EventID` の再 append は成功、異なる `EventID` は `ErrSequenceConflict` | `EventLogStore.Append`（outbox relay は特別扱い無しで retry できる） |
+| 直列化した event は `MaxSerializedBytes`（64 KiB）以下 — payload 単体でなく封筒全体 | `DeliveryEvent.Validate`。outbox の `message_id` を `EventID` に入れた後で publisher が呼び、`EventLogStore.Append` の実装も保存前に呼ぶ |
+| `Sequence` は wire 上 10 進、stream 内で gap 無し、0 値に意味は無い — 「未採番」は `SequenceAllocator.Current` の `ok` であって番兵値ではない | `Sequence.String`、allocator と ADR-0076 |
+| 同じ位置への同じ `EventID` の再 append は成功、異なる `EventID` は `ErrSequenceConflict` | `EventLogStore.Append`（outbox relay は特別扱い無しで再 append できる。衝突は恒久失敗で、stream を止める） |
 | cursor は ticket 自身の `Destination` に対してだけ意味を持つ | `StreamTicket.Destination`。stream handler が比較する |
 | 期限の判定は呼び出し側の時計（`asOf`）で行い、store の掃除を正本にしない | `StreamTicketStore.Find`、`InstanceLeaseStore.ListExpired` / `AcquireCleanup` |
+| 失効は `RevokedUntil` までに発行された ticket すべてに、いつ保存されたかを問わず効き、後の呼び出しで短くならない | `StreamTicketStore.Invalidate`。`Find` は `ok=false` を返し、確かめられなければエラーを返す |
 | 回収を引き受けた主体が閉じてよいのは、まだ期限切れのままの lease だけ。`Heartbeat` は `CleanupOwner` に触れないため、引き受けの記録だけでは死んだ instance と復帰した instance を見分けられない | `InstanceLeaseStore.ReleaseCleanup` が同じ条件式で `ExpiredBefore` を再確認する |
 
 `EventLogRetention`（7 日）は store（item の掃除）と usecase（replay floor の導出）の両方が読むためここに

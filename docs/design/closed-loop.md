@@ -10,7 +10,7 @@ which decides what the loop counts as one of. It is not a second source of rules
 flowchart TB
     A["Window opens · SessionStart"] --> B["Work · marks and transcript accumulate locally"]
     B --> C["Window closes · /clear · manual compact · SessionEnd"]
-    C --> D["Send to the window's feedback issue"]
+    C --> D["Send a finding with evidence and a concrete improvement"]
     D --> E["Weekly · deterministic tally of observations and labels"]
     E --> F["Retro · a human decides what to absorb"]
     F --> G["Improvement lands, with an evaluation date"]
@@ -19,9 +19,16 @@ flowchart TB
     I --> A
 ```
 
-A window with no mark other than its opening and closing, and no observed activity, is not sent. An
-empty window sent to the issue tracker stays as noise that only a person can remove, while a window
-wrongly held back keeps its marks locally and still appears in the window report.
+A closed window becomes a Feedback Issue when its published sections contain evidence and a
+concrete suggested improvement. Counts and timings stay available in the local window report.
+They do not create an Issue on their own.
+
+Codex records a finding while its context is available through `marks.sh --feedback-note`. The
+note records a classification, the friction, checkable evidence and a suggested improvement.
+It belongs to the open window of that Codex session. It is stored outside the transcript and passes
+the publication filter before issue creation. A later checkpoint replaces the previous one. The
+sender neither reads Codex history into the automatic summary model nor contacts GitHub for a
+new Codex window without a note. An explicit preview remains available.
 
 ## Where each thing lives
 
@@ -65,6 +72,12 @@ work inside this clone, because their summary is published in this repository's 
 totals exclude the opening and closing seconds because the marks record whole seconds. A missing or
 unverified session leaves transcript metrics unavailable. Recorded phase marks remain usable.
 
+OpenCode records phase marks without importing transcripts. The first top-level prompt opens a
+window, manual compaction rotates it, and session archiving or deletion closes it. An idle turn,
+client disconnect, or automatic compaction does not close a window. Local reports identify these
+windows as `opencode`. The OpenCode plugin does not call the GitHub sender; a marks-only OpenCode
+window does not become a feedback issue when the sender runs separately.
+
 ### Branch and pull request attribution
 
 The first work stamp starts branch attribution. Later stamps and the checkout hook record which
@@ -87,12 +100,13 @@ stay in the clone.
 Each phase uses the first recorded stamp of its endpoints and follows the declared order in
 `scripts/agent/closed-loop/window/window.go`. A negative duration appears as `out-of-order` in the window report.
 The report and the feedback observation retain the signed difference for diagnosis. The weekly
-wait-to-work comparison uses only observed work intervals ending at or before PR opening. It uses
-zero for a negative work interval. Observations require both a pre-PR work interval and a merge
-wait to enter the comparison. A negative merge wait cannot qualify as longer than the work.
+wait-to-work comparison uses observed work intervals ending at or before PR opening. A negative
+pre-PR interval makes the measurement unavailable for the comparison because the positive
+intervals can overlap. Observations require both a pre-PR work interval and a merge wait.
 
 The merge wait comes from the pull request's creation and merge times on GitHub. A window without a
-single matching pull request, or whose pull request has not merged, has no merge wait.
+single matching pull request, an unmerged pull request, or a merge time before creation has no
+usable merge wait.
 
 The order can differ in a valid workflow. A review of uncommitted changes may start before the
 first commit. An implementation review may also start after the pull request opens. Either case
@@ -123,8 +137,8 @@ publish its prose and classification labels beside the deterministic observation
 excerpts go to the configured external model. A section that quotes one is dropped before
 publication, within the limits stated in [security.md](security.md#secrets), and
 `dropped_sections` counts every section withheld, whether for a quotation, a credential shape or having
-nothing left to publish. When there is no reading, the
-issue carries the observations alone, and `summary_state` says why:
+nothing left to publish. The sender skips Issue creation when the evidence or improvement is missing.
+Older observations may carry `summary_state`:
 
 | `summary_state` | Meaning |
 | --- | --- |
@@ -144,10 +158,32 @@ Findings record which half produced them: `model_kinds` lists the classification
 or `none`. Where the field is present, a `feedback/*` label missing from it was added by a person. A count and a reading are not equally strong evidence,
 and a report that blurs them cannot be argued with.
 
-## Issue and pull request comments are not read yet
+## Cluster worker assignments
+
+The worker starts a marked development window when it receives an assignment. The window ID is
+recorded with the assignment and stays available after automatic compaction. Before returning a
+blocked or handoff report, the worker saves publishable friction, evidence and a concrete
+improvement in the window's local checkpoint. The checkpoint travels with the window in the Git
+common directory. Explicit completion closes the window and starts delivery outside the worker's
+context. Manual compaction and session end retain their normal window boundaries.
+
+A checkpoint with all three sections and a recognized classification becomes a regular Feedback
+Issue. Delivery applies the existing publication filter to every section. A window with metrics
+alone adds a structured comment to the repository's dedicated worker observation Issue. Its
+comments contain the window ID and deterministic observation data. Worker observation comments
+omit the branch, PR and free text. The sender verifies the destination and reconciles the comment
+by window ID before it retries a send. Weekly reports deduplicate the same ID and tally those
+windows by close time in the requested period. Findings enter the usual Issue consolidation.
+
+To enable the metrics route for a repository, create one open Issue with the label
+`feedback-worker-observations` and put `<!-- closed-loop-worker-sink:v1 -->` on the first line of
+its body. Only observation comments on that Issue from repository owners, members or collaborators
+are counted. Multiple matching Issues make the destination ambiguous.
+
+## Other Issue and pull request comments
 
 A reviewer's remark is where a problem is finally stated in words, and it appears in no session
-log. The loop does not fetch those comments yet. When it does, it must filter them, because on this
+log. The loop does not fetch review comments yet. When it does, it must filter them, because on this
 repository most comments are scanner output rather than remarks. The
 declared list of machine authors is in `.agents/closed-loop/comment-authors.yaml`; an author not on
 it is treated as human, since admitting noise degrades a report while dropping a person's remark
@@ -176,10 +212,7 @@ period report shows per-client input coverage. Its JSON `inputs` field records r
 file counts and unreadable directory counts. `uncalledSkills` is `null` when a conclusion is
 unavailable, including when part of the input is missing or there are Codex sessions whose skill
 calls the parser cannot observe. Counts still reflect the events the report could read. A count
-alone does not justify retiring a skill. Reading comments on issues and pull requests is also
-pending. The machine-author list exists, and the aggregation that would consult it does not yet
-fetch comments.
-Both are named here because the gap is worth seeing; neither is named as if it were running.
+alone does not justify retiring a skill.
 
 ## What the loop may not do
 

@@ -8,6 +8,13 @@ on:
       - 'docker-compose*.yaml'
       - 'docker/images-pin.toml'
       - 'scripts/toolchain/pin-images/**'
+      - 'scripts/lib/ghfiles/**'
+      - 'scripts/lib/pinlock/**'
+      - 'scripts/lib/pinselection/**'
+      - 'scripts/lib/yamlblock/**'
+      - 'go.mod'
+      - 'go.sum'
+      - 'pkg/xerrors/**'
       - '.makefiles/docker/pin.mk'
       - '.github/workflows/pin-images-check.yaml'
   workflow_dispatch:
@@ -58,7 +65,6 @@ jobs:
             dl.google.com
             go.dev
             golang.org
-            downloads.sqlc.dev
             nodejs.org
             registry.npmjs.org
             get.pnpm.io
@@ -71,9 +77,12 @@ jobs:
             api.npmjs.org
             api.osv.dev
             npm.jsr.io
+            endevco.github.io
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_COMMITTER_EMAIL: ci@example.invalid
         with:
           persist-credentials: false
 

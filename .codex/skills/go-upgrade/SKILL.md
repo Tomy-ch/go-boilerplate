@@ -49,7 +49,7 @@ Per the "Exception: Skill Execution" clause in AGENTS.md, the normal AI Modifica
 The following remain protected even during skill execution:
 
 - `AGENTS.md`
-- Generated files (`**/*.gen.go`, `*.sql.go`, `*_mock.go`, `**/openapi.gen.yaml`, generated content under `docs/`)
+- Generated files (`**/*.gen.go`, `*_mock.go`, `**/openapi.gen.yaml`, generated content under `docs/`)
 
 ## Execution Steps
 
@@ -177,7 +177,7 @@ So a Go upgrade and its base-image pin are coupled, and the upgrade cannot be la
 Because the Go base image tag changes with this upgrade, use the clean (`--no-cache --pull`) variants so the new image is actually pulled and rebuilt:
 
 ```sh
-make serve-build-clean
+make dev-up-build-clean
 make tool-runners-build-clean
 ```
 
@@ -211,7 +211,7 @@ make install-tools
 make gen
 make go-test
 make go-lint
-make serve-build-clean
+make dev-up-build-clean
 make tool-runners-build-clean
 ```
 
@@ -238,7 +238,7 @@ Confirm the following before reporting completion:
 ## Notes
 
 - Do NOT manually edit `go.mod` / Dockerfile / `docker/**/README.md` — `make sync-versions` owns those files. Edit `mise.toml` and re-run sync.
-- Do NOT manually edit generated code (`**/*.gen.go`, `*.sql.go`, `*_mock.go`, etc.).
+- Do NOT manually edit generated code (`**/*.gen.go`, `*_mock.go`, etc.).
 - Commit on the working branch. Direct commits to `production` / `develop` / `staging` / `release/*` are prohibited.
 - Push to a PR only when the user has explicitly instructed you to do so.
 - After updating `SKILL.md`, also update `SKILL.ja.md` to keep the Japanese translation in sync.

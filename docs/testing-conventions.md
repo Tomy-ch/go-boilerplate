@@ -77,7 +77,7 @@ assert.Equal(t, expected, actual)  // 終端の値検証は assert
 ## 6. Mocks and generated files
 
 - Use the **generated mocks** under `*/mock/` (`go.uber.org/mock`). Never hand-write custom mocks in test files.
-- Never edit generated files: `**/*.gen.go`, `*.sql.go`, `*_mock.go`.
+- Never edit generated files: `**/*.gen.go`, `*_mock.go`.
 - Tests rely only on public interfaces and generated artifacts.
 
 ## 7. Architectural rules in tests

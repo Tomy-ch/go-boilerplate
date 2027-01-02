@@ -58,7 +58,7 @@ This builder is **request-agnostic**: it always constructs the superset envelope
 (`gen.ErrorResponseWithDetails`) and attaches whatever `details` the error holds. Whether
 those `details` actually reach the client is decided downstream by the `errorhandler`'s
 per-endpoint opt-in gate (fail-closed), the same way `requestId` is left empty here and filled
-at the edge. See the `errorhandler` README and [ADR-0049 (error-details-opt-in-gate)](../../../../docs/adr/0049-error-details-opt-in-gate.md).
+at the edge. See the `errorhandler` README and [ADR-0052 (error-details-opt-in-gate)](../../../../docs/adr/0052-error-details-opt-in-gate.md).
 
 ## Error Code and HTTP Status Mapping
 
@@ -96,8 +96,8 @@ request method, so there is no sentinel for it. It is resolved by status alone �
 |`ACCESS_DENIED`|この操作を行う権限がありません。|
 |`NOT_FOUND`|お探しの情報が見つかりませんでした。|
 |`METHOD_NOT_ALLOWED`|許可されていないリクエスト方法です。|
-|`RESOURCE_CONFLICT`|既に同じ情報が登録されています。|
-|`PAYLOAD_TOO_LARGE`|ファイルサイズが大きすぎます。上限を超えないファイルで再度お試しください。|
+|`RESOURCE_CONFLICT`|現在の状態では、この操作を完了できません。最新の状態を確認してください。|
+|`PAYLOAD_TOO_LARGE`|送信する内容が大きすぎます。サイズを小さくして再度お試しください。|
 |`UNSUPPORTED_MEDIA_TYPE`|サポートされていないファイル形式です。形式をご確認のうえ再度お試しください。|
 |`VALIDATION_FAILED`|入力内容の検証に失敗しました。修正して再度お試しください。|
 |`TOO_MANY_REQUESTS`|リクエストが多すぎます。しばらくしてから再度お試しください。|

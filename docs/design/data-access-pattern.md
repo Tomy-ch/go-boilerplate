@@ -6,11 +6,11 @@ This document is the single place the **placement criterion** for a data access 
 operation, which construct does it belong to, and why.
 
 The decisions are recorded in the ADRs —
-[ADR-0032 (lightweight-cqrs)](../adr/0032-lightweight-cqrs.md) (the constructs, their structure, the
+[ADR-0034 (lightweight-cqrs)](../adr/0034-lightweight-cqrs.md) (the constructs, their structure, the
 CommandService eligibility and derivation rules),
-[ADR-0033 (system-cqrs-dml-category)](../adr/0033-system-cqrs-dml-category.md) (the fourth category
+[ADR-0035 (system-cqrs-category)](../adr/0035-system-cqrs-category.md) (the fourth category
 outside the split), and
-[ADR-0034 (commandservice-atomicity-criterion)](../adr/0034-commandservice-atomicity-criterion.md)
+[ADR-0036 (commandservice-atomicity-criterion)](../adr/0036-commandservice-atomicity-criterion.md)
 (the cross-aggregate decision procedure). Those record *what was decided and what was rejected*; this
 document states *how to decide a given case*, and is the one that grows as the criterion is sharpened.
 `docs/rules.md` § Repository / QueryService Rules carries only the enforceable prohibitions and links
@@ -44,10 +44,10 @@ calls — see §5, which is a branch of its own.
 
 **`system_cqrs` sits outside this table entirely.** Health verification, idempotency enforcement and
 outbox delivery are infrastructure-operational queries: not driven by a user-facing use case, with no
-aggregate owner and no usecase interface. They are not a harder case of the read/write question — they
+aggregate owner. They are not a harder case of the read/write question — they
 are not in the question. Placing them in `repository/` would break its 1:1 correspondence with domain
-aggregates. See [ADR-0033](../adr/0033-system-cqrs-dml-category.md); DML lives in
-`database/dml/system_cqrs/` and implementations in `internal/infrastructure/rdb/system_cqrs/`.
+aggregates. See [ADR-0035](../adr/0035-system-cqrs-category.md); implementations live in
+`internal/infrastructure/rdb/system_cqrs/`.
 
 ## 3. Read side: when is decomposition forbidden
 
@@ -151,7 +151,7 @@ The procedure:
 
 1. **Decomposition (default).** If the consequence for the other aggregate may be eventually consistent
    and a condition read from it may go stale, implement it as a regular usecase and propagate the
-   consequence as an outbox event ([ADR-0054](../adr/0054-transactional-outbox.md)). No other aggregate
+   consequence as an outbox event ([ADR-0057](../adr/0057-transactional-outbox.md)). No other aggregate
    is held inside the transaction.
 2. **Guard (synchronous row lock; still a regular usecase).** See §5.
 3. **Indivisibility (CommandService; exception, must be justified).** Two paths reach it, and they are
@@ -165,7 +165,7 @@ The procedure:
      operation does not need, and this asks whether it materializes one per row written. **It does not
      widen the transaction boundary**: the write may stay inside a single aggregate, and 3b says nothing
      about how many aggregates are touched. Decided in
-     [ADR-0114](../adr/0114-predicate-defined-set-writes-on-commandservice.md).
+     [ADR-0037](../adr/0037-predicate-defined-set-writes-on-commandservice.md).
 
 Two justifications are not acceptable: "it spans multiple aggregates, therefore CommandService", and
 "it is only a read, therefore nothing is needed". A third is not acceptable either: **"the set is
@@ -221,7 +221,7 @@ Branch 2 above is the one shape that does not appear in the §2 table. It crosse
 it is decided by a non-functional requirement, and it still lands on a regular usecase.
 
 If a condition read from another aggregate must hold until commit, take a row lock before evaluating it,
-in the global lock order ([ADR-0036](../adr/0036-ordered-pessimistic-row-locks.md)). Where the rule
+in the global lock order ([ADR-0039](../adr/0039-ordered-pessimistic-row-locks.md)). Where the rule
 spans aggregates it lives in a Domain Service. This buys immediate consistency for a **read**; it makes
 no write atomic and is **never on its own a reason to introduce a CommandService**.
 
@@ -276,12 +276,12 @@ Each of these has been mistaken for the criterion at least once. None decides an
 
 ## 8. Where each construct lives
 
-| construct | interface | implementation | DML |
-| --- | --- | --- | --- |
-| Repository | domain — `internal/domain/<aggregate>/` | `internal/infrastructure/rdb/repository/<aggregate>/` | `database/dml/repository/` |
-| QueryService | usecase — `internal/usecase/<aggregate>/query/` | `internal/infrastructure/rdb/query_service/<aggregate>/` | `database/dml/query_service/` |
-| CommandService | usecase — `internal/usecase/<workflow>/command/` | `internal/infrastructure/rdb/command_service/<aggregate>/` | `database/dml/command_service/` |
-| system_cqrs | — (no usecase interface) | `internal/infrastructure/rdb/system_cqrs/` | `database/dml/system_cqrs/` |
+| construct | interface | implementation |
+| --- | --- | --- |
+| Repository | domain — `internal/domain/<aggregate>/` | `internal/infrastructure/rdb/repository/<aggregate>/` |
+| QueryService | usecase — `internal/usecase/<aggregate>/query/` | `internal/infrastructure/rdb/query_service/<aggregate>/` |
+| CommandService | usecase — `internal/usecase/<workflow>/command/` | `internal/infrastructure/rdb/command_service/<aggregate>/` |
+| system_cqrs | usecase — `internal/usecase/boundary/`, or the `query/` of the usecase that needs it | `internal/infrastructure/rdb/system_cqrs/` |
 
 Both Service interfaces live in the usecase layer rather than the domain, because the read model and the
 atomic write shape are usecase concerns, not aggregate invariants — so the domain layer keeps exactly one
@@ -303,10 +303,10 @@ The guard branch (§5) and CommandService reached by **branch 3a** (§4 gate 2) 
 more than one aggregate inside a single transaction, departing from the principle
 [`internal/domain/README.md`](../../internal/domain/README.md) (§ Aggregate Boundary) states. Exactly
 those two widenings are admitted, and no others; the reasoning is recorded in
-[ADR-0034](../adr/0034-commandservice-atomicity-criterion.md) § Departure from "1 Aggregate = 1
+[ADR-0036](../adr/0036-commandservice-atomicity-criterion.md) § Departure from "1 Aggregate = 1
 Transaction Boundary".
 
 **Branch 3b is not a third widening.** It reaches the same construct by a different question — whether
 the rows can be named, not whether the write spans aggregates — and the write it admits may touch one
 aggregate only. A CommandService is therefore no longer evidence that the transaction boundary was
-widened; branch 3a is ([ADR-0114](../adr/0114-predicate-defined-set-writes-on-commandservice.md)).
+widened; branch 3a is ([ADR-0037](../adr/0037-predicate-defined-set-writes-on-commandservice.md)).

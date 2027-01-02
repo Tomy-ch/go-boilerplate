@@ -47,16 +47,24 @@ func encoderConfig(encodeLevel zapcore.LevelEncoder) zapcore.EncoderConfig {
 // level は出力レベル、stacktraceLevel は stacktrace を付与し始めるレベル、
 // extract は ctx から trace を注入する抽出関数（nil のとき trace 注入なし）です。
 func NewJSONLogger(level, stacktraceLevel Level, extract TraceExtractor) Logger {
-	enc := zapcore.NewJSONEncoder(encoderConfig(zapcore.LowercaseLevelEncoder))
-	return buildLogger(enc, stdoutSyncer, level.zl, stacktraceLevel.zl, true, extract)
+	return newJSONLogger(stdoutSyncer, level, stacktraceLevel, extract)
 }
 
 // NewConsoleLogger は人間可読な console ロガーを生成します。
 // level は出力レベル、stacktraceLevel は stacktrace を付与し始めるレベル、
 // extract は ctx から trace を注入する抽出関数（nil のとき trace 注入なし）です。
 func NewConsoleLogger(level, stacktraceLevel Level, extract TraceExtractor) Logger {
+	return newConsoleLogger(stdoutSyncer, level, stacktraceLevel, extract)
+}
+
+func newJSONLogger(ws zapcore.WriteSyncer, level, stacktraceLevel Level, extract TraceExtractor) Logger {
+	enc := zapcore.NewJSONEncoder(encoderConfig(zapcore.LowercaseLevelEncoder))
+	return buildLogger(enc, ws, level.zl, stacktraceLevel.zl, true, extract)
+}
+
+func newConsoleLogger(ws zapcore.WriteSyncer, level, stacktraceLevel Level, extract TraceExtractor) Logger {
 	enc := zapcore.NewConsoleEncoder(encoderConfig(zapcore.CapitalColorLevelEncoder))
-	return buildLogger(enc, stdoutSyncer, level.zl, stacktraceLevel.zl, false, extract)
+	return buildLogger(enc, ws, level.zl, stacktraceLevel.zl, false, extract)
 }
 
 // buildLogger は encoder と出力先から Logger を構築します。
@@ -77,5 +85,5 @@ func buildLogger(
 		zap.AddStacktrace(stacktraceLevel),
 		zap.ErrorOutput(stderrSyncer),
 	)
-	return &logger{log: zl, extract: extract}
+	return newLogger(zl, extract)
 }

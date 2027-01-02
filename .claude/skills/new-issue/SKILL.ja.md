@@ -119,7 +119,7 @@ middleware は最も飛ばされやすく、最も決定的な区間である。
 `--verify=runtime` では、起票前に挙動の主張を動いているシステムで確認する。`impl-issue` がマージ前に走らせるのと同じ段階で、理由も同じ: 想定外の経路が返したステータスコードは、正しいものと見分けがつかない。
 
 ```bash
-make slot-acquire && make serve            # API は 8080+N、mock-auth は 2010+N
+make slot-acquire && make dev-up           # API は 8080+N、mock-auth は 2010+N
 
 TOKEN=$(curl -fsS -X POST http://localhost:201N/default/token \
   -d 'grant_type=password' \

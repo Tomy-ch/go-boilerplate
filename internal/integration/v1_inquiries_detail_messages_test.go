@@ -17,6 +17,7 @@ import (
 	detailmessages "go-boilerplate/internal/controller/handler/v1/inquiries/detail/messages"
 	"go-boilerplate/internal/controller/handler/v1/inquiries/detail/messages/gen"
 	"go-boilerplate/internal/observability"
+	"go-boilerplate/internal/usecase/boundary/auth"
 	"go-boilerplate/internal/usecase/idempotency"
 	inquiryuc "go-boilerplate/internal/usecase/inquiry"
 	mock_inquiryuc "go-boilerplate/internal/usecase/inquiry/mock"
@@ -61,6 +62,7 @@ func TestV1InquiriesDetailMessages_Integration(t *testing.T) {
 			actual := StartServer(t, e).DoJSON(http.MethodGet, inquiryDetailMessagesPath(t), nil, headers)
 
 			require.Equal(t, http.StatusOK, actual.StatusCode)
+			assertStreamCursor(t, actual, "0")
 			AssertJSONResponseType[gen.InquiryHistoryResponse](t, actual)
 			assert.Equal(t, inquiryID, captured.InquiryID)
 		})
@@ -73,11 +75,14 @@ func TestV1InquiriesDetailMessages_Integration(t *testing.T) {
 			inquiryID := uuidtestkit.NewTestFromSalt(t, "int_inq")
 			operatorID := uuidtestkit.NewTestFromSalt(t, "int_admin")
 
-			var captured inquiryuc.ReplyParams
+			var (
+				captured inquiryuc.ReplyParams
+				caller   *auth.Authn
+			)
 			uc := mock_inquiryuc.NewMockUsecase(ctrl)
 			uc.EXPECT().Reply(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
-				func(_ context.Context, _ any, params inquiryuc.ReplyParams) (inquiryuc.MessageView, error) {
-					captured = params
+				func(_ context.Context, authn *auth.Authn, params inquiryuc.ReplyParams) (inquiryuc.MessageView, error) {
+					captured, caller = params, authn
 					return inquiryuc.MessageView{
 						ID:         uuidtestkit.NewTestFromSalt(t, "int_msg"),
 						InquiryID:  params.InquiryID,
@@ -102,7 +107,10 @@ func TestV1InquiriesDetailMessages_Integration(t *testing.T) {
 			require.NoError(t, json.NewDecoder(actual.Body).Decode(&body))
 			assert.Equal(t, "operator", string(body.Message.AuthorKind))
 			assert.Equal(t, inquiryID, captured.InquiryID)
-			assert.Equal(t, operatorID, captured.OperatorID)
+			require.NotNil(t, caller)
+			callerID, err := caller.UserID()
+			require.NoError(t, err)
+			assert.Equal(t, operatorID, callerID)
 			assert.Equal(t, "確認します", captured.Body)
 		})
 	})

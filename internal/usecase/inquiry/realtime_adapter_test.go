@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
+	"go-boilerplate/internal/usecase/boundary/outbox"
 	rt "go-boilerplate/internal/usecase/boundary/realtime"
 	"go-boilerplate/internal/usecase/inquiry/event"
 	ucoutbox "go-boilerplate/internal/usecase/outbox"
@@ -58,16 +59,29 @@ func Test_usecase_emitDelivery(t *testing.T) {
 			require.NoError(t, u.emitDelivery(context.Background(), i, m, 9))
 
 			require.Len(t, emitted, 2)
-			assert.Equal(t, event.TypeMessageCreated, emitted[0].EventType)
-			assert.Equal(t, event.TypeThreadUpdated, emitted[1].EventType)
-			assert.Equal(t, aggregateType, emitted[0].AggregateType)
-			assert.Equal(t, i.ID().String(), emitted[0].AggregateID)
-			// feed 側も同じ集約を指す。ここを見ないと、片方だけ別 ID へ差し替えても緑のまま通る。
-			assert.Equal(t, aggregateType, emitted[1].AggregateType)
-			assert.Equal(t, i.ID().String(), emitted[1].AggregateID)
+			assert.Equal(t, []ucoutbox.EmitInput{
+				{
+					AggregateType:    "inquiry",
+					AggregateID:      i.ID().String(),
+					EventType:        event.TypeMessageCreated,
+					Payload:          emitted[0].Payload,
+					Channel:          outbox.ChannelRealtime,
+					OrderingKey:      i.ID().String(),
+					OrderingSequence: 3,
+				},
+				{
+					AggregateType:    "inquiry",
+					AggregateID:      i.ID().String(),
+					EventType:        event.TypeThreadUpdated,
+					Payload:          emitted[1].Payload,
+					Channel:          outbox.ChannelRealtime,
+					OrderingKey:      feedStreamID.String(),
+					OrderingSequence: 9,
+				},
+			}, emitted)
 		})
 
-		t.Run("feedのeventは本文を持たない", func(t *testing.T) {
+		t.Run("feedのeventは本文を持たず、会話側の位置を運ぶ", func(t *testing.T) {
 			t.Parallel()
 			u, d := newTestUsecase(t)
 			i := newTestInquiry(t, uuidtestkit.NewTestFromSalt(t, "user"))
@@ -91,6 +105,7 @@ func Test_usecase_emitDelivery(t *testing.T) {
 			require.NoError(t, json.Unmarshal(feedEnvelope.Payload, &feed))
 			assert.NotContains(t, feed, "body")
 			assert.Equal(t, i.ID().String(), feed["inquiryId"])
+			assert.InDelta(t, 3, feed["sequence"], 0)
 		})
 
 		t.Run("outboxへ載せるのは機構が読める配送封筒である", func(t *testing.T) {
@@ -119,7 +134,7 @@ func Test_usecase_emitDelivery(t *testing.T) {
 			assert.Equal(t, rt.Sequence(m.Sequence()), conversation.Sequence)
 			assert.Equal(t, event.TypeMessageCreated, conversation.Type)
 			assert.Equal(t, event.SchemaVersionMessageCreated, conversation.SchemaVersion)
-			assert.False(t, conversation.OccurredAt.IsZero())
+			assert.True(t, m.CreatedAt().Equal(conversation.OccurredAt))
 			// EventID は outbox が採番する message_id と同じでなければならず、それが決まるのは
 			// Emit の後。publish 側が埋める前提で空のまま出す。
 			assert.Empty(t, conversation.EventID)
@@ -127,8 +142,13 @@ func Test_usecase_emitDelivery(t *testing.T) {
 			feed, err := rt.ParseDeliveryEvent(payloads[1])
 			require.NoError(t, err)
 			assert.Equal(t, feedStreamID, feed.StreamID)
+			assert.Equal(t, event.TypeThreadUpdated, feed.Type)
+			assert.Equal(t, event.SchemaVersionThreadUpdated, feed.SchemaVersion)
+			assert.Empty(t, feed.EventID)
 			// feed の位置は会話 stream とは別に採番される。取り違えると一覧の再開位置がずれる。
 			assert.Equal(t, rt.Sequence(9), feed.Sequence)
+			require.False(t, m.CreatedAt().Equal(i.UpdatedAt()))
+			assert.True(t, m.CreatedAt().Equal(feed.OccurredAt))
 		})
 	})
 
@@ -164,24 +184,35 @@ func Test_usecase_emitDelivery(t *testing.T) {
 	})
 }
 
-func Test_envelope(t *testing.T) {
+func Test_deliveryEmitInput(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("機構が読み戻せる直列化形を返す", func(t *testing.T) {
+		t.Run("機構が読み戻せる封筒を載せ、種別とstreamと位置を封筒から写す", func(t *testing.T) {
 			t.Parallel()
 
 			occurred := time.Date(2026, time.September, 3, 1, 2, 3, 0, time.UTC)
-			b, err := envelope(rt.DeliveryEvent{
+
+			actual, err := deliveryEmitInput("inquiry-1", rt.DeliveryEvent{
 				StreamID: "stream-1", Sequence: 7, Type: "inquiry.message.created.v1",
 				OccurredAt: occurred, SchemaVersion: 1, Payload: []byte(`{"k":"v"}`),
 			})
+
 			require.NoError(t, err)
+			assert.Equal(t, ucoutbox.EmitInput{
+				AggregateType:    "inquiry",
+				AggregateID:      "inquiry-1",
+				EventType:        "inquiry.message.created.v1",
+				Payload:          actual.Payload,
+				Channel:          outbox.ChannelRealtime,
+				OrderingKey:      "stream-1",
+				OrderingSequence: 7,
+			}, actual)
 
 			// publish 側が ParseDeliveryEvent で読む形であることが、両者を繋ぐ唯一の契約。
-			got, err := rt.ParseDeliveryEvent(b)
+			got, err := rt.ParseDeliveryEvent(actual.Payload)
 			require.NoError(t, err)
 			assert.Equal(t, rt.StreamID("stream-1"), got.StreamID)
 			assert.Equal(t, rt.Sequence(7), got.Sequence)
@@ -189,8 +220,23 @@ func Test_envelope(t *testing.T) {
 			assert.True(t, occurred.Equal(got.OccurredAt))
 			assert.Equal(t, 1, got.SchemaVersion)
 			assert.JSONEq(t, `{"k":"v"}`, string(got.Payload))
-			// EventID は outbox が採番する message_id と等しくなければならず、決まるのは Emit の後。
 			assert.Empty(t, got.EventID)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("payloadがJSONでなければ登録値を作らずエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			actual, err := deliveryEmitInput("inquiry-1", rt.DeliveryEvent{
+				StreamID: "stream-1", Sequence: 7, Type: "inquiry.message.created.v1",
+				SchemaVersion: 1, Payload: []byte(`{`),
+			})
+
+			require.ErrorIs(t, err, rt.ErrInvalidEvent)
+			assert.Empty(t, actual)
 		})
 	})
 }

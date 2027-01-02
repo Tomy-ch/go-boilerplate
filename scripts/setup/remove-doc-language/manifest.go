@@ -115,7 +115,11 @@ func toolReplacements() []replacement {
 //
 //nolint:misspell // 本文の綴りのまま宣言する
 func docReplacements() []replacement {
-	const gitleaksIgnore = ".gitleaksignore"
+	const (
+		gitleaksIgnore = ".gitleaksignore"
+		envReadmeKey   = "env/README.md:generic-api-key:"
+		envReadmeJaKey = "env/README.ja.md:generic-api-key:"
+	)
 
 	rootReadme := drop(" / `README.ja.md`")
 	dockerReadme := drop(" / `docker/README.ja.md`")
@@ -125,8 +129,11 @@ func docReplacements() []replacement {
 	envReadme := drop(", `env/README.ja.md`")
 	envReadmePath := drop(", env/README.ja.md")
 	excludeGlob := drop("-g '!**/*.ja.md' ")
+	denyJapaneseDocs := drop("  - action: read\n    resource: \"*.ja.md\"\n    effect: deny\n")
 
 	return slices.Concat(
+		forFile(".opencode/agents/impl-review-worker.md", anyLanguage, denyJapaneseDocs),
+		forFile(".opencode/agents/workflow-reader.md", anyLanguage, denyJapaneseDocs),
 		forFile("docs/portal/manifest.yaml", japanese,
 			swap(
 				"meta:\n",
@@ -208,10 +215,12 @@ func docReplacements() []replacement {
 				"summary for user review before writing.\n"),
 		),
 		forFile(".codex/skills/new-env/SKILL.md", anyLanguage,
-			envReadme,
+			drop(" Open the Japanese counterpart only while running `canonicalize-doc` on this pair."),
 			drop(" and `README.ja.md`"),
 			envReadmePath,
-			drop(" then `env/README.ja.md`"),
+			drop("\n"+
+				"Use `canonicalize-doc` on this pair to synchronize the approved Japanese description and notes.\n"),
+			drop(", then its Japanese counterpart through `canonicalize-doc`"),
 			drop(" and `env/README.ja.md`"),
 			drop("; the skill translates for the other"),
 			drop("\n"+
@@ -260,51 +269,44 @@ func docReplacements() []replacement {
 		forFile(".claude/skills/repo-ops/SKILL.md", anyLanguage,
 			excludeGlob,
 			swap(
-				"Most of the Markdown in this tree is either a Japanese mirror you must not read or generated output\n"+
-					"that lags the code, so a naive repo-wide search buries the one file that actually decides the answer.\n"+
-					"Of roughly 1,000 tracked `*.md`, **over 40% are `*.ja.md` translations** and **72 are generated\n"+
-					"`docs/portal/guides/**` copies of READMEs**; `docs/godoc/**` adds ~1,800 files and\n`docs/db-schema/**` ~400.",
-				"Much of the Markdown in this tree is generated output that lags the code, so a naive repo-wide\n"+
-					"search buries the one file that actually decides the answer. Of the tracked `*.md`, **72 are\n"+
-					"generated `docs/portal/guides/**` copies of READMEs**; `docs/godoc/**` adds ~1,800 files and\n`docs/db-schema/**` ~400.",
+				"Much of the Markdown in this tree is a Japanese mirror you must not read, and the documentation\n"+
+					"generated under `docs/` lags the code, so a naive repo-wide search buries the one file that actually\n"+
+					"decides the answer.",
+				"The documentation generated under `docs/` lags the code, so a naive repo-wide search can bury the one\n"+
+					"file that actually decides the answer.",
 			),
 			swap(
-				"are *tracked*, so they need these explicit globs. Hitting a `*.ja.md` is still useful as a\n"+
+				"are not ignored, so they turn up once generated locally and need these explicit globs.\n"+
+					"Hitting a `*.ja.md` is still useful as a\n"+
 					"**locator** (it proves the topic is documented); read the English original beside it, per\n"+
 					"`AGENTS.md`'s rule never to read `*.ja.md`.",
-				"are *tracked*, so they need these explicit globs.",
+				"are not ignored, so they turn up once generated locally and need these explicit globs.",
 			),
 		),
 		forFile(".codex/skills/repo-ops/SKILL.md", anyLanguage,
 			excludeGlob,
 			swap(
-				"Most of the Markdown in this tree is either a Japanese mirror you must not read or generated output\n"+
-					"that lags the code, so a naive repo-wide search buries the one file that actually decides the answer.\n"+
-					"Of roughly 1,000 tracked `*.md`, **over 40% are `*.ja.md` translations** and **72 are generated\n"+
-					"`docs/portal/guides/**` copies of READMEs**; `docs/godoc/**` adds ~1,800 files and\n`docs/db-schema/**` ~400.",
-				"Much of the Markdown in this tree is generated output that lags the code, so a naive repo-wide\n"+
-					"search buries the one file that actually decides the answer. Of the tracked `*.md`, **72 are\n"+
-					"generated `docs/portal/guides/**` copies of READMEs**; `docs/godoc/**` adds ~1,800 files and\n`docs/db-schema/**` ~400.",
+				"Much of the Markdown in this tree is a Japanese mirror you must not read, and the documentation\n"+
+					"generated under `docs/` lags the code, so a naive repo-wide search buries the one file that actually\n"+
+					"decides the answer.",
+				"The documentation generated under `docs/` lags the code, so a naive repo-wide search can bury the one\n"+
+					"file that actually decides the answer.",
 			),
 			swap(
-				"are *tracked*, so they need these explicit globs. Hitting a `*.ja.md` is still useful as a\n"+
+				"are not ignored, so they turn up once generated locally and need these explicit globs.\n"+
+					"Hitting a `*.ja.md` is still useful as a\n"+
 					"**locator** (it proves the topic is documented); read the English original beside it, per\n"+
 					"`AGENTS.md`'s rule never to read `*.ja.md`.",
-				"are *tracked*, so they need these explicit globs.",
+				"are not ignored, so they turn up once generated locally and need these explicit globs.",
 			),
 		),
 		forFile(".claude/skills/repo-truth/SKILL.md", anyLanguage,
 			swap(
-				"518 canonical Markdown files (after excluding 495 `*.ja.md` mirrors and 144\n"+
-					"generated copies)",
-				"518 canonical Markdown files (after excluding 144 generated copies)",
-			),
-			swap(
-				"1,000 tracked `*.md`, over 40% are `*.ja.md` translations that `AGENTS.md` forbids reading, and\n"+
-					"`docs/portal/**` / `docs/godoc/**` / `docs/db-schema/**` / `docs/openapi/**` / `docs/coverage/**` are\n"+
-					"generated copies that lag their sources.",
-				"the tracked `*.md`, `docs/portal/**` / `docs/godoc/**` / `docs/db-schema/**` / `docs/openapi/**` /\n"+
-					"`docs/coverage/**` are generated copies that lag their sources.",
+				"actively misleading: much of the\n"+
+					"Markdown is `*.ja.md` translations that `AGENTS.md` forbids reading, and\n"+
+					"`docs/portal/**`",
+				"actively misleading:\n"+
+					"`docs/portal/**`",
 			),
 			swap(
 				"Two things `repo-ops` section 0 establishes that this skill must not soften:\n"+
@@ -335,8 +337,8 @@ func docReplacements() []replacement {
 		),
 		forFile(".codex/skills/repo-truth/SKILL.md", anyLanguage,
 			swap(
-				"It also carries 495 `*.ja.md` mirrors and 144 generated copies that must not be treated",
-				"It also carries 144 generated copies that must not be treated",
+				"It also carries `*.ja.md` mirrors and generated copies that must not be treated",
+				"It also carries generated copies that must not be treated",
 			),
 			swap(
 				"Use keyword search only after the concern-owning indexes, as a final net. Never read a `*.ja.md`.",
@@ -352,6 +354,11 @@ func docReplacements() []replacement {
 			),
 		),
 		forFile(".claude/skills/repo-truth/SKILL.ja.md", anyLanguage,
+			swap(
+				"Markdown の多くは\n"+
+					"`AGENTS.md` が読むことを禁じている `*.ja.md` 対訳であり、`docs/portal/**` /",
+				"`docs/portal/**` /",
+			),
 			swap(
 				"`repo-ops` §0 が定めていて、このスキルが緩めてはならないことが 2 つある:\n"+
 					"\n"+
@@ -386,6 +393,10 @@ func docReplacements() []replacement {
 			),
 		),
 		forFile(".codex/skills/repo-truth/SKILL.ja.md", anyLanguage,
+			swap(
+				"一方、権威として扱ってはならない `*.ja.md` の対訳と生成コピーもあります。",
+				"一方、権威として扱ってはならない生成コピーもあります。",
+			),
 			swap(
 				"- `*.ja.md` や生成文書を権威として読み、引用しません。",
 				"- 生成文書を権威として読み、引用しません。",
@@ -563,6 +574,14 @@ func docReplacements() []replacement {
 		),
 		forFile(".claude/skills/repo-ops/SKILL.ja.md", anyLanguage,
 			excludeGlob,
+			swap(
+				"このツリーの Markdown の多くは、読んではいけない日本語ミラーであり、`docs/` 配下に生成される文書はコードに遅れて追随する。そのためリポジトリ全体を素朴に検索すると、実際に答えを決めている唯一のファイルが埋もれる。",
+				"`docs/` 配下に生成される文書はコードに遅れて追随する。そのためリポジトリ全体を素朴に検索すると、実際に答えを決めている唯一のファイルが埋もれることがある。",
+			),
+			swap(
+				"手元で生成すると検索に当たるので明示的な glob が要る。`*.ja.md` にヒットすること自体は**所在の手がかり**として有用（その話題が文書化されている証拠）だが、`AGENTS.md` の「`*.ja.md` を読まない」規則どおり、隣の英語正本を読むこと。",
+				"手元で生成すると検索に当たるので明示的な glob が要る。",
+			),
 		),
 		forFile(".claude/skills/tool-map/SKILL.ja.md", anyLanguage,
 			drop("\n"+
@@ -580,11 +599,15 @@ func docReplacements() []replacement {
 			drop(" / `SKILL.ja.md`"),
 		),
 		forFile(".codex/skills/new-env/SKILL.ja.md", anyLanguage,
-			envReadme,
+			drop("日本語対訳はこの対を `canonicalize-doc` で同期するときに開く。"),
 			drop("\n"+
 				"- 日本語のみ供与 → `env/README.ja.md` に日本語そのまま、`env/README.md` に英訳を記入"),
 			envReadmePath,
-			drop(" → `env/README.ja.md`"),
+			drop("`canonicalize-doc` で対訳を同期し、承認された日本語の説明と注記を反映する。"),
+			swap(
+				"`env/README.md` を更新し、`canonicalize-doc` で日本語対訳を同期する。",
+				"`env/README.md` を更新する。",
+			),
 		),
 		forFile(".codex/skills/portal-manifest-sync/SKILL.ja.md", anyLanguage,
 			rootReadme,
@@ -597,6 +620,14 @@ func docReplacements() []replacement {
 		),
 		forFile(".codex/skills/repo-ops/SKILL.ja.md", anyLanguage,
 			excludeGlob,
+			swap(
+				"このツリーの Markdown の多くは、読んではいけない日本語ミラーであり、`docs/` 配下に生成される文書はコードに遅れて追随する。そのためリポジトリ全体を素朴に検索すると、実際に答えを決めている唯一のファイルが埋もれる。",
+				"`docs/` 配下に生成される文書はコードに遅れて追随する。そのためリポジトリ全体を素朴に検索すると、実際に答えを決めている唯一のファイルが埋もれることがある。",
+			),
+			swap(
+				"手元で生成すると検索に当たるので明示的な glob が要る。`*.ja.md` にヒットすること自体は**所在の手がかり**として有用（その話題が文書化されている証拠）だが、`AGENTS.md` の「`*.ja.md` を読まない」規則どおり、隣の英語正本を読むこと。",
+				"手元で生成すると検索に当たるので明示的な glob が要る。",
+			),
 		),
 		forFile(".codex/skills/tool-map/SKILL.ja.md", anyLanguage,
 			drop("\n"+
@@ -646,11 +677,7 @@ func docReplacements() []replacement {
 			drop("    opportunity_predicate: \"対訳ペアの片側だけが変更された（`X.md` と `X.ja.md` の一方のみ）\"\n"),
 		),
 		forFile(".github/settings/checks.json", anyLanguage,
-			drop("        \".github/workflows/README.ja.md\",\n"),
 			drop("        \"docker/**/README.ja.md\",\n"),
-		),
-		forFile(".github/workflows/licensed-scanners-removal-check.yaml", anyLanguage,
-			drop("      - '.github/workflows/README.ja.md'\n"),
 		),
 		forFile(".github/workflows/sync-versions-check.yaml", anyLanguage,
 			drop("      - 'docker/**/README.ja.md'\n"),
@@ -662,29 +689,38 @@ func docReplacements() []replacement {
 			),
 		),
 		forFile(gitleaksIgnore, anyLanguage,
-			drop("env/README.ja.md:generic-api-key:258\n"),
-			drop("env/README.ja.md:generic-api-key:217\n"),
-			drop("env/README.ja.md:generic-api-key:219\n"),
-			drop("env/README.ja.md:generic-api-key:245\n"),
+			drop(envReadmeJaKey+"258\n"),
+			drop(envReadmeJaKey+"261\n"),
+			drop(envReadmeJaKey+"217\n"),
+			drop(envReadmeJaKey+"219\n"),
+			drop(envReadmeJaKey+"245\n"),
 		),
 		forFile(gitleaksIgnore, english,
 			swap(
-				"env/README.md:generic-api-key:260",
-				"env/README.md:generic-api-key:259",
+				envReadmeKey+"260",
+				envReadmeKey+"259",
 			),
 			swap(
-				"env/README.md:generic-api-key:219",
-				"env/README.md:generic-api-key:218",
+				envReadmeKey+"263",
+				envReadmeKey+"262",
+			),
+			swap(
+				envReadmeKey+"219",
+				envReadmeKey+"218",
 			),
 		),
 		forFile(gitleaksIgnore, japanese,
 			swap(
-				"env/README.md:generic-api-key:260",
-				"env/README.md:generic-api-key:257",
+				envReadmeKey+"260",
+				envReadmeKey+"257",
 			),
 			swap(
-				"env/README.md:generic-api-key:219",
-				"env/README.md:generic-api-key:216",
+				envReadmeKey+"263",
+				envReadmeKey+"260",
+			),
+			swap(
+				envReadmeKey+"219",
+				envReadmeKey+"216",
 			),
 		),
 		forFile(".graphifyignore", anyLanguage,
@@ -739,12 +775,22 @@ func docReplacements() []replacement {
 		),
 		forFile("scripts/setup/remove-licensed-scanners/manifest.go", english,
 			drop("const readmeJA = \".github/workflows/README.ja.md\"\n"+
+				"\n"+
+				"const makeReadmeJA = \".makefiles/README.ja.md\"\n"+
+				"\n"+
+				"const setupReadmeJA = \"scripts/setup/README.ja.md\"\n"+
 				"\n"),
+			drop("\t\t\t\t{\n\t\t\t\t\tfile: makeReadmeJA,\n\t\t\t\t\tblocks: []string{\n"+
+				"\t\t\t\t\t\t\"| `make setup-remove-licensed-scanners` | 資格情報または課金を要するスキャナ 2 件を撤去し、製品ごとにコミットします。 | \" +\n"+
+				"\t\t\t\t\t\t\t\"`DRY_RUN=1` を付けると、書き込まずに撤去内容だけを報告します。 |\\n\",\n\t\t\t\t\t},\n\t\t\t\t},\n"+
+				"\t\t\t\t{\n\t\t\t\t\tfile: setupReadmeJA,\n\t\t\t\t\tblocks: []string{\n"+
+				"\t\t\t\t\t\t\"|`remove-licensed-scanners/`|資格情報か有償のライセンスが要るスキャナ（SonarQube Cloud、CodeQL）を撤去し、製品ごとにコミットする。\" +\n"+
+				"\t\t\t\t\t\t\t\"CodeQL のコミットは、このスクリプト、`make` ターゲット、検証のワークフローも消す|\\n\",\n\t\t\t\t\t},\n\t\t\t\t},\n"),
 			drop("\t\t\t\t{\n\t\t\t\t\tfile: readmeJA,\n\t\t\t\t\tblocks: []string{\n"+
 				"\t\t\t\t\t\t\"|SonarQube Cloud Scan|`sonarqube.yaml`|SonarQube Cloud による一次ソースの解析。結果は Web API から読み戻して SARIF "+
 				"へ変換する（**Sonar \" +\n"+
 				"\t\t\t\t\t\t\t\"の品質ゲートでブロックする**。issue の一覧は報告専用。`SONAR_TOKEN` が必要。[資格情報を要するスキャナの撤去](#資格情報を要するスキャナの撤去)を参照）|\\n\",\n"+
-				"\t\t\t\t\t\t\"| SonarQube Cloud | Go / JavaScript / TypeScript、スキャナ設定、ワークフローの変更 | \\u2014 | \\u2014 （下記参照） |\\n\",\n"+
+				"\t\t\t\t\t\t\"| SonarQube Cloud | Go / JavaScript / TypeScript、Dockerfile、スキャナ設定、ワークフローの変更 | \\u2014 | \\u2014 （下記参照） |\\n\",\n"+
 				"\t\t\t\t\t\t\"| `sonarqube.yaml` `sonarqube` | 15 | ベンダー側の解析キューが最大 10 分待つため。テストとカバレッジのゲートはそれぞれの所有ワークフローで実行する |\\n\",\n"+
 				"\t\t\t\t\t\t\"\\n\" +\n\t\t\t\t\t\t\t\"SonarQube Cloud は pull request でのみ実行し、"+
 				"対象 PR の所見を取得します。release ブランチは Sonar プロジェクトの main "+
@@ -777,14 +823,25 @@ func docReplacements() []replacement {
 		),
 		forFile("scripts/setup/remove-licensed-scanners/manifest.go", japanese,
 			drop("const readmeEN = \".github/workflows/README.md\"\n"+
+				"\n"+
+				"const makeReadmeEN = \".makefiles/README.md\"\n"+
+				"\n"+
+				"const setupReadmeEN = \"scripts/setup/README.md\"\n"+
 				"\n"),
+			drop("\t\t\t\t{\n\t\t\t\t\tfile: makeReadmeEN,\n\t\t\t\t\tblocks: []string{\n"+
+				"\t\t\t\t\t\t\"| `make setup-remove-licensed-scanners` | Removes the two scanners that need credentials or billing, committing \" +\n"+
+				"\t\t\t\t\t\t\t\"once per product. | `DRY_RUN=1` reports what it would remove without writing. |\\n\",\n\t\t\t\t\t},\n\t\t\t\t},\n"+
+				"\t\t\t\t{\n\t\t\t\t\tfile: setupReadmeEN,\n\t\t\t\t\tblocks: []string{\n"+
+				"\t\t\t\t\t\t\"|`remove-licensed-scanners/`|Remove the scanners that need a credential or a paid licence (SonarQube Cloud, \" +\n"+
+				"\t\t\t\t\t\t\t\"CodeQL), with one commit per product. The CodeQL commit also removes this script, its `make` target, and its \" +\n"+
+				"\t\t\t\t\t\t\t\"check workflow|\\n\",\n\t\t\t\t\t},\n\t\t\t\t},\n"),
 			drop("\t\t\t\t{\n\t\t\t\t\tfile: readmeEN,\n\t\t\t\t\tblocks: []string{\n"+
 				"\t\t\t\t\t\t\"|SonarQube Cloud Scan|`sonarqube.yaml`|SonarQube Cloud analysis of first-party source, read back "+
 				"over the Web \" +\n"+
 				"\t\t\t\t\t\t\t\"API and converted to SARIF (**gates on Sonar's quality gate**, issue list report-only; needs "+
 				"`SONAR_TOKEN`, \" +\n"+
 				"\t\t\t\t\t\t\t\"see [Removing the credential-bearing scanners](#removing-the-credential-bearing-scanners))|\\n\",\n"+
-				"\t\t\t\t\t\t\"| SonarQube Cloud | Go / JavaScript / TypeScript, scanner config, or workflow changes | \\u2014 | "+
+				"\t\t\t\t\t\t\"| SonarQube Cloud | Go / JavaScript / TypeScript, Dockerfile, scanner config, or workflow changes | \\u2014 | "+
 				"\\u2014 (see below) |\\n\",\n"+
 				"\t\t\t\t\t\t\"| `sonarqube.yaml` `sonarqube` | 15 | vendor-side analysis can queue for up to 10 minutes; test and "+
 				"coverage \" +\n"+
@@ -837,6 +894,14 @@ func docReplacements() []replacement {
 			swap(
 				"const readmeJA = \".github/workflows/README.ja.md\"",
 				"const readmeJA = \".github/workflows/README.md\"",
+			),
+			swap(
+				"const makeReadmeJA = \".makefiles/README.ja.md\"",
+				"const makeReadmeJA = \".makefiles/README.md\"",
+			),
+			swap(
+				"const setupReadmeJA = \"scripts/setup/README.ja.md\"",
+				"const setupReadmeJA = \"scripts/setup/README.md\"",
 			),
 		),
 		forFile(".claude/skills/manage-skill/SKILL.md", anyLanguage,

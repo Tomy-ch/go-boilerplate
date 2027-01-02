@@ -12,29 +12,15 @@ import (
 	"go.uber.org/mock/gomock"
 
 	"go-boilerplate/internal/apperror"
-	"go-boilerplate/internal/controller/ctxhelper"
 	"go-boilerplate/internal/controller/handler/testkit/testassert"
+	"go-boilerplate/internal/controller/handler/testkit/testauth"
 	"go-boilerplate/internal/controller/handler/v1/inquiries/feed/streamticket/gen"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/boundary/auth"
 	inquiryuc "go-boilerplate/internal/usecase/inquiry"
 	mock_inquiryuc "go-boilerplate/internal/usecase/inquiry/mock"
-	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 )
-
-// authnContext は、内部ユーザー ID を解決済みの認証コンテキストを返すテストヘルパーです。
-func authnContext(t *testing.T, userID uuid.UUID) context.Context {
-	t.Helper()
-	ctx := ctxhelper.WithAuthn(context.Background())
-	authn, err := auth.New("operator-jane", "issuer", nil, nil)
-	require.NoError(t, err)
-
-	resolved, err := authn.WithUserID(userID)
-	require.NoError(t, err)
-	require.True(t, ctxhelper.SetAuthn(ctx, *resolved))
-	return ctx
-}
 
 func TestBindHandler(t *testing.T) {
 	t.Parallel()
@@ -71,10 +57,10 @@ func Test_server_PostInquiriesFeedStreamTicket(t *testing.T) {
 				},
 			)
 
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			actual, err := s.PostInquiriesFeedStreamTicket(
-				authnContext(t, uuidtestkit.NewTestFromSalt(t, "admin")),
+				testauth.MakeResolvedAuthn(context.Background(), t, "operator-jane", uuidtestkit.NewTestFromSalt(t, "admin")),
 				gen.PostInquiriesFeedStreamTicketRequestObject{},
 			)
 
@@ -94,7 +80,7 @@ func Test_server_PostInquiriesFeedStreamTicket(t *testing.T) {
 		t.Run("認証されていなければユースケースを呼ばない", func(t *testing.T) {
 			t.Parallel()
 			uc := mock_inquiryuc.NewMockUsecase(gomock.NewController(t))
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			_, err := s.PostInquiriesFeedStreamTicket(
 				context.Background(), gen.PostInquiriesFeedStreamTicketRequestObject{},
@@ -110,10 +96,10 @@ func Test_server_PostInquiriesFeedStreamTicket(t *testing.T) {
 			uc.EXPECT().IssueFeedTicket(gomock.Any(), gomock.Any()).
 				Return(inquiryuc.TicketView{}, apperror.ErrPermissionDenied)
 
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			_, err := s.PostInquiriesFeedStreamTicket(
-				authnContext(t, uuidtestkit.NewTestFromSalt(t, "user")),
+				testauth.MakeResolvedAuthn(context.Background(), t, "operator-jane", uuidtestkit.NewTestFromSalt(t, "user")),
 				gen.PostInquiriesFeedStreamTicketRequestObject{},
 			)
 

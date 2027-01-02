@@ -87,7 +87,6 @@ jobs:
             dl.google.com
             go.dev
             golang.org
-            downloads.sqlc.dev
             nodejs.org
             registry.npmjs.org
             get.pnpm.io
@@ -100,11 +99,14 @@ jobs:
             api.npmjs.org
             api.osv.dev
             npm.jsr.io
+            endevco.github.io
             api.deps.dev
             osv-vulnerabilities.storage.googleapis.com
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_COMMITTER_EMAIL: ci@example.invalid
         with:
           persist-credentials: false
 
@@ -261,7 +263,6 @@ jobs:
             dl.google.com
             go.dev
             golang.org
-            downloads.sqlc.dev
             nodejs.org
             registry.npmjs.org
             get.pnpm.io
@@ -274,6 +275,7 @@ jobs:
             api.npmjs.org
             api.osv.dev
             npm.jsr.io
+            endevco.github.io
             api.deps.dev
             osv-vulnerabilities.storage.googleapis.com
 
@@ -282,6 +284,8 @@ jobs:
       # can only place a tree inside the workspace where the head scan would walk it.
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_COMMITTER_EMAIL: ci@example.invalid
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -314,7 +318,7 @@ jobs:
             fi
           }
 
-          git worktree add --detach "${RUNNER_TEMP}/osv-base" "${BASE_SHA}"
+          GIT_COMMITTER_EMAIL=ci@example.invalid git worktree add --detach "${RUNNER_TEMP}/osv-base" "${BASE_SHA}"
 
           scan "${GITHUB_WORKSPACE}" "${GITHUB_WORKSPACE}/osv-head.json"
           scan "${RUNNER_TEMP}/osv-base" "${GITHUB_WORKSPACE}/osv-base.json"

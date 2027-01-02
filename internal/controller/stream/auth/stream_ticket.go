@@ -9,11 +9,13 @@ import (
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/controller/ctxhelper"
 	oapiauth "go-boilerplate/internal/controller/httpstack/oapi/auth"
+	"go-boilerplate/internal/controller/stream"
 	rt "go-boilerplate/internal/usecase/boundary/realtime"
 	ucrealtime "go-boilerplate/internal/usecase/realtime"
 	"go-boilerplate/pkg/xerrors"
 
 	"github.com/getkin/kin-openapi/openapi3filter"
+	oapimw "github.com/oapi-codegen/echo-v5-middleware"
 )
 
 const (
@@ -47,7 +49,7 @@ func (s *streamTicket) Scheme() string {
 // Authenticate は、scheme が宣言した query パラメータの ticket を path の destination に対して検証し、
 // 通れば束縛を StreamGrant スロットへ書き込みます。ticket の生値はエラーにも context にも残しません
 // — 後段が受け取るのは、同じ ticket をもう一度検証する関数値だけです。
-func (s *streamTicket) Authenticate(_ context.Context, input *openapi3filter.AuthenticationInput) error {
+func (s *streamTicket) Authenticate(validatorCtx context.Context, input *openapi3filter.AuthenticationInput) error {
 	if input.SecurityScheme == nil || input.SecurityScheme.Name == "" {
 		return ErrSchemeDeclarationMissing
 	}
@@ -63,6 +65,10 @@ func (s *streamTicket) Authenticate(_ context.Context, input *openapi3filter.Aut
 	//nolint:contextcheck // 引数の context ではなく input が内包する request の context を用いるため
 	grant, err := s.verifier.Verify(ctx, value, destination)
 	if err != nil {
+		if c := oapimw.GetEchoContext(validatorCtx); c != nil && xerrors.Is(err, apperror.ErrUnavailable) {
+			stream.HintRetryAfter(c)
+		}
+
 		return err
 	}
 
@@ -71,7 +77,7 @@ func (s *streamTicket) Authenticate(_ context.Context, input *openapi3filter.Aut
 		return ErrStreamGrantSlotNotFound
 	}
 
-	//nolint:contextcheck // 同上
+	//nolint:contextcheck // input が内包する request の context のスロットへ書き戻すため
 	if !ctxhelper.SetStreamRevalidator(ctx, func(ctx context.Context) error {
 		_, err := s.verifier.Verify(ctx, value, destination)
 

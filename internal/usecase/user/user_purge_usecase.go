@@ -6,11 +6,13 @@ import (
 	"context"
 	"time"
 
+	"go-boilerplate/internal/domain/inquiry"
 	"go-boilerplate/internal/domain/purchase"
 	"go-boilerplate/internal/domain/user"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/boundary/clock"
 	"go-boilerplate/internal/usecase/boundary/tx"
+	"go-boilerplate/internal/usecase/user/command"
 	"go-boilerplate/pkg/uuid"
 )
 
@@ -25,15 +27,19 @@ const (
 type PurgeResult struct {
 	// Purged は、物理削除したユーザー件数です。dryRun の場合は削除対象となった件数です。
 	Purged int64
+	// Skipped は、削除しなかったユーザー件数です。複数の理由に当てはまるユーザーも 1 件と数えます。
+	Skipped int64
 	// SkippedWithPurchases は、購入を保持しているため削除しなかったユーザー件数です。
 	SkippedWithPurchases int64
+	// SkippedWithInquiries は、問い合わせの履歴があるため削除しなかったユーザー件数です。
+	SkippedWithInquiries int64
 }
 
 // PurgeUsecase は、退会から retention を過ぎたユーザーを物理削除するユースケースを定義します。
 type PurgeUsecase interface {
 	// PurgeDeleted は、退会から retention より長く経過したユーザーを batchSize 件ずつ物理削除し、結果を返します。
-	// 購入を持つユーザーは削除せず、その件数を結果に含めます。
-	// dryRun が true の場合は削除を行わず、削除対象となった件数だけを結果に返します。
+	// 購入か問い合わせの履歴を持つユーザーは削除せず、その件数を結果に含めます。
+	// dryRun が true の場合は削除を行わず、Purged に削除対象となった件数を返します。
 	// retention / batchSize が 0 以下の場合は、それぞれ既定値を用います。
 	// エラーを返す場合も、失敗したバッチより前にコミット済みの累計を結果に含めます
 	// （README の GC / batch sweeps）。
@@ -46,6 +52,8 @@ type purgeUsecase struct {
 	clock        clock.Clock
 	userRepo     user.Repository
 	purchaseRepo purchase.Repository
+	inquiryRepo  inquiry.Repository
+	purgeCmd     command.CommandService
 }
 
 // purgeBatchResult は、1 バッチ分の物理削除の結果です。
@@ -54,8 +62,12 @@ type purgeBatchResult struct {
 	candidates int
 	// purged は、このバッチで物理削除したユーザー件数です。dryRun の場合は削除対象となった件数です。
 	purged int64
-	// skipped は、購入を保持しているため削除しなかったユーザー件数です。
+	// skipped は、削除しなかったユーザー件数です。
 	skipped int64
+	// skippedWithPurchases は、購入を保持しているため削除しなかったユーザー件数です。
+	skippedWithPurchases int64
+	// skippedWithInquiries は、問い合わせの履歴があるため削除しなかったユーザー件数です。
+	skippedWithInquiries int64
 	// nextAfter は、次バッチの列挙境界です。候補が無かった場合は nil です。
 	nextAfter *uuid.UUID
 }
@@ -67,6 +79,8 @@ func NewPurge(
 	clock clock.Clock,
 	userRepo user.Repository,
 	purchaseRepo purchase.Repository,
+	inquiryRepo inquiry.Repository,
+	purgeCmd command.CommandService,
 ) PurgeUsecase {
 	return &purgeUsecase{
 		tracer:       tf.Usecase(),
@@ -74,6 +88,8 @@ func NewPurge(
 		clock:        clock,
 		userRepo:     userRepo,
 		purchaseRepo: purchaseRepo,
+		inquiryRepo:  inquiryRepo,
+		purgeCmd:     purgeCmd,
 	}
 }
 
@@ -101,7 +117,9 @@ func (u *purgeUsecase) PurgeDeleted(
 			return result, err
 		}
 		result.Purged += batch.purged
-		result.SkippedWithPurchases += batch.skipped
+		result.Skipped += batch.skipped
+		result.SkippedWithPurchases += batch.skippedWithPurchases
+		result.SkippedWithInquiries += batch.skippedWithInquiries
 
 		if batch.candidates < int(batchSize) {
 			return result, nil
@@ -112,7 +130,7 @@ func (u *purgeUsecase) PurgeDeleted(
 	}
 }
 
-// purgeBatch は、1 バッチ分の候補列挙・購入照会・物理削除を 1 トランザクションで実行します。
+// purgeBatch は、1 バッチ分の候補列挙・履歴の照会・物理削除を 1 トランザクションで実行します。
 func (u *purgeUsecase) purgeBatch(
 	ctx context.Context, cutoff time.Time, afterID *uuid.UUID, batchSize int32, dryRun bool,
 ) (purgeBatchResult, error) {
@@ -129,19 +147,25 @@ func (u *purgeUsecase) purgeBatch(
 		if err != nil {
 			return purgeBatchResult{}, err
 		}
-
-		batch := purgeBatchResult{
-			candidates: len(ids),
-			skipped:    int64(len(withPurchases)),
-			nextAfter:  &ids[len(ids)-1],
+		withInquiries, err := u.inquiryRepo.FindUserIDsWithInquiries(ctx, ids)
+		if err != nil {
+			return purgeBatchResult{}, err
 		}
-		targets := excludeIDs(ids, withPurchases)
+
+		targets := excludeIDs(excludeIDs(ids, withPurchases), withInquiries)
+		batch := purgeBatchResult{
+			candidates:           len(ids),
+			skipped:              int64(len(ids) - len(targets)),
+			skippedWithPurchases: int64(len(withPurchases)),
+			skippedWithInquiries: int64(len(withInquiries)),
+			nextAfter:            &ids[len(ids)-1],
+		}
 		if dryRun {
 			batch.purged = int64(len(targets))
 			return batch, nil
 		}
 
-		purged, err := u.userRepo.PurgeByIDs(ctx, targets)
+		purged, err := u.purgeCmd.PurgeWithdrawnUsers(ctx, targets)
 		if err != nil {
 			return purgeBatchResult{}, err
 		}

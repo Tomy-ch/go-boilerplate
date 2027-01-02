@@ -7,9 +7,9 @@ import "context"
 const (
 	// KindUnknown は、種別が読めなかった通知です。受け取る側は Delete で取り除きます（残すと再配送され続けるため）。
 	KindUnknown NotificationKind = ""
-	// KindWakeup は「stream を自分の cursor 以降で読み直せ」の合図です。状態は運びません（ADR-0073）。
+	// KindWakeup は「stream を自分の cursor 以降で読み直せ」の合図です。状態は運びません（ADR-0077）。
 	KindWakeup NotificationKind = "wakeup"
-	// KindRevocation は、subject の destination への権利が取り下げられたことの通知です（ADR-0074）。
+	// KindRevocation は、subject の destination への権利が取り下げられたことの通知です（ADR-0078）。
 	KindRevocation NotificationKind = "revocation"
 )
 
@@ -17,7 +17,7 @@ const (
 type NotificationKind string
 
 // Wakeup は、EventLog に event が 1 件増えたことを全 instance へ伝える通知です。
-// 重複・欠落しうるので受け取る側は冪等でなければなりません（ADR-0073）。
+// 重複・欠落しうるので受け取る側は冪等でなければなりません（ADR-0077）。
 type Wakeup struct {
 	// EventID は、増えた event の識別子です（outbox の message_id と同じ）。
 	EventID string
@@ -53,6 +53,7 @@ type InstanceSubscription interface {
 	Receive(ctx context.Context, limit int) ([]Notification, error)
 	// Delete は、処理済みの 1 件を受信先から取り除きます。取り除かなかった通知は再配送されます。
 	Delete(ctx context.Context, n Notification) error
-	// Teardown は、登録を解除して受信先を削除します。Provision していなければ何もしません。
+	// Teardown は、登録を解除して受信先を削除します。
+	// 受信先が残っていないと言い切れなければ失敗を返します。
 	Teardown(ctx context.Context) error
 }

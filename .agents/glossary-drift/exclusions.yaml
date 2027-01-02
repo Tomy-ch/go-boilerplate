@@ -103,7 +103,7 @@ collisions:
 
   - identifier: category
     collides_with: >-
-      DML の system CQRS category（ADR ファイル名 `*-dml-category.md` へのリンクが
+      データアクセスの system CQRS category（ADR ファイル名 `*-system-cqrs-category.md` へのリンクが
       qualifier 形に当たる）。素の語も一般名詞として頻出。
     usable_forms: [path, public-name]
 # sample-api:replace-with

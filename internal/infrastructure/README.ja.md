@@ -92,11 +92,12 @@ Infrastructure 層では以下を行ってはいけません。
 
 ## 実装ルール
 
-- SQL 実行は sqlc を使用する
+- クエリは生成した DAO で書く。固定の SQL を書くのは、DAO と `daoexpr` でその文を表せないとき、または使う
+  インデックスのように保つべきものが変わってしまうときだけ（[固定の SQL](rdb/README.ja.md#固定の-sql)）
 - Repository と QueryService の分割は「検索かどうか」ではなく、その読み取りが何を対象にするかで決める。
   集約の system-of-record（完全な集約を再構成できる）は Repository、派生した射影 / リードモデルは
-  QueryService。[ADR-0032 (lightweight-cqrs)](../../docs/adr/0032-lightweight-cqrs.ja.md) を参照
-- DBTX は `driver.New(ctx, db)` で取得する（ログ / トレースは driver の接続層で付与される）
+  QueryService。[ADR-0034 (lightweight-cqrs)](../../docs/adr/0034-lightweight-cqrs.ja.md) を参照
+- クエリはすべて `driver.Gorm(ctx, db)` から始める（ログ / トレースは driver の接続層で付与される）
 - context を必ず伝搬する
 - 外部エラーは必ず正規化する
 
@@ -170,7 +171,7 @@ flowchart TB
 |---|---|---|---|
 |`auth/`|認証基盤（環境別 Authenticator 実装）|Usecase boundary|[README](auth/README.ja.md)|
 |`authz/`|認可基盤（Authorizer 実装。本番以外はデフォルトの `allowall`）|Usecase boundary|[README](authz/README.ja.md)|
-|`awsclient/`|`objectstorage/s3`・`queue/sqs`・`dynamodbclient` が共用する AWS 資格情報の解決|—（substrate、domain/usecase IF なし）|[README](awsclient/README.ja.md)|
+|`awsclient/`|`objectstorage/s3`・`queue/sqs`・`realtime/aws`・`dynamodbclient` が共用する、AWS 資格情報の解決と SDK のエラーの文。エラーの文の契約の試験は `testkit/`|—（substrate、domain/usecase IF なし）|[README](awsclient/README.ja.md)|
 |`dynamodbclient/`|Realtime Delivery の store が共用する DynamoDB client substrate: endpoint 上書き、固定の retry 上限、エラー正規化、冪等な `EnsureTable`。`testkit/` は contract test 用|—（substrate、domain/usecase IF なし）|[README](dynamodbclient/README.ja.md)|
 |`eventlog/`|Realtime Delivery の EventLog adapter（`realtime.EventLogStore` の DynamoDB 実装。有界の replay store）|Usecase boundary|[README](eventlog/README.ja.md)|
 |`streamticket/`|Realtime Delivery の stream ticket adapter（`realtime.StreamTicketStore` の DynamoDB 実装）|Usecase boundary|[README](streamticket/README.ja.md)|
@@ -181,7 +182,7 @@ flowchart TB
 |`objectstorage/`|オブジェクトストレージ adapter（`boundary.Storage` 実装。endpoint / 資格情報の差し替えで Garage / MinIO / 本番 S3 に接続）|Usecase boundary|[README](objectstorage/README.md)|
 |`publisher/`|transactional outbox の publish 先（`boundary.Publisher` の HTTP 実装）|Usecase boundary|[README](publisher/README.ja.md)|
 |`queue/`|メッセージキューの worker seam 実装（AWS SQS による `worker.Consumer` / `FailureHandler` 実装）|Usecase boundary（worker seam）|[README](queue/sqs/README.ja.md)|
-|`rdb/`|RDB サブシステム（Repository / QueryService / driver / sqlc 等）|Domain / Usecase|[README](rdb/README.ja.md)|
+|`rdb/`|RDB サブシステム（Repository / QueryService / driver / DAO 等）|Domain / Usecase|[README](rdb/README.ja.md)|
 |`system/`|システム依存処理（時刻取得等）|Usecase boundary|[README](system/README.ja.md)|
 |`token/`|OS の乱数源による不透明なトークン生成（`boundary/token.Generator` の実装）|Usecase boundary|[README](token/README.ja.md)<!-- sample-api:line -->|
 |`webapi/`|外部 Web API gateway（`boundary.Gateway` の実装）|Usecase boundary|[README](webapi/README.ja.md)|
@@ -190,11 +191,7 @@ flowchart TB
 
 以下の項目が統治するのは、基盤が **DB そのもの** であるサブシステムです。別の基盤の上に build されたサブシステムや、実 I/O を一切持たないサブシステムは、自身のパッケージ README で *Test Strategy* を宣言します。そうしたパッケージから本節へ walk して到達することは、そちらで閉じるべきドキュメントギャップであって、実 DB を要求してよい根拠ではありません。非 DB サブシステムは現在すべて自前の節を宣言済みであり、本節へ到達するのは本節が書かれた対象のサブシステムだけです。新しい基盤の上にサブシステムを追加する場合も、既定で本項目を継承するのではなく自前の節を宣言することが期待されます。
 
-<!-- sample-api:replace-begin -->
-より下位から本節へ到達する唯一のパッケージは `auth/useridentity` で、RDB driver を通じて `user_identities` を読みます。`auth/` 自身の節がこれを名指ししているため、walk して初めて分かるのではなく、両方向から carve-out が見える状態になっています。
-<!-- sample-api:replace-with -->
-<!-- = より下位から本節へ到達するパッケージは、自身の節でも carve-out を名指しします。walk して初めて分かるのではなく、両方向から見える状態にするためです。 -->
-<!-- sample-api:replace-end -->
+より下位から本節へ到達するパッケージは、自身の節でも carve-out を名指しします。walk して初めて分かるのではなく、両方向から見える状態にするためです。
 
 - 実DBを用いた Integration Test
 - トランザクション rollback による状態隔離

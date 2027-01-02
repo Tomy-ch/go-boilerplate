@@ -42,7 +42,6 @@ RUN --mount=type=secret,id=github_token \
     mise install aqua:golang-migrate/migrate \
     && mise install go:go.uber.org/mock/mockgen \
     && mise install oapi-codegen \
-    && mise install sqlc \
     && mise install aqua:aquasecurity/trivy \
     && mise install actionlint \
     && mise install shellcheck \
@@ -55,7 +54,6 @@ RUN mkdir /out \
     && cp "$(mise which migrate)" /out/ \
     && cp "$(mise which mockgen)" /out/ \
     && cp "$(mise which oapi-codegen)" /out/ \
-    && cp "$(mise which sqlc)" /out/ \
     && cp "$(mise which trivy)" /out/ \
     && cp "$(mise which actionlint)" /out/ \
     && cp "$(mise which shellcheck)" /out/ \
@@ -65,7 +63,7 @@ RUN mkdir /out \
     && cp "$(mise which godoc-static)" /out/
 
 # ------------------------------
-# Go ツールボックス：migrate / mockgen / oapi-codegen / sqlc / trivy / actionlint / shellcheck / hadolint / gitleaks / godoc / godoc-static を mise の固定バージョンで提供
+# Go ツールボックス（mise の固定バージョンを提供）
 # ------------------------------
 FROM golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868 AS go_tools
 
@@ -91,7 +89,7 @@ CMD []
 # mise の Node ビルドは alpine 上でソースコンパイルを要求するため、ここでは公式 base に頼る。
 # 補助スクリプトが依存するパッケージを pnpm でローカル node_modules にインストールしておく
 # ------------------------------
-FROM node:24.22.1-alpine@sha256:06d7adf3e0ef61a13f1d28682726366f97a15aa1888c934d3ecec86c33918b53 AS node_tools
+FROM node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS node_tools
 
 RUN apk add --no-cache \
     bash \

@@ -11,6 +11,7 @@ import (
 	"go-boilerplate/internal/infrastructure/publisher"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
+	otelmetrics "go-boilerplate/internal/observability/metrics"
 	"go-boilerplate/internal/usecase/boundary/clock"
 	outboxbndry "go-boilerplate/internal/usecase/boundary/outbox"
 	publisherbndry "go-boilerplate/internal/usecase/boundary/publisher"
@@ -45,13 +46,15 @@ type relayUsecaseIn struct {
 // OutboxRelayModule は、1 つの配送チャネルを担う outbox relay engine とそのライフサイクルフックを
 // 提供するfx.Moduleです。relay 専用プロセス（cmd outbox-relay）でのみ使用します。
 // チャネル隔離と publisher profile の閉じ込めは internal/di/README.md の Optional を参照。
-func OutboxRelayModule(channel outboxbndry.Channel) fx.Option {
+// grace は、プロセスの停止の猶予です（[relayhook.StopGrace]）。
+func OutboxRelayModule(channel outboxbndry.Channel, grace relayhook.StopGrace) fx.Option {
 	return fx.Module("outbox-relay",
+		fx.Supply(fx.Annotate(grace, fx.As(new(relayhook.StopGrace)))),
 		publisherModuleFor(channel),
 		fx.Supply(channel),
 		fx.Provide(
 			fx.Annotate(
-				observability.NewOutboxMetrics,
+				otelmetrics.NewOutboxMetrics,
 				fx.As(new(outboxuc.Metrics)),
 			),
 			provideRelayUsecase,
@@ -96,7 +99,7 @@ func provideRelayUsecase(in relayUsecaseIn) outboxuc.RelayUsecase {
 // provideRelaySettings は、OutboxConfig から relay engine の設定を生成します
 // （clamp の理由は internal/controller/outbox/README.md の Public API を参照）。
 // BatchSize が engine の int32 に収まらないときは、既定値へ丸めて誤設定を隠すのではなく起動を失敗させます。
-func provideRelaySettings(cfg *config.OutboxConfig) (outboxengine.Settings, error) {
+func provideRelaySettings(cfg config.OutboxConfig) (outboxengine.Settings, error) {
 	batchSize := outboxuc.DefaultBatchSize
 	if cfg.BatchSize() > 0 {
 		v, err := safecast.IntToInt32(cfg.BatchSize())

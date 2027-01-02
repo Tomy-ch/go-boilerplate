@@ -16,9 +16,6 @@ import (
 	"go.uber.org/fx"
 )
 
-// callerSkipCount は、ロギングラッパーが追加するフレーム数を補正するためのスキップ数です。
-const callerSkipCount = 1
-
 // errNoAuthorizerForEnv は、現在の環境に対応する Authorizer が無く配線に失敗した場合のエラーです。
 var errNoAuthorizerForEnv = xerrors.New("no authorizer configured for environment")
 
@@ -27,7 +24,7 @@ var errNoAuthorizerForEnv = xerrors.New("no authorizer configured for environmen
 type authorizerParams struct {
 	fx.In
 
-	AppCfg   *config.ApplicationConfig
+	AppCfg   config.ApplicationConfig
 	Logger   logging.Logger
 	RoleRepo user.RoleRepository // sample-api:line
 }
@@ -46,7 +43,7 @@ func authzModule() fx.Option {
 // provideAuthorizer は、環境ごとに対応する Authorizer を選んで返します。
 // 環境ごとに switch の case で個別に配線でき、対応する case が無い環境は誤った Authorizer を配線しないよう default で起動エラーにします（fail-closed）。
 func provideAuthorizer(p authorizerParams) (authzbd.Authorizer, error) {
-	logger := p.Logger.Named("authz").CallerSkip(callerSkipCount)
+	logger := p.Logger.Named("authz")
 
 	switch p.AppCfg.Env() {
 	// sample-api:replace-begin

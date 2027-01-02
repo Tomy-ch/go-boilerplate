@@ -2,6 +2,7 @@ package module
 
 import (
 	"context"
+	"regexp"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -10,7 +11,12 @@ import (
 
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/logging"
+	"go-boilerplate/internal/observability/provider"
+	"go-boilerplate/internal/observability/testkit"
 )
+
+// recordedLog は、記録 1 件の見出し行から重大度と本文を、属性行から stacktrace の有無を拾います。
+var recordedLog = regexp.MustCompile(`(?m)^scope=\S+ severity=\d+ text="(\w+)" .*body=STRING:"(.*)"$|^  (code\.stacktrace)=`)
 
 func TestLoggingModule_ProvidesLoggerAndFields(t *testing.T) {
 	t.Parallel()
@@ -51,36 +57,58 @@ func TestLoggingModule_ProvidesLoggerAndFields(t *testing.T) {
 func Test_provideLogger(t *testing.T) {
 	t.Parallel()
 
-	newAppCfg := func(t *testing.T, mode, level string) *config.ApplicationConfig {
+	newAppCfg := func(t *testing.T, mode, level string) config.ApplicationConfig {
 		t.Helper()
-		appCfg := config.NewApplicationConfig(&config.Config{})
-		appCfg.SetApplicationMode(t, mode)
-		appCfg.SetApplicationLogLevel(t, level)
+		appCfg := config.NewApplicationConfig(config.MockConfigForTest(t, func(in *config.Loader) {
+			in.App.Mode = mode
+			in.App.LogLevel = level
+		}))
 		return appCfg
+	}
+
+	record := func(t *testing.T, mode, level string) []string {
+		t.Helper()
+
+		appCfg := newAppCfg(t, mode, level)
+		rec := testkit.NewLogRecorder(t)
+		obsCfg := config.NewObservabilityConfig(config.MockConfigForTest(t))
+		lg, err := provideLogger(appCfg, provider.NewLogCore(obsCfg, appCfg, rec.LoggerProvider()), nil)
+		require.NoError(t, err)
+		lg.Debug(t.Context(), "debugの本文")
+		lg.Info(t.Context(), "infoの本文")
+		lg.Warn(t.Context(), "warnの本文")
+		lg.Error(t.Context(), "errorの本文")
+
+		var got []string
+		for _, m := range recordedLog.FindAllStringSubmatch(rec.Render(), -1) {
+			if m[3] != "" {
+				got[len(got)-1] += " " + m[3]
+
+				continue
+			}
+			got = append(got, m[1]+" "+m[2])
+		}
+
+		return got
 	}
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("本番モードかつinfoでLoggerを返す", func(t *testing.T) {
+		t.Run("本番モードは設定したレベルから出しErrorからstacktraceを付ける", func(t *testing.T) {
 			t.Parallel()
-			lg, err := provideLogger(newAppCfg(t, config.ProductionMode, "info"), nil, nil)
-			require.NoError(t, err)
-			assert.NotNil(t, lg)
+
+			fromInfo := []string{"info infoの本文", "warn warnの本文", "error errorの本文 code.stacktrace"}
+			assert.Equal(t, fromInfo, record(t, config.ProductionMode, "info"))
+			assert.Equal(t, append([]string{"debug debugの本文"}, fromInfo...), record(t, config.ProductionMode, "debug"))
 		})
 
-		t.Run("開発モードかつdebugでLoggerを返す", func(t *testing.T) {
+		t.Run("開発モードは設定したレベルから出しWarnからstacktraceを付ける", func(t *testing.T) {
 			t.Parallel()
-			lg, err := provideLogger(newAppCfg(t, config.DevelopmentMode, "debug"), nil, nil)
-			require.NoError(t, err)
-			assert.NotNil(t, lg)
-		})
 
-		t.Run("本番モードでもdebug指定でLoggerを返す", func(t *testing.T) {
-			t.Parallel()
-			lg, err := provideLogger(newAppCfg(t, config.ProductionMode, "debug"), nil, nil)
-			require.NoError(t, err)
-			assert.NotNil(t, lg)
+			fromInfo := []string{"info infoの本文", "warn warnの本文 code.stacktrace", "error errorの本文 code.stacktrace"}
+			assert.Equal(t, fromInfo, record(t, config.DevelopmentMode, "info"))
+			assert.Equal(t, append([]string{"debug debugの本文"}, fromInfo...), record(t, config.DevelopmentMode, "debug"))
 		})
 
 		t.Run("TraceExtractorが返却Loggerへ注入され出力時に呼ばれる", func(t *testing.T) {
@@ -128,15 +156,14 @@ func TestLoggingModule(t *testing.T) {
 	newApp := func(t *testing.T, logLevel string, targets ...any) *fx.App {
 		t.Helper()
 
-		appCfg := config.NewApplicationConfig(config.MockConfigForTest(t))
-		appCfg.SetApplicationLogLevel(t, logLevel)
+		appCfg := config.NewApplicationConfig(config.MockConfigForTest(t, func(in *config.Loader) { in.App.LogLevel = logLevel }))
 
 		return fx.New(
 			LoggingModule(),
 			fx.Provide(func() testing.TB { return t }),
 			fx.Provide(config.MockConfigForTest),
 			fx.Provide(config.NewObservabilityConfig, config.NewOperatingSystemConfig),
-			fx.Provide(func() *config.ApplicationConfig { return appCfg }),
+			fx.Provide(func() config.ApplicationConfig { return appCfg }),
 			fx.Provide(func() logging.LogCore { return nil }),
 			fx.Provide(func() logging.TraceExtractor { return nil }),
 			fx.Populate(targets...),

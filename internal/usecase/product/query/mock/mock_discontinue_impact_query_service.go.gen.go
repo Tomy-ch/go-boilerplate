@@ -14,6 +14,7 @@ import (
 	query "go-boilerplate/internal/usecase/product/query"
 	uuid "go-boilerplate/pkg/uuid"
 	reflect "reflect"
+	time "time"
 
 	gomock "go.uber.org/mock/gomock"
 )
@@ -43,16 +44,16 @@ func (m *MockDiscontinueImpactQueryService) EXPECT() *MockDiscontinueImpactQuery
 }
 
 // EstimateDiscontinueImpact mocks base method.
-func (m *MockDiscontinueImpactQueryService) EstimateDiscontinueImpact(ctx context.Context, productID uuid.UUID) (query.DiscontinueImpactReadModel, error) {
+func (m *MockDiscontinueImpactQueryService) EstimateDiscontinueImpact(ctx context.Context, productID uuid.UUID, now time.Time) (query.DiscontinueImpactReadModel, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "EstimateDiscontinueImpact", ctx, productID)
+	ret := m.ctrl.Call(m, "EstimateDiscontinueImpact", ctx, productID, now)
 	ret0, _ := ret[0].(query.DiscontinueImpactReadModel)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // EstimateDiscontinueImpact indicates an expected call of EstimateDiscontinueImpact.
-func (mr *MockDiscontinueImpactQueryServiceMockRecorder) EstimateDiscontinueImpact(ctx, productID any) *gomock.Call {
+func (mr *MockDiscontinueImpactQueryServiceMockRecorder) EstimateDiscontinueImpact(ctx, productID, now any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "EstimateDiscontinueImpact", reflect.TypeOf((*MockDiscontinueImpactQueryService)(nil).EstimateDiscontinueImpact), ctx, productID)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "EstimateDiscontinueImpact", reflect.TypeOf((*MockDiscontinueImpactQueryService)(nil).EstimateDiscontinueImpact), ctx, productID, now)
 }

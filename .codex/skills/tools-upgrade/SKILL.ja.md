@@ -11,7 +11,7 @@
 監査対象は宣言の **2 か所どちらも**である。読まれないツールは永久に更新されないためである。
 
 - `mise.toml` と `mise.tool.toml` の `[tools]` — ホストと `tool` 環境のツール宣言。
-- `python/*.in` — PyPI のツール。解決結果は `python/*.txt` にハッシュ付きで固定される（[ADR-0084 (mise-ssot-drift-gate)](../../../docs/adr/0084-mise-ssot-drift-gate.ja.md)）。こちらの bump は 2 ファイルの変更になる（pin を書き換えてから `make py-lock`）。
+- `python/*.in` — PyPI のツール。解決結果は `python/*.txt` にハッシュ付きで固定される（[ADR-0088 (mise-ssot-drift-gate)](../../../docs/adr/0088-mise-ssot-drift-gate.ja.md)）。こちらの bump は 2 ファイルの変更になる（pin を書き換えてから `make py-lock`）。
 
 ## 使用タイミング
 
@@ -53,7 +53,7 @@
 以下は引き続き保護対象（スキル実行中でも変更不可）。
 
 - `AGENTS.md` / `AGENTS.md`
-- 生成ファイル（`**/*.gen.go`, `*.sql.go`, `*_mock.go`, `**/openapi.gen.yaml`, `docs/` の生成物）
+- 生成ファイル（`**/*.gen.go`, `*_mock.go`, `**/openapi.gen.yaml`, `docs/` の生成物）
 - バージョン bump と無関係な全てのファイル
 
 ## 実行ステップ
@@ -79,7 +79,7 @@
 - **stable な最新バージョン**（`-rc` / `-beta` / `-alpha` / `-pre` / `-dev` 等の pre-release タグは除外）
 - **公開日時**（ISO 8601）
 
-ADR-0095 により、言語ランタイムである `go`、`node`、`python` の版は公開後の冷却期間を適用しない。公開日と互換性リスクは記録する。対応する Docker image digest は別途ゲートの対象となる。
+ADR-0099 により、言語ランタイムである `go`、`node`、`python` の版は公開後の冷却期間を適用しない。公開日と互換性リスクは記録する。対応する Docker image digest は別途ゲートの対象となる。
 
 GitHub Releases 系は `gh release view` を優先する（`GITHUB_TOKEN` 経由で認証され、認証済みの rate limit を使う）。それ以外のエンドポイントは `curl -fsSL` で取得する。
 
@@ -105,7 +105,7 @@ GitHub Releases 系は `gh release view` を優先する（`GITHUB_TOKEN` 経由
 
 ✅ 更新候補（公開から 7 日以上経過 / supply-chain quarantine 通過）:
   - golangci-lint: 2.12.2 → 2.13.0 （公開 2026-05-18, 17 日前）
-  - sqlc（mise.tool.toml）: 1.31.1 → 1.32.0 （公開 2026-04-29, 36 日前）
+  - gofumpt（mise.tool.toml）: 0.11.0 → 0.12.0 （公開 2026-04-29, 36 日前）
 
 ⚠️ supply-chain quarantine（公開から 7 日未満、通知のみ）:
   - air: 1.65.3 → 1.66.0 （公開 2026-06-02, 2 日前）
@@ -148,7 +148,7 @@ backend、ツールキー、候補バージョン、**対象の mise 設定で�
 - 承認済みの宣言元ファイル内の該当行を特定する
 - バージョンリテラルだけを置換する。key（`aqua:owner/repo` / `go:path/to/module` / 短い名前）と、もとが `v` prefix を使っていた場合はその慣習を保持する
 - key の並び順を変えない、無関係な key を触らない、`[settings]` table も触らない
-- **pin が最新より前にある理由は決して記録せず、そのようなメモに遭遇したら削除する。** upstream の最新版とその公開からの経過日数を示すメモは、[ADR-0095](../../../docs/adr/0095-malicious-package-detection-via-cooldown.md) が定め、`tool-cooldown` が強制するポリシーを繰り返すうえ、そこに加えた二つの事実はいずれも陳腐化する。経過日数は翌日には誤りになり、名指しした最新版は次の upstream リリースで古くなる。`make tool-cooldown-outdated` なら同じ問いに毎回答えられ、陳腐化しない。しかも上流の最新だけでなく、この repo の窓を満たす最新まで答える。残すべきものはバージョンに依存しない制約——ある backend を別の backend より選んだ理由や、下限とそれを必要とする対象——であり、それらは維持する。
+- **pin が最新より前にある理由は決して記録せず、そのようなメモに遭遇したら削除する。** upstream の最新版とその公開からの経過日数を示すメモは、[ADR-0099](../../../docs/adr/0099-malicious-package-detection-via-cooldown.md) が定め、`tool-cooldown` が強制するポリシーを繰り返すうえ、そこに加えた二つの事実はいずれも陳腐化する。経過日数は翌日には誤りになり、名指しした最新版は次の upstream リリースで古くなる。`make tool-cooldown-outdated` なら同じ問いに毎回答えられ、陳腐化しない。しかも上流の最新だけでなく、この repo の窓を満たす最新まで答える。残すべきものはバージョンに依存しない制約——ある backend を別の backend より選んだ理由や、下限とそれを必要とする対象——であり、それらは維持する。
 
 全承認分の置換を memory 上で計算したあと、変更対象の mise 設定をそれぞれ **1 回だけ書き出す**（atomic single-pass）。
 

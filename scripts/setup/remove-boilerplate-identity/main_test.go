@@ -2,12 +2,17 @@ package main
 
 import (
 	"bytes"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -19,6 +24,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+)
+
+const (
+	sharedFile    = "scripts/setup/lib/files/files.go"
+	otherToolFile = "scripts/setup/other-tool/main.go"
 )
 
 type brokenWriter struct{}
@@ -83,6 +93,20 @@ func scanned(t *testing.T, root string) []string {
 	require.NoError(t, err)
 
 	return found
+}
+
+func importsShared(t *testing.T, root, rel string) bool {
+	t.Helper()
+
+	file, err := parser.ParseFile(token.NewFileSet(), rel, read(t, root, rel), parser.ImportsOnly)
+	require.NoError(t, err)
+
+	return slices.ContainsFunc(file.Imports, func(spec *ast.ImportSpec) bool {
+		imported, err := strconv.Unquote(spec.Path.Value)
+		require.NoError(t, err)
+
+		return strings.Contains(imported, "/scripts/setup/lib/")
+	})
 }
 
 func Test_run(t *testing.T) {
@@ -174,6 +198,52 @@ func Test_remove(t *testing.T) {
 			assert.DirExists(t, filepath.Join(root, selfDir))
 		})
 
+		t.Run("ほかの道具が残っていれば、共有の部品を消さない", func(t *testing.T) {
+			t.Parallel()
+
+			root := newTree(t)
+			write(t, root, sharedFile, "package files\n")
+			write(t, root, otherToolFile, "package main\n")
+
+			report, err := remove(root, false)
+			require.NoError(t, err)
+			assert.NoDirExists(t, filepath.Join(root, selfDir))
+			assert.FileExists(t, filepath.Join(root, sharedFile))
+			assert.NotContains(t, report, "scripts/setup/lib")
+		})
+
+		t.Run("ほかの道具が先に消えていれば、共有の部品も消して、結果に書く", func(t *testing.T) {
+			t.Parallel()
+
+			root := newTree(t)
+			write(t, root, "scripts/setup/README.md", "説明\n")
+			write(t, root, sharedFile, "package files\n")
+			write(t, root, otherToolFile, "package main\n")
+			require.NoError(t, os.RemoveAll(filepath.Join(root, "scripts/setup/other-tool")))
+
+			report, err := remove(root, false)
+			require.NoError(t, err)
+			assert.NoDirExists(t, filepath.Join(root, selfDir))
+			assert.NoDirExists(t, filepath.Join(root, "scripts/setup/lib"))
+			assert.FileExists(t, filepath.Join(root, "scripts/setup/README.md"))
+			assert.Contains(t, report, "削除完了: 4 件\n")
+			assert.Contains(t, report, "  - scripts/setup/lib\n")
+		})
+
+		t.Run("dry-run では、共有の部品を消す物に挙げて、消さない", func(t *testing.T) {
+			t.Parallel()
+
+			root := newTree(t)
+			write(t, root, sharedFile, "package files\n")
+
+			report, err := remove(root, true)
+			require.NoError(t, err)
+			assert.Contains(t, report, "【Dry Run】削除対象: 4 件\n")
+			assert.Contains(t, report, "  - scripts/setup/lib\n")
+			assert.FileExists(t, filepath.Join(root, sharedFile))
+			assert.DirExists(t, filepath.Join(root, selfDir))
+		})
+
 		t.Run("上流だけの文書と検査を、丸ごと消すものに挙げる", func(t *testing.T) {
 			t.Parallel()
 
@@ -235,6 +305,19 @@ func Test_remove(t *testing.T) {
 			assert.DirExists(t, filepath.Join(root, selfDir))
 		})
 
+		t.Run("道具の置き場を読めなければ、何も書く前に失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			root := newTree(t)
+			before := read(t, root, "README.md")
+			require.NoError(t, os.RemoveAll(filepath.Join(root, setupDir)))
+
+			_, err := remove(root, false)
+			require.ErrorIs(t, err, fs.ErrNotExist)
+			assert.Equal(t, before, read(t, root, "README.md"))
+			assert.DirExists(t, filepath.Join(root, "docs/plan"))
+		})
+
 		t.Run("検査の正本が壊れていれば、何も書く前に失敗する", func(t *testing.T) {
 			t.Parallel()
 
@@ -247,6 +330,73 @@ func Test_remove(t *testing.T) {
 			assert.Equal(t, before, read(t, root, "README.md"))
 			assert.DirExists(t, filepath.Join(root, "docs/plan"))
 			assert.DirExists(t, filepath.Join(root, selfDir))
+		})
+	})
+}
+
+func Test_unusedSharedPaths(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ほかの道具が残っていれば、何も返さない", func(t *testing.T) {
+			t.Parallel()
+
+			root := newTree(t)
+			write(t, root, sharedFile, "")
+			write(t, root, otherToolFile, "")
+
+			got, err := unusedSharedPaths(root)
+			require.NoError(t, err)
+			assert.Empty(t, got)
+		})
+
+		t.Run("残るのがこの道具とファイルだけなら、共有の部品を返す", func(t *testing.T) {
+			t.Parallel()
+
+			root := newTree(t)
+			write(t, root, sharedFile, "")
+			write(t, root, "scripts/setup/README.md", "")
+
+			got, err := unusedSharedPaths(root)
+			require.NoError(t, err)
+			assert.Equal(t, []string{"scripts/setup/lib"}, got)
+		})
+
+		t.Run("共有の部品がもう無ければ、何も返さない", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := unusedSharedPaths(newTree(t))
+			require.NoError(t, err)
+			assert.Empty(t, got)
+		})
+
+		t.Run("初期設定の道具の外で共有の部品を使うものは、この道具が全部消す", func(t *testing.T) {
+			t.Parallel()
+
+			root := repository(t)
+
+			require.True(t, importsShared(t, root, selfDir+"/main.go"))
+
+			for _, rel := range scanned(t, root) {
+				inTool := strings.HasPrefix(path.Dir(rel), setupDir+"/")
+				if strings.HasSuffix(rel, ".go") && !inTool {
+					assert.False(t, importsShared(t, root, rel), rel)
+				}
+			}
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("道具の置き場を読めなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := unusedSharedPaths(t.TempDir())
+			require.ErrorIs(t, err, fs.ErrNotExist)
+			require.ErrorContains(t, err, "scripts/setup を読めません")
 		})
 	})
 }

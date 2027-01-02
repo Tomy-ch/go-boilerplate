@@ -2,10 +2,12 @@ package module
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.uber.org/fx"
 
+	"go-boilerplate/internal/cli/stopgrace"
 	"go-boilerplate/internal/di/module/core"
 	"go-boilerplate/internal/di/server"
 )
@@ -20,7 +22,8 @@ func TestControllerModule_GraphIsValid(t *testing.T) {
 		core.ValidatorModule(), core.RedactionModule(), core.SecurityCookieModule(),
 		core.AuthnModule(), core.BasicAuthModule(), core.SkipperModule(),
 		InfrastructureModule(), RealtimeAdapterModule(), UsecaseModule(),
-		server.MiddlewareModule(), server.Module(), server.HookModule(),
+		fx.Provide(provideRealtimeFanout, provideRevocationNotifier, provideAccessRevoker),
+		server.MiddlewareModule(), server.Module(), server.HookModule(stopgrace.New(time.Minute)),
 		ServeSignInModule(), ControllerModule(),
 	)
 	validateGraph(t, opts...)
@@ -50,7 +53,7 @@ func TestControllerModule(t *testing.T) {
 				core.ValidatorModule(), core.RedactionModule(), core.SecurityCookieModule(),
 				core.AuthnModule(), core.BasicAuthModule(), core.SkipperModule(),
 				InfrastructureModule(),
-				server.MiddlewareModule(), server.Module(), server.HookModule(),
+				server.MiddlewareModule(), server.Module(), server.HookModule(stopgrace.New(time.Minute)),
 				ControllerModule(), fx.NopLogger,
 			)
 

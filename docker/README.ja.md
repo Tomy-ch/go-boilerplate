@@ -14,7 +14,7 @@ compose のサービスは 2 層に分かれており、主 checkout と任意�
 |層|compose プロジェクト|サービス|
 |---|---|---|
 |**infra**|`gobp-shared`（固定名）— **全 checkout で 1 インスタンス**|`database` / `observability` / `garage`（+ `garage_init`）/ `elasticmq` / `dynamodb_local`（+ `dynamodb_init`）/ `goaws`。補助サービスとツールランナーも `COMPOSE_PROJECT_NAME` の既定により同じプロジェクトで動く|
-|**app**|`APP_PROJECT` — checkout 毎（`gobp-app-<ディレクトリ名>`、DB スロット保持時は `gobp-wt-N`）|`api_server` / `mock_auth_server`|
+|**app**|`APP_PROJECT` — checkout 毎（DB スロット保持時は `gobp-wt-N`、スロットの無い主 checkout では `gobp-app-<ディレクトリ名>`）|`api_server` / `mock_auth_server`|
 
 infra 層には固定ポートでしか動けないサービスだけが属し、そのためホスト上に 1 つだけ存在します。
 
@@ -66,6 +66,8 @@ DB スロットでずれるのは app 層のホスト公開ポート（`8080+N` 
 |`go_tool_runner`|`docker/tools/Dockerfile` (target: `go_tools`)|Go のコード生成 / lint / セキュリティ / ドキュメント生成ツール（[一覧](tools/README.ja.md#go_tools)）|
 |`node_tool_runner`|`docker/tools/Dockerfile` (target: `node_tools`)|OpenAPI バンドル、Markdown / コミットの lint、スクリプトのテスト（[一覧](tools/README.ja.md#node_tools)）|
 |`python_tool_runner`|`docker/tools/Dockerfile` (target: `python_tools`)|SQL の lint（[一覧](tools/README.ja.md#python_tools)）|
+
+`docker/tools` の 3 つのランナーのイメージには、`make` が入力から決めた名前を付けるので、checkout どうしで置き換え合いません（[イメージの名前](tools/README.ja.md#イメージの名前)）。
 
 ## server
 
@@ -124,7 +126,7 @@ Web API（`3902`、Garage の `[s3_web]`）はバケットのオブジェクト�
 
 ## schemacrawler
 
-データベースのスキーマを 1 枚の HTML にするイメージです。compose のサービスではなく、`make gen-db-schema`（ローカル。Git で追跡しない `docs/db-schema/` へ出力）と `make gen-db-schema-pages-ci`（GitHub Pages 用）が組み立て、読み取るデータベースのネットワークで実行します。
+データベースのスキーマを 1 枚の HTML にするイメージです。compose のサービスではなく、`make gen-db-schema`（ローカル。コミットする `docs/db-schema/` へ出力）と `make gen-db-schema-pages-ci`（GitHub Pages と差分の検査用）が組み立て、読み取るデータベースのネットワークで実行します。
 
 ## database
 
@@ -142,7 +144,6 @@ SQLリンター（sqlfluff）の設定ファイルです。対象ごとに異な
 
 |ファイル|対象|特徴|
 |---|---|---|
-|`.dml.sqlfluff`|`database/dml/`（sqlc クエリ）|`@param` プレースホルダ対応、一部ルール除外|
 |`.migrations.sqlfluff`|`database/migrations/`|行長制限150|
 |`.seed.sqlfluff`|シードデータ|行長制限500|
 

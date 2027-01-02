@@ -8,6 +8,7 @@ import (
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
+	otelmetrics "go-boilerplate/internal/observability/metrics"
 	"go-boilerplate/internal/usecase/boundary/clock"
 	clocktestkit "go-boilerplate/internal/usecase/boundary/clock/testkit"
 	outboxbndry "go-boilerplate/internal/usecase/boundary/outbox"
@@ -61,7 +62,7 @@ func Test_decodeHeaders(t *testing.T) {
 	})
 }
 
-// newDeliverUsecase は、deliver 直接テスト用に mock 依存で relayUsecase を構築します。
+// newDeliverUsecase は、mock 依存で relayUsecase を構築します。
 func newDeliverUsecase(
 	t *testing.T, store outboxbndry.Store, pub publisher.Publisher, metrics Metrics,
 ) *relayUsecase {
@@ -102,7 +103,7 @@ func Test_relayUsecase_deliver(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("publish 成功なら MarkPublished し published=true を返す", func(t *testing.T) {
+		t.Run("publish 成功なら MarkPublished し published を立てる", func(t *testing.T) {
 			t.Parallel()
 			ctrl := gomock.NewController(t)
 			store := mock_outbox.NewMockStore(ctrl)
@@ -119,14 +120,14 @@ func Test_relayUsecase_deliver(t *testing.T) {
 			)
 			store.EXPECT().MarkPublished(gomock.Any(), msg.ID).Return(nil)
 
-			u := newDeliverUsecase(t, store, pub, observability.NewNoopOutboxMetrics(t))
-			published, err := u.deliver(context.Background(), msg)
+			u := newDeliverUsecase(t, store, pub, otelmetrics.NewNoopOutboxMetrics(t))
+			got, err := u.deliver(context.Background(), msg)
 
 			require.NoError(t, err)
-			assert.True(t, published)
+			assert.True(t, got.published)
 		})
 
-		t.Run("一時失敗なら dead にせず次回試行時刻を進めて published=false・error=nil", func(t *testing.T) {
+		t.Run("一時失敗なら dead にせず次回試行時刻を進める", func(t *testing.T) {
 			t.Parallel()
 			ctrl := gomock.NewController(t)
 			store := mock_outbox.NewMockStore(ctrl)
@@ -146,32 +147,35 @@ func Test_relayUsecase_deliver(t *testing.T) {
 			)
 
 			u := newDeliverUsecase(t, store, pub, metrics)
-			published, err := u.deliver(context.Background(), msg)
+			got, err := u.deliver(context.Background(), msg)
 
 			require.NoError(t, err)
-			assert.False(t, published)
+			assert.Equal(t, delivery{}, got)
 			assert.Equal(t, 0, metrics.deadCount)
 		})
 
-		t.Run("恒久失敗なら理由を残してから MarkDead し IncDead を計上する", func(t *testing.T) {
+		t.Run("恒久失敗なら理由を残してから MarkDead し、計上はせず原因を返す", func(t *testing.T) {
 			t.Parallel()
 			ctrl := gomock.NewController(t)
 			store := mock_outbox.NewMockStore(ctrl)
 			pub := mock_publisher.NewMockPublisher(ctrl)
 			metrics := &countingMetrics{}
 			msg := deliverMessage(t)
+			wantCause := xerrors.Join(apperror.ErrPermanent, xerrors.New("rejected"))
 
-			pub.EXPECT().Publish(gomock.Any(), gomock.Any()).
-				Return(xerrors.Join(apperror.ErrPermanent, xerrors.New("rejected")))
-			store.EXPECT().MarkFailed(gomock.Any(), msg.ID, gomock.Any(), deliverNow).Return(nil)
-			store.EXPECT().MarkDead(gomock.Any(), msg.ID).Return(nil)
+			pub.EXPECT().Publish(gomock.Any(), gomock.Any()).Return(wantCause)
+			gomock.InOrder(
+				store.EXPECT().MarkFailed(gomock.Any(), msg.ID, wantCause.Error(), deliverNow).Return(nil),
+				store.EXPECT().MarkDead(gomock.Any(), msg.ID).Return(nil),
+			)
 
 			u := newDeliverUsecase(t, store, pub, metrics)
-			published, err := u.deliver(context.Background(), msg)
+			got, err := u.deliver(context.Background(), msg)
 
 			require.NoError(t, err)
-			assert.False(t, published)
-			assert.Equal(t, 1, metrics.deadCount)
+			assert.False(t, got.published)
+			require.ErrorIs(t, got.deadCause, wantCause)
+			assert.Equal(t, 0, metrics.deadCount)
 		})
 
 		t.Run("一時失敗の待機は毎回ゼロではない", func(t *testing.T) {
@@ -198,7 +202,7 @@ func Test_relayUsecase_deliver(t *testing.T) {
 				},
 			).Times(attempts)
 
-			u := newDeliverUsecase(t, store, pub, observability.NewNoopOutboxMetrics(t))
+			u := newDeliverUsecase(t, store, pub, otelmetrics.NewNoopOutboxMetrics(t))
 			for range attempts {
 				_, err := u.deliver(context.Background(), msg)
 				require.NoError(t, err)
@@ -219,10 +223,10 @@ func Test_relayUsecase_deliver(t *testing.T) {
 			store.EXPECT().MarkFailed(gomock.Any(), msg.ID, gomock.Any(), gomock.Any()).Return(nil)
 
 			u := newDeliverUsecase(t, store, pub, metrics)
-			published, err := u.deliver(context.Background(), msg)
+			got, err := u.deliver(context.Background(), msg)
 
 			require.NoError(t, err)
-			assert.False(t, published)
+			assert.Equal(t, delivery{}, got)
 			assert.Equal(t, 0, metrics.deadCount)
 		})
 	})
@@ -241,12 +245,12 @@ func Test_relayUsecase_deliver(t *testing.T) {
 			pub.EXPECT().Publish(gomock.Any(), gomock.Any()).Return(nil)
 			store.EXPECT().MarkPublished(gomock.Any(), msg.ID).Return(wantErr)
 
-			u := newDeliverUsecase(t, store, pub, observability.NewNoopOutboxMetrics(t))
-			published, err := u.deliver(context.Background(), msg)
+			u := newDeliverUsecase(t, store, pub, otelmetrics.NewNoopOutboxMetrics(t))
+			got, err := u.deliver(context.Background(), msg)
 
 			require.ErrorIs(t, err, wantErr)
-			// publish 自体は成功しているため published=true のまま MarkPublished のエラーを返す
-			assert.True(t, published)
+			// publish 自体は成功しているため published を立てたまま MarkPublished のエラーを返す
+			assert.True(t, got.published)
 		})
 
 		t.Run("MarkFailed のエラーはそのまま返す", func(t *testing.T) {
@@ -260,11 +264,11 @@ func Test_relayUsecase_deliver(t *testing.T) {
 			pub.EXPECT().Publish(gomock.Any(), gomock.Any()).Return(xerrors.New("publish failed"))
 			store.EXPECT().MarkFailed(gomock.Any(), msg.ID, gomock.Any(), gomock.Any()).Return(wantErr)
 
-			u := newDeliverUsecase(t, store, pub, observability.NewNoopOutboxMetrics(t))
-			published, err := u.deliver(context.Background(), msg)
+			u := newDeliverUsecase(t, store, pub, otelmetrics.NewNoopOutboxMetrics(t))
+			got, err := u.deliver(context.Background(), msg)
 
 			require.ErrorIs(t, err, wantErr)
-			assert.False(t, published)
+			assert.Equal(t, delivery{}, got)
 		})
 
 		t.Run("恒久失敗で MarkDead のエラーはそのまま返す", func(t *testing.T) {
@@ -280,11 +284,42 @@ func Test_relayUsecase_deliver(t *testing.T) {
 			store.EXPECT().MarkFailed(gomock.Any(), msg.ID, gomock.Any(), deliverNow).Return(nil)
 			store.EXPECT().MarkDead(gomock.Any(), msg.ID).Return(wantErr)
 
-			u := newDeliverUsecase(t, store, pub, observability.NewNoopOutboxMetrics(t))
-			published, err := u.deliver(context.Background(), msg)
+			u := newDeliverUsecase(t, store, pub, otelmetrics.NewNoopOutboxMetrics(t))
+			got, err := u.deliver(context.Background(), msg)
 
 			require.ErrorIs(t, err, wantErr)
-			assert.False(t, published)
+			assert.Equal(t, delivery{}, got)
+		})
+	})
+}
+
+func Test_relayUsecase_recordDead(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("dead を 1 件計上し message_id と種別と原因を載せた警告を出す", func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+			metrics := &countingMetrics{}
+			logger, observed := logging.NewObservedTestLogger(t)
+			u := newDeliverUsecase(t, mock_outbox.NewMockStore(ctrl), mock_publisher.NewMockPublisher(ctrl), metrics)
+			u.logging = logger
+			id := uuidtestkit.NewTestFromSalt(t, "dead")
+
+			u.recordDead(context.Background(), deadMessage{
+				messageID: id, eventType: "e.v1", cause: xerrors.New("rejected"),
+			})
+
+			assert.Equal(t, 1, metrics.deadCount)
+			entries := observed.All()
+			require.Len(t, entries, 1)
+			assert.Equal(t, "warn", entries[0].Level.String())
+			fields := entries[0].ContextMap()
+			assert.Equal(t, id.String(), fields[logging.MessageIDKey])
+			assert.Equal(t, "e.v1", fields[logging.EventTypeKey])
+			assert.Contains(t, fields[logging.JobErrorKey], "rejected")
 		})
 	})
 }

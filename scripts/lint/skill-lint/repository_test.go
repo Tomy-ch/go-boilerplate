@@ -80,9 +80,34 @@ func soundFiles() fstest.MapFS {
 		files[".claude/skills/"+skill.name+"/SKILL.md"] = skillEntry(skill.name)
 	}
 
+	addOneSidedDenies(files)
 	addLanguagePair(files) // doc-pair:line
 
 	return files
+}
+
+func addOneSidedDenies(files fstest.MapFS) {
+	var claude, codex []string
+
+	targets := make([]string, 0, len(oneSidedDenies))
+
+	for _, deny := range oneSidedDenies {
+		targets = append(targets, deny.target)
+
+		for _, form := range []string{deny.target, quietPrefix + deny.target} {
+			if deny.deniedBy == claudeSide {
+				claude = append(claude, `"Bash(make `+strings.ReplaceAll(form, "%", "*")+`)"`)
+			} else {
+				codex = append(codex, `"`+form+`"`)
+			}
+		}
+	}
+
+	files[".makefiles/declared.mk"] = &fstest.MapFile{Data: []byte(".PHONY: " + strings.Join(targets, " ") + "\n")}
+	files[claudeSettings] = &fstest.MapFile{Data: []byte(`{"permissions":{"deny":[` + strings.Join(claude, ",") + `]}}`)}
+	files[codexMakeRules] = &fstest.MapFile{
+		Data: []byte(`prefix_rule(pattern = ["make", [` + strings.Join(codex, ", ") + `]], decision = "forbidden")`),
+	}
 }
 
 func openFiles(t *testing.T, files fs.FS) *repository {
@@ -121,7 +146,9 @@ func Test_openRepository(t *testing.T) {
 			repo, err := openRepository(soundFiles())
 			require.NoError(t, err)
 			assert.True(t, repo.rootEntries["docs"])
-			assert.Equal(t, map[string]bool{"lint": true, "go-test": true}, repo.makeTargets.exact)
+			assert.True(t, repo.makeTargets.exact["lint"])
+			assert.True(t, repo.makeTargets.exact["go-test"])
+			assert.False(t, repo.makeTargets.exact["ghost"])
 		})
 	})
 
@@ -199,7 +226,11 @@ func Test_repository_makefileSources(t *testing.T) {
 		t.Run("ルートの makefile と、置き場の下の断片だけを読む", func(t *testing.T) {
 			t.Parallel()
 
-			sources, err := soundRepository(t).makefileSources()
+			sources, err := openFiles(t, fstest.MapFS{
+				"makefile":              {Data: []byte("lint:\n")},
+				".makefiles/go/test.mk": {Data: []byte(".PHONY: go-test\n")},
+				".makefiles/README.md":  {Data: []byte("ghost:\n")},
+			}).makefileSources()
 			require.NoError(t, err)
 			assert.Equal(t, []string{".PHONY: go-test\n", "lint:\n"}, sources)
 		})

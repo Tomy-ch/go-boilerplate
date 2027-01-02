@@ -15,6 +15,7 @@ import (
 	"go-boilerplate/internal/controller/ctxhelper"
 	"go-boilerplate/internal/controller/handler/v1/products/detail/gen"
 	idempotencymw "go-boilerplate/internal/controller/httpstack/idempotency"
+	observabilitymw "go-boilerplate/internal/controller/httpstack/observability"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/idempotency"
 	productuc "go-boilerplate/internal/usecase/product"
@@ -29,27 +30,25 @@ import (
 )
 
 type server struct {
-	tracer observability.LayerTracer
-	uc     productuc.Usecase
-	idem   idempotency.Deps
+	uc   productuc.Usecase
+	idem idempotency.Deps
 }
 
 // BindHandler は、商品詳細のハンドラを Echo に登録します。
 func BindHandler(e *echo.Echo, tf observability.TracerFactory, uc productuc.Usecase, idem idempotency.Deps) {
 	gen.RegisterHandlers(e, gen.NewStrictHandler(&server{
-		tracer: tf.Controller(),
-		uc:     uc,
-		idem:   idem,
-	}, []gen.StrictMiddlewareFunc{idempotencymw.StrictMiddleware[gen.StrictHandlerFunc]()}))
+		uc:   uc,
+		idem: idem,
+	}, []gen.StrictMiddlewareFunc{
+		observabilitymw.StrictMiddleware[gen.StrictHandlerFunc](tf.Controller()),
+		idempotencymw.StrictMiddleware[gen.StrictHandlerFunc](),
+	}))
 }
 
 // GetProductsDetail は、指定された UUID に該当する商品の詳細情報を取得します。認証は任意です。
 // 既定では未存在・非公開はいずれもユースケースが NotFound を返し、404 で存在を秘匿します。
 // includeUnpublished の指定時のみ未公開も引けます。
 func (s *server) GetProductsDetail(ctx context.Context, request gen.GetProductsDetailRequestObject) (gen.GetProductsDetailResponseObject, error) {
-	ctx, endSpan := s.tracer.Start(ctx)
-	defer endSpan()
-
 	id := conv.UUID(request.ProductId)
 
 	dto, err := s.uc.GetProduct(ctx, ctxhelper.OptionalAuthn(ctx), productuc.GetProductParams{
@@ -74,9 +73,6 @@ func (s *server) PatchProductsDetail(
 	ctx context.Context,
 	request gen.PatchProductsDetailRequestObject,
 ) (gen.PatchProductsDetailResponseObject, error) {
-	ctx, endSpan := s.tracer.Start(ctx)
-	defer endSpan()
-
 	authn, err := ctxhelper.RequireAuthn(ctx)
 	if err != nil {
 		return nil, err
@@ -89,8 +85,8 @@ func (s *server) PatchProductsDetail(
 		Name:                  request.Body.Name,
 		Price:                 request.Body.Price,
 		Quantity:              ptr.Map(request.Body.Quantity, func(v int32) int { return int(v) }),
-		CategoryID:            conv.UUIDPtr(request.Body.CategoryId),
-		StatusID:              conv.UUIDPtr(request.Body.StatusId),
+		CategoryID:            ptr.Map(request.Body.CategoryId, conv.UUID),
+		StatusID:              ptr.Map(request.Body.StatusId, conv.UUID),
 		Description:           toPatchField(request.Body.Description),
 		StockWarningThreshold: toPatchFieldInt(request.Body.StockWarningThreshold),
 		PublishedAt:           toPatchField(request.Body.PublishedAt),
@@ -116,9 +112,6 @@ func (s *server) PatchProductsStock(
 	ctx context.Context,
 	request gen.PatchProductsStockRequestObject,
 ) (gen.PatchProductsStockResponseObject, error) {
-	ctx, endSpan := s.tracer.Start(ctx)
-	defer endSpan()
-
 	authn, err := ctxhelper.RequireAuthn(ctx)
 	if err != nil {
 		return nil, err
@@ -246,9 +239,6 @@ func (s *server) PostProductsDiscontinue(
 	ctx context.Context,
 	request gen.PostProductsDiscontinueRequestObject,
 ) (gen.PostProductsDiscontinueResponseObject, error) {
-	ctx, endSpan := s.tracer.Start(ctx)
-	defer endSpan()
-
 	authn, err := ctxhelper.RequireAuthn(ctx)
 	if err != nil {
 		return nil, err
@@ -283,9 +273,6 @@ func (s *server) GetProductsDiscontinueImpact(
 	ctx context.Context,
 	request gen.GetProductsDiscontinueImpactRequestObject,
 ) (gen.GetProductsDiscontinueImpactResponseObject, error) {
-	ctx, endSpan := s.tracer.Start(ctx)
-	defer endSpan()
-
 	authn, err := ctxhelper.RequireAuthn(ctx)
 	if err != nil {
 		return nil, err

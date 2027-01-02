@@ -65,6 +65,10 @@
 
 ## 2. 流れ
 
+担当を受けたら、ブランチを切る前に `sh .agents/closed-loop/marks.sh --worker-start` を実行する。
+返った担当 ID は `tmp/cluster-record.md` の `Closed Loop` に保存する。
+自動コンパクション後は同じ担当 ID を使う。次の担当は前の担当を終えてから始める。
+
 1. **作業 branch を切る**（割り当てを受けたとき）。worktree は detached で渡されている。切り方は `/impl-issue`
    の環境を用意する段のとおり（名前は `feature/<n>-<slug>`、保護対象のパターン —— `local.md` *名前* —— に当たる
    名前にしない）。初回の push は `-u origin <branch>` で明示する。
@@ -249,6 +253,27 @@ PR・issue・commit は公開の面である。この節が、公開の文面の
 - 観測の主語に統括を書かない。主語を省くか「エージェント」「所有者」にする。
 
 ## 8. 区切りの要約
+
+改善につながる詰まりを見つけたら、保留・引き継ぎ・マージ可の報告前に所見を保存する。
+`sh .agents/closed-loop/marks.sh --worker-note <assignment-id>` の標準入力に、Feedback の分類
+（`skill`、`architecture`、`documentation`、`tooling`、`ai-misread`、`ci`、`developer-experience`）
+を 1 つと以下の 3 節を渡す。前の所見は置き換わるので、引き続き有効な所見は引き継ぐ。
+
+```text
+kind: skill
+## Friction
+<何がどの条件で起きたか>
+## Evidence
+<テストやチェックの結果、またはこのリポジトリの PR やコミットへの参照>
+## Suggested Improvement
+<どのスキル、ルール、文書、CI ジョブ、ツールをどう変えるか>
+```
+
+根拠は Issue で公開できる表現にし、履歴の抜粋、秘密情報、ローカルパスを含めない。改善につながる所見が
+なければ空のままにする。担当がマージされたとき、完了を他の人に引き継いだとき、または取り下げられたときは、
+最後の所見と打刻の後に `sh .agents/closed-loop/marks.sh --worker-finish <assignment-id>` を実行し、
+`sh .agents/closed-loop/send.sh --hook` を起動する。担当が続いている間に手動コンパクションで窓が閉じた場合は、
+`--worker-start` で次の窓を記録する。
 
 head を返すとき、統括から merge の知らせを受けたとき、担当が替わるときに、応答の最後に所有者がその窓で /compact に
 貼れる1ブロックを置く。窓は自分で /compact を打てない。

@@ -83,7 +83,7 @@ DI は **アプリケーションの起動処理を管理します**
 
 ```go
 fx.New(
-    module.ConfigModule(),
+    module.ConfigModule(cfg),
     module.LoggingModule(),
     module.DatabaseModule(),
 )
@@ -108,14 +108,18 @@ fx.New(
 
 |プロファイル|コマンド|Entrypoint|中心関数|用途|
 |---|---|---|---|---|
-|Server|`serve`|`internal/di/server.go`|`NewApplicationCore()` + `NewApplicationServer(app)`|HTTP / Web API（常駐）|
-|Job|`job`|`internal/di/job.go`|`NewJobCore()` / `RunJob(grace)`|CLI / バッチ（ワンショット）|
-|Worker|`worker`|`internal/di/worker.go`|`NewWorkerCore()` / `RunWorker(grace)`|キュー consumer engine（常駐）|
-|Outbox Relay|`outbox-relay`|`internal/di/outboxrelay.go`|`NewOutboxRelayApp(grace, channel)` + `NewApplicationServer(app)`／ワンショット replay は `RunOutboxReplay()`|transactional outbox の relay（常駐）＋ dead 行の replay|
+|Server|`serve`|`internal/di/server.go`|`NewApplicationCore(cfg, grace)` + `NewApplicationServer(app)`|HTTP / Web API（常駐）|
+|Job|`job`|`internal/di/job.go`|`NewJobCore(cfg, grace)` / `RunJob(cfg, grace)`|CLI / バッチ（ワンショット）|
+|Worker|`worker`|`internal/di/worker.go`|`NewWorkerCore(cfg, grace)` / `RunWorker(cfg, grace)`|キュー consumer engine（常駐）|
+|Outbox Relay|`outbox-relay`|`internal/di/outboxrelay.go`|`NewOutboxRelayApp(cfg, channel, grace)` + `NewApplicationServer(app)`／ワンショット replay は `RunOutboxReplay(ctx, cfg, messageID)`|transactional outbox の relay（常駐）＋ dead 行の replay|
 
 4つはすべて **同じアーキテクチャ**・同じ内側レイヤ（domain / usecase /
 infrastructure）を共有し、異なるのは DI グラフがどの外側モジュールを結線するかと、
 プロセスの駆動方式（常駐かワンショットか）だけです。
+
+設定は `cmd/*` のサブコマンドが 1 回だけ読み込み、`cfg` として渡します。`internal/config` を除く
+`internal/` の production code は読み込みません。こちらの側は `internal/architest` の
+`TestConfigIsLoadedOnlyByEntrypoints` が守ります。
 
 ### 各プロファイルが結線するもの
 
@@ -125,21 +129,45 @@ infrastructure）を共有し、異なるのは DI グラフがどの外側モ�
   `system` → `infrastructure` / `usecase` / `controller` → server
   （`MiddlewareModule` / `Module` / `HookModule`）。`fx.WithLogger` により
   fx イベントを構造化ロガー（`NewFxEventLogger`）へ流します。
-- **Job**（`NewJobCore`）— `shutdowner` + `lifecycle` + 共通基盤
-  （`config` / `logging` / `observability` / `db` / `system`）+
-  `infrastructure` + `usecase` + `JobModule`。`RunJob` は `job.State` を populate し、
-  アプリを起動して（hook 経由で選択されたジョブを実行し）停止します。
-- **Worker**（`NewWorkerCore`）— 同じ共通基盤 + `infrastructure` +
-  `usecase` + `WorkerModule`。`RunWorker` は `worker.State` を populate し、
+- **Job**（`NewJobCore`）— 共通の登録 + `JobModule` +
+  `RealtimeCleanupModule`。`RunJob` は `job.State` を populate し、
+  開始関数（アプリを起動すると、選択されたジョブがフック経由で実行されます）と停止関数を返します。
+  どちらも CLI が呼びます。
+- **Worker**（`NewWorkerCore`）— 共通の登録 +
+  `WorkerModule`。`RunWorker` は `worker.State` を populate し、
   worker engine を detached background runner として実行します。
-- **Outbox Relay**（`NewOutboxRelayCore`）— 共通基盤 +
-  `infrastructure` + `usecase` + `OutboxRelayModule`（これが追加で
+- **Outbox Relay**（`NewOutboxRelayCore`）— 共通の登録 +
+  `OutboxRelayModule`（これが追加で
   outbox `publisher` と relay engine を結線します）。`RunOutboxReplay` は
-  同じ共通基盤を再利用し、「dead 行を pending へ戻す」ワンショット実行を行います。
+  同じ共通の登録を再利用し、「dead 行を pending へ戻す」ワンショット実行を行います。
 
-server 以外の3プロファイルは `APP_SHUTDOWN_TIMEOUT` を `fx.StopTimeout(grace)` に
-設定して停止軸を一本化し、fx 既定の 15s teardown が graceful shutdown / drain を
-先に打ち切らないようにします。
+共通の登録は `common.go` の `commonOptions(cfg)` です。`lifecycle` → `config` → `logging` →
+`observability` → `db` → `system` → `infrastructure` → `usecase` の順で、ジョブも worker も登録しません。
+Server は、コア HTTP モジュールが `config` と `logging` の間に入るため、自分でモジュールを並べます。
+
+これらの関数が受け取る `grace` は、コマンドと DI グラフが共有する停止の猶予です
+（[`internal/cli/stopgrace`](../cli/stopgrace/README.ja.md)）。`RunOutboxReplay` は自分で作ります。
+
+job・worker・常駐の relay は `fx.StopTimeout` を `APP_SHUTDOWN_TIMEOUT` に設定します。これは
+停止の猶予全体の長さです。コマンドは猶予の残りでアプリを止めるので、fx 既定の 15s が graceful
+shutdown / drain の上限になることはありません。`RunOutboxReplay` は、同じ長さの猶予の中で自分でアプリを止めます。
+
+### Job または Worker のプロファイルを外す
+
+コマンドから始めて、プロファイルの内側へたどります。グラフのほかの部分は、どちらのプロファイルにも依存しません。
+各ファイルは、その試験と一緒に外します。`cmd/job_worker_test.go`、`.makefiles/app/job.mk`、
+`.makefiles/app/worker.mk`、`scripts/app/entrypoint-boot-check`、どちらかのコマンドを動かすワークフローも、直す必要があります。
+
+|プロファイル|始める所|次に外す物|ほかも使うので残す物|
+|---|---|---|---|
+|Job|`cmd/commands.go` の `newJobCommand`、`cmd/job.go`|`internal/cli/job/`、`internal/di/job.go`、`internal/di/job/`、`module/job.go`、`provideJobs` で自分のジョブを登録する `module/realtimecleanup.go`|`common.go`（Worker と Outbox Relay）|
+|Worker|`cmd/commands.go` の `newWorkerCommand`、`cmd/worker.go`|`internal/cli/worker/`、`internal/di/worker.go`、`internal/di/worker/`、`module/worker.go`、`module/` にある各 worker の登録のファイル|`common.go`（Job と Outbox Relay）、`internal/infrastructure/queue/sqs`（outbox の publisher）|
+
+プロファイルを外すと、そこで動く処理も止まります。まだ要る処理には、別の動かし方を用意してください。
+
+- **Job** — 登録したジョブのすべて。冪等性と outbox のテーブルの掃除と、Realtime の runtime を使う間は、
+  異常終了した instance が残した物（キュー、購読、lease）の掃除を含みます。
+- **Worker** — 登録した worker が、消費したイベントに対して行う処理のすべて。
 
 ## 3. 環境ごとの依存関係切り替え
 
@@ -166,7 +194,7 @@ case config.EnvLocal:
 ## DI レイヤの構造
 
 **実行プロファイル**ごとに 1 ファイルを置く（server / job / worker / outbox relay）。各ファイルが
-そのプロファイルのエントリポイントを公開する。配線がコンストラクタ 1 つに収まらないプロファイルは、
+そのプロファイルのエントリポイントを公開する。server を除くプロファイルが共有する物は `common.go` に置く。配線がコンストラクタ 1 つに収まらないプロファイルは、
 自身のファイルと並べて同名のディレクトリを持つ。`module/` には、どのプロファイルも参照する層ごとの
 `fx.Module` の部品を置く。
 
@@ -182,7 +210,7 @@ case config.EnvLocal:
 |モジュール|役割|
 |---|---|
 |`lifecycle.Module()`|Start/Stop の registrar（全プロファイル）|
-|`module.ConfigModule()`|Config providers + `*time.Location`（全プロファイル）|
+|`module.ConfigModule(cfg)`|読み込み済みの `Config` の供給 + SubConfig providers + `*time.Location`（全プロファイル）|
 |`module.LoggingModule()`|Logger + log-field builder（全プロファイル）|
 |`module.ObservabilityModule()`|Tracer / meter / logger providers + shutdown hook（全プロファイル）|
 |`module.DatabaseModule()`|`*pgxpool.Pool`・tracer・tx manager・pool metrics + DB-close hook（全プロファイル）|
@@ -198,10 +226,9 @@ case config.EnvLocal:
 
 |モジュール|結線先|補足|
 |---|---|---|
-|`module.JobModule()`|Job|`group:"jobs"` 登録 + Runner + State + hook|
-|`module.WorkerModule()`|Worker|Engine + State + queue-stats collector。**既定では worker を1つも登録しない**（`provideWorkers` / `provideQueueStatsTargets` が seam）。`ValidateShutdownGrace` は `WORKER_DRAIN_TIMEOUT >= APP_SHUTDOWN_TIMEOUT` なら起動を失敗させる|
-|`module.OutboxRelayModule(channel)`|Outbox Relay|1 つの配送チャネル向けの Relay usecase + engine + hook。そのチャネルが必要とする publisher モジュール（`http` なら `outboxPublisherModule()`、`realtime` なら `realtimePublisherModule()`）を取り込み、配送できる publisher モジュールが無いチャネルでは構築を拒否する（`fx.Error`）|
-|`shutdowner.Module()`|Job, Worker|ワンショット / シグナル駆動の自己停止用（Server / Relay では不要）|
+|`module.JobModule(grace)`|Job|`group:"jobs"` 登録 + Runner + State + hook|
+|`module.WorkerModule(grace)`|Worker|Engine + State + queue-stats collector。**既定では worker を1つも登録しない**（worker ごとに、`provideWorkers` / `provideQueueStatsTargets` を使う登録の関数を 1 つ足す）。`ValidateShutdownGrace` は `0 < WORKER_DRAIN_TIMEOUT < APP_SHUTDOWN_TIMEOUT` でなければ起動を失敗させる|
+|`module.OutboxRelayModule(channel, grace)`|Outbox Relay|1 つの配送チャネル向けの Relay usecase + engine + hook。そのチャネルが必要とする publisher モジュール（`http` なら `outboxPublisherModule()`、`realtime` なら `realtimePublisherModule()`）を取り込み、配送できる publisher モジュールが無いチャネルでは構築を拒否する（`fx.Error`）|
 
 `outboxPublisherModule()` はあえて共有の `InfrastructureModule()` に **含めません**。
 非標準の httpclient profile（例: `MaxAttempts=1`）を `httpclient_profiles` value group
@@ -498,6 +525,10 @@ BackgroundRunner --> RelayEngine
 RegisterStop --> HTTPServerStop
 RegisterStop --> CleanupTasks
 ```
+
+`fx.Invoke` が失敗すると、app は一度も起動せず、`fx` は停止フックを呼びません。このとき `lifecycle.Module()` が、最初の開始より
+前に登録された停止関数を呼ぶため、エントリポイントの側で解放する必要はありません。拾えない場合は
+[`lifecycle/README.ja.md`](lifecycle/README.ja.md)（「構築に失敗したときの片付け」）にあります。
 
 ## Server Extension Architecture
 

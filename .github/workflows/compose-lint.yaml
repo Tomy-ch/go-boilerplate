@@ -7,7 +7,16 @@ on:
       - 'docker-compose*.yaml'
       - '.makefiles/docker/compose.mk'
       - '.makefiles/docker/lint.mk'
+      - 'docker/tools/**'
+      - '.dockerignore'
+      - 'mise.toml'
+      - 'mise.tool.toml'
+      - 'python/*.txt'
+      - 'scripts/package.json'
+      - 'scripts/pnpm-lock.yaml'
+      - 'scripts/pnpm-workspace.yaml'
       - 'scripts/lint/compose-lint/**'
+      - 'scripts/toolchain/tool-image/**'
       - 'pkg/xerrors/**'
       - 'go.mod'
       - 'go.sum'
@@ -60,7 +69,6 @@ jobs:
             dl.google.com
             go.dev
             golang.org
-            downloads.sqlc.dev
             nodejs.org
             registry.npmjs.org
             get.pnpm.io
@@ -73,9 +81,12 @@ jobs:
             api.npmjs.org
             api.osv.dev
             npm.jsr.io
+            endevco.github.io
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_COMMITTER_EMAIL: ci@example.invalid
         with:
           persist-credentials: false
 

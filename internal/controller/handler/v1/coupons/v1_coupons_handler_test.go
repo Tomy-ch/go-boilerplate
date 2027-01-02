@@ -8,6 +8,7 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/controller/ctxhelper"
+	"go-boilerplate/internal/controller/handler/testkit/testauth"
 	"go-boilerplate/internal/controller/handler/v1/coupons/gen"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/boundary/auth"
@@ -28,28 +29,13 @@ var (
 	testExpiresAt = time.Date(2026, time.December, 31, 0, 0, 0, 0, time.UTC)
 )
 
-// authnContext は、内部ユーザー ID を解決済みの認証コンテキストを返すテストヘルパーです。
-func authnContext(t *testing.T) context.Context {
-	t.Helper()
-	ctx := ctxhelper.WithAuthn(context.Background())
-	authn, err := auth.New("subject", "issuer", nil, nil)
-	require.NoError(t, err)
-
-	resolved, err := authn.WithUserID(uuidtestkit.NewTestFromSalt(t, "issue_admin"))
-	require.NoError(t, err)
-	require.True(t, ctxhelper.SetAuthn(ctx, *resolved))
-
-	return ctx
-}
-
 func newServer(t *testing.T) (*server, *mock_couponuc.MockUsecase) {
 	t.Helper()
 	uc := mock_couponuc.NewMockUsecase(gomock.NewController(t))
 
 	return &server{
-		tracer: observability.NewMockControllerLayerTracer(t),
-		uc:     uc,
-		idem:   idempotency.Deps{},
+		uc:   uc,
+		idem: idempotency.Deps{},
 	}, uc
 }
 
@@ -108,7 +94,10 @@ func Test_server_PostCoupons(t *testing.T) {
 					return newCouponView(t), nil
 				})
 
-			got, err := s.PostCoupons(authnContext(t), gen.PostCouponsRequestObject{Body: newRequestBody(t)})
+			got, err := s.PostCoupons(
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "issue_admin")),
+				gen.PostCouponsRequestObject{Body: newRequestBody(t)},
+			)
 
 			require.NoError(t, err)
 			res, ok := got.(gen.PostCoupons201JSONResponse)
@@ -143,7 +132,10 @@ func Test_server_PostCoupons(t *testing.T) {
 					return newCouponView(t), nil
 				})
 
-			_, err := s.PostCoupons(authnContext(t), gen.PostCouponsRequestObject{Body: body})
+			_, err := s.PostCoupons(
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "issue_admin")),
+				gen.PostCouponsRequestObject{Body: body},
+			)
 
 			require.NoError(t, err)
 		})
@@ -156,7 +148,6 @@ func Test_server_PostCoupons(t *testing.T) {
 			t.Parallel()
 
 			s, _ := newServer(t)
-			// ユースケースを呼ばないことを、EXPECT を置かないことで表す。
 
 			_, err := s.PostCoupons(context.Background(), gen.PostCouponsRequestObject{Body: newRequestBody(t)})
 
@@ -170,9 +161,11 @@ func Test_server_PostCoupons(t *testing.T) {
 
 			body := newRequestBody(t)
 			body.Discount.Value = "not-a-number"
-			// ユースケースを呼ばないことを、EXPECT を置かないことで表す。
 
-			_, err := s.PostCoupons(authnContext(t), gen.PostCouponsRequestObject{Body: body})
+			_, err := s.PostCoupons(
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "issue_admin")),
+				gen.PostCouponsRequestObject{Body: body},
+			)
 
 			require.ErrorIs(t, err, apperror.ErrInvalidArgument)
 		})
@@ -185,7 +178,10 @@ func Test_server_PostCoupons(t *testing.T) {
 				IssueCoupon(gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(couponuc.CouponView{}, apperror.ErrNotFound)
 
-			_, err := s.PostCoupons(authnContext(t), gen.PostCouponsRequestObject{Body: newRequestBody(t)})
+			_, err := s.PostCoupons(
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "issue_admin")),
+				gen.PostCouponsRequestObject{Body: newRequestBody(t)},
+			)
 
 			require.ErrorIs(t, err, apperror.ErrNotFound)
 		})
@@ -211,6 +207,21 @@ func Test_toIssueCouponParams(t *testing.T) {
 			assert.Nil(t, got.ScopeTargetID)
 			assert.Equal(t, testExpiresAt, got.ExpiresAt)
 		})
+
+		t.Run("適用範囲の対象があれば対象IDも写す", func(t *testing.T) {
+			t.Parallel()
+
+			targetID := uuidtestkit.NewTestFromSalt(t, "params_scope_target")
+			primitive := targetID.ToPrimitive()
+			body := newRequestBody(t)
+			body.Scope = gen.CouponScopeInput{Kind: gen.CouponScopeInputKindProduct, TargetId: &primitive}
+
+			got, err := toIssueCouponParams(body)
+
+			require.NoError(t, err)
+			require.NotNil(t, got.ScopeTargetID)
+			assert.Equal(t, targetID, *got.ScopeTargetID)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -225,57 +236,6 @@ func Test_toIssueCouponParams(t *testing.T) {
 			_, err := toIssueCouponParams(body)
 
 			require.ErrorIs(t, err, apperror.ErrInvalidArgument)
-		})
-	})
-}
-
-func Test_fromPrimitivePtr(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("nil はそのまま nil を返す", func(t *testing.T) {
-			t.Parallel()
-
-			assert.Nil(t, fromPrimitivePtr(nil))
-		})
-
-		t.Run("値を持つ場合はドメイン語彙の UUID へ写す", func(t *testing.T) {
-			t.Parallel()
-
-			id := uuidtestkit.NewTestFromSalt(t, "from_primitive_ptr")
-			primitive := id.ToPrimitive()
-
-			got := fromPrimitivePtr(&primitive)
-
-			require.NotNil(t, got)
-			assert.Equal(t, id, *got)
-		})
-	})
-}
-
-func Test_toPrimitivePtr(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("nil はそのまま nil を返す", func(t *testing.T) {
-			t.Parallel()
-
-			assert.Nil(t, toPrimitivePtr(nil))
-		})
-
-		t.Run("値を持つ場合は OpenAPI 生成型の UUID へ写す", func(t *testing.T) {
-			t.Parallel()
-
-			id := uuidtestkit.NewTestFromSalt(t, "to_primitive_ptr")
-
-			got := toPrimitivePtr(&id)
-
-			require.NotNil(t, got)
-			assert.Equal(t, id.ToPrimitive(), *got)
 		})
 	})
 }

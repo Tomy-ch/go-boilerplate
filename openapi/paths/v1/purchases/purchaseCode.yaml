@@ -20,6 +20,8 @@ get:
         application/json:
           schema:
             $ref: '../../../components/schemas/PurchaseGetDetailResponse.yaml'
+    '400':
+      $ref: '../../../components/schemas/errors/BadRequest400.yaml'
     '401':
       $ref: '../../../components/schemas/errors/Unauthorized401.yaml'
     '404':

@@ -31,9 +31,9 @@ Echo サーバ起動時に登録する **HTTP 周りの共通ミドルウェア�
 |`uri`|`Middleware`|末尾スラッシュの除去|
 |`bodylimit`|`Middleware`|リクエストボディのサイズ上限（MB）、超過時 413|
 |`timeout`|`Middleware`|per-request deadline budget（deadline 伝播の入口）|
-|`observability`|`Middleware`|OpenTelemetry トレーシング統合|
+|`observability`|`Middleware` / `StrictMiddleware`|OpenTelemetry トレーシング統合。サーバーの span（`Middleware`）と、生成された各操作の Controller の span（`StrictMiddleware`。oapi-codegen StrictMiddleware スロット）|
 |`redmetrics`|`Middleware`|HTTP RED メトリクス（request count / duration / status）。label は method / route / status_code / status_class のみ|
-|`idempotency`|`Middleware` / `StrictMiddleware`|`Idempotency-Key` によるリクエスト冪等化の入口（oapi-codegen StrictMiddleware スロット。`e.Use` 登録ではない）|
+|`idempotency`|`StrictMiddleware`|`Idempotency-Key` によるリクエスト冪等化の入口（oapi-codegen StrictMiddleware スロット。`e.Use` 登録ではない）|
 
 ### エラーハンドリング
 
@@ -65,7 +65,7 @@ Echo サーバ起動時に登録する **HTTP 周りの共通ミドルウェア�
 
 ```go
 // internal/di/server/extension での呼び出し例（概念）
-func ConfigureHTTP(e *echo.Echo, cfg *config.ApplicationConfig, logger logging.Logger, lf logging.LogFieldBuilder) {
+func ConfigureHTTP(e *echo.Echo, cfg config.ApplicationConfig, logger logging.Logger, lf logging.LogFieldBuilder) {
     e.Use(requestid.Middleware())
     e.Use(logging.Middleware(logger, lf))
     e.Use(recovery.Middleware(logger, lf, cfg))
@@ -94,10 +94,10 @@ func ConfigureHTTP(e *echo.Echo, cfg *config.ApplicationConfig, logger logging.L
 |`*echo.Echo` / ルータ / `*echo.Context`|実体（`echo.New()` + `httptest`）|
 |後続ハンドラ（`next`）|受け取った内容を記録する / 固定エラーを返すテスト用クロージャ|
 |`logging.Logger`|`logging.NewTestLogger` / `NewObservedTestLogger` — observed エントリ（メッセージ・フィールド）で検証し、整形済みログ文字列では検証しない|
-|`config.*Config`|`config.MockConfigForTest` + `Set*(t, …)` セッタ|
+|`config.*Config`|`config.MockConfigForTest`。ケースに要る値は編集の関数で与える|
 |パッケージが宣言する協調オブジェクトのインターフェース（例: `redmetrics.Recorder`）|`*/mock/` の生成モック|
 
-戻り値のエラーを検証するときはミドルウェアを直接駆動し（`Middleware(...)(next)(c)`）、実際に書き出されたレスポンス（status / ヘッダ / ボディ）を検証するときは `e.ServeHTTP` 経由で駆動する — レスポンスが commit されるのは実 Echo 経路のみ。oapi-codegen の `StrictMiddleware` スロットに入るミドルウェア（`idempotency`）は `e.Use` ではなくそのシグネチャ経由で駆動する。
+戻り値のエラーを検証するときはミドルウェアを直接駆動し（`Middleware(...)(next)(c)`）、実際に書き出されたレスポンス（status / ヘッダ / ボディ）を検証するときは `e.ServeHTTP` 経由で駆動する — レスポンスが commit されるのは実 Echo 経路のみ。oapi-codegen の `StrictMiddleware` スロットに入るミドルウェア（`idempotency`、`observability`）は `e.Use` ではなくそのシグネチャ経由で駆動する。
 
 ### ミドルウェアではないサブパッケージ
 
@@ -115,14 +115,14 @@ func ConfigureHTTP(e *echo.Echo, cfg *config.ApplicationConfig, logger logging.L
 - **運用系パスの除外** — `ops.IsOpsPath` を参照するミドルウェア（`logging` / `redmetrics`、および `oapi/skipper` の skipper）は両側を検証する。運用系パス（`/health`・`/metrics` 等）ではログ／メトリクスが出ず、アプリケーションパスでは出ること。
 - **stream の除外** — タイミングの異なる 2 つの述語なので、別々に検証する。`timeout` が参照するのは `streampath.Is`（path、handler の前）で、`/v1/streams/…` には deadline が付かず、アプリケーションパスには付くこと。`logging` / `redmetrics` が参照するのは `streampath.IsCommittedStream`（レスポンスの content type、handler の後）で、`text/event-stream` として確定したレスポンスにはレスポンスのログもメトリクスも付かず、*同じパス* での拒否には両方とも付くこと。確定した側だけを通すテストは拒否側について何も証明しないが、ticket の総当たりや容量の枯渇が現れるのはその拒否側である。`oapi/skipper` はどちらの述語も**一切**参照してはならない。stream のリクエストを OpenAPI 検証の外へ逃がすことは、その ticket の security scheme を飛ばすことになるため。
 - **`server.ResponseOf` の縮退** — Echo のレスポンスを取り出すミドルウェアは、ライタを unwrap できない場合に単なる素通しへ縮退する。`c.SetResponse(httptest.NewRecorder())` で再現し、失敗もせず何も記録しないことを検証する。この分岐は本番スタック経由では到達しないため、パッケージ単体テストだけが担保となる。
-- **環境依存の分岐** — 設定によって振る舞いが切り替わる場合（`recovery` のスタックサイズ、`ipextractor` の抽出方式）は、config セッタで各モードを網羅する。不明モードのフォールバックも含めること。
+- **環境依存の分岐** — 設定によって振る舞いが切り替わる場合（`recovery` のスタックサイズ、`ipextractor` の抽出方式）は、`MockConfigForTest` の編集の関数で各モードを網羅する。不明モードのフォールバックも含めること。
 
 ### `Before` / `After` フックの観点
 
 `server.ResponseOf(c).Before(...)` / `.After(...)` は遅延実行を登録するため、検証はミドルウェア呼び出しの戻り後ではなく、レスポンス書き出し後に置く。
 
-- **発火条件** — `Before` は `WriteHeader` の直前に走り、ヘッダを補正できる最後の地点である（`forcejson`）。`After` は status 確定後の `Write` で走るため、エラーハンドラ／リカバリが最終的に決めた status を観測できる（`logging` / `redmetrics`）。
-- **複数回の発火** — `After` は `Write` ごとに発火するため、チャンク／ストリーミング応答では複数回呼ばれる。1 リクエスト 1 回であるべき効果は、1 回に留まることを検証する（`redmetrics` は `sync.Once` で担保）。
+- **発火条件** — `Before` は `WriteHeader` の直前に走り、ヘッダを補正できる最後の地点である（`forcejson`）。`After` は status 確定後の `Write` で走る。
+- **複数回の発火** — `After` は `Write` ごとに発火するため、チャンク／ストリーミング応答では複数回呼ばれる。1 リクエスト 1 回であるべき効果は、1 回に留まることを検証する。`logging` / `redmetrics` はこれを `server.RecordOnCompletion` で担保する。`After` だけでは拾えない、ヘッダーだけを送った応答も、その後に戻る場合と panic する場合の両方をそこで扱う。
 - **発火しない経路** — ボディ無し応答（204 / 304）は `Write` が呼ばれないため `After` が走らない。それが観測欠落を招く場合、その欠落はフックの仕様上の限界として文書化し、暗黙にせずテストで固定する。
 
 ## 補足

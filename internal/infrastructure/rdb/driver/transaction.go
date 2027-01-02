@@ -2,11 +2,14 @@ package driver
 
 import (
 	"context"
+	"database/sql"
 	"time"
 
+	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/infrastructure/rdb/pgerror"
 	"go-boilerplate/internal/logging"
+	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/boundary/clock"
 	"go-boilerplate/internal/usecase/boundary/tx"
 	"go-boilerplate/pkg/backoff"
@@ -18,8 +21,9 @@ import (
 )
 
 const (
-	callerSkipCount = 1
-	cleanupTimeout  = 5 * time.Second
+	// defaultCommitTimeout / defaultCleanupTimeout は、COMMIT / ROLLBACK を始めてから応答を待つ上限です。
+	defaultCommitTimeout  = 5 * time.Second
+	defaultCleanupTimeout = 5 * time.Second
 
 	// defaultTxMaxAttempts は、tx リトライの最大試行回数の既定値です。
 	defaultTxMaxAttempts = 3
@@ -30,18 +34,33 @@ const (
 	txBackoffMultiplier = 2
 )
 
+// errTxTimeout は、期限切れで tx を取り消した印です。context.WithCancelCause の ctx は、理由が期限切れでも
+// Canceled を返すので、この印が無いと、期限切れが取り消しとして記録されます。
+var errTxTimeout error = txTimeoutError{}
+
+// txTimeoutError は、errTxTimeout の型です。xerrors.Is は型と文が同じなら別の値でも一致とみなすので、専用の型にします。
+type txTimeoutError struct{}
+
 type txManager struct {
 	db          DatabaseDriver
 	logger      logging.Logger
 	sleeper     clock.Sleeper
 	maxAttempts int
 	backoff     backoff.Exponential
+
+	commitTimeout  time.Duration
+	cleanupTimeout time.Duration
+}
+
+type txEnder interface {
+	Commit() error
+	Rollback() error
 }
 
 // NewTransactionManager は、リトライ上限と backoff を config から読んで組み立てます。
-// 0 以下の値は既定値へ倒します（リトライ方針そのものは ADR-0035）。
+// 0 以下の値は既定値へ倒します（リトライ方針そのものは ADR-0038）。
 func NewTransactionManager(
-	db DatabaseDriver, dbCfg *config.DatabaseConfig, logger logging.Logger, sleeper clock.Sleeper,
+	db DatabaseDriver, dbCfg config.DatabaseConfig, logger logging.Logger, sleeper clock.Sleeper,
 ) tx.Manager {
 	maxAttempts := dbCfg.TxMaxRetries()
 	if maxAttempts <= 0 {
@@ -66,6 +85,8 @@ func NewTransactionManager(
 			Max:        maxBackoff,
 			Multiplier: txBackoffMultiplier,
 		},
+		commitTimeout:  defaultCommitTimeout,
+		cleanupTimeout: defaultCleanupTimeout,
 	}
 }
 
@@ -73,25 +94,27 @@ func NewTransactionManager(
 // 何を再試行の対象とするか、fn に課される冪等性契約、nested が 1 回だけであることは
 // tx.Manager（internal/usecase/boundary/tx）の doc が述べています。
 func (t *txManager) Do(ctx context.Context, fn func(ctx context.Context) error) error {
-	if _, ok := ctx.Value(txKey{}).(pgx.Tx); ok {
-		return fn(ctx) // nested: 外側の tx をそのまま使い 1 回だけ実行する（ADR-0035）
+	if _, ok := ctx.Value(txKey{}).(*sql.Tx); ok {
+		return fn(ctx) // nested: 外側の tx をそのまま使い 1 回だけ実行する（ADR-0038）
 	}
 
 	err := retry.Do(ctx, t.sleeper,
 		retry.Policy{MaxAttempts: t.maxAttempts, Backoff: t.backoff.Duration},
-		pgerror.IsRetryableTxError,
+		isRetryableAttempt,
 		func(c context.Context) error { return t.doOnce(c, fn) },
 	)
 	return normalizeTxResult(err)
 }
 
-// normalizeTxResult は、リトライ後の最終エラーを apperror へ正規化します。
-// begin / commit 由来の DB エラー（生 pg / 接続）および context キャンセル・期限超過を
-// apperror へ写像します。fn が返したエラー（apperror や rollback sentinel 等）は
-// そのまま通し、呼出側のエラー判定に干渉しません。
+func isRetryableAttempt(err error) bool {
+	return !xerrors.Is(err, apperror.ErrOutcomeUnknown) && pgerror.IsRetryableTxError(err)
+}
+
+// normalizeTxResult は、リトライ後の最終エラーのうち、DB・接続・context のエラーを apperror へ正規化します。
+// それ以外のエラーと、apperror.ErrOutcomeUnknown を含むエラーは、呼出側の判定に使えるようそのまま返します。
 func normalizeTxResult(err error) error {
-	if err == nil {
-		return nil
+	if err == nil || xerrors.Is(err, apperror.ErrOutcomeUnknown) {
+		return err
 	}
 	var pgErr *pgconn.PgError
 	if xerrors.As(err, &pgErr) || pgerror.IsUnavailable(err) {
@@ -105,58 +128,122 @@ func normalizeTxResult(err error) error {
 
 // doOnce は、1 回分のトランザクション（begin → fn → commit / rollback）を実行します。
 //
-// エラーは正規化せず生のまま返します。IsRetryableTxError が生 SQLSTATE を errors.As で
+// エラーは、SQLSTATE を残したまま返します。IsRetryableTxError が生 SQLSTATE を errors.As で
 // 参照できる必要があるためで、apperror への写像は呼出元 Do がリトライ後に 1 度だけ行います
-// （chain に PgError が残る理由は ADR-0035）。
+// （chain に PgError が残る理由は ADR-0038）。COMMIT のエラーの扱いは、commit が決めます。
+//
+// ctx の確認は、fn の後、COMMIT の直前に置きます（README の Cancellation and COMMIT）。
 func (t *txManager) doOnce(ctx context.Context, fn func(ctx context.Context) error) error {
-	tx, err := t.db.Begin(ctx)
+	conn, err := t.db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+
+	txCtx, cancelTx := context.WithCancelCause(context.WithoutCancel(ctx))
+	defer cancelTx(nil)
+
+	sqlTx, err := beginTx(ctx, txCtx, cancelTx, conn)
 	if err != nil {
 		return err
 	}
 
 	completed := false
-	defer func(ctx context.Context) {
+	defer func() {
 		if completed {
 			return
 		}
 		if p := recover(); p != nil {
-			t.rollback(ctx, tx, logging.Any("panic", p))
+			t.rollback(txCtx, cancelTx, sqlTx, logging.String(logging.PanicKey, observability.PanicText(p)))
 			panic(p)
 		}
 		// fn が runtime.Goexit（testify の FailNow 等）で中断した場合の後始末。
-		t.rollback(ctx, tx)
-	}(ctx)
+		t.rollback(txCtx, cancelTx, sqlTx)
+	}()
 
-	ctx = withTx(ctx, tx)
-
-	if err := fn(ctx); err != nil {
-		t.rollback(ctx, tx, logging.Error(logging.OriginalErrorKey, err))
-		completed = true
-		return err
-	}
-
-	if err := tx.Commit(ctx); err != nil {
-		completed = true
-		return err
-	}
-
+	err = fn(withTx(ctx, sqlTx))
 	completed = true
-	return nil
+
+	if err != nil {
+		t.rollback(txCtx, cancelTx, sqlTx, logging.Error(logging.OriginalErrorKey, pgerror.SafeError(err)))
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		t.rollback(txCtx, cancelTx, sqlTx, logging.Error(logging.OriginalErrorKey, pgerror.SafeError(err)))
+		return err
+	}
+	return t.commit(txCtx, cancelTx, sqlTx)
+}
+
+func (txTimeoutError) Error() string { return "transaction control statement timed out" }
+
+// txCancelCause は、要求の ctx のエラーを、tx を取り消す理由に直します。
+func txCancelCause(ctxErr error) error {
+	if xerrors.Is(ctxErr, context.DeadlineExceeded) {
+		return errTxTimeout
+	}
+	return ctxErr
+}
+
+// beginTx は、txCtx で tx を開きます。BEGIN の後の ctx の確認までに ctx が終わったら、tx を取り消し、BEGIN のエラーではなく
+// ctx のエラーを返します。その後は、ctx が終わっても tx を取り消しません。
+func beginTx(ctx, txCtx context.Context, cancelTx context.CancelCauseFunc, conn *sql.Conn) (*sql.Tx, error) {
+	canceled := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		cancelTx(txCancelCause(ctx.Err()))
+		close(canceled)
+	})
+
+	sqlTx, err := conn.BeginTx(txCtx, nil)
+	if !stop() {
+		<-canceled
+	}
+	// ctx が終わってから AfterFunc が動くまでには間があるので、stop の結果だけでは決めない。
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		cancelTx(txCancelCause(ctxErr))
+		if sqlTx != nil {
+			_ = sqlTx.Rollback()
+		}
+		return nil, ctxErr
+	}
+	return sqlTx, err
+}
+
+// commit は、確定したかを判定できなければ、原因に apperror.ErrOutcomeUnknown を重ねて返します。
+// 送っていないと分かる期限切れは context.DeadlineExceeded に直します。
+// serialization_failure と deadlock_detected は、PostgreSQL が確定を記録する前に返すので、確定していません。
+func (t *txManager) commit(txCtx context.Context, cancelTx context.CancelCauseFunc, tx txEnder) error {
+	timer := time.AfterFunc(t.commitTimeout, func() { cancelTx(errTxTimeout) })
+	defer timer.Stop()
+
+	err := tx.Commit()
+	if err == nil || xerrors.Is(err, pgx.ErrTxCommitRollback) {
+		return err
+	}
+	if pgconn.SafeToRetry(err) {
+		return timeoutCause(txCtx, err)
+	}
+	if pgerror.IsRetryableTxError(err) {
+		return err
+	}
+	return xerrors.Join(apperror.ErrOutcomeUnknown, pgerror.SafeError(err))
 }
 
 // rollback はロールバックし、失敗時に fields を併記してログを残します。
-func (t *txManager) rollback(ctx context.Context, tx pgx.Tx, fields ...*logging.Field) {
-	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
-	defer cancel()
+func (t *txManager) rollback(
+	txCtx context.Context, cancelTx context.CancelCauseFunc, tx txEnder, fields ...*logging.Field,
+) {
+	timer := time.AfterFunc(t.cleanupTimeout, func() { cancelTx(errTxTimeout) })
+	defer timer.Stop()
 
-	if pgErr := tx.Rollback(cleanupCtx); pgErr != nil {
-		logFields := append([]*logging.Field{logging.Error(logging.ErrorKey, pgErr)}, fields...)
-		t.logger.CallerSkip(callerSkipCount).Named("TransactionManager").Error(
-			ctx, "Failed to rollback transaction", logFields...,
+	if err := tx.Rollback(); err != nil {
+		logFields := append([]*logging.Field{logging.Error(logging.ErrorKey, pgerror.SafeError(timeoutCause(txCtx, err)))}, fields...)
+		t.logger.Named("TransactionManager").Error(
+			txCtx, "Failed to rollback transaction", logFields...,
 		)
 	}
 }
 
-func withTx(ctx context.Context, tx pgx.Tx) context.Context {
+func withTx(ctx context.Context, tx *sql.Tx) context.Context {
 	return context.WithValue(ctx, txKey{}, tx)
 }

@@ -62,7 +62,9 @@ type PaginationMetadataResponse struct {
 	// Example: 0
 	Offset int `json:"offset"`
 
-	// Total 全件数
+	// Total 条件に一致する全件数の目安です。一覧とは別に数えるため、その間にデータが変わると、
+	// 同じ応答の一覧と合わないことがあります（一覧に項目があっても 0 になり得ます）。
+	//
 	//
 	// Example: 100
 	Total int64 `json:"total"`
@@ -235,7 +237,9 @@ type UsersResponse struct {
 	// Example: 0
 	Offset int `json:"offset"`
 
-	// Total 全件数
+	// Total 条件に一致する全件数の目安です。一覧とは別に数えるため、その間にデータが変わると、
+	// 同じ応答の一覧と合わないことがあります（一覧に項目があっても 0 になり得ます）。
+	//
 	//
 	// Example: 100
 	Total int64          `json:"total"`
@@ -269,6 +273,9 @@ type InternalServerError500 = ErrorResponse
 // MethodNotAllowed405 エラーレスポンスの共通スキーマ（base）。 details は返さない。details を返すエンドポイントは ErrorResponseWithDetails を参照する。
 type MethodNotAllowed405 = ErrorResponse
 
+// PayloadTooLarge413 エラーレスポンスの共通スキーマ（base）。 details は返さない。details を返すエンドポイントは ErrorResponseWithDetails を参照する。
+type PayloadTooLarge413 = ErrorResponse
+
 // ServiceUnavailable503 エラーレスポンスの共通スキーマ（base）。 details は返さない。details を返すエンドポイントは ErrorResponseWithDetails を参照する。
 type ServiceUnavailable503 = ErrorResponse
 
@@ -297,8 +304,8 @@ type PostUsersParams struct {
 	// このヘッダを宣言する操作は、ハンドラが必ず idempotency.Run 経由で処理する契約（完全性テストで機械検証）。
 	//
 	// キーの一意性は認証主体ごとに判定し、全操作で共通です。再送の扱いは次のとおりです。
-	// - 初回が成功していれば、同じキーと同じ本文の再送には初回の応答をそのまま返します。
-	// - 同じキーを別の操作や別の本文に使うと 422（code は IDEMPOTENCY_KEY_REUSED）です。
+	// - 初回が成功していれば、同じキーと同じ要求の再送には初回の応答をそのまま返します。同じ要求とは、メソッドと実際のパスが同じで、本文と、その操作がこの仕様で宣言するパラメータ（パス・クエリ・ヘッダー）の値がすべて同じ要求です。宣言の無いクエリやヘッダーは比べません。
+	// - 同じキーを別の要求に使うと 422（code は IDEMPOTENCY_KEY_REUSED）です。
 	// - 失敗した応答（4xx / 5xx）はキーを消費しません。本文を直して同じキーで再送すれば、新しく実行されます。
 	// - 初回の処理中に同じキーで再送すると 409（code は IDEMPOTENCY_KEY_IN_PROGRESS）です。時間をおいて再送してください。
 	// - キーは最初の要求を受け付けてから少なくとも 24 時間保持します。保持期間を過ぎて掃除された後の再送は、新しい実行として扱います。

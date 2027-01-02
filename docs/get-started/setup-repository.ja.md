@@ -71,9 +71,11 @@ make graphify-install                              # Graphify（本体はマシ�
 ローカルで起動してみて、問題なく動作することを確認してください。
 
 ```sh
+make vendor-sync
+make infra-up
+make db-init
 make serve
 make tools
-make db-init
 ```
 
 <!-- boilerplate-only:begin -->
@@ -159,7 +161,6 @@ make setup-replace-app-metadata APP_NAME=$APP_NAME OPENAPI_TITLE="$OPENAPI_TITLE
 make setup-replace-license-copyright COPYRIGHT_HOLDER="$COPYRIGHT_HOLDER" COPYRIGHT_YEAR=$COPYRIGHT_YEAR
 make setup-replace-codeowners OWNERS="$CODE_OWNERS"
 make gen-api
-make gen-sqlc
 make tidy-lib
 
 # 置換が当たったことを検証し、通ったら初期化ツールを撤去する。
@@ -168,7 +169,7 @@ make setup-verify
 ```
 
 `setup-verify` は、`replace-module` が対象と宣言した全ファイルにボイラープレート名が残っていないこと、
-および LICENSE・CODEOWNERS・README・OpenAPI が指定した値になっていることを確認する。通った場合にだけ
+および LICENSE・CODEOWNERS・README・OpenAPI・env・Copilot の指示書が指定した値になっていることを確認する。通った場合にだけ
 `scripts/setup/replace-*` と自身を削除する。初期化済みのリポジトリへ当て直すのは誤りで、
 `replace-codeowners` は**全ルール**の所有者を単一の値へ書き換えてしまうため。`scripts/setup/lib` は、
 それを使う最後の初期設定のツールと一緒に消える。
@@ -221,7 +222,7 @@ curl http://localhost:8080/ready
 
 いくつかのサブシステムは、範囲外の値を起動失敗にせず安全な既定値へ **clamp** します。設定を誤ったプロセスでも走り続けられるようにする回復性のための選択です。clamp が働くのは `0` / 負値 / 不正値を明示的に設定したときだけで（同梱の env 変数は妥当な `envDefault` を持ちます）、それでも補正は実行時に黙って適用されるため、対応する `WORKER_*` / `OUTBOX_*` / `SECURE_COOKIE_*` を調整する際は以下を確認してください。
 
-- **ワーカーエンジン**（`WORKER_*`）— `Settings.normalize()`。[internal/controller/worker/README.ja.md](../../internal/controller/worker/README.ja.md)（設定値の clamp）を参照。
+- **ワーカーエンジン**（`WORKER_*`）— `Settings.normalize()`。[internal/controller/worker/README.ja.md](../../internal/controller/worker/README.ja.md)（設定値の clamp）を参照。`WORKER_DRAIN_TIMEOUT` は clamp されず、`0` または負値では起動が失敗する。
 - **Outbox relay**（`OUTBOX_*`）— `provideRelaySettings`。[internal/controller/outbox/README.ja.md](../../internal/controller/outbox/README.ja.md)（Settings → clamp）を参照。
 - **セキュアクッキー**（`SECURE_COOKIE_SAME_SITE`）— `normalizeSameSite` が `Lax` / `Strict` / `None` 以外の値を「上書きしない」へ clamp します。[internal/controller/httpstack/cookie/README.ja.md](../../internal/controller/httpstack/cookie/README.ja.md) を参照。
 
@@ -233,19 +234,26 @@ curl http://localhost:8080/ready
 check を適用する前に、宣言した各 context が PR で正常に報告されたことを確認してください。未報告の
 context を GitHub が待ち続けるとマージが止まります。
 
+`ci-gate` がほかの検査を待つことも確認してください。その PR で、`ci-gate` の要約にほかの検査が並んで
+いれば待っています。テンプレートの gate は結果を読まずに成功する形で配られ、`make setup-verify` が待つ形に
+変えます。`.github/workflows/ci-gate.yaml` に `READ_RESULTS` が残っていれば、その手順がまだです。
+そのまま必須にしても、何も守りません。
+
 ### required status check を入れる前に auto-PR 用の App を登録する
 
 [`auto-generate-docs.yaml`](../../.github/workflows/auto-generate-docs.yaml) は自分で pull request を開く。
 [`pinned-dependency-updates.yaml`](../../.github/workflows/pinned-dependency-updates.yaml) も開くが、
-使うのは別の App で、この手順の対象ではない。workflow が自分の
-`GITHUB_TOKEN` で起こしたイベントに対して GitHub は run を作らない。workflow が自分自身を呼び続ける
-のを止めるための仕組みで、無効化できない。そのトークンで開いた pull request は check を 1 件も報告
-せず、報告されない required context は上の警告そのものになる。待つ対象が無いままマージが止まり、
-実行し直しても解消しない。App のトークンは別の identity なので、それが起こすイベントはただの
-イベントとして扱われる。
+使うのは別の App で、この手順の対象ではない。workflow が自分の `GITHUB_TOKEN` で pull request を開くか
+更新すると、GitHub は run を作るが、
+[書き込み権限のある人が承認するまで止めておく](https://docs.github.com/en/actions/concepts/security/github_token)。
+それまで required の check は報告されず、マージは待つ。App のトークンは別の identity なので、run は
+自動で始まる。
 
-status check を required にしないなら、この手順ごと省略できる。入れるなら `make setup-repo` が
-ruleset を適用する**前**に済ませる。そうしないと最初の auto-PR がそのまま最初の詰まりになる。
+GitHub Enterprise Server では、そのページを自分の版で確かめる。`pull_request` が例外に載っていない版では
+run が作られず、こうした pull request に check を付けるには App を使う。
+
+status check を required にしないか、更新のたびに手で承認してよければ、この手順ごと省略できる。
+そうでなければ `make setup-repo` が ruleset を適用する**前**に済ませる。最初の auto-PR から承認が要らない。
 
 #### App を作る（人手）
 
@@ -289,10 +297,11 @@ gh secret set AUTO_PR_APP_PRIVATE_KEY < ~/Downloads/<ダウンロードした>.p
 gh secret list   # AUTO_PR_APP_ID / AUTO_PR_APP_PRIVATE_KEY が並ぶ
 ```
 
-App が無い間も壊れない。workflow は警告を出して `GITHUB_TOKEN` へフォールバックするので pull
-request は開く。ただし check が付かないため、required がある限りマージできない。その状態で開いて
-しまった pull request は、後から App を登録しても救済できない。イベントは head コミットに対して
-起こるもので、それが起きなかったという事実は変わらないからである。close して workflow に開き直させる。
+App が無い間も壊れない。workflow は警告を出して `GITHUB_TOKEN` へフォールバックする。このフォールバックには
+**Settings → Actions → General → Allow GitHub Actions to create and approve pull requests** が要り、個人の
+新しいリポジトリでは既定で無効になっている。有効なら pull request は開き、check は承認を待つ。動かすには、変更を確認してから、pull request のマージ欄で
+**Approve workflows to run** を選ぶ。その後も、workflow が更新するたびに承認が要る。App を登録しても、
+すでに待っている run は始まらないので、それは 1 回承認する。
 
 ### 文書をモデルの提供元へ送ってよいかを決める
 
@@ -447,7 +456,7 @@ grep -rl "setup-review" docs/adr/
 
 ## Phase 14: 依存ライセンス方針の決定
 
-依存ライセンススキャン（`make trivy-license` と [.github/workflows/trivy-fs.yaml](../../.github/workflows/trivy-fs.yaml) の `trivy-license` ジョブ）は**恒久的に報告専用**です。全依存のライセンスをジョブサマリと PR コメントへ列挙するだけで、ビルドを落とすことはありません。
+依存ライセンススキャン（`make trivy-license` と [.github/workflows/trivy-fs.yaml](../../.github/workflows/trivy-fs.yaml) の `trivy-fs` ジョブの中のライセンススキャン）は**恒久的に報告専用**です。全依存のライセンスを成果物 `trivy-license` に保存し、確認が要るものだけをジョブサマリと PR コメントへ列挙します。見つかったライセンスを理由にビルドを落とすことはありません。
 
 これは未完成のゲートではなく、**意図的な非選択**です。どのライセンスを許容するかは、このテンプレートを採用する組織が持つ法務判断です。配布されるバイナリでは失格となる copyleft が、バイナリが自社インフラの外へ出ないサービスでは全く問題にならないこともあり、答えは会社・製品・配布形態ごとに変わります。ここで閾値を決めることは、ある一社の法務スタンスを、これを基に作られる全プロジェクトへ焼き込むことになるため、テンプレートは棚卸しだけを提供し、判断は採用側に委ねます。
 
@@ -455,8 +464,8 @@ grep -rl "setup-review" docs/adr/
 
 1. 許容する集合を Trivy 自身の分類（`notice` / `unencumbered` / `permissive` / `reciprocal` / `restricted` / `forbidden` / `unknown`）で決め、**出荷物とビルド専用ツールに同じ基準を当てるか**を判断する。同じでなくてよい：本リポジトリで `notice` / `unencumbered` 以外に分類される依存は、出荷されないビルド専用の `docker/tools/` 由来です。
 2. Trivy の分類は出発点であり権威ではないものとして扱う。`BlueOak-1.0.0` は OSI 承認の permissive ライセンスでありながら `unknown` に落ちるため、この種のケースは分類任せにせず明示的に決める。
-3. [.makefiles/security/trivy.mk](../../.makefiles/security/trivy.mk) の `trivy-license-ci` へ閾値を追加し、`trivy-license` ジョブへ失敗させるステップを足す。パッケージ単位の例外は [.trivyignore.yaml](../../.trivyignore.yaml) へ記録する。
-4. [.github/workflows/README.md](../../.github/workflows/README.md) のトリガーマトリクスと [ADR-0093](../adr/0093-multi-layer-security-scanning.md) のライセンス行を更新する（いずれも現状「方針なし」と記載しています）。
+3. [.makefiles/security/trivy.mk](../../.makefiles/security/trivy.mk) の `trivy-license-ci` へ閾値を追加し、閾値を超えたら `trivy-fs` ジョブのライセンスの判定（出力 `trivy-license` と最後のステップ）が失敗になるようにする。パッケージ単位の例外は [.trivyignore.yaml](../../.trivyignore.yaml) へ記録する。
+4. [.github/workflows/README.md](../../.github/workflows/README.md) のトリガーマトリクスと [ADR-0097](../adr/0097-multi-layer-security-scanning.md) のライセンス行を更新する（いずれも現状「方針なし」と記載しています）。
 
 ## Phase 15: サンプルAPIの削除
 
@@ -466,7 +475,7 @@ AI駆動開発を活用する場合は、サンプルAPIを残しておくと、
 
 ### 削除手順
 
-自動コマンドを使用します。`scripts/setup/remove-sample-api/manifest.go`（削除がこのファイル自身を持って行くため、手順が成功した瞬間にリンクが切れる。だからリンクにせず名前だけ挙げる）に宣言されたサンプルAPI（`user` / `product` / `order`）を削除し、共有ファイル（DI 4 モジュール＋ `openapi.yaml`）の `sample-api` マーカーブロックを除去したうえで、再生成・整形・Lint まで実行します。
+自動コマンドを使用します。`scripts/setup/remove-sample-api/manifest.go`（削除がこのファイル自身を持って行くため、手順が成功した瞬間にリンクが切れる。だからリンクにせず名前だけ挙げる）に登録されたサンプルを削除し、共有ファイル（DI 4 モジュール＋ `openapi.yaml`）の `sample-api` マーカーブロックを除去したうえで、再生成・整形・Lint まで実行します。
 
 > 実行前に **DB コンテナが起動している必要があります** — コマンドは DB を作り直し、`pg_dump` でスキーマをダンプするため、DB が止まっていると失敗します。
 >
@@ -474,7 +483,7 @@ AI駆動開発を活用する場合は、サンプルAPIを残しておくと、
 
 ```bash
 # 0. DB コンテナを起動
-docker compose up -d database
+make infra-start
 
 # 削除内容のプレビュー（変更は行いません）
 DRY_RUN=1 make setup-remove-sample-api
@@ -486,9 +495,9 @@ make setup-remove-sample-api
 
 補足:
 
-- core の `idempotency_keys`（マイグレーション `000001`）と `outbox`（`000002` と `000020`）は**残します**。それ以外のマイグレーションは、`prefecture` を含めて所属するサンプルと一緒に消えます。
-- `gen-query` は、残ったマイグレーションから生成専用の DB を作ってダンプします。削除したテーブルは `models.gen.go` に戻りません。
-- 共有生成物（`*.gen.go` / `openapi.gen.yaml` など）は再生成で更新されます。Pages は公開対象のチェックアウトから DB レポートとポータルを生成します。コードグラフ（`graphify-out/**`）はサンプル撤去では更新されません。
+- core の表 `idempotency_keys`・`outbox`・`realtime_stream_sequences` のマイグレーションは**残します**。それ以外のマイグレーションは、`prefecture` を含めて所属するサンプルと一緒に消えます。`migration-check` は番号の抜けを通さないので、残したものは `000001` から抜けの無い番号に付け直します。古い番号を適用済みのデータベースは作り直しが必要で、local と test はこのコマンドが作り直します。
+- `gen-query` は、残ったマイグレーションから生成専用の DB を作って読みます。削除したテーブルは model と DAO（`internal/infrastructure/rdb/dao/gen/`）にも、スキーマのページ（`docs/db-schema/index.html`）にも戻りません。
+- 共有生成物（`*.gen.go` / `openapi.gen.yaml` など）は再生成で更新されます。Pages は公開対象のチェックアウトから、公開用の DB レポートとポータルを生成します。コードグラフ（`graphify-out/**`）はサンプル撤去では更新されません。
 - サンプルは複数のフルスタックドメインからなり、それぞれが `manifest.go` の 1 ブロックとして宣言されています。拡張したら該当ブロックへ新しいパスを追記し、共有ファイル内に混在するサンプル行を `// sample-api:begin` … `// sample-api:end`（行末なら `// sample-api:line`、mermaid フェンス内は `%%`、Markdown 散文は `<!-- -->`）で囲んでください。同じコマンドで自動的に削除対象に含まれます。
 
 ### 規則から例が消えるので、自分の例を置き直す
@@ -510,33 +519,6 @@ grep -rn "撤去後にこの箇所へ自分の例を置くための指針" docs/
 
 業務語彙には専用の家があります。[`docs/spec/glossary.md`](../spec/glossary.md) の用語表も同じ撤去で空に
 なりますが、埋め直すための規則はページに残ります。
-
-<details>
-<summary>手動手順（参考・現在は不要）</summary>
-
-1. [openapi.yaml](../../openapi/openapi.yaml) のサンプルAPI定義の削除
-    - `サンプルAPI用のパス` の下に書かれているPath定義を削除し、そのリンク先のyamlファイルも削除してください。
-    - `サンプルAPI用のパラメーター定義` の下に書かれているParameter定義を削除し、そのリンク先のyamlファイルも削除してください。
-    - `サンプルAPI用の型定義` の下に書かれているSchema定義を削除し、そのリンク先のyamlファイルも回帰的に削除してください。
-2. サンプルAPIのControllerとUsecaseの削除
-    1. `make gen-api` でコードを再生成して、サンプルAPIのControllerコードを削除してください。
-    2. サンプルAPIが参照している、Usecaseファイルとそのテストファイルを削除してください。
-        - mockファイルも削除してください。
-    3. [internal/integration](../../internal/integration) でエラーを起こしているファイルがあれば、そのファイルも削除してください。
-    4. サンプルAPIの生成コードがないことで影響を出しているハンドラファイルおよびテストファイルを削除してください。
-    5. この時、Infra層で参照エラー(QueryServiceやCommandServiceのインターフェースエラー)が出る場合は、これらのインターフェースからサンプルAPIで使っているファイルとそのテストコードを削除してください。
-3. サンプルAPIのInfraコードの削除
-    1. `make db-test-migrate-down` と `make db-local-migrate-down` を実行して、DBをクリーンな状態にする。
-    2. `dml` にある実行SQLを削除する。
-        - [database/dml/repository](../../database/dml/repository) の配下のディレクトリを削除してください。
-        - [database/dml/query_service](../../database/dml/query_service) の配下のディレクトリを削除してください。
-        - [database/dml/command_service](../../database/dml/command_service) の配下のディレクトリを削除してください。
-    3. `make gen-query` を実行して、SQLCのコードを再生成して、サンプル用のSQLCコードを削除する。
-    4. サンプル用のInfraコードがエラーになるので、そのコードとそのテストコードを削除する。
-4. サンプルAPIのドメインコードの削除。
-    - [internal/domain/](../../internal/domain) の配下のサンプルAPIで使っているコードとそのテストコードを削除してください。このディレクトリの配下のディレクトリはサンプルAPIのドメインコードのみなので、配下のディレクトリごと削除しても構いません。
-
-</details>
 
 ## Phase 16: 自分の ADR regime を決める
 
@@ -562,7 +544,7 @@ DAST のセットアップだけ済ませてあります。[`.github/workflows/z
 
 ## Phase 18: 資格情報を要するスキャナを残すかを決める
 
-ここには、このリポジトリだけでは供給できないものを必要とするスキャナが 2 つあります。1 つはベンダーのサービス用トークンを要求する [`sonarqube.yaml`](../../.github/workflows/sonarqube.yaml)、もう 1 つは GitHub Advanced Security を要する [`code-ql.yaml`](../../.github/workflows/code-ql.yaml) で、後者は public リポジトリでは無料、private では課金されます。このリポジトリは public なのでどちらも無料です。あなたのリポジトリは public とは限らず、支払う意思があるとも限りません。
+ここには、このリポジトリだけでは供給できないものを必要とするスキャナが 2 つあります。1 つはベンダーのサービス用トークンを要求する `sonarqube.yaml`、もう 1 つは GitHub Advanced Security を要する `code-ql.yaml` で、後者は public リポジトリでは無料、private では課金されます。このリポジトリは public なのでどちらも無料です。あなたのリポジトリは public とは限らず、支払う意思があるとも限りません。
 
 決めるまでの間、壊れるものはありません。どちらもスキャン前に必要なものが揃っているかを確認し、無ければ自分をスキップして実行を緑のまま残します — 資格情報の欠如はスキャン結果ではなくセットアップの未了だからです。同じ経路が fork からの pull request も覆います。fork にはリポジトリの secret が一切渡らないためです。
 
@@ -593,6 +575,8 @@ git revert <「CI: SonarQube Cloud のワークフローを撤去する」のコ
 ```
 
 この取り消しについて 2 点あります。README の行は製品ごとではなく最後の 1 コミットでまとめて外れます。2 製品が同じ表の隣り合う行を占めており、製品ごとに文書を編集すると最後の 1 つを除く全ての revert が衝突するためです — つまり復活させたスキャナは動きますが、文書には載らないままになります。もう 1 点、スキャナ間で共有される lockfile のエントリは、その最後の利用者を消したコミットが削除するため、revert すると未登録の参照で `make pin-actions-check` が赤くなることがあります。`make pin-actions-resolve` で戻り、どのエントリかは check が名指しします。
+
+復活させたスキャナをもう一度撤去するには、その revert を `git revert` してください。`make` ターゲットは当てにしないでください。スクリプトとターゲットは CodeQL のコミットで消えているため、SonarQube Cloud だけを復活させた木には在りません。
 
 ワークフローを消しても secret は消えません。`SONAR_TOKEN` はリポジトリ設定から自分で削除してください — 何にも使われていないトークンも、盗まれうるトークンであることに変わりはありません。
 

@@ -15,17 +15,22 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go-boilerplate/internal/apperror"
+	awskit "go-boilerplate/internal/infrastructure/awsclient/testkit"
 	s3adapter "go-boilerplate/internal/infrastructure/objectstorage/s3"
 	"go-boilerplate/internal/observability"
+	otelhttpclient "go-boilerplate/internal/observability/httpclient"
 	boundary "go-boilerplate/internal/usecase/boundary/objectstorage"
 	"go-boilerplate/pkg/xerrors"
 )
 
-const testBucket = "test-bucket"
+const (
+	testBucket      = "test-bucket"
+	nextPageElement = "<NextContinuationToken>tokenmark</NextContinuationToken>"
+	datedObject     = "<Contents><Key>products/keymark.png</Key><LastModified>2026-01-02T03:04:05Z</LastModified></Contents>"
+)
 
 // requestHeaders は、fake S3 が受け取った最後のリクエストヘッダを保持します。
-// gofakes3 は Cache-Control をオブジェクトの metadata へ保存しない（保存対象は X-Amz-* /
-// Content-Type / Content-Disposition / Content-Encoding のみ）ため、送出ヘッダ側で検証します。
+// gofakes3 がオブジェクトの metadata へ保存するヘッダは一部だけなので、送出したヘッダは受信側で検証します。
 type requestHeaders struct {
 	mu sync.Mutex
 	h  http.Header
@@ -78,12 +83,12 @@ func newFakeS3(t *testing.T) (*httptest.Server, gofakes3.Backend, *requestHeader
 func newStorage(t *testing.T, endpoint, bucket string) boundary.Storage {
 	t.Helper()
 
-	return newStorageWithOutbound(t, endpoint, bucket, observability.NewDisabledOutboundHTTPClient(true))
+	return newStorageWithOutbound(t, endpoint, bucket, otelhttpclient.NewDisabledOutboundHTTPClient(true))
 }
 
 // newStorageWithOutbound は、SSRF ガードの方針を指定して S3 実装を組み立てます。
 func newStorageWithOutbound(
-	t *testing.T, endpoint, bucket string, outbound *observability.OutboundHTTPClient,
+	t *testing.T, endpoint, bucket string, outbound *otelhttpclient.OutboundHTTPClient,
 ) boundary.Storage {
 	t.Helper()
 
@@ -121,14 +126,14 @@ func TestNew(t *testing.T) {
 			ts, _, _ := newFakeS3(t)
 
 			allowed := newStorageWithOutbound(
-				t, ts.URL, testBucket, observability.NewDisabledOutboundHTTPClient(true),
+				t, ts.URL, testBucket, otelhttpclient.NewDisabledOutboundHTTPClient(true),
 			)
 			_, allowedErr := allowed.Put(context.Background(), boundary.PutObject{
 				Key: "guard-allowed.txt", Body: []byte("x"), ContentType: "text/plain",
 			})
 
 			denied := newStorageWithOutbound(
-				t, ts.URL, testBucket, observability.NewDisabledOutboundHTTPClient(false),
+				t, ts.URL, testBucket, otelhttpclient.NewDisabledOutboundHTTPClient(false),
 			)
 			_, deniedErr := denied.Put(context.Background(), boundary.PutObject{
 				Key: "guard-denied.txt", Body: []byte("x"), ContentType: "text/plain",
@@ -293,6 +298,26 @@ func Test_storage_List(t *testing.T) {
 			assert.Empty(t, got.NextCursor)
 		})
 
+		t.Run("続きなしの応答に付いた続きの位置は無視し、最終ページとして返す", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := listFrom(t, "<IsTruncated>false</IsTruncated>"+nextPageElement+datedObject)
+
+			require.NoError(t, err)
+			assert.Equal(t, []string{"products/keymark.png"}, listedKeys(got))
+			assert.Empty(t, got.NextCursor)
+		})
+
+		t.Run("続きの有無も位置も無い応答は、最終ページとして返す", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := listFrom(t, datedObject)
+
+			require.NoError(t, err)
+			assert.Equal(t, []string{"products/keymark.png"}, listedKeys(got))
+			assert.Empty(t, got.NextCursor)
+		})
+
 		t.Run("対象が無ければ空を返す", func(t *testing.T) {
 			t.Parallel()
 
@@ -310,6 +335,80 @@ func Test_storage_List(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("更新時刻の無いオブジェクトが混じれば、ページごと失敗にする", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := listFrom(t, "<IsTruncated>true</IsTruncated>"+nextPageElement+datedObject+
+				"<Contents><Key>products/keymark-2.png</Key></Contents>")
+
+			assertListRejected(t, got, err)
+		})
+
+		t.Run("更新時刻がゼロ値のオブジェクトが混じれば、ページごと失敗にする", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := listFrom(t, "<IsTruncated>false</IsTruncated>"+datedObject+
+				"<Contents><Key>products/keymark-2.png</Key><LastModified>0001-01-01T00:00:00Z</LastModified></Contents>")
+
+			assertListRejected(t, got, err)
+		})
+
+		t.Run("続きがあるのに位置が無ければ失敗にする", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := listFrom(t, "<IsTruncated>true</IsTruncated>"+datedObject)
+
+			assertListRejected(t, got, err)
+		})
+
+		t.Run("続きがあるのに位置が空なら失敗にする", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := listFrom(t, "<IsTruncated>true</IsTruncated><NextContinuationToken></NextContinuationToken>"+datedObject)
+
+			assertListRejected(t, got, err)
+		})
+
+		t.Run("続きの有無が無いのに位置があれば失敗にする", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := listFrom(t, nextPageElement+datedObject)
+
+			assertListRejected(t, got, err)
+		})
+
+		t.Run("続きの有無が無いのに空の位置があれば失敗にする", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := listFrom(t, "<NextContinuationToken></NextContinuationToken>"+datedObject)
+
+			assertListRejected(t, got, err)
+		})
+
+		t.Run("続きの有無が空なら失敗にする", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := listFrom(t, "<IsTruncated></IsTruncated>"+datedObject)
+
+			assertListRejected(t, got, err)
+		})
+
+		t.Run("接続に失敗しても、接頭辞とカーソルをエラーの文に残さない", func(t *testing.T) {
+			t.Parallel()
+
+			ts, _, _ := newFakeS3(t)
+			s := newStorageWithOutbound(t, ts.URL, testBucket, otelhttpclient.NewDisabledOutboundHTTPClient(false))
+
+			_, err := s.List(context.Background(), boundary.ListQuery{Prefix: "prefixmark", Cursor: "cursormark"})
+
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			assert.Contains(t, err.Error(), "S3 ListObjectsV2: request sending")
+			assert.NotContains(t, err.Error(), ts.URL)
+			assert.NotContains(t, err.Error(), "prefixmark")
+			assert.NotContains(t, err.Error(), "cursormark")
+			assert.NotContains(t, err.Error(), "continuation-token")
+		})
+
 		t.Run("存在しないバケットの列挙は ErrUnavailable へ正規化する", func(t *testing.T) {
 			t.Parallel()
 
@@ -320,6 +419,36 @@ func Test_storage_List(t *testing.T) {
 
 			require.Error(t, err)
 			assert.True(t, xerrors.Is(err, apperror.ErrUnavailable))
+		})
+	})
+}
+
+func TestErrorTextContract(t *testing.T) {
+	t.Parallel()
+
+	awskit.CheckErrorText(t, awskit.RESTErrorBody, func(t *testing.T, endpoint string) error {
+		t.Helper()
+		_, err := newStorage(t, endpoint, testBucket).List(t.Context(), boundary.ListQuery{})
+		return err
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("保存と削除も、サービスが返した説明の文を残さない", func(t *testing.T) {
+			t.Parallel()
+
+			s := newStorage(t, awskit.NewServer(t, awskit.ErrorResponse(awskit.RESTErrorBody)).URL, testBucket)
+
+			_, putErr := s.Put(t.Context(), boundary.PutObject{Key: "a.txt", Body: []byte("x"), ContentType: "text/plain"})
+			deleteErr := s.Delete(t.Context(), []string{"a.txt"})
+
+			require.ErrorIs(t, putErr, apperror.ErrUnavailable)
+			assert.Contains(t, putErr.Error(), "S3 PutObject: http status 403, code AccessDenied, request id request-1")
+			assert.NotContains(t, putErr.Error(), awskit.Mark)
+			require.ErrorIs(t, deleteErr, apperror.ErrUnavailable)
+			assert.Contains(t, deleteErr.Error(), "S3 DeleteObjects: http status 403, code AccessDenied, request id request-1")
+			assert.NotContains(t, deleteErr.Error(), awskit.Mark)
 		})
 	})
 }
@@ -347,8 +476,6 @@ func Test_storage_Delete(t *testing.T) {
 		t.Run("存在しないキーの削除は成功として扱い再実行しても結果が変わらない", func(t *testing.T) {
 			t.Parallel()
 
-			// 冪等性はこのジョブの再実行安全性そのもの。存在しないキーで失敗すると、
-			// 一度回収された孤児が次回以降ジョブ全体を落とすようになる。
 			ts, _, _ := newFakeS3(t)
 			s := newStorage(t, ts.URL, testBucket)
 			putObjects(t, s, "products/a.png")
@@ -394,15 +521,26 @@ func Test_storage_Delete(t *testing.T) {
 		t.Run("一部のキーだけ削除に失敗した応答は ErrUnavailable として扱う", func(t *testing.T) {
 			t.Parallel()
 
-			// S3 はキー単位の失敗を呼び出しエラーではなく応答本文で返す。これを成功として扱うと、
-			// 消えていないオブジェクトを消えたものとして数え、回収ジョブが以後その孤児を報告しなくなる。
-			ts := newPartialDeleteFailureS3(t)
+			ts := newPartialDeleteFailureS3(t, "AccessDenied")
 			s := newStorage(t, ts.URL, testBucket)
 
 			err := s.Delete(context.Background(), []string{"products/ok.png", "products/ng.png"})
 
-			require.Error(t, err)
-			assert.True(t, xerrors.Is(err, apperror.ErrUnavailable))
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			assert.Contains(t, err.Error(), "failed for 1 keys: code AccessDenied")
+			assert.NotContains(t, err.Error(), awskit.Mark)
+		})
+
+		t.Run("キー単位の失敗のコードが形に合わなければ、invalid にする", func(t *testing.T) {
+			t.Parallel()
+
+			s := newStorage(t, newPartialDeleteFailureS3(t, awskit.Mark+" text").URL, testBucket)
+
+			err := s.Delete(context.Background(), []string{"products/ng.png"})
+
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			assert.Contains(t, err.Error(), "failed for 1 keys: code invalid")
+			assert.NotContains(t, err.Error(), awskit.Mark)
 		})
 	})
 }
@@ -410,12 +548,12 @@ func Test_storage_Delete(t *testing.T) {
 // newPartialDeleteFailureS3 は、DeleteObjects に対してキー単位の失敗を含む応答を返す
 // テスト専用の S3 サーバを起動します。gofakes3 のインメモリ実装は部分失敗を作れないため、
 // 応答本文を直接組み立てます。
-func newPartialDeleteFailureS3(t *testing.T) *httptest.Server {
+func newPartialDeleteFailureS3(t *testing.T, code string) *httptest.Server {
 	t.Helper()
 
-	const body = `<?xml version="1.0" encoding="UTF-8"?>` +
+	body := `<?xml version="1.0" encoding="UTF-8"?>` +
 		`<DeleteResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">` +
-		`<Error><Key>products/ng.png</Key><Code>AccessDenied</Code><Message>Access Denied</Message></Error>` +
+		`<Error><Key>products/ng.png</Key><Code>` + code + `</Code><Message>` + awskit.Mark + `</Message></Error>` +
 		`</DeleteResult>`
 
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -448,6 +586,28 @@ func listedKeys(r boundary.ListResult) []string {
 		keys = append(keys, o.Key)
 	}
 	return keys
+}
+
+// listFrom は、ListObjectsV2 の結果の中身が elements である応答を返すサーバーに対して列挙します。
+func listFrom(t *testing.T, elements string) (boundary.ListResult, error) {
+	t.Helper()
+
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "<ListBucketResult>"+elements+"</ListBucketResult>")
+	}))
+	t.Cleanup(ts.Close)
+
+	return newStorage(t, ts.URL, testBucket).List(t.Context(), boundary.ListQuery{Prefix: "products/"})
+}
+
+// assertListRejected は、列挙が結果を返さずに失敗し、エラーの文に応答のキーと位置が残らないことを確かめます。
+func assertListRejected(t *testing.T, got boundary.ListResult, err error) {
+	t.Helper()
+
+	require.ErrorIs(t, err, apperror.ErrUnavailable)
+	assert.Equal(t, boundary.ListResult{}, got)
+	assert.NotContains(t, err.Error(), "keymark")
+	assert.NotContains(t, err.Error(), "tokenmark")
 }
 
 // readAll は、io.Reader を最後まで読み切って返すテストヘルパーです。

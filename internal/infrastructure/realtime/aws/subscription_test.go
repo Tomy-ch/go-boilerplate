@@ -6,8 +6,10 @@ import (
 
 	awssdk "github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/sns"
+	snstypes "github.com/aws/aws-sdk-go-v2/service/sns/types"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
 	sqstypes "github.com/aws/aws-sdk-go-v2/service/sqs/types"
+	"github.com/aws/smithy-go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	gomock "go.uber.org/mock/gomock"
@@ -24,6 +26,8 @@ const (
 	testQueueURL = "http://localhost:4100/000000000000/realtime-test-inst-1"
 	testQueueARN = "arn:aws:sqs:us-east-1:000000000000:realtime-test-inst-1"
 	testSubARN   = testTopicARN + ":sub-1"
+	// testOldSubARN は、作り直す前の購読です。
+	testOldSubARN = testTopicARN + ":sub-0"
 )
 
 var (
@@ -60,9 +64,80 @@ func attributesBuilderMock(t *testing.T, attrs map[string]string, err error) Att
 	return m
 }
 
-// expectProvision は、Provision が成功する呼び出し列を期待します。
-func expectProvision(m subscriptionMocks) {
-	m.sqs.EXPECT().CreateQueue(gomock.Any(), gomock.AssignableToTypeOf(&sqs.CreateQueueInput{})).
+// expectRawDeliveryFailure は、購読までは成功し、RawMessageDelivery の設定だけが失敗する呼び出し列を期待し、queue の作成を返します。
+func expectRawDeliveryFailure(m subscriptionMocks) *gomock.Call {
+	create := m.sqs.EXPECT().CreateQueue(gomock.Any(), gomock.Any()).Return(&sqs.CreateQueueOutput{QueueUrl: awssdk.String(testQueueURL)}, nil)
+	m.sqs.EXPECT().GetQueueAttributes(gomock.Any(), gomock.Any()).
+		Return(&sqs.GetQueueAttributesOutput{Attributes: map[string]string{"QueueArn": testQueueARN}}, nil)
+	m.sqs.EXPECT().SetQueueAttributes(gomock.Any(), gomock.Any()).Return(&sqs.SetQueueAttributesOutput{}, nil)
+	m.sns.EXPECT().Subscribe(gomock.Any(), gomock.Any()).Return(&sns.SubscribeOutput{SubscriptionArn: awssdk.String(testSubARN)}, nil)
+	m.sns.EXPECT().SetSubscriptionAttributes(gomock.Any(), gomock.Any()).Return(nil, errSubstrate)
+
+	return create
+}
+
+// failRecreation は、一度準備できた受信先が消え、作り直しも途中で失敗した状態を作ります。
+// unsubscribeErr と deleteErr は、その巻き戻しの結果です。
+func failRecreation(t *testing.T, unsubscribeErr, deleteErr error) (*subscription, subscriptionMocks) {
+	t.Helper()
+
+	s, m := newSubscription(t)
+	expectProvision(m)
+	require.NoError(t, s.Provision(t.Context(), "inst-1"))
+	s.subscriptionARN = testOldSubARN
+	require.ErrorIs(t, s.classifyReceivingEnd(&sqstypes.QueueDoesNotExist{}, "receive notifications"), rt.ErrReceivingEndGone)
+
+	expectRawDeliveryFailure(m).After(
+		m.sns.EXPECT().Unsubscribe(gomock.Any(), &sns.UnsubscribeInput{SubscriptionArn: awssdk.String(testOldSubARN)}).
+			Return(&sns.UnsubscribeOutput{}, nil),
+	)
+	expectUnsubscribe(m, unsubscribeErr)
+	m.sqs.EXPECT().DeleteQueue(gomock.Any(), gomock.Any()).Return(&sqs.DeleteQueueOutput{}, deleteErr)
+	require.ErrorIs(t, s.Provision(t.Context(), "inst-1"), errSubstrate)
+
+	return s, m
+}
+
+// requireNotReady は、Receive と Delete が受信先を使えないと報告することを確かめます。
+func requireNotReady(t *testing.T, s *subscription) {
+	t.Helper()
+
+	_, err := s.Receive(t.Context(), 1)
+	require.ErrorIs(t, err, rt.ErrReceivingEndGone)
+	require.ErrorIs(t, s.Delete(t.Context(), rt.Notification{Receipt: "r"}), rt.ErrReceivingEndGone)
+}
+
+// requireRecovery は、受信先が使えないと報告し、次の Provision で同じ queue からの受信を再開することを確かめます。
+// before は、作り直しより先に済むべき呼び出しです。
+func requireRecovery(t *testing.T, s *subscription, m subscriptionMocks, before ...*gomock.Call) {
+	t.Helper()
+
+	requireNotReady(t, s)
+
+	create := expectProvision(m)
+	for _, c := range before {
+		create.After(c)
+	}
+	require.NoError(t, s.Provision(t.Context(), "inst-1"))
+
+	m.sqs.EXPECT().ReceiveMessage(gomock.Any(), gomock.Any()).
+		DoAndReturn(func(_ any, in *sqs.ReceiveMessageInput, _ ...func(*sqs.Options)) (*sqs.ReceiveMessageOutput, error) {
+			assert.Equal(t, testQueueURL, awssdk.ToString(in.QueueUrl))
+
+			return &sqs.ReceiveMessageOutput{}, nil
+		})
+	_, err := s.Receive(t.Context(), 1)
+	require.NoError(t, err)
+}
+
+func expectUnsubscribe(m subscriptionMocks, err error) *gomock.Call {
+	return m.sns.EXPECT().Unsubscribe(gomock.Any(), &sns.UnsubscribeInput{SubscriptionArn: awssdk.String(testSubARN)}).
+		Return(&sns.UnsubscribeOutput{}, err)
+}
+
+// expectProvision は、Provision が成功する呼び出し列を期待し、queue の作成を返します。
+func expectProvision(m subscriptionMocks) *gomock.Call {
+	create := m.sqs.EXPECT().CreateQueue(gomock.Any(), gomock.AssignableToTypeOf(&sqs.CreateQueueInput{})).
 		DoAndReturn(func(_ any, in *sqs.CreateQueueInput, _ ...func(*sqs.Options)) (*sqs.CreateQueueOutput, error) {
 			return &sqs.CreateQueueOutput{
 				QueueUrl: awssdk.String("http://localhost:4100/000000000000/" + awssdk.ToString(in.QueueName)),
@@ -77,6 +152,8 @@ func expectProvision(m subscriptionMocks) {
 	m.sns.EXPECT().
 		SetSubscriptionAttributes(gomock.Any(), gomock.Any()).
 		Return(&sns.SetSubscriptionAttributesOutput{}, nil)
+
+	return create
 }
 
 func TestNewInstanceSubscription(t *testing.T) {
@@ -115,6 +192,13 @@ func TestQueueName(t *testing.T) {
 			t.Parallel()
 
 			_, err := QueueName(strings.Repeat("p", 44), rt.InstanceID(strings.Repeat("i", 36)))
+			require.ErrorIs(t, err, ErrInvalidQueueName)
+		})
+
+		t.Run("空の識別子は ErrInvalidQueueName", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := QueueName("realtime-local", "")
 			require.ErrorIs(t, err, ErrInvalidQueueName)
 		})
 
@@ -188,6 +272,50 @@ func Test_subscription_Provision(t *testing.T) {
 			require.NoError(t, s.Provision(t.Context(), "inst-1"))
 		})
 
+		t.Run("作り直しの巻き戻しがすべて成功した後は、次の Provision で受信を再開する", func(t *testing.T) {
+			t.Parallel()
+
+			s, m := failRecreation(t, nil, nil)
+
+			requireRecovery(t, s, m)
+		})
+
+		t.Run("作り直しの巻き戻しで解除だけ失敗した後は、解除してから作り直す", func(t *testing.T) {
+			t.Parallel()
+
+			s, m := failRecreation(t, errRollback, nil)
+
+			requireRecovery(t, s, m, expectUnsubscribe(m, nil))
+		})
+
+		t.Run("作り直しの巻き戻しで queue の削除だけ失敗した後は、空の queue を読み続けずに作り直す", func(t *testing.T) {
+			t.Parallel()
+
+			s, m := failRecreation(t, nil, errRollback)
+
+			requireRecovery(t, s, m)
+		})
+
+		t.Run("作り直しの巻き戻しが両方失敗した後は、解除してから作り直す", func(t *testing.T) {
+			t.Parallel()
+
+			s, m := failRecreation(t, errRollback, errRollback)
+
+			requireRecovery(t, s, m, expectUnsubscribe(m, nil))
+		})
+
+		t.Run("最初の Provision が途中で失敗しても、同じ instance でやり直せる", func(t *testing.T) {
+			t.Parallel()
+
+			s, m := newSubscription(t)
+			expectRawDeliveryFailure(m)
+			m.sns.EXPECT().Unsubscribe(gomock.Any(), gomock.Any()).Return(nil, errRollback)
+			m.sqs.EXPECT().DeleteQueue(gomock.Any(), gomock.Any()).Return(&sqs.DeleteQueueOutput{}, nil)
+			require.ErrorIs(t, s.Provision(t.Context(), "inst-1"), errSubstrate)
+
+			requireRecovery(t, s, m, expectUnsubscribe(m, nil))
+		})
+
 		t.Run("属性が空なら SetQueueAttributes を呼ばない", func(t *testing.T) {
 			t.Parallel()
 
@@ -227,6 +355,35 @@ func Test_subscription_Provision(t *testing.T) {
 
 			s, _ := newSubscription(t)
 			require.ErrorIs(t, s.Provision(t.Context(), "bad.id"), ErrInvalidQueueName)
+			require.NoError(t, s.Teardown(t.Context()), "何も作っていないので、残骸の疑いは無い")
+		})
+
+		t.Run("残った購読を解除できない間は作り直さずに失敗を返し、解除できれば作り直す", func(t *testing.T) {
+			t.Parallel()
+
+			s, m := failRecreation(t, errRollback, nil)
+			expectUnsubscribe(m, errRollback)
+			require.ErrorIs(t, s.Provision(t.Context(), "inst-1"), errRollback)
+
+			requireRecovery(t, s, m, expectUnsubscribe(m, &snstypes.NotFoundException{}))
+		})
+
+		t.Run("受信先が残っている間は、別の instance で呼ぶと ErrConflict", func(t *testing.T) {
+			t.Parallel()
+
+			s, _ := failRecreation(t, nil, errRollback)
+
+			require.ErrorIs(t, s.Provision(t.Context(), "inst-2"), apperror.ErrConflict)
+		})
+
+		t.Run("作成の結果が分からない間は、別の instance で呼ぶと ErrConflict", func(t *testing.T) {
+			t.Parallel()
+
+			s, m := newSubscription(t)
+			m.sqs.EXPECT().CreateQueue(gomock.Any(), gomock.Any()).Return(nil, errSubstrate)
+			require.ErrorIs(t, s.Provision(t.Context(), "inst-1"), errSubstrate)
+
+			require.ErrorIs(t, s.Provision(t.Context(), "inst-2"), apperror.ErrConflict)
 		})
 
 		t.Run("queue 作成の失敗は ErrUnavailable で、片付ける resource は無い", func(t *testing.T) {
@@ -496,6 +653,41 @@ func Test_subscription_Teardown(t *testing.T) {
 			assert.Empty(t, s.subscriptionARN)
 			assert.Empty(t, s.queueURL)
 			assert.Empty(t, s.instanceID)
+			requireNotReady(t, s)
+		})
+
+		t.Run("queue が外から消された後でも、購読を解除する", func(t *testing.T) {
+			t.Parallel()
+
+			s, m := newSubscription(t)
+			expectProvision(m)
+			require.NoError(t, s.Provision(t.Context(), "inst-1"))
+			require.ErrorIs(t, s.classifyReceivingEnd(&sqstypes.QueueDoesNotExist{}, "receive notifications"), rt.ErrReceivingEndGone)
+			expectUnsubscribe(m, nil)
+
+			require.NoError(t, s.Teardown(t.Context()))
+		})
+
+		t.Run("結果が分からない失敗の後に Provision が成功していれば、片付けて成功を返す", func(t *testing.T) {
+			t.Parallel()
+
+			s, m := newSubscription(t)
+			m.sqs.EXPECT().CreateQueue(gomock.Any(), gomock.Any()).Return(nil, errSubstrate)
+			require.ErrorIs(t, s.Provision(t.Context(), "inst-1"), errSubstrate)
+			expectProvision(m)
+			require.NoError(t, s.Provision(t.Context(), "inst-1"))
+			m.sns.EXPECT().Unsubscribe(gomock.Any(), gomock.Any()).Return(&sns.UnsubscribeOutput{}, nil)
+			m.sqs.EXPECT().DeleteQueue(gomock.Any(), gomock.Any()).Return(&sqs.DeleteQueueOutput{}, nil)
+
+			require.NoError(t, s.Teardown(t.Context()))
+		})
+
+		t.Run("作成の結果が分かっている失敗なら、片付けた後は成功を返す", func(t *testing.T) {
+			t.Parallel()
+
+			s, _ := failRecreation(t, nil, nil)
+
+			require.NoError(t, s.Teardown(t.Context()))
 		})
 
 		t.Run("未 provision なら何もしない", func(t *testing.T) {
@@ -508,6 +700,52 @@ func Test_subscription_Teardown(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("queue 作成の結果が分からなければ、片付ける相手が無くても失敗を返す", func(t *testing.T) {
+			t.Parallel()
+
+			s, m := newSubscription(t)
+			m.sqs.EXPECT().CreateQueue(gomock.Any(), gomock.Any()).Return(nil, errSubstrate)
+			require.ErrorIs(t, s.Provision(t.Context(), "inst-1"), errSubstrate)
+
+			require.ErrorIs(t, s.Teardown(t.Context()), errLeftoverUnconfirmed)
+		})
+
+		t.Run("購読の結果が分からなければ、queue を消せていても失敗を返す", func(t *testing.T) {
+			t.Parallel()
+
+			s, m := newSubscription(t)
+			m.sqs.EXPECT().CreateQueue(gomock.Any(), gomock.Any()).Return(&sqs.CreateQueueOutput{QueueUrl: awssdk.String(testQueueURL)}, nil)
+			m.sqs.EXPECT().GetQueueAttributes(gomock.Any(), gomock.Any()).
+				Return(&sqs.GetQueueAttributesOutput{Attributes: map[string]string{"QueueArn": testQueueARN}}, nil)
+			m.sqs.EXPECT().SetQueueAttributes(gomock.Any(), gomock.Any()).Return(&sqs.SetQueueAttributesOutput{}, nil)
+			m.sns.EXPECT().Subscribe(gomock.Any(), gomock.Any()).Return(nil, errSubstrate)
+			m.sqs.EXPECT().DeleteQueue(gomock.Any(), gomock.Any()).Return(&sqs.DeleteQueueOutput{}, nil)
+			require.ErrorIs(t, s.Provision(t.Context(), "inst-1"), errSubstrate)
+
+			require.ErrorIs(t, s.Teardown(t.Context()), errLeftoverUnconfirmed)
+		})
+
+		t.Run("結果が分からない作り直しの後、別の失敗を挟んで停止しても、両方の失敗を返す", func(t *testing.T) {
+			t.Parallel()
+
+			s, m := newSubscription(t)
+			expectProvision(m)
+			require.NoError(t, s.Provision(t.Context(), "inst-1"))
+			s.invalidate()
+			expectUnsubscribe(m, nil)
+			m.sqs.EXPECT().CreateQueue(gomock.Any(), gomock.Any()).Return(nil, errSubstrate)
+			require.ErrorIs(t, s.Provision(t.Context(), "inst-1"), errSubstrate)
+
+			expectRawDeliveryFailure(m)
+			expectUnsubscribe(m, nil)
+			m.sqs.EXPECT().DeleteQueue(gomock.Any(), gomock.Any()).Return(nil, errRollback).Times(2)
+			require.ErrorIs(t, s.Provision(t.Context(), "inst-1"), errSubstrate)
+
+			err := s.Teardown(t.Context())
+			require.ErrorIs(t, err, errLeftoverUnconfirmed)
+			require.ErrorIs(t, err, errRollback)
+		})
 
 		t.Run("unsubscribe が失敗しても queue 削除は試み、失敗をまとめて返す", func(t *testing.T) {
 			t.Parallel()
@@ -535,6 +773,10 @@ func Test_subscription_currentQueueURL(t *testing.T) {
 	require.ErrorIs(t, err, rt.ErrReceivingEndGone)
 
 	s.queueURL = testQueueURL
+	_, err = s.currentQueueURL()
+	require.ErrorIs(t, err, rt.ErrReceivingEndGone, "準備が終わっていない queue は渡さない")
+
+	s.ready = true
 	url, err := s.currentQueueURL()
 	require.NoError(t, err)
 	assert.Equal(t, testQueueURL, url)
@@ -586,6 +828,19 @@ func Test_subscription_provision(t *testing.T) {
 			m.sns.EXPECT().Subscribe(gomock.Any(), gomock.Any()).Return(&sns.SubscribeOutput{}, nil)
 
 			require.ErrorIs(t, s.provision(t.Context(), "realtime-test-inst-1"), apperror.ErrUnavailable)
+			assert.True(t, s.unconfirmed)
+		})
+
+		t.Run("queue の作成が空の URL を返せば ErrUnavailable で、覚えている URL は上書きしない", func(t *testing.T) {
+			t.Parallel()
+
+			s, m := newSubscription(t)
+			s.queueURL = testQueueURL
+			m.sqs.EXPECT().CreateQueue(gomock.Any(), gomock.Any()).Return(&sqs.CreateQueueOutput{}, nil)
+
+			require.ErrorIs(t, s.provision(t.Context(), "realtime-test-inst-1"), apperror.ErrUnavailable)
+			assert.True(t, s.unconfirmed)
+			assert.Equal(t, testQueueURL, s.queueURL)
 		})
 	})
 }
@@ -632,6 +887,73 @@ func Test_subscription_teardown(t *testing.T) {
 	})
 }
 
+func Test_subscription_unsubscribe(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("購読が無ければ substrate を叩かない", func(t *testing.T) {
+			t.Parallel()
+
+			s, _ := newSubscription(t)
+			require.NoError(t, s.unsubscribe(t.Context()))
+		})
+
+		t.Run("既に無い購読は、解除できたものとして扱う", func(t *testing.T) {
+			t.Parallel()
+
+			s, m := newSubscription(t)
+			s.subscriptionARN = testSubARN
+			m.sns.EXPECT().Unsubscribe(gomock.Any(), gomock.Any()).Return(nil, &snstypes.NotFoundException{})
+
+			require.NoError(t, s.unsubscribe(t.Context()))
+			assert.Empty(t, s.subscriptionARN)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("解除に失敗すれば ARN を残して ErrUnavailable", func(t *testing.T) {
+			t.Parallel()
+
+			s, m := newSubscription(t)
+			s.subscriptionARN = testSubARN
+			m.sns.EXPECT().Unsubscribe(gomock.Any(), gomock.Any()).Return(nil, errSubstrate)
+
+			require.ErrorIs(t, s.unsubscribe(t.Context()), apperror.ErrUnavailable)
+			assert.Equal(t, testSubARN, s.subscriptionARN)
+		})
+	})
+}
+
+func Test_subscriptionGone(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("型付きの NotFoundException は、既に無いと判定する", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, subscriptionGone(&snstypes.NotFoundException{}))
+		})
+
+		t.Run("GoAWS のエラーコードは、既に無いと判定する", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, subscriptionGone(&smithy.GenericAPIError{Code: "AWS.SimpleNotificationService.NonExistentSubscription"}))
+		})
+
+		t.Run("ほかのエラーコードは、既に無いと判定しない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, subscriptionGone(&smithy.GenericAPIError{Code: "AuthorizationError"}))
+		})
+	})
+}
+
 func Test_subscription_classifyReceivingEnd(t *testing.T) {
 	t.Parallel()
 
@@ -647,9 +969,7 @@ func Test_subscription_classifyReceivingEnd(t *testing.T) {
 
 			err := s.classifyReceivingEnd(&sqstypes.QueueDoesNotExist{}, "receive notifications")
 			require.ErrorIs(t, err, rt.ErrReceivingEndGone)
-			// Provision は subscription の ARN が残っていると早期に返るため、捨てられていないと作り直せない。
 			assert.Empty(t, s.queueURL)
-			assert.Empty(t, s.subscriptionARN)
 		})
 
 		t.Run("受信先の消失でない失敗ではキャッシュを残す", func(t *testing.T) {
@@ -673,7 +993,7 @@ func Test_subscription_invalidate(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("受信先の識別子だけを捨て、作り直す相手は覚えている", func(t *testing.T) {
+		t.Run("queue の識別子と準備完了を取り消し、購読の識別子は残す", func(t *testing.T) {
 			t.Parallel()
 
 			s, m := newSubscription(t)
@@ -684,8 +1004,8 @@ func Test_subscription_invalidate(t *testing.T) {
 
 			assert.Empty(t, s.queueURL)
 			assert.Empty(t, s.queueARN)
-			assert.Empty(t, s.subscriptionARN)
-			assert.Equal(t, rt.InstanceID("inst-1"), s.instanceID)
+			assert.Equal(t, testSubARN, s.subscriptionARN)
+			assert.False(t, s.ready)
 		})
 	})
 }

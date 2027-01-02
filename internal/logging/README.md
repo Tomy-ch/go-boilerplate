@@ -30,7 +30,7 @@ type Logger interface {
 
 Each output method takes a `context.Context` and auto-injects `trace_id` / `span_id` extracted from it. Where no request-scoped span exists (DI startup, fx events, CLI bootstrap), pass `context.Background()`; injection is simply skipped. Callers never pass `trace_id` / `span_id` as explicit fields.
 
-`Named` returns a child logger with the given name appended, and `CallerSkip` returns a logger whose caller reporting skips the given number of stack frames (useful when logging through a wrapper). `CallerSkip` **adds to** the existing skip count rather than setting it, so calling it again on an already-skipped logger stacks. Conversion of `*Field` to `zap.Field` is done internally by the unexported `convertFields` and is not part of the public interface.
+`Named` returns a child logger with the given name appended, and `CallerSkip` returns a logger whose caller reporting skips the given number of stack frames (useful when logging through a wrapper). By default the caller is the line that called the output method; pass only the number of your own wrapper frames, not the `Logger`'s own frame. An automatic stack trace starts from the same frame. `CallerSkip` **adds to** the existing skip count rather than setting it, so calling it again on an already-skipped logger stacks. Conversion of `*Field` to `zap.Field` is done internally by the unexported `convertFields` and is not part of the public interface.
 
 This design provides:
 
@@ -81,7 +81,14 @@ logger = logging.WithCore(logger, extraCore)
 If `core` is `nil`, the original `Logger` is returned unchanged; if the passed `Logger`
 is not this package's concrete `*logger` (e.g. a test fake), it is returned as-is.
 
-This is the connection point for OpenTelemetry log export: `internal/observability`
+A `Logger` with an additional core also passes the `ctx` of each log call, as a field, to the
+cores that write the entry. The JSON and console encoders ignore that field, so their output does
+not change, but a core that reads the fields directly can see the values in the `ctx`. The
+`otelzap` core uses it to fill the standard trace fields of the OTLP record (trace ID, span ID,
+trace flags). It takes precedence over a context passed through `Any`, unless it is `nil`; if it
+has no span, those fields stay empty.
+
+This is the connection point for OpenTelemetry log export: `internal/observability/provider`
 provides `NewLogCore`, which returns an `otelzap` core bridging zap logs to OTLP when
 log export is enabled (and `nil` otherwise). `provideLogger` in
 `internal/di/module/logging.go` wires the two together via `WithCore`.
@@ -253,6 +260,14 @@ logger, observed := logging.NewObservedTestLogger(t)
 loggerWithCaller, observed := logging.NewObservedTestLoggerWithCaller(t)
 ```
 
+To compare the encoded output itself (key order, duplicates, number notation), write JSON to a buffer
+with a fixed clock and render it one field per line:
+
+```go
+logger, output := logging.NewJSONTestLogger(t, logging.LevelInfo(), logging.LevelError(), nil, at)
+rendered := logging.RenderJSONLog(t, output())
+```
+
 Test instance for LogFieldBuilder
 
 ```go
@@ -372,9 +387,9 @@ If necessary, apply **masking processing**.
 
 ## Test Strategy
 
-Logging is a sealed layer — everything else depends on it and nothing here may leak zap into a caller — so its tests verify the *structured* output, never a formatted line.
+Logging is a sealed layer — everything else depends on it and nothing here may leak zap into a caller — so its tests verify the *structured* output. Encoded output is compared only where the encoding itself is the contract.
 
-- **Assert fields, not strings** — drive the subject through `NewObservedTestLogger` and assert on the observed entry's message and `ContextMap()` keys/values. Matching a rendered log line couples the test to the encoder and passes even when a key is wrong.
+- **Assert fields, not strings** — drive the subject through `NewObservedTestLogger` and assert on the observed entry's message and `ContextMap()` keys/values. Matching a rendered log line couples the test to the encoder and passes even when a key is wrong. Three checks go further, because `ContextMap()` cannot see what they pin: the constructor tests compare the `zap.Field` handed to a core; the output contract tests compare the rendered JSON (order, duplicate keys, number format; caller line numbers masked) against `testdata/*.golden`; and the `WithCore` tests compare the JSON and console text with and without the extra core.
 - **One `TestXxx` per `Field` constructor** — `String` / `Strings` / `Int` / `Int64` / `Float64` / `Bool` / `Time` / `DurationMs` / `Error` / `Stacktrace` / `Any` each get their own test asserting the produced key **and** the value type. These are the primitives every other layer's log assertions rest on.
 - **Builders emit the documented key set** — `LogFieldBuilder`'s HTTP request / response and SQL builders are asserted against the key constants, so renaming a key without updating consumers fails here rather than silently changing a dashboard query.
 - **Level gating** — a message below the configured level produces no entry; assert the absence, not just the presence at higher levels.

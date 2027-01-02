@@ -2,9 +2,11 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"go-boilerplate/pkg/xerrors"
@@ -13,18 +15,22 @@ import (
 const (
 	sampleMakeTarget = "setup-remove-sample-api"
 
-	// 生成物とテストは除く。CI は、撤去した後にすべてを作り直すわけではない。
-	danglingPattern = "usercount|userpurge|productimagegc|withdrawalarchive|user_roles|prefecture|inquiry"
-	danglingExclude = `_test\.go|\.gen\.go`
-
-	// git status --porcelain の、パスの前にある状態の欄の長さ。
-	statusWidth = 3
+	ownDeletionNote = "（登録外の削除には、撤去の後に自分で消したファイルも含まれ得ます）"
 
 	blank = `\s\v\p{Zs}\x{2028}\x{2029}\x{FEFF}`
 )
 
 var (
-	errSnapshot = xerrors.New("撤去の記録の registeredPaths が空か、空のパスを含みます")
+	errBaseCommit = xerrors.New("撤去の記録に、撤去の前の commit がありません")
+	errModule     = xerrors.New("go.mod に module の行がありません")
+	errRenumbered = xerrors.New("撤去の記録の renumbered に、欠けた項目があります")
+	errResidues   = xerrors.New("撤去の記録の residues が空か、空の語を含みます")
+	errSnapshot   = xerrors.New("撤去の記録の registeredPaths が空か、空のパスを含みます")
+
+	commitHash    = regexp.MustCompile(`^[0-9a-f]{40,64}$`)
+	migrationFile = regexp.MustCompile(`^([0-9]+)_.+\.(up|down)\.sql$`)
+
+	moduleLine = regexp.MustCompile(`(?m)^module[ \t]+"?([^"\s]+)`)
 
 	fileRef = regexp.MustCompile(`\$ref:[` + blank + `]*["']?([^"'` + blank + `]+)`)
 
@@ -44,12 +50,32 @@ type deletions struct {
 	actual     []string
 }
 
+// record は、撤去の道具が残した記録。
+type record struct {
+	RegisteredPaths []string      `json:"registeredPaths"`
+	Residues        []string      `json:"residues"`
+	Renumbered      []renumbering `json:"renumbered"`
+	BaseCommit      string        `json:"baseCommit"`
+	MissingBefore   []string      `json:"missingBefore"`
+	AddedBefore     []string      `json:"addedBefore"`
+}
+
+type renumbering struct {
+	From   string `json:"from"`
+	To     string `json:"to"`
+	SHA256 string `json:"sha256"`
+}
+
 type evidence struct {
 	registered []string
+	renumbered []renumbering
+	digest     func(rel string) string
+	migrations []string
 	exists     func(rel string) bool
-	gitStatus  string
+	deleted    []string
+	missing    []string // 撤去を始める前から無かったパス
 	makeHelp   string
-	dangling   string
+	dangling   []string
 	components []string
 	reachable  map[string]bool
 }
@@ -57,39 +83,39 @@ type evidence struct {
 func findFailures(found evidence) []string {
 	return slices.Concat(
 		findUnremoved(found.registered, found.exists),
-		findUnregisteredDeletions(deletions{registered: found.registered, actual: parseDeletedPaths(found.gitStatus)}),
+		findUnregisteredDeletions(deletions{registered: expectedDeletions(found), actual: found.deleted}),
+		findLostMigrations(found.renumbered, found.digest),
+		findNumberingGaps(found.migrations),
 		findLeftoverMakeTarget(found.makeHelp),
 		findDanglingReferences(found.dangling),
 		findOrphans(found.components, found.reachable),
 	)
 }
 
-// parseSnapshot は、撤去の記録から消したはずのパスを取り出す。空を通すと、何も照合せずに合格してしまう。
-func parseSnapshot(content []byte) ([]string, error) {
-	var snapshot struct {
-		RegisteredPaths []string `json:"registeredPaths"`
-	}
+// parseSnapshot は、撤去の記録を読み取る。空の一覧を通すと、何も照合せずに合格してしまう。
+func parseSnapshot(content []byte) (record, error) {
+	var snapshot record
 	if err := json.Unmarshal(content, &snapshot); err != nil {
-		return nil, xerrors.Wrap(err, "撤去の記録を読めません")
+		return record{}, xerrors.Wrap(err, "撤去の記録を読めません")
 	}
 
 	if len(snapshot.RegisteredPaths) == 0 || slices.Contains(snapshot.RegisteredPaths, "") {
-		return nil, errSnapshot
+		return record{}, errSnapshot
 	}
 
-	return snapshot.RegisteredPaths, nil
-}
-
-func parseDeletedPaths(status string) []string {
-	var deleted []string
-
-	for line := range strings.SplitSeq(status, "\n") {
-		if len(line) > statusWidth && strings.Contains(line[:2], "D") {
-			deleted = append(deleted, line[statusWidth:])
-		}
+	if len(snapshot.Residues) == 0 || slices.ContainsFunc(snapshot.Residues, func(word string) bool { return strings.TrimSpace(word) == "" }) {
+		return record{}, errResidues
 	}
 
-	return deleted
+	if slices.ContainsFunc(snapshot.Renumbered, func(item renumbering) bool { return item.From == "" || item.To == "" || item.SHA256 == "" }) {
+		return record{}, errRenumbered
+	}
+
+	if !commitHash.MatchString(snapshot.BaseCommit) {
+		return record{}, errBaseCommit
+	}
+
+	return snapshot, nil
 }
 
 func findUnremoved(registered []string, exists func(rel string) bool) []string {
@@ -115,6 +141,64 @@ func findUnregisteredDeletions(found deletions) []string {
 		}
 	}
 
+	if len(failures) > 0 {
+		failures = append(failures, ownDeletionNote)
+	}
+
+	return failures
+}
+
+// expectedDeletions は、消えていてよいパスを返す。番号を詰めたファイルは、元の名前が消えて見える。
+func expectedDeletions(found evidence) []string {
+	expected := slices.Concat(found.registered, found.missing)
+	for _, item := range found.renumbered {
+		expected = append(expected, item.From)
+	}
+
+	return expected
+}
+
+func findLostMigrations(renumbered []renumbering, digest func(rel string) string) []string {
+	var failures []string
+
+	for _, item := range renumbered {
+		if digest(item.To) != item.SHA256 {
+			failures = append(failures, "番号を詰めたファイルが無いか、中身が違います: "+item.From+" -> "+item.To)
+		}
+	}
+
+	return failures
+}
+
+// findNumberingGaps は、マイグレーションの番号が up と down のどちらでも 1 から 1 つずつ続くかを見る。
+func findNumberingGaps(migrations []string) []string {
+	versions := map[string][]int{"up": nil, "down": nil}
+
+	for _, name := range migrations {
+		if matched := migrationFile.FindStringSubmatch(name); matched != nil {
+			version, _ := strconv.Atoi(matched[1])
+			versions[matched[2]] = append(versions[matched[2]], version)
+		}
+	}
+
+	var failures []string
+
+	for _, direction := range []string{"up", "down"} {
+		slices.Sort(versions[direction])
+
+		for i, version := range versions[direction] {
+			if version != i+1 {
+				failures = append(failures, fmt.Sprintf("%s のマイグレーションの番号が 1 から続いていません: %v", direction, versions[direction]))
+
+				break
+			}
+		}
+	}
+
+	if len(versions["up"]) != len(versions["down"]) {
+		failures = append(failures, fmt.Sprintf("マイグレーションの up と down の数が違います: %d と %d", len(versions["up"]), len(versions["down"])))
+	}
+
 	return failures
 }
 
@@ -126,12 +210,48 @@ func findLeftoverMakeTarget(help string) []string {
 	return nil
 }
 
-func findDanglingReferences(dangling string) []string {
-	if hits := strings.TrimSpace(dangling); hits != "" {
-		return []string{"残留サンプル参照:\n" + hits}
+func findDanglingReferences(dangling []string) []string {
+	if len(dangling) == 0 {
+		return nil
 	}
 
-	return nil
+	return []string{"残留サンプル参照:\n" + strings.Join(dangling, "\n")}
+}
+
+// isSearched は、rel が残留を探す Go のソースかを返す。CI は撤去した後にすべてを作り直すわけではないので、生成物とテストは除く。
+func isSearched(rel string) bool {
+	return strings.HasSuffix(rel, ".go") && !strings.HasSuffix(rel, "_test.go") && !strings.HasSuffix(rel, ".gen.go")
+}
+
+func parseModule(goMod string) (string, error) {
+	matched := moduleLine.FindStringSubmatch(goMod)
+	if matched == nil {
+		return "", errModule
+	}
+
+	return matched[1], nil
+}
+
+// withoutModule は、自分のパッケージの import からモジュール名を落とす。モジュール名が探す語を含むと、残した import が全部当たる。
+func withoutModule(content, module string) string {
+	return strings.ReplaceAll(content, `"`+module+`/`, `"`)
+}
+
+func matchResidues(rel, content string, residues []string) []string {
+	var hits []string
+
+	number := 0
+
+	for line := range strings.Lines(content) {
+		number++
+
+		folded := strings.ToLower(line)
+		if slices.ContainsFunc(residues, func(word string) bool { return strings.Contains(folded, strings.ToLower(word)) }) {
+			hits = append(hits, fmt.Sprintf("%s:%d:%s", rel, number, strings.TrimRight(line, "\r\n")))
+		}
+	}
+
+	return hits
 }
 
 func findOrphans(components []string, reachable map[string]bool) []string {

@@ -58,7 +58,6 @@ jobs:
             dl.google.com
             go.dev
             golang.org
-            downloads.sqlc.dev
             nodejs.org
             registry.npmjs.org
             get.pnpm.io
@@ -71,6 +70,7 @@ jobs:
             api.npmjs.org
             api.osv.dev
             npm.jsr.io
+            endevco.github.io
             docker.io
             index.docker.io
             registry-1.docker.io
@@ -83,11 +83,14 @@ jobs:
             ghcr.io
             pkg-containers.githubusercontent.com
             dl-cdn.alpinelinux.org
+            cdn.alpinelinux.org
             deb.debian.org
             security.debian.org
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_COMMITTER_EMAIL: ci@example.invalid
         with:
           fetch-depth: 0
           persist-credentials: false

@@ -8,6 +8,7 @@ node_modules/
 .pnpm-store/
 
 tmp/
+internal/infrastructure/rdb/dao/tmp-*/
 
 # scripts 配下ツールのビルド出力（make build-scripts）。出力先をここへ固定することで、
 # リポジトリ直下に go build の成果物が散らばるのを防ぐ
@@ -31,12 +32,11 @@ scripts/bin/
 
 # vitest のカバレッジ出力。各 vitest.config は reporter に html を含めていないが、
 # --coverage.reporter=html を直に指定した実行が生む書き出しをコミット対象から外す。
-# 裸の coverage/ は追跡・公開している docs/coverage/（Go 側）にも一致してしまうため、
-# パッケージごとに列挙する。
+# 裸の coverage/ は Go 側の docs/coverage/ にも一致してしまうため、パッケージごとに列挙する。
 scripts/coverage/
 
-# make gen-db-schema の出力。公開用は deploy-docs.yaml が別に生成する。
-docs/db-schema/
+# make gen-db-schema が途中で失敗したときに残る書きかけ。
+docs/db-schema/index.html.tmp
 
 docs/portal/dist/**
 # 生成した静的目次。deploy-docs.yaml が公開前に再生成する。
@@ -58,6 +58,7 @@ docs/portal/index.html
 /actions-shellcheck
 /app-boot-check
 /base-branch
+/bounded-run
 /ci-queue
 /closed-loop
 /compose-lint
@@ -88,6 +89,7 @@ docs/portal/index.html
 /push-additions
 /realtime-reset
 /realtime-smoke
+/relay-boot-check
 /release
 # boilerplate-only:begin
 /remove-boilerplate-identity
@@ -108,9 +110,11 @@ docs/portal/index.html
 /required-check-lint
 /semver
 /shell-lint
+/skill-lint
 /stamp-openapi-version
 /sync-versions
 /tool-cooldown
+/tool-image
 # sample-api:begin
 /verify-sample-removal
 # sample-api:end

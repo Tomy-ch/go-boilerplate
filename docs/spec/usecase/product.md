@@ -1,7 +1,7 @@
 # Product — Usecase Spec
 
 > 商品一覧（`GET /v1/products`）と一致件数（`GET /v1/products/count`）は、単一集約・products 自身の列への検索であり、
-> QueryService ではなく domain `product.Repository` の `FindPublishedList` / `CountPublished`（未公開込みは `FindAllList` / `CountAll`）に委譲する（ADR-0032 (lightweight-cqrs) / `docs/rules.md` の Repository 境界に準拠）。
+> QueryService ではなく domain `product.Repository` の `FindPublishedList` / `CountPublished`（未公開込みは `FindAllList` / `CountAll`）に委譲する（ADR-0034 (lightweight-cqrs) / `docs/rules.md` の Repository 境界に準拠）。
 
 ## Overview
 
@@ -17,7 +17,7 @@ sort は `-publishedAt`（既定=降順）/ `publishedAt`（昇順）の 2 値�
 
 商品作成（`POST /v1/products`）は admin 認可のうえ、`tx.Manager` の境界内で商品ステータス / カテゴリの名称を ID から解決し、`Product` を構築して登録する write ユースケース。マスタ不在はサーバ側整合性異常（500）、価格・在庫などの業務不変条件違反は 422 に落とす。
 
-在庫の増減（`PATCH /v1/products/{productId}/stock`）は admin 認可のうえ、`tx.Manager` の境界内で対象商品を悲観ロックしてから在庫を増減する write ユースケース。購入による在庫減算と同じ行を対象とするため、取得〜更新が直列化され、並行する増減は失われず合成される（ADR-0036 (ordered-pessimistic-row-locks)）。待てば解消しうる競合は一時障害（503）、取得後の変化を検出した恒久的な衝突は 409 として露出する。
+在庫の増減（`PATCH /v1/products/{productId}/stock`）は admin 認可のうえ、`tx.Manager` の境界内で対象商品を悲観ロックしてから在庫を増減する write ユースケース。購入による在庫減算と同じ行を対象とするため、取得〜更新が直列化され、並行する増減は失われず合成される（ADR-0039 (ordered-pessimistic-row-locks)）。待てば解消しうる競合は一時障害（503）、取得後の変化を検出した恒久的な衝突は 409 として露出する。
 
 在庫僅少一覧（`GET /v1/products/low-stock`）は admin 認可のうえ、在庫が在庫警告閾値以下まで減った商品を在庫の少ない順に上位 `limit` 件返す read-only な thin orchestrator。判定条件と並び順は `product.Repository` の `FindAllLowStock` が持ち、usecase は取得件数の正規化（既定値 20 / 範囲 1〜100 へのクランプ）と DTO への写像のみを担う。cursor ページングは持たない。
 
@@ -88,9 +88,13 @@ methods:
   description: 一覧と一致件数が共有する検索条件。cursor・並び順・可視範囲は持たない（可視範囲は取得メソッドの選択で表す）。
   fields:
     - name: CategoryID
-      type: "*uuid.UUID"
+      type: "*uuid.UUID"    # 非推奨。CategoryCodes と同時には指定できない
     - name: StatusID
-      type: "*uuid.UUID"
+      type: "*uuid.UUID"    # 非推奨。StatusCodes と同時には指定できない
+    - name: CategoryCodes
+      type: "[]int16"       # いずれかに一致する商品が対象。空は絞り込まない。存在しないコードは一致 0 件
+    - name: StatusCodes
+      type: "[]int16"       # 同上
     - name: Keyword
       type: "*string"
     - name: MinPrice
@@ -101,6 +105,8 @@ methods:
       type: "*int32"
     - name: MaxQuantity
       type: "*int32"
+    - name: Discontinued
+      type: "*bool"         # 廃番かどうか。nil は絞り込まない
 - name: ProductCountView
   description: 公開商品検索の一致件数。
   fields:
@@ -123,10 +129,16 @@ methods:
       type: "*int"
     - name: StatusID
       type: uuid.UUID
+    - name: StatusName
+      type: string
     - name: CategoryID
       type: uuid.UUID
+    - name: CategoryName
+      type: string
     - name: PublishedAt
       type: "*time.Time"     # 未公開は nil
+    - name: DiscontinuedAt
+      type: "*time.Time"     # 廃番でなければ nil
     - name: Images
       type: "[]ProductImageItemView"  # 表示順の昇順。画像未設定は空
     - name: Version
@@ -235,15 +247,17 @@ methods:
 tx_required: false
 steps:
   - Cursor が nil の場合は apperror.ErrInvalidArgument を返す
+  - CategoryID と CategoryCodes、または StatusID と StatusCodes が同時に指定された場合は apperror.ErrInvalidArgument を返す
   - MinPrice / MaxPrice を money.Price へ変換する。非数値・負値・40 文字超過は apperror.ErrInvalidArgument を返す
+  - 価格の両境界が指定され、下限が上限を超える場合は apperror.ErrInvalidArgument を返す
   - MinQuantity / MaxQuantity が負値の場合は apperror.ErrInvalidArgument を返す
-  - 価格または在庫数の両境界が指定され、下限が上限を超える場合は apperror.ErrInvalidArgument を返す
+  - 在庫数の両境界が指定され、下限が上限を超える場合は apperror.ErrInvalidArgument を返す
   - authorizeUnpublishedRead で可視範囲の指定を検査する（IncludeUnpublished が false なら何も課さない）
   - IncludeUnpublished が false の場合は findPublishedPage、true の場合は findAllPage でページを取得する
   - findPublishedPage は decodeProductCursor で境界（publishedAt, id）へ復号し、ListParams を組み立てて product_repository.FindPublishedList を呼び、取得した各 Product が Product.IsPublished を満たすことを確かめる（SQL の絞り込みとドメインの定義の乖離検出）
   - findAllPage は decodeAllProductCursor で境界（createdAt, id）へ復号し、AllListParams を組み立てて product_repository.FindAllList を呼ぶ（未公開を含むため IsPublished の検算は行わない）
   - 取得件数が Cursor.Limit() を超える場合は次ページありと判定し、末尾を切り詰める
-  - 各 Product を ProductView（ID / Name / Description / Price / Quantity / StockWarningThreshold / StatusID / CategoryID / PublishedAt）へ写像する
+  - 各 Product を ProductView へ写像する
   - 次ページありの場合、切り詰め後の末尾行から取得した枝に対応するカーソル（encodeProductCursor / encodeAllProductCursor）で NextCursor を生成する
 calls:
   - authz.Authorize
@@ -251,6 +265,7 @@ calls:
   - product_repository.FindAllList
 errors:
   - Cursor が nil の場合は apperror.ErrInvalidArgument
+  - ID とコードの同時指定（CategoryID と CategoryCodes、StatusID と StatusCodes）は apperror.ErrInvalidArgument
   - 価格の非数値・負値・40 文字超過、在庫数の負値、または上下限の逆転は apperror.ErrInvalidArgument
   - IncludeUnpublished が true で authn が nil の場合は apperror.ErrUnauthenticated（401）
   - IncludeUnpublished が true で Authorizer が拒否した場合はその理由（admin でなければ 403）
@@ -274,6 +289,7 @@ calls:
   - product_repository.CountPublished
   - product_repository.CountAll
 errors:
+  - ID とコードの同時指定（CategoryID と CategoryCodes、StatusID と StatusCodes）は apperror.ErrInvalidArgument
   - 価格の非数値・負値・40 文字超過、在庫数の負値、または上下限の逆転は apperror.ErrInvalidArgument
   - IncludeUnpublished が true で authn が nil の場合は apperror.ErrUnauthenticated（401）
   - IncludeUnpublished が true で Authorizer が拒否した場合はその理由（admin でなければ 403）
@@ -288,7 +304,7 @@ steps:
   - authorizeUnpublishedRead で可視範囲の指定を検査する（商品を引く前に判定するため、拒否から存在有無は分からない）
   - IncludeUnpublished が false の場合は product_repository.FindPublishedByID で公開中の単一商品を取得し（未存在・非公開はいずれも NotFound）、取得した Product が Product.IsPublished を満たすことを確かめる（SQL の絞り込みとドメインの定義の乖離検出）
   - IncludeUnpublished が true の場合は product_repository.FindByID で公開状態を問わず取得する（未存在は NotFound）
-  - Product を ProductView（ID / Name / Description / Price / Quantity / StockWarningThreshold / StatusID / CategoryID / PublishedAt）へ写像する
+  - Product を ProductView へ写像する
 calls:
   - authz.Authorize
   - product_repository.FindPublishedByID
@@ -311,6 +327,7 @@ steps:
   - uuid.New で商品 ID を採番する
   - txm.Do 内で以下を実行する:
       - status_repository.FindByID / category_repository.FindByID で名称を解決する（未存在は整合性異常として ErrInternal=500）
+      - 画像ごとに、パスの UUIDv7 が持つ時刻から 23 時間を過ぎていないことを確認する（過ぎていれば 422）
       - product.New で商品エンティティを構築する（負在庫・名称長超過は 422）
       - product_repository.Create で登録する（DB の FK 制約は多層防御の保険。正典の 500 は上のマスタ確認）
   - 生成した Product を ProductView（Images / PublishedAt を含む）へ写像して返す
@@ -322,6 +339,7 @@ errors:
   - authn が nil の場合は apperror.ErrUnauthenticated（401）
   - 認可拒否は authz 由来の apperror.ErrPermissionDenied（403）
   - 負価格・負在庫・名称長超過は apperror.ErrValidation（422）
+  - 新しく参照する画像のパスが、UUIDv7 の時刻から 23 時間を過ぎている、または UUIDv7 でない場合は apperror.ErrValidation（422）
   - status_id / category_id 不在は apperror.ErrInternal（500・整合性異常）
 ```
 
@@ -336,18 +354,21 @@ steps:
   - txm.Do 内で以下を実行する:
       - product_repository.FindByID で現在の商品を読み込む（未存在は 404。未公開商品も対象）
       - EnsureVersion で要求バージョンと現在バージョンの一致を確認する（不一致は 409。この時点で書き込みへ進まない）
+      - 指定された画像のうち、この商品がいま参照していないパスだけを、CreateProduct と同じ条件で確認する
       - statusId / categoryId のいずれかが指定された場合、status / category の参照をペアで再解決する（未指定側も現在の ID でマスタと突合し参照整合を再確認する）。両方とも未指定の場合のみ現在値を据え置き、マスタ問い合わせを行わない
       - 未指定は現在値、null 明示は nil へ解決した確定値で product.Update を呼ぶ（不変条件違反は 422）
       - product_repository.Update で読み込み時点のバージョンを条件に更新し、採番後のバージョンを受け取る（0 行は 409）。画像も確定値の集合へ併せて一致する
   - Product を ProductView へ写像し、Version を採番後の値で上書きして返す
 calls:
   - product_repository.FindByID
+  - clock.Now
   - status_repository.FindByID
   - category_repository.FindByID
   - product_repository.Update
 errors:
   - authn が nil の場合は apperror.ErrUnauthenticated（401）
   - 認可拒否は authz 由来の apperror.ErrPermissionDenied（403）
+  - 新しく参照する画像のパスが、UUIDv7 の時刻から 23 時間を過ぎている、または UUIDv7 でない場合は apperror.ErrValidation（422）
   - 未存在は apperror.ErrNotFound（404）
   - バージョン不一致は product.ErrVersionConflict（apperror.ErrConflict → 409）
   - 負価格・負在庫・名称長超過は apperror.ErrValidation（422）
@@ -357,7 +378,7 @@ errors:
 > 部分更新の 3 状態（未送信 / null 明示 / 値指定）は `pkg/patch.Field` で表し、usecase が現在値に対して解決する。
 > domain は解決後の確定値のみを受け取り、3 状態を知らない。
 >
-> 409（バージョン不一致）は、`tx.Manager` が透過的にリトライする serialization_failure（ADR-0034 (commandservice-atomicity-criterion)）とは別物で、
+> 409（バージョン不一致）は、`tx.Manager` が透過的にリトライする serialization_failure（ADR-0036 (commandservice-atomicity-criterion)）とは別物で、
 > 同じ内容の再送では解消しない。クライアントは最新を取得し直してからやり直す必要がある。
 >
 > 画像は `Update` が同じ呼び出しの中で同期するため、usecase は画像の書き込みを別途指示しない。同期は ID を
@@ -429,11 +450,13 @@ errors:
 ```yaml
 tx_required: false   # DB は読み取りのみ。削除先はオブジェクトストレージで、2 相コミットできない
 steps:
-  - grace / batchSize が 0 以下なら既定値（24 時間 / 1000 件）に置き換える
+  - grace / batchSize が 0 以下なら既定値（24 時間 / 1000 件）に置き換える。grace が 24 時間より短ければ apperror.ErrInvalidArgument
   - clock.Now から grace を引いて打ち切り時刻 cutoff を決める
   - 列挙が尽きるまでページを反復
       - object_storage.List で prefix="products/" のオブジェクトを最大 batchSize 件取得する
-      - 接頭辞が products/ で、かつ ModifiedAt が cutoff より前のキーだけを候補に絞る（検査件数へ計上）
+      - 更新日時の分からないオブジェクトがある、続きがあるのに位置が無い、続きがあるかの項目が無いのに位置がある、
+        または一度使った位置が返ったら、そのページは照合も削除もせずに apperror.ErrUnavailable
+      - 接頭辞が products/ で、ModifiedAt と、キーの UUIDv7 が持つ時刻の両方が cutoff より前のキーだけを候補に絞る（検査件数へ計上）。UUIDv7 でないキーは ModifiedAt だけで決める
       - 候補が 0 件ならそのページは照合も削除も行わない
       - product_image_query_service.FilterExistingImagePaths で参照済みのパスを特定し、候補から除外する
         （論理削除された画像は現在の参照ではないため、差し替えで外れた画像はここで孤児になる）
@@ -451,8 +474,16 @@ errors:
 notes:
   - 参照照合が失敗したページでは、オブジェクトを 1 件も削除せずに中断する。
     「照合エラー = 未参照」と倒れるとバケット内の全画像を消すため、唯一の致命的な失敗モードにあたる。
+  - 更新日時の分からないオブジェクトは、猶予を過ぎたとみなさない。
   - 猶予期間が方式の核心。アップロード直後のオブジェクトは「商品作成フォーム記入中でまだ参照されていない」
     正常な状態と区別がつかないため、年齢述語なしでは正常なアップロードを削除してしまう。
+  - 商品が新しく参照できる画像は、キーの時刻から 23 時間以内のものに限る（CreateProduct / UpdateProduct）。
+    回収は同じ時刻から 24 時間を過ぎた画像だけを消すので、照合の後に、消す画像への参照が増えることはない。
+    成り立つのは、登録の判定から確定までの時間と、登録側と回収側の時計のずれを足して 1 時間に収まる間。
+    grace を 24 時間より短くできないのも、この差を保つため。
+  - 期限を過ぎた画像を使いたい時は、アップロードし直し、新しいパスで作成・更新する。
+    既に画像が無い商品も、同じ手順で直す。
+  - パスの画像が保存先にあることは確かめない。
   - 列挙が prefix を無視する実装に当たっても商品画像以外を消さないよう、候補を絞る際に接頭辞を再検査する。
 ```
 
@@ -476,10 +507,11 @@ notes:
   behavior: |
     商品を廃番にし、その商品の明細を持っていた確定済みユーザーへ代替クーポンを一括発行する。
     非公開化と発行は同一トランザクションで、「クーポンだけ配られて商品がまだ買える」状態は
-    observable にならない（ADR-0034 の分岐 3。判別式への当てはめは同 ADR の worked instance）。
+    observable にならない（ADR-0036 の分岐 3。判別式への当てはめは同 ADR の worked instance）。
 
     商品行を先にロックしてから進行中の購入を判定する。購入作成が同じ商品行を id 順にロックする経路と
-    直列化されるため、判定から commit まで条件が覆らない（分岐 2 / ADR-0036）。
+    直列化されるため、判定から commit まで条件が覆らない（分岐 2 / ADR-0039）。廃番が先に確定した場合に
+    後の購入を拒否するのは購入側で、docs/spec/usecase/purchase.md の CreatePurchase が持つ。
 
     既に廃番の商品への再実行は、新たな発行を伴わず現在の状態だけを返す。明細を取り除かない設計のため、
     毎回発行すると同じ母集団へ重複して配ることになる。3 つの件数はいずれも「その実行が起こしたこと」を
@@ -489,6 +521,10 @@ notes:
     - カートの明細は取り除かない。以降の取得で discontinued の issue が立ち、理由が利用者に残る
     - クーポンの受給対象は実行時点で明細を保持していた確定済みユーザーのみ。ゲストと退会済み、および
       実行後に投入した利用者は対象外
+    - 期限切れのカートは影響件数に数えず、所有者も受給対象にしない。判定は Cart.IsExpired と同じ境界
+      （期限ちょうどは有効）で、基準は操作の開始時に取った時刻（発行日時と同じ値）。商品のロックを
+      待つ間に期限を迎えたカートは有効として扱う
+    - 影響カート数と受給者は同じ時点の明細から求める（AffectedUserCount <= AffectedCartCount）
     - 適用範囲は廃番商品のカテゴリで固定される
   errors:
     - 非 admin: 403
@@ -507,12 +543,15 @@ notes:
   calls:
     - authz.Authorize             # ActionProductDiscontinue（実行と同じ権限で守る）
     - product.Repository.FindByID
+    - clock.Now                   # カートの期限切れを判定する時刻
     - query.DiscontinueImpactQueryService.EstimateDiscontinueImpact
   behavior: |
     廃番にした場合の影響を実行前に件数で返す。行をロックしないため、返した値は実行時の件数と一致する
     保証を持たない。商品の存在は見積もりの前に確かめる（存在しない商品の影響は 0 件ではなく引けない）。
   invariants:
-    - AffectedUserCount <= AffectedCartCount（ゲストのカートと退会済みを除くため）
+    - AffectedUserCount <= AffectedCartCount（ゲストのカートと退会済みを除くため）。2 つの件数は同じ時点の
+      明細から求める
+    - 期限切れのカートの扱いと境界は DiscontinueProduct と同じ
   errors:
     - 非 admin: 403
     - 未存在: 404

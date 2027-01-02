@@ -14,28 +14,17 @@ import (
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/controller/ctxhelper"
 	"go-boilerplate/internal/controller/handler/testkit/testassert"
+	"go-boilerplate/internal/controller/handler/testkit/testauth"
 	"go-boilerplate/internal/controller/handler/v1/inquiries/detail/messages/gen"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/boundary/auth"
+	mock_idempotency "go-boilerplate/internal/usecase/boundary/idempotency/mock"
+	mock_tx "go-boilerplate/internal/usecase/boundary/tx/mock"
 	"go-boilerplate/internal/usecase/idempotency"
 	inquiryuc "go-boilerplate/internal/usecase/inquiry"
 	mock_inquiryuc "go-boilerplate/internal/usecase/inquiry/mock"
-	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 )
-
-// authnContext は、内部ユーザー ID を解決済みの認証コンテキストを返すテストヘルパーです。
-func authnContext(t *testing.T, userID uuid.UUID) context.Context {
-	t.Helper()
-	ctx := ctxhelper.WithAuthn(context.Background())
-	authn, err := auth.New("operator-jane", "issuer", nil, nil)
-	require.NoError(t, err)
-
-	resolved, err := authn.WithUserID(userID)
-	require.NoError(t, err)
-	require.True(t, ctxhelper.SetAuthn(ctx, *resolved))
-	return ctx
-}
 
 // newTestMessageView は、応答へ写す元となるメッセージを作ります。
 func newTestMessageView(t *testing.T) inquiryuc.MessageView {
@@ -87,10 +76,10 @@ func Test_server_GetInquiriesDetailMessages(t *testing.T) {
 				},
 			)
 
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc, idem: idempotency.Deps{}}
+			s := &server{uc: uc, idem: idempotency.Deps{}}
 
 			actual, err := s.GetInquiriesDetailMessages(
-				authnContext(t, uuidtestkit.NewTestFromSalt(t, "admin")),
+				testauth.MakeResolvedAuthn(context.Background(), t, "operator-jane", uuidtestkit.NewTestFromSalt(t, "admin")),
 				gen.GetInquiriesDetailMessagesRequestObject{InquiryId: inquiryID.ToPrimitive()},
 			)
 
@@ -108,7 +97,7 @@ func Test_server_GetInquiriesDetailMessages(t *testing.T) {
 		t.Run("認証されていなければユースケースを呼ばない", func(t *testing.T) {
 			t.Parallel()
 			uc := mock_inquiryuc.NewMockUsecase(gomock.NewController(t))
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc, idem: idempotency.Deps{}}
+			s := &server{uc: uc, idem: idempotency.Deps{}}
 
 			_, err := s.GetInquiriesDetailMessages(
 				context.Background(), gen.GetInquiriesDetailMessagesRequestObject{},
@@ -125,25 +114,33 @@ func Test_server_PostInquiriesDetailMessages(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("回答者を認証主体の内部IDにして追加する", func(t *testing.T) {
+		t.Run("認証主体をそのまま渡して追加する", func(t *testing.T) {
 			t.Parallel()
 			ctrl := gomock.NewController(t)
 			inquiryID := uuidtestkit.NewTestFromSalt(t, "inquiry")
-			operatorID := uuidtestkit.NewTestFromSalt(t, "admin")
+			authn, err := auth.New("operator-jane", "issuer", []string{"inquiry"}, map[string]any{"role": "admin"})
+			require.NoError(t, err)
+			resolved, err := authn.WithUserID(uuidtestkit.NewTestFromSalt(t, "admin"))
+			require.NoError(t, err)
+			ctx := ctxhelper.WithAuthn(context.Background())
+			require.True(t, ctxhelper.SetAuthn(ctx, *resolved))
 
-			var captured inquiryuc.ReplyParams
+			var (
+				captured inquiryuc.ReplyParams
+				caller   *auth.Authn
+			)
 			uc := mock_inquiryuc.NewMockUsecase(ctrl)
 			uc.EXPECT().Reply(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
-				func(_ context.Context, _ *auth.Authn, params inquiryuc.ReplyParams) (inquiryuc.MessageView, error) {
-					captured = params
+				func(_ context.Context, authn *auth.Authn, params inquiryuc.ReplyParams) (inquiryuc.MessageView, error) {
+					captured, caller = params, authn
 					return newTestMessageView(t), nil
 				},
 			)
 
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc, idem: idempotency.Deps{}}
+			s := &server{uc: uc, idem: idempotency.Deps{}}
 
 			actual, err := s.PostInquiriesDetailMessages(
-				authnContext(t, operatorID),
+				ctx,
 				gen.PostInquiriesDetailMessagesRequestObject{
 					InquiryId: inquiryID.ToPrimitive(),
 					Body:      &gen.InquiryMessagePostRequest{Body: "確認します"},
@@ -154,7 +151,7 @@ func Test_server_PostInquiriesDetailMessages(t *testing.T) {
 			_, ok := actual.(gen.PostInquiriesDetailMessages201JSONResponse)
 			assert.True(t, ok)
 			assert.Equal(t, inquiryID, captured.InquiryID)
-			assert.Equal(t, operatorID, captured.OperatorID)
+			assert.Equal(t, resolved, caller)
 			assert.Equal(t, "確認します", captured.Body)
 		})
 	})
@@ -165,7 +162,7 @@ func Test_server_PostInquiriesDetailMessages(t *testing.T) {
 		t.Run("認証されていなければユースケースを呼ばない", func(t *testing.T) {
 			t.Parallel()
 			uc := mock_inquiryuc.NewMockUsecase(gomock.NewController(t))
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc, idem: idempotency.Deps{}}
+			s := &server{uc: uc, idem: idempotency.Deps{}}
 
 			_, err := s.PostInquiriesDetailMessages(
 				context.Background(),
@@ -177,6 +174,26 @@ func Test_server_PostInquiriesDetailMessages(t *testing.T) {
 			require.Error(t, err)
 		})
 
+		t.Run("内部IDが未解決なら、冪等処理もユースケースも始めずErrUserIDUnresolvedを返す", func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+			s := &server{uc: mock_inquiryuc.NewMockUsecase(ctrl), idem: idempotency.Deps{
+				Txm: mock_tx.NewMockManager(ctrl), Store: mock_idempotency.NewMockStore(ctrl),
+			}}
+			ctx := idempotency.WithRequest(
+				ctxhelper.WithAuthn(context.Background()), idempotency.Request{Scope: "scope", Key: "key"},
+			)
+			authn, err := auth.New("operator-jane", "issuer", nil, nil)
+			require.NoError(t, err)
+			require.True(t, ctxhelper.SetAuthn(ctx, *authn))
+
+			_, err = s.PostInquiriesDetailMessages(ctx, gen.PostInquiriesDetailMessagesRequestObject{
+				Body: &gen.InquiryMessagePostRequest{Body: "本文"},
+			})
+
+			require.ErrorIs(t, err, auth.ErrUserIDUnresolved)
+		})
+
 		t.Run("ユースケースの失敗をそのまま返す", func(t *testing.T) {
 			t.Parallel()
 			ctrl := gomock.NewController(t)
@@ -184,10 +201,10 @@ func Test_server_PostInquiriesDetailMessages(t *testing.T) {
 			uc.EXPECT().Reply(gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(inquiryuc.MessageView{}, apperror.ErrNotFound)
 
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc, idem: idempotency.Deps{}}
+			s := &server{uc: uc, idem: idempotency.Deps{}}
 
 			_, err := s.PostInquiriesDetailMessages(
-				authnContext(t, uuidtestkit.NewTestFromSalt(t, "admin")),
+				testauth.MakeResolvedAuthn(context.Background(), t, "operator-jane", uuidtestkit.NewTestFromSalt(t, "admin")),
 				gen.PostInquiriesDetailMessagesRequestObject{
 					Body: &gen.InquiryMessagePostRequest{Body: "確認します"},
 				},
@@ -217,7 +234,7 @@ func Test_toHistoryResponse(t *testing.T) {
 			require.NotNil(t, response.InquiryId)
 			assert.Equal(t, inquiryID.ToPrimitive(), *response.InquiryId)
 			assert.Len(t, response.Messages, 1)
-			assert.Equal(t, int64(2), response.StreamCursor)
+			assert.Equal(t, "2", response.StreamCursor)
 		})
 
 		t.Run("問い合わせが決まらない履歴ではinquiryIdをnullにする", func(t *testing.T) {

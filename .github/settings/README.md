@@ -47,7 +47,7 @@ Every ruleset except `feature` and `fix` declares the following rules.
 | `pull_request` | Changes reach a targeted branch only through a pull request: one approving review, approvals dismissed on push, re-approval required after the last push, every review thread resolved, code-owner review, and merge restricted to merge commit or squash (rebase merge excluded). |
 | `copilot_code_review` | Copilot reviews each pull request automatically, on every push and on drafts as well. |
 | `code_quality` | GitHub's code quality rule blocks at `errors` severity. |
-| `required_status_checks` | The `ci-gate` job must report success before merging. |
+| `required_status_checks` | The `ci-gate` job must report success before merging. `release` and `hotfix` do not ask for it when a branch is created (`do_not_enforce_on_create`), because `make branch-*` and `make hotfix-patch` push the tip of `production`. `ci-gate` starts only on pull requests, so it does not report on that commit, and the rule could refuse the push. |
 
 ### Applying `pull_request` to a single-maintainer repository
 

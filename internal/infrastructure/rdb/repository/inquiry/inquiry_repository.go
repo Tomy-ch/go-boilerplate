@@ -5,13 +5,20 @@ package inquiry
 import (
 	"context"
 
+	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/domain/inquiry"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/pgerror"
-	"go-boilerplate/internal/infrastructure/rdb/sqlc/gen"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/pkg/safecast"
 	"go-boilerplate/pkg/uuid"
+	"go-boilerplate/pkg/xerrors"
+
+	"gorm.io/gen"
+	"gorm.io/gen/field"
+	"gorm.io/gorm/clause"
 )
 
 type repository struct {
@@ -30,50 +37,76 @@ func New(
 	}
 }
 
-// FindByID は、ロックを取らずに 1 行読み、行が無いことを pgerror が NotFound へ正規化します。
+// FindByID は、問い合わせをロックせずに取得します。存在しない場合は NotFound を返します。
 func (r *repository) FindByID(ctx context.Context, id uuid.UUID) (*inquiry.Inquiry, error) {
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, r.db))
-
-	row, err := db.GetInquiryByID(ctx, id)
+	q := query.Use(driver.Gorm(ctx, r.db))
+	row, err := q.Inquiry.WithContext(driver.WithQueryName(ctx, "inquiry.find_by_id")).
+		Where(q.Inquiry.ID.Eq(id)).
+		Take()
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
-	return reconstruct(row.Inquiries)
+	return rowToInquiry(row)
 }
 
-// FindActiveByUserID は、user_id の一意索引で 1 行引き、行が無いことを pgerror が NotFound へ正規化します。
+// LockByID は、問い合わせを悲観ロックして取得します。存在しない場合は NotFound を返します。
+func (r *repository) LockByID(ctx context.Context, id uuid.UUID) (*inquiry.Inquiry, error) {
+	ctx, endSpan := r.tracer.Start(ctx)
+	defer endSpan()
+
+	q := query.Use(driver.Gorm(ctx, r.db))
+	row, err := q.Inquiry.WithContext(driver.WithQueryName(ctx, "inquiry.lock_by_id")).
+		Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where(q.Inquiry.ID.Eq(id)).
+		Take()
+	if err != nil {
+		return nil, pgerror.NormalizeError(err)
+	}
+	return rowToInquiry(row)
+}
+
+// FindActiveByUserID は、利用者の問い合わせを取得します。存在しない場合は NotFound を返します。
 func (r *repository) FindActiveByUserID(ctx context.Context, userID uuid.UUID) (*inquiry.Inquiry, error) {
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, r.db))
-
-	row, err := db.GetInquiryByUserID(ctx, userID)
+	q := query.Use(driver.Gorm(ctx, r.db))
+	row, err := q.Inquiry.WithContext(driver.WithQueryName(ctx, "inquiry.find_active_by_user_id")).
+		Where(q.Inquiry.UserID.Eq(userID)).
+		Take()
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
-	return reconstruct(row.Inquiries)
+	return rowToInquiry(row)
 }
 
-// CreateIfAbsent は、一意索引に単一文で裁定させ、挿入した行か既にあった行かを問わず
-// RETURNING で受けた行を返します。競合しても一意制約違反を上げません。
+// CreateIfAbsent は、利用者の問い合わせが無ければ i を登録し、あれば既存のものを返します。
+// 同じ利用者の作成が競合しても、一意制約違反を上げません。
 func (r *repository) CreateIfAbsent(ctx context.Context, i *inquiry.Inquiry) (*inquiry.Inquiry, error) {
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, r.db))
-
-	row, err := db.CreateInquiryIfAbsent(ctx, &gen.CreateInquiryIfAbsentParams{
-		ID:     i.ID(),
-		UserID: i.UserID(),
-	})
+	q := query.Use(driver.Gorm(ctx, r.db))
+	row := &model.Inquiry{ID: i.ID(), UserID: i.UserID()}
+	err := q.Inquiry.WithContext(driver.WithQueryName(ctx, "inquiry.create_if_absent")).
+		Omit(q.Inquiry.CreatedAt, q.Inquiry.UpdatedAt).
+		Clauses(
+			clause.OnConflict{
+				OnConstraint: "inquiries_user_id_unique",
+				DoUpdates: clause.Assignments(map[string]any{
+					"user_id": clause.Column{Table: "excluded", Name: "user_id"},
+				}),
+			},
+			clause.Returning{},
+		).
+		Create(row)
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
-	return reconstruct(row.Inquiries)
+	return rowToInquiry(row)
 }
 
 // Update は、更新日時だけを書き戻します。行の有無は問わず、影響 0 行でもエラーにしません。
@@ -81,9 +114,10 @@ func (r *repository) Update(ctx context.Context, i *inquiry.Inquiry) error {
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, r.db))
-
-	err := db.TouchInquiry(ctx, &gen.TouchInquiryParams{ID: i.ID(), UpdatedAt: i.UpdatedAt()})
+	q := query.Use(driver.Gorm(ctx, r.db))
+	_, err := q.Inquiry.WithContext(driver.WithQueryName(ctx, "inquiry.update")).
+		Where(q.Inquiry.ID.Eq(i.ID())).
+		UpdateSimple(q.Inquiry.UpdatedAt.Value(i.UpdatedAt()))
 	if err != nil {
 		return pgerror.NormalizeError(err)
 	}
@@ -99,21 +133,23 @@ func (r *repository) ListForOperator(
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, r.db))
-
-	pageSize, err := safecast.IntToInt32(params.Limit)
-	if err != nil {
+	if err := checkLimit(ctx, params.Limit); err != nil {
 		return nil, err
 	}
 
-	rows, err := r.listRows(ctx, db, params.Cursor, pageSize)
+	q := query.Use(driver.Gorm(ctx, r.db))
+	rows, err := q.Inquiry.WithContext(driver.WithQueryName(ctx, "inquiry.list_for_operator")).
+		Where(afterCursor(q, params.Cursor)...).
+		Order(q.Inquiry.UpdatedAt.Desc(), q.Inquiry.ID.Desc()).
+		Limit(params.Limit).
+		Find()
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
 
 	inquiries := make([]*inquiry.Inquiry, 0, len(rows))
 	for _, row := range rows {
-		entity, rerr := reconstruct(row)
+		entity, rerr := rowToInquiry(row)
 		if rerr != nil {
 			return nil, rerr
 		}
@@ -132,24 +168,24 @@ func (r *repository) CreateMessage(
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, r.db))
-
-	err := db.CreateInquiryMessage(ctx, &gen.CreateInquiryMessageParams{
-		ID:              m.ID(),
-		InquiryID:       inquiryID,
-		AuthorKind:      m.Author().Kind().String(),
-		AuthorSubjectID: m.Author().SubjectID(),
-		Body:            m.Body(),
-		StreamSequence:  m.Sequence(),
-	})
+	q := query.Use(driver.Gorm(ctx, r.db))
+	err := q.InquiryMessage.WithContext(driver.WithQueryName(ctx, "inquiry.create_message")).
+		Omit(q.InquiryMessage.CreatedAt).
+		Create(&model.InquiryMessage{
+			ID:              m.ID(),
+			InquiryID:       inquiryID,
+			AuthorKind:      m.Author().Kind().String(),
+			AuthorSubjectID: m.Author().SubjectID(),
+			Body:            m.Body(),
+			StreamSequence:  m.Sequence(),
+		})
 	if err != nil {
 		return pgerror.NormalizeError(err)
 	}
 	return nil
 }
 
-// ListMessages は、位置の昇順に 1 ページ分を keyset で引きます。上限位置は呼び出し側が
-// 渡した cursor で、それより後ろは同じ snapshot の外として除きます。
+// ListMessages は、params の範囲のメッセージを位置の昇順に 1 ページ分返します。
 func (r *repository) ListMessages(
 	ctx context.Context,
 	inquiryID uuid.UUID,
@@ -158,26 +194,24 @@ func (r *repository) ListMessages(
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, r.db))
-
-	pageSize, err := safecast.IntToInt32(params.Limit)
-	if err != nil {
+	if err := checkLimit(ctx, params.Limit); err != nil {
 		return nil, err
 	}
 
-	rows, err := db.ListInquiryMessages(ctx, &gen.ListInquiryMessagesParams{
-		InquiryID:     inquiryID,
-		AfterSequence: params.AfterSequence,
-		UpToSequence:  params.UpToSequence,
-		PageSize:      pageSize,
-	})
+	q := query.Use(driver.Gorm(ctx, r.db))
+	rows, err := q.InquiryMessage.WithContext(driver.WithQueryName(ctx, "inquiry.list_messages")).
+		Where(q.InquiryMessage.InquiryID.Eq(inquiryID), q.InquiryMessage.StreamSequence.Lte(params.UpToSequence)).
+		Where(afterSequence(q, params.AfterSequence)...).
+		Order(q.InquiryMessage.StreamSequence.Asc()).
+		Limit(params.Limit).
+		Find()
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
 
 	messages := make([]*inquiry.Message, 0, len(rows))
 	for _, row := range rows {
-		entity, rerr := reconstructMessage(row.InquiryMessages)
+		entity, rerr := rowToMessage(row)
 		if rerr != nil {
 			return nil, rerr
 		}
@@ -186,46 +220,42 @@ func (r *repository) ListMessages(
 	return messages, nil
 }
 
-// listRows は、cursor の有無で 2 つのクエリを選び、行を同じ型で返します。
-func (r *repository) listRows(
-	ctx context.Context,
-	db *gen.Queries,
-	cursor *inquiry.Cursor,
-	pageSize int32,
-) ([]gen.Inquiries, error) {
-	if cursor == nil {
-		rows, err := db.ListInquiriesForOperatorFirst(ctx, pageSize)
-		if err != nil {
-			return nil, err
-		}
-		return flatten(rows, func(row *gen.ListInquiriesForOperatorFirstRow) gen.Inquiries {
-			return row.Inquiries
-		}), nil
+// checkLimit は、負の件数と int32 に収まらない件数を断ります。GORM は、負の件数では LIMIT を書かずに全件を返します。
+func checkLimit(ctx context.Context, limit int) error {
+	if _, err := safecast.IntToInt32(limit); err != nil {
+		return err
 	}
-
-	rows, err := db.ListInquiriesForOperatorAfter(ctx, &gen.ListInquiriesForOperatorAfterParams{
-		CursorUpdatedAt: cursor.UpdatedAt,
-		CursorID:        cursor.ID,
-		PageSize:        pageSize,
-	})
-	if err != nil {
-		return nil, err
+	if limit >= 0 {
+		return nil
 	}
-	return flatten(rows, func(row *gen.ListInquiriesForOperatorAfterRow) gen.Inquiries {
-		return row.Inquiries
-	}), nil
+	if err := ctx.Err(); err != nil {
+		return pgerror.NormalizeError(err)
+	}
+	return xerrors.Wrap(apperror.ErrInternal, "limit must not be negative")
 }
 
-// flatten は、埋め込み行の集合から表の行だけを取り出します。
-func flatten[T any](rows []*T, pick func(*T) gen.Inquiries) []gen.Inquiries {
-	out := make([]gen.Inquiries, 0, len(rows))
-	for _, row := range rows {
-		out = append(out, pick(row))
+// afterCursor は、一覧の並びで cursor より後ろの行の条件を返します。
+// 更新日時の上限を単独の条件にするのは、1 回の索引の走査の範囲にできるようにするためです。
+func afterCursor(q *query.Query, cursor *inquiry.Cursor) []gen.Condition {
+	var out []gen.Condition
+	if cursor != nil {
+		out = append(out,
+			q.Inquiry.UpdatedAt.Lte(cursor.UpdatedAt),
+			field.Or(q.Inquiry.UpdatedAt.Lt(cursor.UpdatedAt), q.Inquiry.ID.Lt(cursor.ID)),
+		)
 	}
 	return out
 }
 
-func reconstruct(row gen.Inquiries) (*inquiry.Inquiry, error) {
+func afterSequence(q *query.Query, sequence *int64) []gen.Condition {
+	var out []gen.Condition
+	if sequence != nil {
+		out = append(out, q.InquiryMessage.StreamSequence.Gt(*sequence))
+	}
+	return out
+}
+
+func rowToInquiry(row *model.Inquiry) (*inquiry.Inquiry, error) {
 	entity, err := inquiry.Reconstruct(row.ID, inquiry.Attributes{
 		UserID:    row.UserID,
 		CreatedAt: row.CreatedAt,
@@ -237,7 +267,7 @@ func reconstruct(row gen.Inquiries) (*inquiry.Inquiry, error) {
 	return entity, nil
 }
 
-func reconstructMessage(row gen.InquiryMessages) (*inquiry.Message, error) {
+func rowToMessage(row *model.InquiryMessage) (*inquiry.Message, error) {
 	kind, err := inquiry.NewAuthorKind(row.AuthorKind)
 	if err != nil {
 		return nil, pgerror.NormalizeReconstructError(err)

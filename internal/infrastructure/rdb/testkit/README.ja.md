@@ -84,6 +84,100 @@ func HoldSuiteSerialization(t *testing.T, db driver.DatabaseDriver)
 「1 本 + ロールバック」では表現できないテストに限られます。占有はシードする行の作成を含めて
 テスト全体を覆ってください。一部しか守らないと、シードした行が競合の手前で truncate される窓が残ります。
 
+直列化の取得には、ここでも `WithinTx` でも期限があります。期限が掛かるのは、トランザクションの開始と
+ロックの待ちまでで、テストの本体には掛かりません。期限が過ぎると、直列化の取得で止まったことを示すエラーで
+テストが失敗し、同じプロセスのその後の取得はすぐに失敗します。応答しなくなった DB が、`go test` の
+時間切れとしてではなく、原因の分かる形で報告されます。
+
+### SendBackendPID / WaitUntilBlocked
+
+```go
+func SendBackendPID(ctx context.Context, db driver.DatabaseDriver, pid chan<- int) error
+func WaitUntilBlocked(ctx context.Context, db driver.DatabaseDriver, waiterPID <-chan int, waiterEnd <-chan struct{}) error
+```
+
+`HoldSuiteSerialization` の下でトランザクションを 2 本同時に生かすテストで、一方がもう一方のロックを
+実際に待っていることを確かめます。待つ側は、待つはずの文の前に自分の接続の PID を送ります。ロックを持つ側は
+`WaitUntilBlocked` を呼び、戻ってからコミットします。PostgreSQL（`pg_blocking_pids`）に問い合わせるため、
+結果はテストが待った時間の長さに左右されません。
+
+待つ側がロックを待たずに終わった場合と、期限までに待ち始めなかった場合は、エラーを返します。
+`waiterEnd` は、失敗したときも含めて、待つ側が終わるときに閉じてください。閉じないと、ロックを持つ側が
+期限いっぱいまで待ちます。
+
+### SetLocal / TruncateCascade / Savepoint / TransactionTime / ColumnNames / TryKeyShareLock
+
+```go
+func SetLocal(ctx context.Context, db driver.DatabaseDriver, s LocalSetting) error
+func TruncateCascade(ctx context.Context, db driver.DatabaseDriver, table string) error
+func Savepoint(ctx context.Context, db driver.DatabaseDriver) (func() error, error)
+func TransactionTime(ctx context.Context, db driver.DatabaseDriver) (time.Time, error)
+func ColumnNames(ctx context.Context, db driver.DatabaseDriver, table string) ([]string, error)
+func TryKeyShareLock(ctx context.Context, db driver.DatabaseDriver, table string, id uuid.UUID) error
+```
+
+テストに必要で、生成した DAO では書けない操作です。どれも SQL は受け取りません。行の読み書きには DAO を
+使ってください。`SetLocal`・`TruncateCascade`・`Savepoint` は `ctx` のトランザクションが必要で、無いとエラーを返します。トランザクションの
+無い `ctx` を渡しても、共有の表が空のまま確定することはありません。`TransactionTime` と `ColumnNames` は、トランザクションがあれば
+その中で動きます。
+
+- `SetLocal` は、`lock_timeout` や `TimeZone` などの PostgreSQL の設定を、トランザクションが終わるまで変えます。
+- `TruncateCascade` は、表と、それを参照する表を空にします。`WithinTxE` の中で呼び、エラーを返してください。
+- `Savepoint` は、呼んだ地点まで戻す関数を返します。文が失敗した後でも、テストが行を読めるようになります。
+- `TransactionTime` は、同じトランザクションで既定値の `now()` が書く時刻を返します。
+- `ColumnNames` は、表の列の名前を定義の順に返します。スキーマの名前は付けずに渡します。表は `search_path` で
+  探すので、同じ名前の一時表があればそちらを使います。表が見つからなければエラーを返します。
+- `TryKeyShareLock` は、1 行の `FOR KEY SHARE` のロックを待たずに取ってみて、ほかのトランザクションがその行を
+  `FOR UPDATE` で押さえていることを確かめます。競合する相手は `FOR UPDATE` だけなので、`FOR SHARE` では気づけない、
+  `FOR NO KEY UPDATE` への弱まりにも気づけます。そのトランザクションの外の `ctx` を渡してください。トランザクションのある
+  `ctx` はエラーになります。そのトランザクションでは、行にほかの操作をしないでください。`DELETE` やキーの変更も、同じ
+  ロックを取ります。待たないのは行のロックだけです。`TRUNCATE` などの表のロックは待ち、`lock_timeout` で切れると
+  同じ `55P03` を返します。成功しても、行がロックされていないとは限りません。それを確かめるときも、そのトランザクションの
+  外の `ctx` を渡し、DAO で `FOR UPDATE NOWAIT` のロックを取ってください。
+
+2 つ以上のパッケージのテストが使う操作は、ここに足します。1 つのテストだけが使うものは、そのテストのそばに定数として置き、
+DAO で書けない理由をコメントに書いてください。
+
+### NewObservedTestDB
+
+```go
+func NewObservedTestDB(t *testing.T, observe func(ObservedQuery), edits ...func(*config.Loader)) driver.DatabaseDriver
+```
+
+専用の接続を持つ `DatabaseDriver` を作り、`BEGIN`・`COMMIT`・`ROLLBACK` を除く文が終わるたびに、終わった順に `observe` を呼びます。
+`ObservedQuery` は、クエリの計測が記録する名前・結果・エラーの分類を持ちます。`query_name` の
+無い文の名前は `unknown` で、試験が自分で送った文も含みます。メソッドがどの文を送るか、ある文が
+失敗したあとに次の文を送らないかを確かめるときに使います。
+
+`observe` は、メソッドが文の結果を受け取る前に動くので、2 つの文の間でコンテキストを取り消せます。`edits` は設定を
+変えます。たとえば、接続を 1 本に絞れます。`WithinTx` は共有の接続を使うので、トランザクションは、返された driver に
+`driver.NewTransactionManager` を使って始めてください。文を並行して実行すると、`observe` は複数の goroutine から
+呼ばれます。受け取る側で同期し、順序には頼らないでください。
+
+### NewIsolatedSchema
+
+```go
+func NewIsolatedSchema(t *testing.T, tables ...string) IsolatedSchema
+func (s IsolatedSchema) Name() string
+func (s IsolatedSchema) Open(t *testing.T, logger logging.Logger, observe func(StatementRecord), edits ...func(*config.Loader)) driver.DatabaseDriver
+```
+
+commit が要る試験のためのものです。`NewIsolatedSchema` は、渡した `public` の表の空の複製を持つスキーマを作り、試験が終わると
+消します。commit した行は、共有の表に届きません。`Open` は、そのスキーマだけが見える専用の接続を持つ `DatabaseDriver` を
+返します。もう一度呼ぶと、確定した行を確かめるための別の接続になります。`Name` はスキーマの名前を返します。試験が自分の表を
+足すときと、`driver.NewMeasuredDB` で接続を作るときに使います。
+
+- 制約の名前は元のままです。外部キーは、渡した表どうしのものだけを複製するので、一覧に無い表への参照は検査されません。
+  トリガーは複製しません。
+- 文をスキーマの中に留めるのは、検索経路だけです。`public` を名指しする SQL は、共有の表に届きます。
+  複製した `serial` の既定値は、元の表のシーケンスを進めます。`IDENTITY` の列には、専用のシーケンスができます。
+- スキーマを作るときも消すときも、`HoldSuiteSerialization` と同じロックを取ります。`HoldSuiteSerialization` より前に、
+  `WithinTx` の外で呼び、親のテストでもこのロックを占有しないでください。守らないと、期限までそのロックを待ちます。
+- `observe` は、`BEGIN`・`COMMIT`・`ROLLBACK` も含む文を、実行した接続の PID と一緒に受け取ります。文がトランザクションの
+  外へ出ていないことを、PID で確かめられます。`observe` と `edits` の決まりは、`NewObservedTestDB` と同じです。
+- トランザクションは、返された driver に `driver.NewTransactionManager` を使って始めてください。取り消してよい試験では、
+  `WithinTx` を使ってください。
+
 ## トランザクション実行
 
 ### TransactionRunner
@@ -146,7 +240,7 @@ deadlock しうる）。
 
 ```go
 txm.WithinTxE(func(ctx context.Context) error {
-    if _, err := driver.New(ctx, testDB).Exec(ctx, "TRUNCATE some_table CASCADE"); err != nil {
+    if err := testkit.TruncateCascade(ctx, testDB, "some_table"); err != nil {
         return err // ここでの 40P01 は再試行される。テストは赤くならない
     }
 
@@ -203,8 +297,10 @@ txLock sync.Mutex
 ```
 
 ```go
-txLock.Lock()
-defer txLock.Unlock()
+if err := t.suite.lock(); err != nil {
+    return err
+}
+defer t.suite.txLock.Unlock()
 ```
 
 これにより

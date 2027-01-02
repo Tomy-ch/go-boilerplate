@@ -13,7 +13,7 @@ import (
 )
 
 // secretBytes は、1 ticket あたりの乱数バイト数です。256 bit は総当たりで言い当てることが
-// 現実的でない水準で、設計正本（ADR-0074）が ticket に要求する幅です。
+// 現実的でない水準で、設計正本（ADR-0078）が ticket に要求する幅です。
 const secretBytes = 32
 
 // cryptoGenerator は、乱数源から読み出して生値を組み立てます。生成元は New が固定します。

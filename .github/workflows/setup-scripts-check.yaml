@@ -4,6 +4,15 @@ run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', 
 on:
   workflow_dispatch:
   pull_request:
+    paths:
+      - '.github/release/**'
+      - '.github/workflows/setup-scripts-check.yaml'
+      - 'scripts/setup/**'
+      - '.makefiles/github/operation/setup-repository.mk'
+      - '.makefiles/setup/tools.mk'
+      - 'mise.toml'
+      - 'mise.tool.toml'
+      - '.github/actions/setup-mise/**'
 
 permissions:
   contents: read
@@ -24,12 +33,12 @@ jobs:
     permissions:
       contents: read
     env:
-      # Keep the three names different, so that a value taken from the wrong one shows.
+      # Keep the names and the titles different, so that a value taken from the wrong one shows.
       MODULE: example-module
       REPOSITORY: example-org/example-repo
       APP_NAME: example-app
       OPENAPI_TITLE: Example API
-      COPILOT_TITLE: Example API
+      COPILOT_TITLE: Example Copilot Instructions
       COPYRIGHT_HOLDER: Example Org
       COPYRIGHT_YEAR: "2026"
       CODE_OWNERS: "@example-org/tech-leads"
@@ -64,7 +73,6 @@ jobs:
             dl.google.com
             go.dev
             golang.org
-            downloads.sqlc.dev
             nodejs.org
             registry.npmjs.org
             get.pnpm.io
@@ -77,9 +85,12 @@ jobs:
             api.npmjs.org
             api.osv.dev
             npm.jsr.io
+            endevco.github.io
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_COMMITTER_EMAIL: ci@example.invalid
         with:
           persist-credentials: false
 
@@ -130,6 +141,30 @@ jobs:
           cmp /tmp/after-first-run.txt /tmp/after-second-run.txt
           echo "second run: no further changes"
 
+      # Git already lists this file as modified, so only a comparison of contents sees the change.
+      - name: The comparison notices a further change to a replaced file
+        run: |
+          set -euo pipefail
+          snapshot() { git add --intent-to-add . && git diff --binary HEAD; }
+          replaced=README.md
+          status=0
+          git diff --quiet HEAD -- "$replaced" || status=$?
+          if [ "$status" -ne 1 ]; then
+            echo "FAIL: expected $replaced to be changed by the first run (git diff exited with $status)"
+            exit 1
+          fi
+          cp "$replaced" "${RUNNER_TEMP}/replaced"
+          echo 'one more line' >> "$replaced"
+          snapshot > /tmp/after-extra-change.txt
+          cp "${RUNNER_TEMP}/replaced" "$replaced"
+          status=0
+          cmp /tmp/after-first-run.txt /tmp/after-extra-change.txt || status=$?
+          if [ "$status" -ne 1 ]; then
+            echo "FAIL: cmp exited with $status for a changed file"
+            exit 1
+          fi
+          echo "changed content: noticed"
+
       - name: Dry run of the verification keeps the tools
         run: |
           set -euo pipefail
@@ -141,6 +176,16 @@ jobs:
       # 置換対象のコメントや文字列も検証する。生成物を含むビルドは撤去側の CI が担う。
       - name: Verify localization and self-destruct
         run: make setup-verify
+
+      - name: Verify CI Gate reads the results
+        run: |
+          set -euo pipefail
+          gate=.github/workflows/ci-gate.yaml
+          grep -qF 'run: go run ./scripts/workflow/pr-checks gate' "$gate"
+          if grep -nE 'READ_RESULTS|^[[:space:]]+(- )?if:|setup-localize' "$gate"; then
+            echo "FAIL: CI Gate can still pass without reading the results"
+            exit 1
+          fi
 
       # The localization tools are one-shot: re-applying them to an already-localized repository
       # is wrong (replace-codeowners rewrites every rule's owner to one value). Leaving them
@@ -176,9 +221,11 @@ jobs:
         run: |
           set -euo pipefail
           targets="$(make help)"
-          remaining="$(grep -c -E 'setup-replace|setup-verify' <<< "$targets" || true)"
-          if [ "$remaining" != "0" ]; then
-            echo "FAIL: $remaining localization target(s) still listed by make help"
+          if grep -E 'setup-replace|setup-verify' <<< "$targets"; then
+            echo "FAIL: localization target(s) still listed by make help"
+            exit 1
+          elif [ $? -ne 1 ]; then
+            echo "FAIL: could not search the output of make help"
             exit 1
           fi
           echo "make targets removed: OK"
@@ -271,12 +318,11 @@ jobs:
       - name: Verify no boilerplate prose survived
         run: |
           set -euo pipefail
-          # `-l` で当たったファイル名を出す。`-c` の件数は、対象が 1 ファイルのときだけ
-          # `<file>:` の前置きが付かず、`:0$` を外す条件がすり抜けて 0 件が失敗に化ける。
-          remaining="$(grep -rilE 'boilerplate|ボイラープレート' README.md README.ja.md || true)"
-          if [ -n "$remaining" ]; then
+          if grep -rilE 'boilerplate|ボイラープレート' README.md README.ja.md; then
             echo "FAIL: the READMEs still call this a boilerplate"
-            echo "$remaining"
+            exit 1
+          elif [ $? -ne 1 ]; then
+            echo "FAIL: could not search the READMEs"
             exit 1
           fi
           echo "boilerplate prose removed: OK"
@@ -307,7 +353,7 @@ jobs:
       #
       # The whole step leaves with the sample. It asserts that the remover's directory is still
       # present, which is exactly what stops being true once the remover has run — left behind,
-      # it fails on every pull request in the created project, for a tool that is gone on purpose.
+      # it fails whenever this check runs in the created project, for a tool that is gone on purpose.
       - name: Verify shared modules survive while the sample remover needs them
         run: |
           set -euo pipefail

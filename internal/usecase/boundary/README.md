@@ -51,7 +51,7 @@ Domain Repository abstracts "how to persist Aggregates", while Usecase Boundary 
 |`realtime`|`SequenceAllocator`, `EventLogStore`, `StreamTicketStore`, `InstanceLeaseStore`, `SecretGenerator`, `RevocationNotifier`|Realtime Delivery seam: the feature-neutral `DeliveryEvent` envelope plus the replay store, ticket store, instance lease, ticket-secret and revocation-notification boundaries (see the package README)|`internal/infrastructure/{eventlog,streamticket,instancelease}/dynamodb/`, `internal/infrastructure/realtimesecret/`, the SNS fan-out publisher (Phase 7)|
 |`token`|`Generator`|Generate unguessable opaque token strings|`internal/infrastructure/token/`<!-- sample-api:line -->|
 |`tx`|`Manager`|Transaction boundary management|`internal/infrastructure/rdb/driver/`|
-|`worker`|`Consumer`, `Handler`, `FailureHandler`, `Worker`, `State`|Broker-agnostic worker seam (pull-ack)|`internal/infrastructure/queue/sqs/`|
+|`worker`|`Consumer`, `Handler`, `FailureHandler`, `Worker`, `State`|Broker-agnostic worker seam (pull-ack)|`internal/infrastructure/queue/`|
 
 ## Package Details
 
@@ -113,7 +113,7 @@ type Sleeper interface {
 }
 ```
 
-Abstraction to prevent Domain / Usecase from depending directly on `time.Now()`. Allows mock substitution in tests. `Sleeper` does the same for waiting, so backoff and retry can be exercised without real sleeping.
+Abstraction to prevent Domain / Usecase from depending directly on `time.Now()`. Allows mock substitution in tests. `Now()` carries no sub-microsecond fraction, so saving a time to a microsecond-precision DB column does not make it differ from the same time put into an event. The test doubles return the given time as is, without truncating it. `Sleeper` does the same for waiting, so backoff and retry can be exercised without real sleeping.
 
 <!-- sample-api:begin -->
 ### exchangerate
@@ -154,7 +154,7 @@ Substrate-agnostic object-storage boundary. Usecase depends only on this port; t
 
 |Type / Function|Description|
 |---|---|
-|`Storage`|`Put(ctx, PutObject) (Path, error)` stores an object under its key. `List(ctx, ListQuery) (ListResult, error)` enumerates one page of matching objects. `Delete(ctx, keys []string) error` removes objects in bulk — an empty slice is a no-op, absent keys are not an error, and re-running with the same keys changes nothing. Failures return an `apperror` sentinel (e.g. `ErrUnavailable`)|
+|`Storage`|`Put(ctx, PutObject) (Path, error)` stores an object under its key. `List(ctx, ListQuery) (ListResult, error)` enumerates one page of matching objects. It fails when an object's modification time is unknown, or when the store's answer about whether more objects follow, or where they start, is incomplete or contradictory. An answer that says nothing about either counts as the last page. `Delete(ctx, keys []string) error` removes objects in bulk — an empty slice is a no-op, absent keys are not an error, and re-running with the same keys changes nothing. Failures return an `apperror` sentinel (e.g. `ErrUnavailable`)|
 |`PutObject`|Input DTO (`Key` / `Body` / `ContentType` / `CacheControl`); the caller assigns `Key` (e.g. `<prefix>/{uuid}.png`) and decides `CacheControl`, since cacheability follows from how the caller numbers keys (empty leaves it unset)|
 |`ListQuery`|Input DTO (`Prefix` / `Cursor` / `Limit`); an empty `Prefix` enumerates everything, `Cursor` is the opaque, adapter-defined boundary taken from a previous `ListResult.NextCursor`, and a `Limit` of zero or less leaves the page size to the adapter's default|
 |`ListResult`|One page of objects plus `NextCursor`; a non-empty `NextCursor` means more remain and is fed back as the next `ListQuery.Cursor`|

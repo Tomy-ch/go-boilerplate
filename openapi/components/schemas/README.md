@@ -100,7 +100,7 @@ Two error envelopes. `ErrorResponse` is the base (no `details`) used by most err
 `ErrorResponseWithDetails` adds `details` and is referenced **only** by responses that
 intentionally expose it. Which operations reference `ErrorResponseWithDetails` is the
 **per-endpoint opt-in switch** for detail exposure (enforced fail-closed at the edge — see
-[ADR-0049 (error-details-opt-in-gate)](../../../docs/adr/0049-error-details-opt-in-gate.md)).
+[ADR-0052 (error-details-opt-in-gate)](../../../docs/adr/0052-error-details-opt-in-gate.md)).
 
 ```yaml
 # ErrorResponse.yaml (base)
@@ -150,7 +150,7 @@ These are technically OpenAPI **response objects** (they carry `description` + `
 |`Forbidden403`|403|`ErrPermissionDenied`|auth middleware|
 |`NotFound404`|404|`ErrNotFound`|missing resource|
 |`Conflict409`|409|`ErrConflict`|`ErrAlreadyDeleted` (delete) or unique-violation `23505` (create/update, e.g. duplicate email)|
-|`PayloadTooLarge413`|413|`ErrPayloadTooLarge`|usecase validation of an upload that exceeds the size limit|
+|`PayloadTooLarge413`|413|`ErrPayloadTooLarge`|the request body exceeds `SERVER_BODY_LIMIT_MB`, or an upload exceeds the usecase's size limit|
 |`UnsupportedMediaType415`|415|`ErrUnsupportedMediaType`|usecase validation of a disallowed `Content-Type`|
 |`UnprocessableEntity422`|422|`ErrValidation`|domain validation the OpenAPI schema does not catch (e.g. email format)|
 |`TooManyRequests429`|429|`ErrTooManyRequests`|rate limiting|
@@ -158,6 +158,8 @@ These are technically OpenAPI **response objects** (they carry `description` + `
 |`InternalServerError500`|500|`ErrInternal`|unexpected server error|
 |`NotImplemented501`|501|`ErrUnimplemented`|unimplemented operation|
 |`ServiceUnavailable503`|503|`ErrUnavailable`|DB transient errors (`40001`/`40P01`/`57014`/connection) via `pgerror`|
+
+`ClientClosedRequest499` is listed for completeness and no operation declares it. It means the request was canceled, usually because the client disconnected, so it is not a response for callers to handle; look for it mainly in logs, traces and metrics.
 
 A fragment not referenced by any operation is not included by `redocly bundle`, so `no-unused-components` does not flag it. When a code path starts producing that status, wire it up by adding a `'<code>': { $ref: ... }` entry to the operation's `responses`.
 

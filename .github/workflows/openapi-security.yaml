@@ -11,7 +11,8 @@ run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', 
 # also the bundler and docs generator (ADR-0013 (redocly-modular-spec-pipeline)); Spectral is additive.
 #
 # Rule dispositions live in .spectral.yaml, each with the ADR or implementation
-# that justifies it. Nothing is disabled in bulk.
+# that justifies it. Some rules are off as a whole; a single accepted finding is
+# scoped to its JSON pointer.
 
 on:
   pull_request:
@@ -89,7 +90,6 @@ jobs:
             dl.google.com
             go.dev
             golang.org
-            downloads.sqlc.dev
             nodejs.org
             registry.npmjs.org
             get.pnpm.io
@@ -102,9 +102,12 @@ jobs:
             api.npmjs.org
             api.osv.dev
             npm.jsr.io
+            endevco.github.io
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_COMMITTER_EMAIL: ci@example.invalid
         with:
           persist-credentials: false
 
@@ -144,6 +147,15 @@ jobs:
           fi
 
           cat spectral.log >> "${GITHUB_STEP_SUMMARY}"
+
+          # Without spectral's own total there is no result, so no file is written.
+          sed -nE \
+            -e 's/^✖ [0-9]+ problems? \(([0-9]+) errors?, ([0-9]+) warnings?, .*/\1 \2/p' \
+            -e 's/^No results with a severity of .* found!$/0 0/p' spectral.log > totals.txt
+          if [ "$(wc -l < totals.txt)" -eq 1 ]; then
+            read -r errors warnings < totals.txt
+            jq -n --argjson count "$((errors + warnings))" '{count: $count}' > scan-result.json
+          fi
         shell: bash
 
       - name: Upload Spectral log
@@ -151,7 +163,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: spectral
-          path: spectral.log
+          path: |
+            spectral.log
+            scan-result.json
 
       - name: Comment OpenAPI security result on PR
         if: always() && github.event_name == 'pull_request'

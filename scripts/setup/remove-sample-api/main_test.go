@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"flag"
 	"io"
 	"os"
@@ -32,7 +33,7 @@ func Test_run(t *testing.T) {
 			before := readTree(t, root)
 			var out bytes.Buffer
 
-			require.NoError(t, run(root, []string{"--dry-run"}, &out, io.Discard))
+			require.NoError(t, run(t.Context(), root, []string{"--dry-run"}, &out, io.Discard))
 
 			assert.Equal(t, before, readTree(t, root))
 			assert.Contains(t, out.String(), "【Dry Run】削除対象: ")
@@ -45,7 +46,7 @@ func Test_run(t *testing.T) {
 			root := sampleTree(t)
 			var out bytes.Buffer
 
-			require.NoError(t, run(root, nil, &out, io.Discard))
+			require.NoError(t, run(t.Context(), root, nil, &out, io.Discard))
 
 			assert.NoDirExists(t, filepath.Join(root, "internal/domain/user"))
 			assert.Contains(t, out.String(), "✅ 削除とマーカー除去が完了しました。")
@@ -61,7 +62,7 @@ func Test_run(t *testing.T) {
 			root := sampleTree(t)
 			before := readTree(t, root)
 
-			require.Error(t, run(root, []string{"--dryrun"}, io.Discard, io.Discard))
+			require.Error(t, run(t.Context(), root, []string{"--dryrun"}, io.Discard, io.Discard))
 
 			assert.Equal(t, before, readTree(t, root))
 		})
@@ -72,7 +73,7 @@ func Test_run(t *testing.T) {
 			root := sampleTree(t)
 			before := readTree(t, root)
 
-			require.ErrorIs(t, run(root, []string{"dry-run"}, io.Discard, io.Discard), cliargs.ErrCount)
+			require.ErrorIs(t, run(t.Context(), root, []string{"dry-run"}, io.Discard, io.Discard), cliargs.ErrCount)
 
 			assert.Equal(t, before, readTree(t, root))
 		})
@@ -83,7 +84,7 @@ func Test_run(t *testing.T) {
 			root := sampleTree(t)
 			before := readTree(t, root)
 
-			require.ErrorIs(t, run(root, []string{"-h"}, io.Discard, io.Discard), flag.ErrHelp)
+			require.ErrorIs(t, run(t.Context(), root, []string{"-h"}, io.Discard, io.Discard), flag.ErrHelp)
 
 			assert.Equal(t, before, readTree(t, root))
 		})
@@ -94,7 +95,7 @@ func Test_run(t *testing.T) {
 			root := newTree(t, map[string]string{"a.go": "// " + marker + ":begin\n", "scripts/setup/README.md": ""})
 			var out bytes.Buffer
 
-			require.ErrorIs(t, run(root, nil, &out, io.Discard), markers.ErrBlockNotEnded)
+			require.ErrorIs(t, run(t.Context(), root, nil, &out, io.Discard), markers.ErrBlockNotEnded)
 
 			assert.Contains(t, out.String(), "削除を開始します")
 		})
@@ -102,7 +103,7 @@ func Test_run(t *testing.T) {
 		t.Run("結果を書き出せなければ失敗する", func(t *testing.T) {
 			t.Parallel()
 
-			require.ErrorIs(t, run(sampleTree(t), []string{"--dry-run"}, brokenWriter{}, io.Discard), errWrite)
+			require.ErrorIs(t, run(t.Context(), sampleTree(t), []string{"--dry-run"}, brokenWriter{}, io.Discard), errWrite)
 		})
 	})
 }
@@ -118,7 +119,7 @@ func Test_remove(t *testing.T) {
 
 			root := sampleTree(t)
 
-			require.NoError(t, remove(root, false, &strings.Builder{}))
+			require.NoError(t, remove(t.Context(), root, false, &strings.Builder{}))
 
 			assert.Equal(t, "package app\n\nvar core = 2\n", read(t, root, "internal/app.go"))
 			assert.Equal(t, "規則\n", read(t, root, "docs/rules.md"))
@@ -138,7 +139,7 @@ func Test_remove(t *testing.T) {
 				require.NoError(t, os.WriteFile(filepath.Join(root, "internal/domain/user/marked.go"), []byte(marked), 0o600))
 
 				var report strings.Builder
-				require.NoError(t, remove(root, dryRun, &report))
+				require.NoError(t, remove(t.Context(), root, dryRun, &report))
 
 				return slices.DeleteFunc(strings.Split(report.String(), "\n"), func(line string) bool { return !strings.HasPrefix(line, "  - ") })
 			}
@@ -156,30 +157,133 @@ func Test_remove(t *testing.T) {
 			root := sampleTree(t)
 			require.NoError(t, os.RemoveAll(filepath.Join(root, "scripts/setup/replace-module")))
 
-			require.NoError(t, remove(root, false, &strings.Builder{}))
+			require.NoError(t, remove(t.Context(), root, false, &strings.Builder{}))
 
 			assert.NoDirExists(t, filepath.Join(root, "scripts/setup/remove-sample-api"))
 			assert.NoDirExists(t, filepath.Join(root, "scripts/setup/lib"))
 			assert.Contains(t, read(t, root, snapshotFile), `"scripts/setup/lib"`)
 		})
 
+		t.Run("サンプルを消した後の番号を詰め、元と先を記録に載せる", func(t *testing.T) {
+			t.Parallel()
+
+			root := numberedTree(t)
+			var report strings.Builder
+
+			require.NoError(t, remove(t.Context(), root, false, &report))
+
+			assert.Equal(t, migrationsDir+"/000020_b.up.sql", read(t, root, migrationsDir+"/000002_b.up.sql"))
+			assert.Equal(t, migrationsDir+"/000020_b.down.sql", read(t, root, migrationsDir+"/000002_b.down.sql"))
+			assert.NoFileExists(t, filepath.Join(root, migrationsDir, "000020_b.up.sql"))
+			assert.NoFileExists(t, filepath.Join(root, sampleMigration+".up.sql"))
+
+			var recorded snapshot
+
+			require.NoError(t, json.Unmarshal([]byte(read(t, root, snapshotFile)), &recorded))
+			require.Len(t, recorded.Renumbered, 2)
+			assert.Equal(t, migrationsDir+"/000020_b.down.sql", recorded.Renumbered[0].From)
+			assert.Equal(t, migrationsDir+"/000002_b.down.sql", recorded.Renumbered[0].To)
+			assert.Equal(t, migrationsDir+"/000020_b.up.sql", recorded.Renumbered[1].From)
+			assert.Equal(t, migrationsDir+"/000002_b.up.sql", recorded.Renumbered[1].To)
+			assert.Contains(t, report.String(), "番号の詰め直し完了: 2 ファイル")
+		})
+
+		t.Run("撤去の前の commit と、その時点での違いと、残留を探す語を記録に載せる", func(t *testing.T) {
+			t.Parallel()
+
+			root := sampleTree(t)
+			require.NoError(t, os.Remove(filepath.Join(root, "docs/rules.md")))
+			require.NoError(t, os.WriteFile(filepath.Join(root, "docs/new.md"), nil, 0o600))
+			git(t, root, "add", "docs/new.md")
+
+			require.NoError(t, remove(t.Context(), root, false, &strings.Builder{}))
+
+			var recorded snapshot
+
+			require.NoError(t, json.Unmarshal([]byte(read(t, root, snapshotFile)), &recorded))
+			assert.Equal(t, strings.TrimSpace(git(t, root, "rev-parse", "HEAD")), recorded.BaseCommit)
+			assert.Equal(t, []string{"docs/rules.md"}, recorded.MissingBefore)
+			assert.Equal(t, []string{"docs/new.md"}, recorded.AddedBefore)
+			assert.Equal(t, residueWords(), recorded.Residues)
+		})
+
+		t.Run("詰めるファイルが印を持っていたら、印を落とした後のハッシュを記録に載せる", func(t *testing.T) {
+			t.Parallel()
+
+			root := numberedTree(t)
+			require.NoError(t, os.WriteFile(filepath.Join(root, migrationsDir, "000020_b.up.sql"), []byte("hello\n-- # "+marker+":line\n"), 0o600))
+
+			require.NoError(t, remove(t.Context(), root, false, &strings.Builder{}))
+
+			var recorded snapshot
+
+			require.NoError(t, json.Unmarshal([]byte(read(t, root, snapshotFile)), &recorded))
+			require.Len(t, recorded.Renumbered, 2)
+			assert.Equal(t, "hello\n", read(t, root, migrationsDir+"/000002_b.up.sql"))
+			assert.Equal(t, sha256HelloLine, recorded.Renumbered[1].SHA256)
+		})
+
+		t.Run("dry-run では、詰める予定を出して何も変えない", func(t *testing.T) {
+			t.Parallel()
+
+			root := numberedTree(t)
+			before := readTree(t, root)
+			var report strings.Builder
+
+			require.NoError(t, remove(t.Context(), root, true, &report))
+
+			assert.Equal(t, before, readTree(t, root))
+			assert.Contains(t, report.String(), "000020_b.up.sql -> 000002_b.up.sql")
+		})
+
 		t.Run("もう一度走らせても、同じ木のまま成功する", func(t *testing.T) {
 			t.Parallel()
 
 			root := sampleTree(t)
-			require.NoError(t, remove(root, false, &strings.Builder{}))
+			require.NoError(t, remove(t.Context(), root, false, &strings.Builder{}))
 			before := readTree(t, root)
 			var report strings.Builder
 
-			require.NoError(t, remove(root, false, &report))
+			require.NoError(t, remove(t.Context(), root, false, &report))
 
-			assert.Equal(t, before, readTree(t, root))
+			// 記録には、そのときの Git の状態が入る。
+			after := readTree(t, root)
+			delete(before, snapshotFile)
+			delete(after, snapshotFile)
+			assert.Equal(t, before, after)
 			assert.Contains(t, report.String(), "\n削除完了: 0 パス\n")
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("Git の状態を読めなければ、dry-run でも本番でも何も書かない", func(t *testing.T) {
+			t.Parallel()
+
+			root := sampleTree(t)
+			require.NoError(t, os.RemoveAll(filepath.Join(root, ".git")))
+			require.NoError(t, os.WriteFile(filepath.Join(root, ".git"), []byte("gitdir: missing\n"), 0o600))
+			before := readTree(t, root)
+
+			for _, dryRun := range []bool{true, false} {
+				require.ErrorContains(t, remove(t.Context(), root, dryRun, &strings.Builder{}), "撤去の前の Git の状態を読めません")
+			}
+
+			assert.Equal(t, before, readTree(t, root))
+		})
+
+		t.Run("残る組が揃っていなければ、何も書かない", func(t *testing.T) {
+			t.Parallel()
+
+			root := numberedTree(t)
+			require.NoError(t, os.Remove(filepath.Join(root, migrationsDir, "000020_b.down.sql")))
+			before := readTree(t, root)
+
+			require.ErrorIs(t, remove(t.Context(), root, false, &strings.Builder{}), errMigrationPair)
+
+			assert.Equal(t, before, readTree(t, root))
+		})
 
 		t.Run("印の対応が取れなければ、何も書かない", func(t *testing.T) {
 			t.Parallel()
@@ -188,7 +292,7 @@ func Test_remove(t *testing.T) {
 			require.NoError(t, os.WriteFile(filepath.Join(root, "z.go"), []byte("// "+marker+":end\n"), 0o600))
 			before := readTree(t, root)
 
-			require.ErrorIs(t, remove(root, false, &strings.Builder{}), markers.ErrBlockNotBegun)
+			require.ErrorIs(t, remove(t.Context(), root, false, &strings.Builder{}), markers.ErrBlockNotBegun)
 
 			assert.Equal(t, before, readTree(t, root))
 		})
@@ -202,7 +306,7 @@ func Test_remove(t *testing.T) {
 			require.NoError(t, os.Symlink(outside, filepath.Join(root, "internal/domain")))
 			before := readTree(t, root)
 
-			require.ErrorIs(t, remove(root, false, &strings.Builder{}), files.ErrOutsideRoot)
+			require.ErrorIs(t, remove(t.Context(), root, false, &strings.Builder{}), files.ErrOutsideRoot)
 
 			assert.Equal(t, before, readTree(t, root))
 			assert.Equal(t, "残す", read(t, outside, "user/keep.txt"))
@@ -214,7 +318,7 @@ func Test_remove(t *testing.T) {
 			root := newTree(t, map[string]string{"internal/domain/user/user.go": "", "a.go": "x // " + marker + ":line\n"})
 			before := readTree(t, root)
 
-			require.ErrorIs(t, remove(root, false, &strings.Builder{}), os.ErrNotExist)
+			require.ErrorIs(t, remove(t.Context(), root, false, &strings.Builder{}), os.ErrNotExist)
 
 			assert.Equal(t, before, readTree(t, root))
 		})
@@ -226,7 +330,7 @@ func Test_remove(t *testing.T) {
 			require.NoError(t, os.WriteFile(filepath.Join(root, ".github/settings/checks.json"), []byte("{"), 0o600))
 			before := readTree(t, root)
 
-			require.ErrorContains(t, remove(root, false, &strings.Builder{}), "検査の宣言を読めません")
+			require.ErrorContains(t, remove(t.Context(), root, false, &strings.Builder{}), "検査の宣言を読めません")
 
 			assert.Equal(t, before, readTree(t, root))
 		})
@@ -238,7 +342,7 @@ func Test_remove(t *testing.T) {
 			require.NoError(t, os.WriteFile(filepath.Join(root, markerbaseline.File), []byte("null"), 0o600))
 			before := readTree(t, root)
 
-			require.ErrorIs(t, remove(root, false, &strings.Builder{}), markerbaseline.ErrShape)
+			require.ErrorIs(t, remove(t.Context(), root, false, &strings.Builder{}), markerbaseline.ErrShape)
 
 			assert.Equal(t, before, readTree(t, root))
 		})
@@ -254,9 +358,25 @@ func Test_remove(t *testing.T) {
 			require.NoError(t, os.Chmod(filepath.Join(root, markerbaseline.File), 0o400))
 			before := readTree(t, root)
 
-			require.ErrorIs(t, remove(root, false, &strings.Builder{}), os.ErrPermission)
+			require.ErrorIs(t, remove(t.Context(), root, false, &strings.Builder{}), os.ErrPermission)
 
 			assert.Equal(t, before, readTree(t, root))
+		})
+
+		t.Run("途中で止まったら、番号を詰める予定だった元と先を出す", func(t *testing.T) {
+			t.Parallel()
+
+			if os.Geteuid() == 0 {
+				t.Skip("root は権限を無視するため、失敗を作れない")
+			}
+
+			root := numberedTree(t)
+			lock(t, filepath.Join(root, migrationsDir), 0o500)
+			var report strings.Builder
+
+			require.ErrorContains(t, remove(t.Context(), root, false, &report), restoreHint)
+
+			assert.Contains(t, report.String(), migrationsDir+"/000020_b.up.sql -> 000002_b.up.sql")
 		})
 
 		t.Run("消せないものがあれば失敗し、撤去の記録も基準値も書かない", func(t *testing.T) {
@@ -270,10 +390,11 @@ func Test_remove(t *testing.T) {
 			locked := filepath.Join(root, "internal/domain")
 			lock(t, locked, 0o500)
 
-			err := remove(root, false, &strings.Builder{})
+			err := remove(t.Context(), root, false, &strings.Builder{})
 
 			require.ErrorIs(t, err, os.ErrPermission)
 			require.ErrorContains(t, err, "internal/domain/user を消せません")
+			require.ErrorContains(t, err, restoreHint)
 
 			assert.NoFileExists(t, filepath.Join(root, snapshotFile))
 			assert.JSONEq(t, `{"internal/app.go": 2}`, read(t, root, markerbaseline.File))
@@ -345,7 +466,7 @@ func Test_finish(t *testing.T) {
 			require.NoError(t, os.WriteFile(filepath.Join(root, markerbaseline.File), []byte(`{"gone.go": 5}`), 0o600))
 			var report strings.Builder
 
-			require.NoError(t, finish(root, true, nil, &report))
+			require.NoError(t, finish(root, true, removal{}, &report))
 
 			assert.JSONEq(t, `{"internal/app.go": 2}`, read(t, root, markerbaseline.File))
 			assert.Contains(t, read(t, root, snapshotFile), `"internal/domain/user"`)
@@ -359,7 +480,7 @@ func Test_finish(t *testing.T) {
 			root := newTree(t, map[string]string{"scripts/setup/replace-module/main.go": ""})
 			var report strings.Builder
 
-			require.NoError(t, finish(root, false, nil, &report))
+			require.NoError(t, finish(root, false, removal{}, &report))
 
 			assert.NoFileExists(t, filepath.Join(root, markerbaseline.File))
 			assert.NotContains(t, report.String(), "ベースライン")
@@ -375,7 +496,7 @@ func Test_finish(t *testing.T) {
 			})
 			var report strings.Builder
 
-			require.NoError(t, finish(root, true, nil, &report))
+			require.NoError(t, finish(root, true, removal{}, &report))
 
 			assert.NoDirExists(t, filepath.Join(root, "scripts/setup/lib"))
 			assert.Contains(t, read(t, root, snapshotFile), `"scripts/setup/lib"`)
@@ -390,7 +511,7 @@ func Test_finish(t *testing.T) {
 		t.Run("道具の置き場を読めなければ失敗する", func(t *testing.T) {
 			t.Parallel()
 
-			require.ErrorIs(t, finish(t.TempDir(), false, nil, &strings.Builder{}), os.ErrNotExist)
+			require.ErrorIs(t, finish(t.TempDir(), false, removal{}, &strings.Builder{}), os.ErrNotExist)
 		})
 
 		t.Run("撤去の記録を書けなければ、共有の部品を消さない", func(t *testing.T) {
@@ -398,7 +519,7 @@ func Test_finish(t *testing.T) {
 
 			root := newTree(t, map[string]string{"scripts/setup/lib/a.go": "", snapshotFile + "/a": ""})
 
-			require.ErrorContains(t, finish(root, false, nil, &strings.Builder{}), "撤去の記録を書き込めません")
+			require.ErrorContains(t, finish(root, false, removal{}, &strings.Builder{}), "撤去の記録を書き込めません")
 
 			assert.FileExists(t, filepath.Join(root, "scripts/setup/lib/a.go"))
 		})
@@ -414,7 +535,7 @@ func Test_finish(t *testing.T) {
 			locked := filepath.Join(root, "scripts/setup/lib")
 			lock(t, locked, 0o500)
 
-			err := finish(root, false, nil, &strings.Builder{})
+			err := finish(root, false, removal{}, &strings.Builder{})
 
 			require.ErrorIs(t, err, os.ErrPermission)
 			require.ErrorContains(t, err, "scripts/setup/lib を消せません")
@@ -425,7 +546,7 @@ func Test_finish(t *testing.T) {
 
 			root := newTree(t, map[string]string{"scripts/setup/lib/a.go": ""})
 
-			require.ErrorContains(t, finish(root, true, nil, &strings.Builder{}), "基準値を書き込めません")
+			require.ErrorContains(t, finish(root, true, removal{}, &strings.Builder{}), "基準値を書き込めません")
 		})
 	})
 }

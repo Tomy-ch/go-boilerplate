@@ -7,6 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"go-boilerplate/internal/cli/stopgrace"
 	cliworker "go-boilerplate/internal/cli/worker"
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/di"
@@ -30,13 +31,13 @@ func runWorkerCommand(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
-	grace := config.NewApplicationConfig(cfg).ShutdownTimeout()
+	grace := stopgrace.New(config.NewApplicationConfig(cfg).ShutdownTimeout())
 
 	ctx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
 	return cliworker.RunWorkerWith(ctx, name, grace, func() (cliworker.StartFunc, cliworker.StopFunc) {
-		start, stopFn := di.RunWorker(grace)
+		start, stopFn := di.RunWorker(cfg, grace)
 		return start, cliworker.StopFunc(stopFn)
 	})
 }

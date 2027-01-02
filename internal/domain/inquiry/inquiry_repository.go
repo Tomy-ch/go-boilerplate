@@ -24,12 +24,16 @@ type Repository interface {
 	// FindByID は、問い合わせを 1 件取得します。存在しない場合は NotFound を返します。
 	FindByID(ctx context.Context, id uuid.UUID) (*Inquiry, error)
 
+	// LockByID は、問い合わせを悲観ロックして取得します。
+	// 存在しない場合は NotFound を返します。
+	LockByID(ctx context.Context, id uuid.UUID) (*Inquiry, error)
+
 	// FindActiveByUserID は、利用者の active な問い合わせを取得します。
 	// 利用者 1 人につき高々 1 件です。存在しない場合は NotFound を返します。
 	FindActiveByUserID(ctx context.Context, userID uuid.UUID) (*Inquiry, error)
 
 	// CreateIfAbsent は、利用者の active な問い合わせが無ければ作り、既にある場合（並行した競合を
-	// 含む）はその問い合わせを衝突とせずに返します。
+	// 含む）はその問い合わせを衝突とせずに返します。返した問い合わせは LockByID と同じく悲観ロック済みです。
 	CreateIfAbsent(ctx context.Context, inquiry *Inquiry) (*Inquiry, error)
 
 	// Update は、問い合わせの更新日時を永続化します（AppendMessage が進めた値）。
@@ -46,4 +50,8 @@ type Repository interface {
 	// ListMessages は、問い合わせのメッセージを位置の昇順で keyset ページネーションして取得します。
 	// History API の本体です。
 	ListMessages(ctx context.Context, inquiryID uuid.UUID, params HistoryParams) ([]*Message, error)
+
+	// FindUserIDsWithInquiries は、与えたユーザー ID のうち、問い合わせを開始したか、メッセージを送ったものを返します。
+	// 送り手の種別は問わず、順序は保証しません。userIDs が空の場合は空を返します。
+	FindUserIDsWithInquiries(ctx context.Context, userIDs []uuid.UUID) ([]uuid.UUID, error)
 }

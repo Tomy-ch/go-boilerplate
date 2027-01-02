@@ -5,32 +5,36 @@ import (
 	"context"
 	"time"
 
+	"go-boilerplate/internal/apperror"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
+	daoquery "go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
+	"go-boilerplate/internal/infrastructure/rdb/daoexpr"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/pgerror"
-	"go-boilerplate/internal/infrastructure/rdb/sqlc/gen"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/purchase/query"
 	"go-boilerplate/pkg/uuid"
+	"go-boilerplate/pkg/xerrors"
+
+	"gorm.io/gen"
+	"gorm.io/gen/field"
 )
 
-// feedRow は、購入履歴フィードの行を表す中間表現です。sqlc は先頭ページと keyset 境界のクエリごとに
-// 別の行型を生成しますが列は同一のため、変換を 1 つに揃えるためにここで受け直します。
-type feedRow struct {
-	ID            uuid.UUID
-	Code          string
-	TotalAmount   int64
-	OrderedAt     time.Time
-	StatusID      uuid.UUID
-	StatusCode    int16
-	StatusName    string
-	FirstItemName string
-	ItemCount     int64
-}
+type (
+	service struct {
+		db     driver.DatabaseDriver
+		tracer observability.LayerTracer
+	}
 
-type service struct {
-	db     driver.DatabaseDriver
-	tracer observability.LayerTracer
-}
+	feedRow struct {
+		model.Purchase
+
+		StatusCode    int16  `gorm:"column:status_code"`
+		StatusName    string `gorm:"column:status_name"`
+		FirstItemName string `gorm:"column:first_item_name"`
+		ItemCount     int64  `gorm:"column:item_count"`
+	}
+)
 
 // New は、購入履歴一覧クエリサービスの RDB 実装を生成して返します。
 func New(
@@ -51,48 +55,7 @@ func (s *service) FindFeedByUserID(
 	ctx, endSpan := s.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, s.db))
-	if params.AfterOrderedAt == nil || params.AfterID == nil {
-		rows, err := db.ListPurchasesFeedFirst(ctx, &gen.ListPurchasesFeedFirstParams{
-			UserID:        userID,
-			OrderedAfter:  params.Window.After(),
-			OrderedBefore: params.Window.Before(),
-			StatusCodes:   params.StatusCodes,
-			ProductID:     params.ProductID,
-			LimitParam:    params.Limit,
-		})
-		if err != nil {
-			return nil, pgerror.NormalizeError(err)
-		}
-		return toFeedReadModels(rows, func(row *gen.ListPurchasesFeedFirstRow) feedRow {
-			return feedRow{
-				ID: row.ID, Code: row.Code, TotalAmount: row.TotalAmount, OrderedAt: row.OrderedAt,
-				StatusID: row.StatusID, StatusCode: row.StatusCode, StatusName: row.StatusName,
-				FirstItemName: row.FirstItemName, ItemCount: row.ItemCount,
-			}
-		}), nil
-	}
-
-	rows, err := db.ListPurchasesFeedAfter(ctx, &gen.ListPurchasesFeedAfterParams{
-		UserID:         userID,
-		AfterOrderedAt: *params.AfterOrderedAt,
-		AfterID:        *params.AfterID,
-		OrderedAfter:   params.Window.After(),
-		OrderedBefore:  params.Window.Before(),
-		StatusCodes:    params.StatusCodes,
-		ProductID:      params.ProductID,
-		LimitParam:     params.Limit,
-	})
-	if err != nil {
-		return nil, pgerror.NormalizeError(err)
-	}
-	return toFeedReadModels(rows, func(row *gen.ListPurchasesFeedAfterRow) feedRow {
-		return feedRow{
-			ID: row.ID, Code: row.Code, TotalAmount: row.TotalAmount, OrderedAt: row.OrderedAt,
-			StatusID: row.StatusID, StatusCode: row.StatusCode, StatusName: row.StatusName,
-			FirstItemName: row.FirstItemName, ItemCount: row.ItemCount,
-		}
-	}), nil
+	return s.find(ctx, &userID, params)
 }
 
 // FindFeedAll は、所有者の条件を持たない点だけが FindFeedByUserID と異なります。
@@ -103,58 +66,99 @@ func (s *service) FindFeedAll(
 	ctx, endSpan := s.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, s.db))
-	if params.AfterOrderedAt == nil || params.AfterID == nil {
-		rows, err := db.ListAllPurchasesFeedFirst(ctx, &gen.ListAllPurchasesFeedFirstParams{
-			OrderedAfter:  params.Window.After(),
-			OrderedBefore: params.Window.Before(),
-			StatusCodes:   params.StatusCodes,
-			ProductID:     params.ProductID,
-			LimitParam:    params.Limit,
-		})
-		if err != nil {
-			return nil, pgerror.NormalizeError(err)
-		}
-		return toFeedReadModels(rows, func(row *gen.ListAllPurchasesFeedFirstRow) feedRow {
-			return feedRow{
-				ID: row.ID, Code: row.Code, TotalAmount: row.TotalAmount, OrderedAt: row.OrderedAt,
-				StatusID: row.StatusID, StatusCode: row.StatusCode, StatusName: row.StatusName,
-				FirstItemName: row.FirstItemName, ItemCount: row.ItemCount,
-			}
-		}), nil
+	return s.find(ctx, nil, params)
+}
+
+// find の件数の上限は、明細を結合する外側でなく、購入を選ぶ副問い合わせに掛けます。外側に掛けると、
+// 明細の無い購入を除いた分を、次の購入で補ってしまいます。
+func (s *service) find(ctx context.Context, userID *uuid.UUID, params query.ListFeedParams) ([]query.PurchaseFeedReadModel, error) {
+	if err := checkLimit(ctx, params.Limit); err != nil {
+		return nil, err
 	}
 
-	rows, err := db.ListAllPurchasesFeedAfter(ctx, &gen.ListAllPurchasesFeedAfterParams{
-		AfterOrderedAt: *params.AfterOrderedAt,
-		AfterID:        *params.AfterID,
-		OrderedAfter:   params.Window.After(),
-		OrderedBefore:  params.Window.Before(),
-		StatusCodes:    params.StatusCodes,
-		ProductID:      params.ProductID,
-		LimitParam:     params.Limit,
-	})
+	var rows []feedRow
+	q := daoquery.Use(driver.Gorm(ctx, s.db))
+	p, d := q.Purchase.As("p"), q.PurchaseDetail.As("d")
+	ps, first, item := q.PurchaseStatus.As("ps"), q.PurchaseDetail.As("first"), q.PurchaseDetail.As("item")
+	err := p.WithContext(driver.WithQueryName(ctx, "purchase_feed.find")).
+		Clauses(daoexpr.JoinLateral(d.WithContext(ctx).Select(d.ALL).Where(d.PurchaseID.EqCol(p.ID)).Order(d.ID).Limit(1), first)).
+		Select(
+			p.ALL, ps.Code.As("status_code"), ps.Name.As("status_name"),
+			q.Product.Name.As("first_item_name"), item.ID.Count().As("item_count"),
+		).
+		Join(ps, p.StatusID.EqCol(ps.ID)).
+		Join(q.Product, first.ProductID.EqCol(q.Product.ID)).
+		Join(item, item.PurchaseID.EqCol(p.ID)).
+		Where(p.Columns(p.ID).In(q.Purchase.WithContext(ctx).
+			Select(q.Purchase.ID).
+			Where(selected(q, ctx, userID, params.StatusCodes, params.ProductID)...).
+			Where(orderedWithin(q, params.Window.After(), params.Window.Before())...).
+			Where(after(q, params.AfterOrderedAt, params.AfterID)...).
+			Order(q.Purchase.OrderedAt.Desc(), q.Purchase.ID.Desc()).
+			Limit(int(params.Limit)))).
+		Group(p.ID, ps.ID, q.Product.ID).
+		Order(p.OrderedAt.Desc(), p.ID.Desc()).
+		Scan(&rows)
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
-	return toFeedReadModels(rows, func(row *gen.ListAllPurchasesFeedAfterRow) feedRow {
-		return feedRow{
-			ID: row.ID, Code: row.Code, TotalAmount: row.TotalAmount, OrderedAt: row.OrderedAt,
-			StatusID: row.StatusID, StatusCode: row.StatusCode, StatusName: row.StatusName,
-			FirstItemName: row.FirstItemName, ItemCount: row.ItemCount,
-		}
-	}), nil
+	return toFeedReadModels(rows), nil
 }
 
-func toFeedReadModels[T any](rows []T, toRow func(T) feedRow) []query.PurchaseFeedReadModel {
+func selected(q *daoquery.Query, ctx context.Context, userID *uuid.UUID, statusCodes []int16, productID *uuid.UUID) []gen.Condition {
+	var out []gen.Condition
+	if userID != nil {
+		out = append(out, q.Purchase.UserID.Eq(*userID))
+	}
+	if len(statusCodes) > 0 {
+		out = append(out, gen.Exists(q.PurchaseStatus.WithContext(ctx).
+			Where(q.PurchaseStatus.ID.EqCol(q.Purchase.StatusID), daoexpr.EqAny(q.PurchaseStatus.Code, statusCodes))))
+	}
+	if productID != nil {
+		out = append(out, gen.Exists(q.PurchaseDetail.WithContext(ctx).
+			Where(q.PurchaseDetail.PurchaseID.EqCol(q.Purchase.ID), q.PurchaseDetail.ProductID.Eq(*productID))))
+	}
+	return out
+}
+
+func orderedWithin(q *daoquery.Query, after, before *time.Time) []gen.Condition {
+	var out []gen.Condition
+	if after != nil {
+		out = append(out, q.Purchase.OrderedAt.Gte(*after))
+	}
+	if before != nil {
+		out = append(out, q.Purchase.OrderedAt.Lt(*before))
+	}
+	return out
+}
+
+func after(q *daoquery.Query, orderedAt *time.Time, id *uuid.UUID) []gen.Condition {
+	var out []gen.Condition
+	if orderedAt != nil && id != nil {
+		out = append(out, field.Or(q.Purchase.OrderedAt.Lt(*orderedAt), field.And(q.Purchase.OrderedAt.Eq(*orderedAt), q.Purchase.ID.Lt(*id))))
+	}
+	return out
+}
+
+// checkLimit は、負の件数を DAO に渡す前に断ります。GORM は、負の件数では LIMIT を書きません。
+func checkLimit(ctx context.Context, limit int32) error {
+	if limit >= 0 {
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return pgerror.NormalizeError(err)
+	}
+	return xerrors.Wrap(apperror.ErrInternal, "limit must not be negative")
+}
+
+func toFeedReadModels(rows []feedRow) []query.PurchaseFeedReadModel {
 	items := make([]query.PurchaseFeedReadModel, len(rows))
 	for i, row := range rows {
-		items[i] = toFeedReadModel(toRow(row))
+		items[i] = toFeedReadModel(row)
 	}
 	return items
 }
 
-// toFeedReadModel は、合計金額と明細の行数を決済スケール / BIGINT から int へ狭め、
-// ステータスと明細の要約には結合先の値を詰めます。
 func toFeedReadModel(row feedRow) query.PurchaseFeedReadModel {
 	return query.PurchaseFeedReadModel{
 		Code:          row.Code,

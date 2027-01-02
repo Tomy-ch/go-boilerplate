@@ -4,15 +4,16 @@ import (
 	"context"
 
 	"go-boilerplate/internal/apperror"
+	"go-boilerplate/internal/infrastructure/awsclient"
 	"go-boilerplate/pkg/xerrors"
 )
 
 // normalize は、SDK の失敗を apperror sentinel へ正規化します。context の取り消しは ErrCanceled、
-// それ以外は substrate に届かなかった・拒まれたの区別なく ErrUnavailable です（wakeup は再送できる）。
-// 原因は chain に残すので、呼び出し側は sentinel と原因の両方を errors.Is で見られます。
+// それ以外は期限切れ・substrate に届かなかった・拒まれたの区別なく ErrUnavailable です。
+// 呼び出し側は、sentinel と原因の両方を errors.Is で見られます。
 func normalize(err error, op string) error {
-	cause := xerrors.Wrap(err, op)
-	if xerrors.Is(err, context.Canceled) || xerrors.Is(err, context.DeadlineExceeded) {
+	cause := xerrors.Wrap(awsclient.SafeError(err), op)
+	if xerrors.Is(err, context.Canceled) {
 		return xerrors.Join(apperror.ErrCanceled, cause)
 	}
 

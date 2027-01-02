@@ -43,8 +43,8 @@ package responsibility may have changed since it was last seen, and a confident 
 be acted on as fact.
 
 Locating the governing source is a separate operation from reading search hits. This repository has
-518 canonical Markdown files after exclusions, including 110 ADRs and 150 package READMEs, plus 52
-`.mk` files. It also carries 495 `*.ja.md` mirrors and 144 generated copies that must not be treated
+hundreds of canonical Markdown files, ADRs and package READMEs included, plus the `.mk` files.
+It also carries `*.ja.md` mirrors and generated copies that must not be treated
 as authority. The canonical corpus is too large for a partial keyword sweep to establish absence.
 
 More importantly, `AGENTS.md` says documents are named for the concern they own. The file governing
@@ -120,7 +120,7 @@ word in the question:
 
 | Index or chain | Coverage |
 | --- | --- |
-| `docs/adr/README.md` | recorded reasons and rejected alternatives across 110 ADRs |
+| `docs/adr/README.md` | recorded reasons and rejected alternatives |
 | `docs/design/README.md` | subsystem and cross-cutting design |
 | `.makefiles/README.md` | all make targets grouped by concern |
 | README chain from the path to its layer root | package responsibilities, prohibitions, and design intent |
@@ -155,38 +155,12 @@ using precedence to erase it.
 
 ### Use Graphify for Structural Reachability
 
-Use the repository graph where structure answers better than text, especially for callers, impact
-radius, and any scope claim such as "only X does this." The measured repository-specific guidance is
-in the Claude-environment `.claude/README.md`; its measurements describe the repository and are valid
-across agent environments.
+Follow `.codex/skills/graphify-code/SKILL.md` for callers, impact, and claims about which code
+uses a symbol. The skill owns graph selection, the pinned version check, and freshness.
 
-```bash
-# Resolve a symbol and reverse-traverse callers / affected nodes.
-node .claude/scripts/graph-affected.ts <symbol> --depth 2
-
-# Structural natural-language lookup; raise the budget to avoid default truncation.
-GRAPHIFY="${XDG_CACHE_HOME:-$HOME/.cache}/go-boilerplate/graphify/bin/graphify"
-"$GRAPHIFY" query "<question>" --budget 8000
-```
-
-Prefer `graph-affected.ts` for exhaustive scope evidence. It resolves node candidates and reports
-relationships with source locations. Do not use `god-nodes` as a proxy for importance; this
-repository's one-to-one test mapping makes high-edge test scaffolding dominate that ranking.
-
-Apply all of these guardrails:
-
-- A graph node, edge, or generated summary is a route to evidence, never evidence itself. Open and
-  cite the source file it identifies.
-- Whenever Graphify is used, compare `Built from commit:` in
-  `graphify-out/GRAPH_REPORT.md` with `git rev-parse HEAD` and report both freshness points.
-- The graph cannot see uncommitted work. Because this skill is read-only, use an exhaustive direct
-  search and report the graph as stale for that portion. Mention rebuilding with
-  `make graphify-update` only as a possible next action; do not run it here.
-- Graphify output may be absent because it is gitignored and machine-local. Fall back to indexes,
-  direct source reading, search, and history; record the unavailable structural sweep in the
-  frontier.
-- A default query budget can truncate the relevant result. Raise it or explicitly account for the
-  truncation.
+Open and cite the files the graph identifies. Report the graph's freshness when you use it.
+When the graph is absent or does not cover the change, use indexes, search, history, and source
+reading. Record any part of the structural sweep you could not run.
 
 ## Step 3 — Read Primary Sources and Mark the Seam
 

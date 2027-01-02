@@ -52,6 +52,8 @@ jobs:
             *.blob.core.windows.net
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_COMMITTER_EMAIL: ci@example.invalid
         with:
           persist-credentials: false
       - name: Test planning and pin preparation
@@ -110,7 +112,6 @@ jobs:
             dl.google.com
             go.dev
             golang.org
-            downloads.sqlc.dev
             nodejs.org
             registry.npmjs.org
             get.pnpm.io
@@ -123,6 +124,7 @@ jobs:
             api.npmjs.org
             api.osv.dev
             npm.jsr.io
+            endevco.github.io
             docker.io
             index.docker.io
             registry-1.docker.io
@@ -135,10 +137,13 @@ jobs:
             ghcr.io
             pkg-containers.githubusercontent.com
             dl-cdn.alpinelinux.org
+            cdn.alpinelinux.org
             deb.debian.org
             security.debian.org
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_COMMITTER_EMAIL: ci@example.invalid
         with:
           persist-credentials: false
       - name: Set up Go
@@ -219,6 +224,8 @@ jobs:
             *.blob.core.windows.net
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_COMMITTER_EMAIL: ci@example.invalid
         with:
           persist-credentials: false
       - name: Download the verified diff
@@ -276,3 +283,13 @@ jobs:
             Actions と Docker の承認済み更新をまとめました。
             参照と台帳の一致、固定値、14 日の cooldown を PR の作成前に検証済みです。
             変更に対応するリポジトリの CI をこの PR で実行します。
+
+  # See README.md § Notification triggers (why only scheduled runs notify, and why cancelled counts).
+  notify-failure:
+    needs: [test, prepare]
+    if: ${{ always() && github.event_name == 'schedule' && (contains(fromJSON('["failure", "cancelled"]'), needs.test.result) || contains(fromJSON('["failure", "cancelled"]'), needs.prepare.result)) }}
+    uses: ./.github/workflows/notify.yaml
+    with:
+      failed-job: ${{ contains(fromJSON('["failure", "cancelled"]'), needs.test.result) && 'test' || 'prepare' }}
+    secrets:
+      slack-webhook-url: ${{ secrets.SLACK_WEBHOOK_URL }}

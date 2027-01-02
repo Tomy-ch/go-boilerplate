@@ -59,7 +59,6 @@ jobs:
             dl.google.com
             go.dev
             golang.org
-            downloads.sqlc.dev
             nodejs.org
             registry.npmjs.org
             get.pnpm.io
@@ -72,87 +71,65 @@ jobs:
             api.npmjs.org
             api.osv.dev
             npm.jsr.io
+            endevco.github.io
 
       - name: Checkout
+        id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_COMMITTER_EMAIL: ci@example.invalid
         with:
           persist-credentials: false
 
-      - name: Setup mise and required tools
+      # The two limits keep a stuck lint from using up the time of the contract check.
+      - name: Setup the lint tools
+        timeout-minutes: 4
         uses: ./.github/actions/setup-mise
         with:
           tools: node npm:@redocly/cli
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Run redocly lint
+        id: lint
+        timeout-minutes: 2
         run: make oapi-lint-ci
 
-  # The frontend generator contract check: a consumer's generator must be able to type the SSE
-  # contract components — a break redocly and Spectral cannot see. See README.md § Workflow List.
-  openapi-client:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Harden the runner
-        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
-        with:
-          egress-policy: block
-          dns-policy: allowed-domains-only
-          collect-process-info: false
-          enable-sudo: false
-          allowed-ips: |
-            127.0.0.100
-          allowed-domains: |
-            api.github.com
-            github.com
-            codeload.github.com
-            objects.githubusercontent.com
-            raw.githubusercontent.com
-            release-assets.githubusercontent.com
-            *.actions.githubusercontent.com
-            *.blob.core.windows.net
-            mise.jdx.dev
-            mise-versions.jdx.dev
-            mise.run
-            mise.en.dev
-            aquaproj.github.io
-            proxy.golang.org
-            sum.golang.org
-            index.golang.org
-            storage.googleapis.com
-            dl.google.com
-            go.dev
-            golang.org
-            downloads.sqlc.dev
-            nodejs.org
-            registry.npmjs.org
-            get.pnpm.io
-            astral.sh
-            pypi.org
-            files.pythonhosted.org
-            tuf-repo-cdn.sigstore.dev
-            rekor.sigstore.dev
-            fulcio.sigstore.dev
-            api.npmjs.org
-            api.osv.dev
-            npm.jsr.io
-
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Setup mise and required tools
+      # Conditioned on the checkout, not on the lint, so that a lint failure hides nothing.
+      - name: Setup the contract check tools
+        id: contract-setup
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         uses: ./.github/actions/setup-mise
         with:
           tools: node npm:pnpm npm:@redocly/cli
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Install script dependencies
+        id: script-dependencies
+        if: ${{ !cancelled() && steps.contract-setup.outcome == 'success' }}
         run: pnpm install --dir scripts --frozen-lockfile
 
       - name: Bundle the spec
+        id: bundle
+        if: ${{ !cancelled() && steps.script-dependencies.outcome == 'success' }}
         run: make gen-bundle-oapi-ci
 
       - name: Run the frontend generator contract check
+        id: contract
+        if: ${{ !cancelled() && steps.bundle.outcome == 'success' }}
         run: make openapi-client-check-ci
+
+      - name: Fail unless both checks passed
+        if: always()
+        shell: bash
+        env:
+          LINT: ${{ steps.lint.outcome }}
+          CONTRACT: ${{ steps.contract.outcome }}
+        run: |
+          {
+            echo '| Check | Result |'
+            echo '| --- | --- |'
+            echo "| redocly lint | ${LINT} |"
+            echo "| frontend generator contract | ${CONTRACT} |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          [ "${LINT}" = success ] && [ "${CONTRACT}" = success ]

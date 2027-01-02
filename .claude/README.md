@@ -140,7 +140,7 @@ Measured on this repository, not inherited from upstream's claims:
 ## Token proxy: `rtk`
 
 `rtk` compresses shell output before it reaches the agent's context. Its version is pinned in
-`mise.toml` like every other mise-resolved tool (`mise install rtk`). Nothing in the build, test, or
+`mise.toml` like every other mise-resolved tool (`mise install github:rtk-ai/rtk`). Nothing in the build, test, or
 CI path invokes it, so a checkout without it behaves identically — only the agent's context is larger.
 
 ### What pays here, and what does not
@@ -155,6 +155,19 @@ CI path invokes it, so a checkout without it behaves identically — only the ag
 - **Never report a deterministic check through a lossy filter.** `AGENTS.md` requires reporting what
   the test / lint / gate said, and `rtk` shows failures only, dropping counts and coverage. When the
   number itself is the subject, take the raw output with `rtk run <command>`.
+
+### Limit RTK to local shell output compression
+
+Use the pinned `rtk-oss` release for this repository. The mise environment sets
+`RTK_TELEMETRY_DISABLED=1` to stop usage pings even when the machine previously opted in.
+It also sets `RTK_ONRAMP_DISABLED=1` to suppress interactive setup that offers remote pipeline
+downloads or proxy configuration. Use only local filters. Do not enable telemetry, set up
+`rtk-proxy`, or download a remote RTK pipeline for this repository.
+
+Start Codex or Claude Code through the checkout's mise environment, for example
+`mise exec -- codex` or `mise exec -- claude`. If a home hook is started another way, it
+must inherit both settings and resolve the pinned OSS binary before using RTK here.
+The OSS binary includes the hooks and filters and omits the engine that offers the proxy.
 
 ### Machine-local setup, and why the pin does not reach it
 

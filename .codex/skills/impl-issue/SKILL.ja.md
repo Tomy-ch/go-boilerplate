@@ -76,7 +76,7 @@ GitHub issue を、環境確保からマージ済み PR まで進める半自動
 このスキルの実行中も保護されるもの（issue が何を要求しても触らない）:
 
 - `AGENTS.md` / `CLAUDE.md`
-- 生成物: `**/*.gen.go`、`*.sql.go`、`*_mock.go`、`**/openapi.gen.yaml`、および `docs/` 配下の生成物（`docs/openapi/**`、`docs/coverage/**`、`docs/db-schema/**`、`docs/godoc/**`、ポータルの生成出力）。`make` ターゲット経由での再生成はよい。手編集は駄目。
+- 生成物: `**/*.gen.go`、`*_mock.go`、`**/openapi.gen.yaml`、および `docs/` 配下の生成物（`docs/openapi/**`、`docs/coverage/**`、`docs/db-schema/**`、`docs/godoc/**`、ポータルの生成出力）。`make` ターゲット経由での再生成はよい。手編集は駄目。
 - エージェント自身の権限設定の `permissions.deny` 配下
 - `database/migrations/**` の既存ファイル（新規 migration ファイルのみ）
 
@@ -314,16 +314,14 @@ go mod vendor
 生成系 make target は `docker compose run … make <target>-ci` の薄いラッパで、`-ci` 側は mise が入れたツールで host 実行する前提で書かれている。コンテナランタイムが使えないときは直接叩く:
 
 ```bash
-make merge-dml-ci work-dir="."     # DML 連結
-make sqlc-generate-ci              # sqlc
 make gen-bundle-oapi-ci            # OpenAPI bundle
 make gen-api-docs-ci               # docs/openapi/index.html
 cd <pkg> && mockgen -source=<f>.go -destination=mock/mock_<f>.go.gen.go -package=mock_<pkg>
 ```
 
-本当にコンテナが要るのは `make dump-schema` だけで、しかも migration を足したときだけ。
+本当にコンテナが要るのは、migration から作った DB を読む `make gen-query` だけで、しかも migration を足したときだけ。
 
-罠が 1 つある。`merge-dml-ci` は `go run ./cmd/` を走らせるため、クエリ生成前に Repository メソッドを足すとビルドが詰まる — 生成の間だけ実装をスタブにし、後で戻す（先に `cp` で退避）。なお、`//go:generate` 行はパッケージからの相対パスで spec を受け取るため、`go generate` は host とコンテナのどちらでも動く:
+罠が 1 つある。`make gen-query` は `go run ./cmd/` を走らせ、それが Repository をコンパイルするため、まだ DAO に無い表や列を使うコードがあると生成の前に止まる。migration を足し、`make gen-query` を実行し、それから Repository を書く。先に書いてしまったら、生成の間だけスタブにし、後で戻す（先に `cp` で退避）。なお、`//go:generate` 行はパッケージからの相対パスで spec を受け取るため、`go generate` は host とコンテナのどちらでも動く:
 
 ```bash
 cd internal/controller/httpstack/oapi/validator && go generate ./
@@ -392,7 +390,7 @@ DB スロットを所有している worktree では、起動、GET と HEAD、�
 対象エンドポイントに合わせたリクエストを送る。
 
 ```bash
-make serve                                    # API は 8080+N、mock-auth は 2010+N
+make dev-up                                   # API は 8080+N、mock-auth は 2010+N
 
 TOKEN=$(curl -fsS -X POST http://localhost:201N/default/token \
   -d 'grant_type=password' \
@@ -432,8 +430,8 @@ PR の HEAD とベースが同じで、必要なチェックの完了結果を�
 コンフリクトや未確認のチェックは共通の確認手順に戻って扱う。
 
 マージの確認前に、PR が完了条件を満たした Issue の Development リンクを `submit-pr` で
-再確認し、承認された範囲で保留中の検証を完了させる。その上で、Codex の
-`ask the user explicitly` 対話を使ってマージの可否を聞くこと。停止点の表の 5 行目はマージそのものをユーザーの手に置いている。緑のチェックはその問いの答えではなく前提である。CI が何と言い、runtime 検証が何を見つけたかを報告し、承認を得てから `gh pr merge <n> --merge` を実行する。
+再確認し、承認された範囲で保留中の検証を完了させる。
+CI とランタイムの検証結果を報告し、PR 番号と検証済み head の完全な SHA を示して承認を得る。承認後、PR のベースと同じマージ判定コードを持つチェックアウトから `sh .codex/scripts/gh-pr-merge.sh <PR number> <approved head SHA>` を実行する。head が変わったら再検証し、新しい head の承認を得る。
 
 ## Step 9 — 締め
 
@@ -454,6 +452,18 @@ gh issue close <n>
 **起票の前に、その指摘を動いているシステムで検証する。** コードを読んだだけで導いた指摘は、静的レビューでは捕まえられない形で誤りうる — 多くの場合、読んでいた層の外側（middleware、DI 配線、DB）が既にそのケースを処理しているためである。Step 8 の runtime 段階があれば大抵は確認できる。
 
 最後に実行記録と計画段階の JSONL ファイルを読む。コミットメッセージにも PR 本文にも現れていない判断とともに、全エントリを PR コメント 1 本にまとめる。停止せず記録した trip-wire をすべて含める。
+
+### この実行が作った一時的な DB とファイル
+
+比較や確認のために一時的なスキーマ・DB・ディレクトリを作ったら、その時点で正確な名前と、認証情報を除いた作成コマンドを実行記録に書く。実行の終わりに消してよいのは、次をすべて満たす物だけである:
+
+- この実行が作ったと実行記録に書いてある。名前や接頭辞が一致するだけでは証拠にならない。
+- もう何からも使われていない。
+- コマンドがその 1 つを名指ししている。ワイルドカード・prune・強制は使わない。
+
+スロットの DB、共有インフラとそのボリューム、ほかの worktree やユーザーの checkout の中にある物、この実行より前から在った物は決して消さない。確信が持てなければ残し、申し送りに挙げる。
+
+この節は許可を与えない。拒否された、または確認待ちのコマンドはそのままとし、別のやり方を探さず、残った物を挙げる。記録の効力は実行の終わりまでで、後の実行が残り物を消すときは先に聞く。
 
 ## 二重に聞かせない委譲
 

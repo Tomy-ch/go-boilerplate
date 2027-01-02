@@ -19,7 +19,7 @@ jobs:
   md-lint:
     name: ${{ inputs.check == 'pull-request' && 'Markdown and Document References' || 'Markdown Format' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 25
     permissions:
       contents: read
       pull-requests: write
@@ -55,7 +55,6 @@ jobs:
             dl.google.com
             go.dev
             golang.org
-            downloads.sqlc.dev
             nodejs.org
             registry.npmjs.org
             get.pnpm.io
@@ -68,36 +67,109 @@ jobs:
             api.npmjs.org
             api.osv.dev
             npm.jsr.io
+            endevco.github.io
 
+      # commitlint reads a range between two refs, so a pull request needs the full history.
       - name: Checkout
+        id: checkout
+        timeout-minutes: 3
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_COMMITTER_EMAIL: ci@example.invalid
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: ${{ github.event_name != 'pull_request' && 2 || 0 }}
 
+      - name: Setup mise and commitlint
+        if: github.event_name == 'pull_request'
+        timeout-minutes: 3
+        uses: ./.github/actions/setup-mise
+        with:
+          tools: node npm:@commitlint/cli
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      # A message can skip the `commit-msg` hook through `--no-verify` or the GitHub web UI, so the
+      # pull request's commits are checked here. Only a pull request has a range to check.
+      #
+      # The range starts at the base branch tip. `pull_request.base.sha` does not follow the base,
+      # so it would put commits that are already on the base inside the range. Merge commits need no
+      # exclusion: commitlint ignores the messages Git and GitHub generate for them. It does check
+      # `Revert: ...`, because its ignore pattern expects no colon.
+      - name: Run commitlint on the PR commit range
+        id: commitlint
+        if: github.event_name == 'pull_request'
+        timeout-minutes: 2
+        shell: bash
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set +e
+
+          make commitlint-range-ci \
+            COMMITLINT_FROM="origin/${GITHUB_BASE_REF}" \
+            COMMITLINT_TO="${HEAD_SHA}" 2>&1 | tee /tmp/commitlint.log
+
+          code=${PIPESTATUS[0]}
+
+          if [ "$code" -eq 0 ]; then
+            echo "status=success" >> "$GITHUB_OUTPUT"
+            echo "title=## ✅ Commitlint: PASS" >> "$GITHUB_OUTPUT"
+          else
+            echo "status=failure" >> "$GITHUB_OUTPUT"
+            echo "title=## ❌ Commitlint: FAIL" >> "$GITHUB_OUTPUT"
+          fi
+
+          exit 0
+
+      - name: Comment commitlint result on PR
+        if: always() && github.event_name == 'pull_request'
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: ./.github/actions/upsert-pr-comment
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          marker: '<!-- commitlint-result -->'
+          status: ${{ steps.commitlint.outputs.status }}
+          title: "${{ steps.commitlint.outputs.title || '## ⚠️ Commitlint: CUT OFF (no result produced)' }}"
+          body-file: /tmp/commitlint.log
+          details-summary: 'commitlint log'
+
+      # The document checks depend on the checkout, so a commitlint failure hides none of them.
       - name: Setup Go
+        id: go
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        timeout-minutes: 2
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
           cache: false
 
-      - name: Setup mise and required tools
+      - name: Setup mise and the document tools
+        id: doc-tools
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        timeout-minutes: 3
         uses: ./.github/actions/setup-mise
         with:
           tools: node npm:pnpm npm:markdownlint-cli2
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Install the script tree for scripts/
+        id: script-tree
+        if: ${{ !cancelled() && steps.go.outcome == 'success' && steps.doc-tools.outcome == 'success' }}
+        timeout-minutes: 2
         run: pnpm install --dir scripts --frozen-lockfile
 
       - name: Run Markdown lint
         id: md-lint
+        if: ${{ !cancelled() && steps.script-tree.outcome == 'success' }}
+        timeout-minutes: 4
         shell: bash
         env:
           CHECK: ${{ inputs.check || 'format' }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
-          set -uo pipefail
+          # The runner starts bash with -e, which would end the step before a failure is recorded.
+          set +e -u
 
           check() {
             local mode=$1 target=$2 code
@@ -129,11 +201,13 @@ jobs:
       # real drift from this job's own leftovers. `scripts/node_modules` is ignored, so anything
       # reported here is something this job put in a tracked path.
       - name: Verify the working tree is clean
+        if: ${{ !cancelled() && steps.md-lint.outcome == 'success' }}
         run: git status --porcelain --untracked-files=all | tee /tmp/md-lint-dirty.log && test ! -s /tmp/md-lint-dirty.log
 
       - name: Comment Markdown format result on PR
         if: always() && github.event_name == 'pull_request' && steps.md-lint.outputs.format_status != 'skipped'
         continue-on-error: true
+        timeout-minutes: 1
         uses: ./.github/actions/upsert-pr-comment
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
@@ -146,6 +220,7 @@ jobs:
       - name: Comment document reference result on PR
         if: always() && github.event_name == 'pull_request'
         continue-on-error: true
+        timeout-minutes: 1
         uses: ./.github/actions/upsert-pr-comment
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
@@ -155,13 +230,30 @@ jobs:
           body-file: /tmp/md-lint-references.log
           details-summary: 'md-lint log'
 
-      - name: Fail if Markdown lint failed
+      # A skipped commitlint passes only where there is no pull request to check.
+      - name: Fail unless every requested check passed
         if: always()
+        shell: bash
         env:
           CHECK: ${{ inputs.check || 'format' }}
-          FORMAT: ${{ steps.md-lint.outputs.format_status }}
-          REFERENCES: ${{ steps.md-lint.outputs.references_status }}
+          EVENT: ${{ github.event_name }}
+          FORMAT: ${{ steps.md-lint.outputs.format_status || 'no result' }}
+          REFERENCES: ${{ steps.md-lint.outputs.references_status || 'no result' }}
+          COMMITLINT: ${{ steps.commitlint.outputs.status || 'no result' }}
         run: |
+          [ "$CHECK" = pull-request ] || REFERENCES='skipped (not requested)'
+          [ "$EVENT" = pull_request ] || COMMITLINT='skipped (not a pull request)'
+
+          {
+            echo '| Check | Result |'
+            echo '| --- | --- |'
+            echo "| commitlint | ${COMMITLINT} |"
+            echo "| markdown format | ${FORMAT} |"
+            echo "| document references | ${REFERENCES} |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          [ "$EVENT" != pull_request ] || [ "$COMMITLINT" = success ] || exit 1
+
           case "$CHECK" in
             format) [ "$FORMAT" = success ] ;;
             pull-request)
@@ -169,3 +261,18 @@ jobs:
               ;;
             *) exit 1 ;;
           esac
+
+      # boilerplate-only:begin
+      # A removal marker can be added to any file, so the count is compared in a job that every pull
+      # request starts. It runs even after a lint failure, so one run reports both.
+      - name: Compare the removal markers with the baseline
+        if: always() && inputs.check == 'pull-request'
+        run: go run ./scripts/lint/marker-baseline
+      # boilerplate-only:end
+
+      # setup-localize:begin
+      # A workflow of any name can drift, so the comparison runs in a job that every pull request starts.
+      - name: Verify the declared checks against the repository
+        if: always() && inputs.check == 'pull-request'
+        run: go run ./scripts/workflow/pr-checks check
+      # setup-localize:end

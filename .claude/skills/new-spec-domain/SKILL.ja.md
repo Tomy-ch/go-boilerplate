@@ -14,7 +14,7 @@
 - 既存 domain spec の編集 — エディタで直接
 - spec から Go コード生成 — `scaffold-domain`
 - spec 整合性検証 — `verify-spec`
-- 2 層 (domain + usecase) を一括作成 — 統合 `new-spec`（lean A: controller / infra は OpenAPI gen + sqlc gen から導出されるため spec 不要）
+- 2 層 (domain + usecase) を一括作成 — 統合 `new-spec`（lean A: controller / infra は OpenAPI gen + 生成した DAO から導出されるため spec 不要）
 
 ## 読み書き範囲
 
@@ -116,7 +116,7 @@ docs/spec/domain/<pkgpath>.md を作成しました。次は editor で TODO を
 用語表には集約名だけを登録しました。TODO を埋めると値オブジェクトや状態の語が現れるので、
 そのときは /glossary で用語表へ反映してください（新出用語・orphan・同音異義を出します）。
 usecase spec も必要なら new-spec-usecase または統合 new-spec を使ってください
-（lean A 構成: controller / infra spec は不要、OpenAPI gen + sqlc gen から導出されます）。
+（lean A 構成: controller / infra spec は不要、OpenAPI gen + 生成した DAO から導出されます）。
 ```
 
 **`new-spec-usecase` に同じステップは無い。意図的である。** usecase spec が宣言するのは Interface・

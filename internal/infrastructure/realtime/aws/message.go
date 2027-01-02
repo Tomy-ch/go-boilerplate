@@ -14,7 +14,7 @@ import (
 )
 
 // AttrKind は、wakeup と失効通知を 1 つの topic で見分ける MessageAttribute の名前です。
-// 本文の形は ADR-0073 が固定しているので、種別は本文ではなく属性で運びます（RawMessageDelivery でも透過する）。
+// 本文の形は ADR-0077 が固定しているので、種別は本文ではなく属性で運びます（RawMessageDelivery でも透過する）。
 const AttrKind = "type"
 
 // stringAttr は、SNS の String 属性の DataType です。

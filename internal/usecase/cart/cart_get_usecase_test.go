@@ -16,7 +16,6 @@ import (
 	"go-boilerplate/internal/usecase/boundary/tx"
 	mock_tx "go-boilerplate/internal/usecase/boundary/tx/mock"
 	"go-boilerplate/pkg/decimal"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 	"go-boilerplate/pkg/xerrors"
@@ -25,6 +24,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 )
+
+// txContextKey は、newMarkingTx が付ける印のキーです。
+type txContextKey struct{}
 
 // newPassthroughTx は、本体をそのまま実行するトランザクションマネージャを返します。
 func newPassthroughTx(t *testing.T) tx.Manager {
@@ -35,6 +37,24 @@ func newPassthroughTx(t *testing.T) tx.Manager {
 		func(ctx context.Context, fn func(context.Context) error) error { return fn(ctx) },
 	).AnyTimes()
 	return m
+}
+
+// newMarkingTx は、本体へ渡すコンテキストに印を付けるトランザクションマネージャを返します。
+// 本体は 1 回だけ実行します。
+func newMarkingTx(t *testing.T) tx.Manager {
+	t.Helper()
+	m := mock_tx.NewMockManager(gomock.NewController(t))
+	m.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(ctx context.Context, fn func(context.Context) error) error {
+			return fn(context.WithValue(ctx, txContextKey{}, true))
+		},
+	)
+	return m
+}
+
+// inMarkedTx は、newMarkingTx が渡したコンテキストだけに一致します。
+func inMarkedTx() gomock.Matcher {
+	return gomock.Cond(func(ctx context.Context) bool { return ctx.Value(txContextKey{}) != nil })
 }
 
 func newGetUsecase(
@@ -62,7 +82,7 @@ func Test_usecase_GetCart(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("再評価した明細と購入可能分の小計を返す", func(t *testing.T) {
+		t.Run("再評価した明細と、値上がりした明細を含む小計を返す", func(t *testing.T) {
 			t.Parallel()
 
 			ctrl := gomock.NewController(t)
@@ -85,8 +105,7 @@ func Test_usecase_GetCart(t *testing.T) {
 
 			require.Len(t, actual.Items, 1)
 			assert.Equal(t, []ItemIssue{ItemIssuePriceIncreased}, actual.Items[0].Issues)
-			// 値上がりした明細は購入可能ではないため小計に入らない。
-			assert.Zero(t, actual.SubtotalAmount)
+			assert.Equal(t, int64(2500), actual.SubtotalAmount)
 			require.NotNil(t, actual.ExpiresAt)
 			assert.Equal(t, now.Add(cartTTL), *actual.ExpiresAt)
 			// GET はカートを作らないため、セッショントークンを新規発行することがない。
@@ -289,7 +308,7 @@ func Test_usecase_GetCart(t *testing.T) {
 			uc := newGetUsecase(t, newPassthroughTx(t), cartRepo,
 				mock_product.NewMockRepository(ctrl), clocktestkit.NewMockClock(t, now))
 
-			actual, err := uc.GetCart(t.Context(), Subject{SessionToken: ptr.To(testSessionToken)})
+			actual, err := uc.GetCart(t.Context(), Subject{SessionToken: new(testSessionToken)})
 			require.NoError(t, err)
 
 			assert.NotNil(t, actual.ExpiresAt)
@@ -308,6 +327,25 @@ func Test_usecase_GetCart(t *testing.T) {
 			cartRepo := mock_cart.NewMockRepository(ctrl)
 			cartRepo.EXPECT().FindByOwnerID(gomock.Any(), userID).Return(nil, expectedErr)
 			cartRepo.EXPECT().Update(gomock.Any(), gomock.Any()).Times(0)
+
+			uc := newGetUsecase(t, newPassthroughTx(t), cartRepo,
+				mock_product.NewMockRepository(ctrl), clocktestkit.NewMockClock(t, now))
+
+			_, err := uc.GetCart(t.Context(), Subject{UserID: &userID})
+
+			require.ErrorIs(t, err, expectedErr)
+		})
+
+		t.Run("ロックに失敗した場合は商品を取得せず保存もしない", func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			expectedErr := xerrors.New("lock timeout")
+			c := newGuestCart(t, now.Add(time.Hour), newTestCartItem(t, "cart_get_lockerr", productID, 1, nil))
+
+			cartRepo := mock_cart.NewMockRepository(ctrl)
+			cartRepo.EXPECT().FindByOwnerID(gomock.Any(), userID).Return(c, nil)
+			cartRepo.EXPECT().LockByID(gomock.Any(), c.ID()).Return(nil, expectedErr)
 
 			uc := newGetUsecase(t, newPassthroughTx(t), cartRepo,
 				mock_product.NewMockRepository(ctrl), clocktestkit.NewMockClock(t, now))
@@ -420,7 +458,7 @@ func Test_usecase_GetCart(t *testing.T) {
 			uc := newGetUsecase(t, newPassthroughTx(t), cartRepo,
 				mock_product.NewMockRepository(ctrl), clocktestkit.NewMockClock(t, now))
 
-			_, err := uc.GetCart(t.Context(), Subject{SessionToken: ptr.To("too-short")})
+			_, err := uc.GetCart(t.Context(), Subject{SessionToken: new("too-short")})
 
 			require.ErrorIs(t, err, cart.ErrInvalidSessionToken)
 		})

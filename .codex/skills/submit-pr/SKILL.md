@@ -243,11 +243,12 @@ the PR step resumed.
 
 ### Let the Pre-push Hook Size Itself — Do Not Pre-empt It
 
-`pre-push` runs the secret scan, and the action-pin and egress checks when the push touches workflows. The Go lint and tests run in CI.
+`pre-push` scans the working tree and the commits being pushed for secrets. It also runs the action-pin
+and egress checks when the push touches their inputs. Go lint and tests run in CI.
 
 Do **not** run `make go-lint` or `make go-test` manually before pushing "to make sure." With several worktrees open, that needlessly saturates the host for minutes to rediscover what CI runs identically, and the saturation itself can make unrelated gates fail. In the `ci-first` band, pushing is the verification step.
 
-If the hook fails for a reason outside this change, follow the `--no-verify` carve-out in `repo-ops` section 11. When the resolved band deferred gates to CI, state that in the Japanese report in Step 8 and treat the PR as unverified until its checks land; never describe local verification as passed when it did not run.
+Keep pre-push hooks enabled. Diagnose and fix a hook failure before retrying, using `repo-ops` section 10. When the resolved band deferred gates to CI, state that in the Japanese report in Step 8 and treat the PR as unverified until its checks land; never describe local verification as passed when it did not run.
 
 ## Step 7. Create or Update the PR
 
@@ -301,7 +302,11 @@ applying a deferred link. If the scope or automatic closure effect changed, ask 
 
 ## Step 8. Report
 
-Print the PR URL, the verified or pending Development links, and a brief summary in Japanese. Run `make -s load-status`. Wait for delegated CI in `ci-first`, or when needed to complete this run's acceptance checks, using [Check CI before waiting](#check-ci-before-waiting). If CI supplies the last acceptance evidence, return to [Verify the Development link](#verify-the-development-link) before reporting. Include the CI result or the reason it remains unverified.
+Print the PR URL, the verified or pending Development links, and a brief summary in Japanese.
+Run `make -s load-status`. Always wait for CI after creating or updating the PR, using
+[Check CI before waiting](#check-ci-before-waiting). If CI supplies the last acceptance evidence,
+return to [Verify the Development link](#verify-the-development-link) before reporting. Include
+the CI result or the reason it remains unverified. Report failed checks and keep the link pending.
 
 ### Check CI before waiting
 
@@ -318,8 +323,9 @@ Record the PR head SHA and base branch with the result. Resolve the live base ti
 - If the PR is no longer open, report its state. If the read fails or mergeability is `UNKNOWN`, re-read after a short delay. Report a persistent read error or unknown result as unverified.
 - If `mergeable` is `CONFLICTING` or `mergeStateStatus` is `DIRTY`, report the conflict and the observed checks. Use the PR's actual base and the existing base-sync and `resolve-merge` procedure when authorized. Recheck the head, base, and CI once the resolution is pushed.
 - If no checks are reported, or an expected check is absent, inspect workflow triggers and runs for the current head (`gh run list --commit <head-sha>`) after allowing for scheduling. Report which checks have not appeared or why none are expected. An empty result does not satisfy an expected check.
-- When expected checks are queued or running, watch them with `gh pr checks <pr> --watch`. If progress stalls or the watch returns, re-read the PR before relying on the result. A changed head or base requires a fresh check.
+- When expected checks are queued or running, watch them with `gh pr checks <pr> --watch`. If no check changes state for 20 minutes, or the watch returns, re-read the PR, its mergeability first, before relying on the result. A changed head or base requires a fresh check.
 - If a check fails on the initial read or during the watch, follow [Resume after a transient CI failure](#resume-after-a-transient-ci-failure) when eligible. Report failures, and use only the completed results for the verified head and base as acceptance evidence.
+- When the checks have finished, read what the tools reported without failing a check: the bot comments on the PR, the unresolved review threads, and the open code scanning alerts (`repos/<owner>/<repo>/code-scanning/alerts?ref=refs/pull/<pr>/merge&state=open`). Fix each finding that this change introduced. Such a finding may stay only when it is a false positive or a note, with the reason in the PR. Until each is fixed or explained, do not describe the PR as verified. Push a fix only within the approval this run already has, then start again from the top of this list.
 
 For the create path:
 

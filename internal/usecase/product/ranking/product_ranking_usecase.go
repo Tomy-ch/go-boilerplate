@@ -14,7 +14,6 @@ import (
 	"go-boilerplate/internal/usecase/tools/paging"
 	"go-boilerplate/internal/usecase/tools/timewindow"
 	"go-boilerplate/pkg/decimal"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 	"go-boilerplate/pkg/xerrors"
 )
@@ -155,7 +154,7 @@ func (u *usecase) GetAmountRanking(ctx context.Context, params GetRankingParams)
 func toQueryParams(params GetRankingParams) query.RankingQueryParams {
 	return query.RankingQueryParams{
 		Window: params.Window,
-		Limit:  paging.NewLimit(ptr.To(params.Limit), rankingLimitPolicy).Value(),
+		Limit:  paging.NewLimit(new(params.Limit), rankingLimitPolicy).Value(),
 	}
 }
 

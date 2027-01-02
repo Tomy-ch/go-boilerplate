@@ -27,39 +27,27 @@ const (
 	messageKeyInProgress = "同じ Idempotency-Key の要求を処理中です。しばらく待ってから再送してください。"
 )
 
-// NextFunc は、StrictHandlerFunc と構造的に同一の handler 呼び出しシグネチャです。
-type NextFunc func(ctx *echo.Context, request any) (any, error)
-
-// Middleware は、冪等性入り口を StrictMiddleware の構造的シグネチャで返します。
-func Middleware() func(next NextFunc, operationID string) NextFunc {
-	return func(next NextFunc, operationID string) NextFunc {
+// StrictMiddleware は、冪等性の入り口を、oapi-codegen がパッケージごとに生成する StrictMiddlewareFunc の形で返します。
+func StrictMiddleware[H ~func(ec *echo.Context, request any) (any, error)]() func(f H, operationID string) H {
+	return func(f H, operationID string) H {
 		return func(ec *echo.Context, request any) (any, error) {
-			return handle(ec, request, operationID, next)
+			return handle(ec, request, operationID, f)
 		}
 	}
 }
 
-// StrictMiddleware は、Middleware() を oapi-codegen のパッケージ固有 StrictMiddlewareFunc 形へ
-// 適合させたアダプタを返します。
-func StrictMiddleware[H ~func(ec *echo.Context, request any) (any, error)]() func(f H, operationID string) H {
-	core := Middleware()
-	return func(f H, operationID string) H {
-		return H(core(NextFunc(f), operationID))
-	}
-}
-
-func handle(ec *echo.Context, request any, operationID string, next NextFunc) (any, error) {
+func handle(
+	ec *echo.Context, request any, operationID string, next func(ec *echo.Context, request any) (any, error),
+) (any, error) {
 	r := ec.Request()
 	key := strings.TrimSpace(r.Header.Get(headerName))
 	if key == "" {
-		// ヘッダ無し = 非冪等（既存挙動のまま素通し）。
 		return next(ec, request)
 	}
 	if err := validateKey(key); err != nil {
 		return nil, err
 	}
 
-	// 未認証なら安全側で素通しする。
 	authn, ok := ctxhelper.GetAuthn(r.Context())
 	if !ok {
 		return next(ec, request)
@@ -71,7 +59,7 @@ func handle(ec *echo.Context, request any, operationID string, next NextFunc) (a
 	}
 
 	reqCtx := idempotencyuc.WithRequest(r.Context(), idempotencyuc.Request{
-		// スコープは認証主体そのもの（ADR-0063 (idempotency-scope-required)）。内部ユーザー ID ではない。
+		// スコープは認証主体そのもの（ADR-0067 (idempotency-scope-required)）。内部ユーザー ID ではない。
 		Scope:       authn.Subject(),
 		Key:         key,
 		Fingerprint: fp,

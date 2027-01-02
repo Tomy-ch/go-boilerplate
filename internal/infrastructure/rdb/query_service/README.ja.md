@@ -81,7 +81,7 @@ Query Service は **検索・一覧取得などの読み取り専用クエリー
 
 ```mermaid
 flowchart TB
-    Controller --> Usecase --> QS["QueryService"] --> Sqlc["sqlc"] --> DB["Database"]
+    Controller --> Usecase --> QS["QueryService"] --> DAO["生成した DAO"] --> DB["Database"]
 ```
 
 Query Service の責務は次の通りです。
@@ -124,7 +124,7 @@ QueryService は **検索専用のデータ取得**を担当します。
 
 ```mermaid
 flowchart TB
-    Query --> Sqlc --> Row --> Domain["Domain Entity or DTO"] --> Ret["return"]
+    Query --> DAO["生成した DAO"] --> Row --> Domain["Domain Entity or DTO"] --> Ret["return"]
 ```
 
 QueryService は次を行いません。
@@ -134,39 +134,40 @@ QueryService は次を行いません。
 - Controller処理
 - トランザクション管理
 
-## sqlc の利用
+## 生成した DAO の利用
 
-QueryService は **sqlc 生成クエリ**を利用します。
+QueryService は、**生成した DAO** を使ってクエリを Go で書きます。
 
 ```go
-rows, err := db.Search<Entities>(ctx, &gen.Search<Entities>Params{...})
+q := query.Use(driver.Gorm(ctx, s.db))
+rows, err := q.<Entity>.WithContext(driver.WithQueryName(ctx, "<aggregate>.search")).
+    Where(activeConditions(q, filter.Active)...).
+    Where(keywordConditions(q, filter.Keywords)...).
+    Find()
 ```
 
-## SQL分割設計
+クエリに使える書き方、結合した列の読み方、代わりに固定の SQL を書いてよい場合は、
+[`../README.ja.md`](../README.ja.md) § dao にあります。
 
-検索条件（active / deleted / all）は SQL 内で分岐せず、クエリを分割して実装します。
+## 検索条件の組み立て
 
-例：
-
-- Search<Entities>
-- SearchActive<Entities>
-- SearchDeleted<Entities>
+操作は 1 つだけ書き、検索が求める条件（active / deleted / キーワード）だけを Go で足します。指定の無い絞り込みの
+述語は送りません。
 
 理由：
 
-- SQLの可読性向上
-- インデックス効率の向上
-- sqlc生成コードの単純化
+- 検索の全体を 1 か所で読める
+- PostgreSQL は、当てはまる条件だけを持つ文ごとに実行計画を立てる
 
 ## LIKE検索ヘルパー
 
-キーワード検索では`internal/infrastructure/rdb/sqlc`のヘルパーを利用します。
+キーワード検索では`internal/infrastructure/rdb/like`のヘルパーを利用します。
 
 例
 
 ```go
-escaped := sqlc.EscapeForLike(keyword, sqlc.DefaultLikeEscapeChar)
-pattern := sqlc.WrapContainsLikePattern(escaped)
+escaped := like.EscapeForLike(keyword, like.DefaultLikeEscapeChar)
+pattern := like.WrapContainsLikePattern(escaped)
 ```
 
 目的
@@ -178,33 +179,27 @@ pattern := sqlc.WrapContainsLikePattern(escaped)
 
 ## 削除状態の制御
 
-削除状態のフィルタリングは、Go側で分岐し、専用クエリを呼び分けます。
+削除状態は Go 側で絞り込み、求められた状態の条件だけを足します。
 
 ```go
-switch {
-case filter.Active == nil:
-    // 全件
-case *filter.Active:
-    // active
-case !*filter.Active:
-    // deleted
+if filter.Active != nil {
+    if *filter.Active {
+        out = append(out, q.<Entity>.DeletedAt.IsNull())
+    } else {
+        out = append(out, q.<Entity>.DeletedAt.IsNotNull())
+    }
 }
 ```
 
-この設計により：
-
-- SQLの複雑化を防ぐ
-- インデックス効率を維持する
-- 可読性を向上させる
-
 ## Row → 返却型への変換
 
-sqlc が返す Row 構造体は **Infrastructure 専用型**です。
+DAO が返すモデルと、結合した列を受け取る構造体は **Infrastructure 専用型**です。
 
-ただし、本プロジェクトでは sqlc の override を利用して、生成時に次のような型変換を適用しています。
+生成器は、モデルに次の型変換を適用します。
 
 - nullable → pointer 型
 - UUID → `pkg/uuid` 型
+- NUMERIC → `pkg/decimal` 型
 
 そのため QueryService では、追加の変換処理をほとんど行わず、生成済みの型をそのまま Domain constructor または DTO に渡せます。
 
@@ -219,30 +214,30 @@ u, err := <aggregate>.New(
 
 重要ルール
 
-- sqlc Row をそのまま上位層へ返さない
+- 生成したモデルや行の構造体をそのまま上位層へ返さない
 - Domain Entity または DTO に変換する
 
 ## UUID について
 
-本プロジェクトでは sqlc override により、DB 上の UUID と Domain で利用する `pkg/uuid` を同一の扱いに寄せています。
+本プロジェクトでは、DAO の生成器が `uuid` の列を Domain で利用する `pkg/uuid` の型に対応させています。
 
 そのため QueryService での明示的な UUID 変換は基本的に不要です。
 
 ```go
-row.<Entity>.ID // そのまま利用可能
+row.ID // そのまま利用可能
 ```
 
 UUID の生成・比較・補助処理は `pkg/uuid` のラッパーを利用します。
 
 ## Nullable について
 
-nullable 値は sqlc override により pointer 型として扱われます。
+nullable 値は、生成したモデルでは pointer 型です。
 
 そのため QueryService では追加の変換処理は不要です。
 
 ```go
-row.<Entity>.OptionalText  // *string
-row.<Entity>.DeletedAt     // *time.Time
+row.OptionalText  // *string
+row.DeletedAt     // *time.Time
 ```
 
 ## DB アクセス（driver）
@@ -250,10 +245,10 @@ row.<Entity>.DeletedAt     // *time.Time
 QueryService は `driver.DatabaseDriver` を通じて DB にアクセスします。
 
 ```go
-db := gen.New(driver.New(ctx, s.db))
+q := query.Use(driver.Gorm(ctx, s.db))
 ```
 
-`driver.New(ctx, db)` は次を提供します。
+`driver.Gorm(ctx, db)` は次を提供します。
 
 - DB / Tx の透過切り替え（context に tx があればそれを採用）
 - Context ベース接続取得
@@ -273,7 +268,7 @@ return pgerror.NormalizeError(err)
 
 ```mermaid
 flowchart TB
-    A["pgx.ErrNoRows"] --> B["ErrNotFound"]
+    A["gorm.ErrRecordNotFound"] --> B["ErrNotFound"]
     C["unique violation"] --> D["ErrConflict"]
     E["connection error"] --> F["ErrUnavailable"]
     G["others"] --> H["ErrInternal"]
@@ -473,7 +468,7 @@ if entity.IsPremium() {
 }
 ```
 
-### 3. sqlc Row を返す
+### 3. 生成したモデルや行の構造体を返す
 
 NG
 
@@ -481,7 +476,7 @@ NG
 return rows
 ```
 
-必ず Domain に変換します。
+必ず Domain Entity か DTO に変換します。
 
 ## 実装例
 
@@ -498,83 +493,78 @@ type service struct {
 func New(
     db driver.DatabaseDriver,
     tf observability.TracerFactory,
-) query.<Aggregate>QueryService {
+) <aggregate>query.<Aggregate>QueryService {
     return &service{
         db:     db,
         tracer: tf.Infra(),
     }
 }
 
-// buildLikeTokens は、キーワードを LIKE パターンへ変換します。空の場合は全件マッチの ["%"] を返します。
-func buildLikeTokens(keywords []string) []string {
-    if len(keywords) == 0 {
-        return []string{"%"}
-    }
-    tokens := make([]string, len(keywords))
-    for i, kw := range keywords {
-        escaped := sqlc.EscapeForLike(kw, sqlc.DefaultLikeEscapeChar)
-        tokens[i] = sqlc.WrapContainsLikePattern(escaped)
-    }
-    return tokens
-}
-
 // FindByFilter は、キーワードと削除状態に基づいて検索します。
-// - キーワードは LIKE パターンに変換
-// - 削除状態は Go 側で分岐
-// - SQL は専用クエリを呼び分ける
-func (s *service) FindByFilter(ctx context.Context, filter *query.<Aggregate>SearchFilter, limit, offset int32) (query.<Aggregate>SearchResults, error) {
+// 条件は Go で組み立てるので、1 つの操作ですべての組み合わせを扱えます。
+func (s *service) FindByFilter(ctx context.Context, filter *<aggregate>query.<Aggregate>SearchFilter, limit, offset int32) (<aggregate>query.<Aggregate>SearchResults, error) {
     ctx, endSpan := s.tracer.Start(ctx)
     defer endSpan()
 
-    tokens := buildLikeTokens(filter.Keywords)
-    db := gen.New(driver.New(ctx, s.db))
-
-    // 削除状態に応じてクエリを切り替える
-    switch {
-    case filter.Active == nil:
-        return fetchSearchAll(ctx, db, &gen.Search<Entities>Params{
-            PatternsParam: tokens,
-            LimitParam:    limit,
-            OffsetParam:   offset,
-        })
-    case *filter.Active:
-        return fetchSearchActive(ctx, db, &gen.SearchActive<Entities>Params{
-            PatternsParam: tokens,
-            LimitParam:    limit,
-            OffsetParam:   offset,
-        })
-    default:
-        return fetchSearchDeleted(ctx, db, &gen.SearchDeleted<Entities>Params{
-            PatternsParam: tokens,
-            LimitParam:    limit,
-            OffsetParam:   offset,
-        })
+    // GORM は負の値だと LIMIT / OFFSET を付けないので、先に弾く。
+    if err := checkPage(ctx, limit, offset); err != nil {
+        return nil, err
     }
-}
 
-// fetchSearchAll は、全件を検索するヘルパー関数です。
-// service メソッドからロジックを分離し、責務を明確にします。
-func fetchSearchAll(
-    ctx context.Context,
-    db *gen.Queries,
-    params *gen.Search<Entities>Params,
-) (query.<Aggregate>SearchResults, error) {
-    rows, err := db.Search<Entities>(ctx, params)
+    q := query.Use(driver.Gorm(ctx, s.db))
+    rows, err := q.<Entity>.WithContext(driver.WithQueryName(ctx, "<aggregate>_search.find_by_filter")).
+        Where(activeConditions(q, filter.Active)...).
+        Where(keywordConditions(q, filter.Keywords)...).
+        Order(q.<Entity>.CreatedAt.Desc(), q.<Entity>.ID.Desc()).
+        Limit(int(limit)).
+        Offset(int(offset)).
+        Find()
     if err != nil {
         return nil, pgerror.NormalizeError(err)
     }
 
     // Row → DTO 変換
-    // sqlc override により nullable → pointer / UUID → pkg/uuid は変換済みのため、
-    // 各カラムを最小限の追加変換で DTO へ詰め替えます。
-    results := make(query.<Aggregate>SearchResults, len(rows))
+    results := make(<aggregate>query.<Aggregate>SearchResults, len(rows))
     for i, row := range rows {
-        results[i] = &query.<Aggregate>SearchResult{
+        results[i] = &<aggregate>query.<Aggregate>SearchResult{
             // Field: row.Field,
             // ...
         }
     }
 
     return results, nil
+}
+
+// activeConditions は、active が nil のとき条件を返しません。
+func activeConditions(q *query.Query, active *bool) []gen.Condition {
+    var out []gen.Condition
+    if active != nil {
+        if *active {
+            out = append(out, q.<Entity>.DeletedAt.IsNull())
+        } else {
+            out = append(out, q.<Entity>.DeletedAt.IsNotNull())
+        }
+    }
+    return out
+}
+
+// keywordConditions は、キーワードが無いとき条件を返しません。
+// ILikeAny は空の一覧だとどの行にも一致しないので、空の一覧は渡さず、条件ごと省きます。
+func keywordConditions(q *query.Query, keywords []string) []gen.Condition {
+    var out []gen.Condition
+    if len(keywords) > 0 {
+        out = append(out, daoexpr.ILikeAny(q.<Entity>.<TextColumn>, buildLikeTokens(keywords)))
+    }
+    return out
+}
+
+// buildLikeTokens は、キーワードを LIKE パターンへ変換します。
+func buildLikeTokens(keywords []string) []string {
+    tokens := make([]string, len(keywords))
+    for i, kw := range keywords {
+        escaped := like.EscapeForLike(kw, like.DefaultLikeEscapeChar)
+        tokens[i] = like.WrapContainsLikePattern(escaped)
+    }
+    return tokens
 }
 ```

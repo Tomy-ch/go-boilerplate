@@ -25,7 +25,7 @@ back-reference to its parent」）。追加は必ず Root の `AppendMessage` �
 メッセージが持つ `sequence` は「その問い合わせの何通目か」を表す値であり、配送順序の基準として Realtime Delivery が要求する。
 値そのものは機構が採番し（usecase spec の `realtime.SequenceAllocator`）、ドメインは「正の整数である」ことだけを検証する。
 
-`id` は UUIDv7（[ADR-0037 (uuidv7-identifiers)]）で、生成は usecase 層が行いドメインへ渡す。時刻も clock 境界から供給され、
+`id` は UUIDv7（[ADR-0040 (uuidv7-identifiers)]）で、生成は usecase 層が行いドメインへ渡す。時刻も clock 境界から供給され、
 ドメインは乱数・時刻に直接依存しない。
 
 ## Entity
@@ -46,7 +46,7 @@ fields:
   - name: createdAt
     type: time.Time         # New ではゼロ値（DB 既定 NOW()）。Reconstruct で設定
   - name: updatedAt
-    type: time.Time         # 最後にメッセージが追加された時刻。Reconstruct で設定
+    type: time.Time         # 最後にメッセージが追加された時刻。後退しない。Reconstruct で設定
 ```
 
 ```yaml
@@ -74,10 +74,11 @@ fields:
 ## Cross-field Invariants
 
 - `Message.sequence >= 1`。問い合わせ内での一意性と単調増加は機構側（sequence allocator の行ロック、
-  [ADR-0072 (postgres-state-dynamodb-eventlog)] の不変条件 1）が保証し、Message 単体では「正の整数である」ことだけを
+  [ADR-0076 (postgres-state-dynamodb-eventlog)] の不変条件 1）が保証し、Message 単体では「正の整数である」ことだけを
   検証する（一意性は集約 1 件では判定できない）。永続化側は `(inquiryID, sequence)` の UNIQUE で防御する。
-- `Message.body` は空でなく、`maxBodyLength` 文字（rune 数）以下。UTF-8 で最大 3 バイト × 4000 = 12 KiB であり、Realtime Delivery の
-  payload 上限 64 KiB を event の封筒と author を足しても超えない。
+- `Message.body` は空でなく、`maxBodyLength` 文字（rune 数）以下。UTF-8 で最大 4 バイト × 4000 = 16,000 バイト、
+  JSON のエスケープを含めても最大 6 バイト × 4000 = 24,000 バイトであり、Realtime Delivery の上限 64 KiB（JSON に直した event 全体の
+  大きさ）を、event の封筒と author を足しても超えない。
 - `Message.author` は利用者と回答者のどちらかであり、利用者のとき `subjectID` は問い合わせの `userID` と一致する
   （この照合は問い合わせを読める usecase の責務。Message 単体では判定できない）。
 - `Inquiry.updatedAt >= Inquiry.createdAt`。
@@ -89,11 +90,11 @@ fields:
   signature: AppendMessage(id uuid.UUID, attrs MessageAttributes, now time.Time) (*Message, error)
   behavior: |
     問い合わせへ 1 通追加し、updatedAt を now へ進める。メッセージの生成入口はここだけで、Root を経由しない生成経路は
-    持たない（internal/domain/README.md § Aggregate consistency）。now が既存の updatedAt より前なら ErrInvalidTime を、
-    メッセージの検証に失敗すればその検証エラーを返し、いずれの場合も updatedAt は進めない。連番（sequence）は機構が
-    採番した値を呼び出し側が渡す。
+    持たない（internal/domain/README.md § Aggregate consistency）。now が既存の updatedAt より前なら、
+    メッセージは追加し、updatedAt は据え置く（サーバーの時計の遅れを、送り手の誤りとして扱わない）。メッセージの検証に
+    失敗すればその検証エラーを返し、updatedAt は進めない。連番（sequence）は機構が採番した値を呼び出し側が渡す。
   invariants:
-    - updatedAt は単調に進む
+    - updatedAt は後退しない（同じ値にとどまることはある）
     - メッセージの検証を通らない限り updatedAt は進まない
 ```
 
@@ -101,8 +102,7 @@ fields:
 - name: IsFrom
   signature: IsFrom(kind AuthorKind, subjectID uuid.UUID) bool
   behavior: |
-    メッセージの送り手が指定の種別・主体であるかを返す（Message 側）。History の表示や event payload の author 導出に使う
-    純粋な述語。状態を変えない。
+    メッセージの送り手が、指定の種別と主体の両方に一致するかを返す（Message 側）。純粋な述語で、状態を変えない。
 ```
 
 ## Domain Service
@@ -146,12 +146,14 @@ fields:
 - name: FindActiveByUserID
   signature: FindActiveByUserID(ctx context.Context, userID uuid.UUID) (*Inquiry, error)
   behavior: 利用者の active な問い合わせを読み出す（利用者ごとに最大 1 件。UNIQUE 制約で保証）。無ければ apperror.ErrNotFound。
-- name: Create
-  signature: Create(ctx context.Context, inquiry *Inquiry) error
+- name: LockByID
+  signature: LockByID(ctx context.Context, id uuid.UUID) (*Inquiry, error)
+  behavior: 問い合わせを 1 件、排他ロックして読み出す。存在しなければ apperror.ErrNotFound。
+- name: CreateIfAbsent
+  signature: CreateIfAbsent(ctx context.Context, inquiry *Inquiry) (*Inquiry, error)
   behavior: |
-    問い合わせを作成する。同じ利用者の active な問い合わせが既にあれば UNIQUE 違反を apperror.ErrConflict に正規化して返す
-    （最初の投稿の競合）。UNIQUE 違反は transaction 自体を中断させるため、呼び出し側は同じ transaction の中で読み直せない
-    （usecase spec の AppendMessage を参照。`docs/spec/usecase/cart.md` の SetItem と同じ扱い）。
+    利用者の active な問い合わせが無ければ作り、既にあればその問い合わせを返す（並行した競合を含む）。
+    返した行は、その文が排他ロックを取っている。
 - name: Update
   signature: Update(ctx context.Context, inquiry *Inquiry) error
   behavior: updatedAt を永続化する（AppendMessage が進めた値）。
@@ -159,7 +161,7 @@ fields:
   signature: ListForOperator(ctx context.Context, params ListParams) ([]*Inquiry, error)
   behavior: |
     運営側の一覧（更新日時の新しい順、keyset ページネーション: updatedAt desc, id desc）。読み取り専用。
-    一覧は問い合わせ集約の行だけで組み立て、メッセージ本文は含めない（最新メッセージの要約は operator feed の event が運ぶ）。
+    一覧は問い合わせ集約の行だけで組み立て、メッセージ本文は含めない（operator feed の event も本文を運ばない。本文は履歴で読む）。
 
 # メッセージは集約の内側にあるため、その読み書きも同じ Repository が担う。
 # メッセージが親への逆参照を持たない結果として、inquiryID は引数で受け取る。
@@ -174,6 +176,12 @@ fields:
     問い合わせのメッセージを sequence 昇順で keyset ページネーションして読み出す（cursor = sequence。afterSequence より大きく
     **upToSequence 以下** の行を limit 件）。History API の本体。upToSequence は usecase が先に読んだ streamCursor で、
     これを上限にすることで「streamCursor と同じ snapshot で読んだ」のと等価な結果になる（usecase spec の GetHistory を参照）。
+- name: FindUserIDsWithInquiries
+  signature: FindUserIDsWithInquiries(ctx context.Context, userIDs []uuid.UUID) ([]uuid.UUID, error)
+  behavior: |
+    与えたユーザー ID のうち、問い合わせを開始したか、メッセージを送ったものを重複なく返す（退会後の物理削除で
+    ユーザーを残すかの判定の取得元）。運営の返信も送り手としてユーザーを参照するため、送り手の種別は問わない。
+    順序は保証しない。userIDs が空なら空を返す。
 ```
 
 ## Notes
@@ -182,11 +190,11 @@ fields:
   経由しない一覧も持たない）ため、[`internal/domain/README.md`](../../../internal/domain/README.md) の基準どおり
   sub-entity であり、問い合わせと合わせて 1 集約である。したがって投稿 1 回の transaction で書かれるのは
   **問い合わせ集約 1 件**（`inquiry_messages` の 1 行と `inquiries.updated_at`）+ 機構の行（sequence 行、outbox 行）だけで、
-  [ADR-0034 (commandservice-atomicity-criterion)] の逸脱には当たらない。sequence 行と outbox 行はどの集約にも属さない機構の
+  [ADR-0036 (commandservice-atomicity-criterion)] の逸脱には当たらない。sequence 行と outbox 行はどの集約にも属さない機構の
   状態で、同 ADR の worked instance（outbox insert は CommandService を正当化しない）と同型である。
 
   この形は `cart` / `cart_item` と同じで、Root と同じパッケージに sub-entity を置き、Repository は Root の 1 本だけを持つ。
-  Message を独立した集約にすると `inquiries.updated_at` の更新が集約跨ぎの書き込みになり、ADR-0034 が認める 2 つの逸脱の
+  Message を独立した集約にすると `inquiries.updated_at` の更新が集約跨ぎの書き込みになり、ADR-0036 が認める 2 つの逸脱の
   どちらにも当たらないまま同一 tx に入ることになる——それが避けられている理由は、境界の引き方が
   「到達経路」という基準に従っているからである。
 
@@ -195,15 +203,15 @@ fields:
   なっていた。採番は Realtime Delivery の `SequenceAllocator`（usecase boundary。`boundary/outbox` と同型、table は `system_cqrs`
   区分）が stream ごとの行で行い、会話 stream（`streamId` = 問い合わせ ID）も運営 feed（`streamId` = feed ID）も同じ table の
   行である。History の `streamCursor` もこの行から読む。
-- **placeholder 定数。** `maxBodyLength = 4000`（rune 数）。上限の根拠は「Realtime Delivery の payload 上限 64 KiB を十分下回る」
-  こと（UTF-8 最大 12 KiB）。文字数の業務要件が立てばこの spec で改める。
+- **placeholder 定数。** `maxBodyLength = 4000`（rune 数）。上限の根拠は「Realtime Delivery の上限 64 KiB を十分下回る」
+  こと（計算は Cross-field Invariants）。文字数の業務要件が立てばこの spec で改める。
 - **エラー写像。** `ErrEmptyBody` / `ErrBodyTooLong` / `ErrInvalidAuthorKind` → 422、`apperror.ErrNotFound` → 404、
-  `apperror.ErrConflict`（active な問い合わせの二重作成）→ 409、他者の問い合わせへのアクセス → 403（usecase 側の認可）。
-- **撤去範囲。** `docs/spec/{domain,usecase}/inquiry.md`、`internal/domain/inquiry`、対応する migration / DML /
+  `apperror.ErrConflict`（同じ問い合わせの中での sequence の重複。採番と同一 tx で呼ぶ限り到達しない防御）→ 409、運営の操作を admin 以外が行う → 403（usecase 側の認可）。利用者の操作は自分の問い合わせだけを引くので、他者の問い合わせには届かない。
+- **撤去範囲。** `docs/spec/{domain,usecase}/inquiry.md`、`internal/domain/inquiry`、対応する migration /
   usecase / handler は `sample-api` の撤去対象。`scripts/setup/remove-sample-api/manifest.go` への登録は Phase 9（feature adapter と最小 API）で
   実施済み。Realtime Delivery 本体は
   残る（親 issue「sample 削除後の残存」）。
 
-[ADR-0034 (commandservice-atomicity-criterion)]: ../../adr/0034-commandservice-atomicity-criterion.md
-[ADR-0037 (uuidv7-identifiers)]: ../../adr/0037-uuidv7-identifiers.md
-[ADR-0072 (postgres-state-dynamodb-eventlog)]: ../../adr/0072-postgres-state-dynamodb-eventlog.md
+[ADR-0036 (commandservice-atomicity-criterion)]: ../../adr/0036-commandservice-atomicity-criterion.md
+[ADR-0040 (uuidv7-identifiers)]: ../../adr/0040-uuidv7-identifiers.md
+[ADR-0076 (postgres-state-dynamodb-eventlog)]: ../../adr/0076-postgres-state-dynamodb-eventlog.md

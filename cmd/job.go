@@ -2,13 +2,16 @@ package main
 
 import (
 	"context"
+	"os/signal"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
 	"go-boilerplate/internal/cli/job"
+	"go-boilerplate/internal/cli/stopgrace"
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/di"
 	"go-boilerplate/pkg/xerrors"
@@ -46,10 +49,13 @@ func runJobCommand(ctx context.Context, name string, args []string, timeout time
 	if err != nil {
 		return err
 	}
-	grace := config.NewApplicationConfig(cfg).ShutdownTimeout()
+	grace := stopgrace.New(config.NewApplicationConfig(cfg).ShutdownTimeout())
+
+	ctx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
 
 	return job.RunJobWith(ctx, name, args, timeout, grace, func() (job.StartFunc, job.StopFunc) {
-		start, stop := di.RunJob(grace)
-		return job.StartFunc(start), job.StopFunc(stop)
+		start, stopFn := di.RunJob(cfg, grace)
+		return job.StartFunc(start), job.StopFunc(stopFn)
 	})
 }

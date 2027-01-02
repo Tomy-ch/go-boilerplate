@@ -22,7 +22,7 @@ Do NOT use this skill for:
 - **HTTP-boundary integration tests** under `internal/integration/` — use `scaffold-integration-test` instead. This skill produces same-package unit tests.
 - Rewriting an entire existing test file — this skill writes new tests; for incremental edits, edit by hand.
 - Generating implementation code (writes test files only; never edits the subject under test).
-- Writing tests against generated files (`*.gen.go`, `*_mock.go`, `*.sql.go`).
+- Writing tests against generated files (`*.gen.go`, `*_mock.go`).
 
 ## What This Skill Reads / Writes
 
@@ -54,7 +54,7 @@ Do NOT use this skill for:
 **Never touches**:
 
 - The subject source file (`<subject>.go`).
-- Generated artifacts (`**/*.gen.go`, `*_mock.go`, `*.sql.go`).
+- Generated artifacts (`**/*.gen.go`, `*_mock.go`).
 - Mocks under `*/mock/` directories (consumed as-is).
 - Other packages' test files.
 
@@ -209,7 +209,7 @@ Additional generation rules:
 - **Satisfy the semantic quality bar (`docs/testing-conventions.md` section 10).** Each generated case must assert its branch's *distinctive* outcome — error branches via `require.ErrorIs` on the specific sentinel, success / state-mutating branches on the resulting value / field, boundary cases on both sides — never a vacuous `require.NoError` / `assert.NotNil`-only body that merely proves the branch executed. Do not emit any section-10 anti-pattern (weak assertion, name over-promising the assertion, brittle internals coupling, over-mocking, time-literal pinning leak, redundant comments). This is the same section `test-review` reviews against — do NOT restate the list here, read it at runtime.
 - **Test helpers** declared in the same package (e.g. `newValidUser(t)`) are reused as-is. If a helper does not yet exist but the same fixture would be repeated 3+ times across the produced tests, generate an unexported `t.Helper()`-tagged helper at the bottom of the test file.
 - **`uuid.NewTestFromSalt(t, "<salt>")`** is the canonical way to obtain a deterministic UUID inside tests (per `pkg/uuid`).
-- **`ptr.To(...)` / `ptr.Copy(...)`** are used for nullable pointer fields per the domain README's "Handling time and ID" / "Invariants" sections.
+- **`new(...)` / `ptr.Copy(...)`** are used for nullable pointer fields per the domain README's "Handling time and ID" / "Invariants" sections.
 - **Mock setup**: when the target consumes injected interfaces, instantiate the corresponding `mock.NewMock<Interface>(t)` and wire `.EXPECT().<Method>(...).Return(...)` calls. The order and argument matchers should mirror the target's call sequence.
 - **Imports**: assemble the import block exactly as the same-package sibling tests do. Do not add unused imports.
 
@@ -263,7 +263,7 @@ The strict 1:1 rule (no bundling; skip-test exemption only for an unverifiable s
 - ❌ Table-driven `for`-loop tests (forbidden — always write sequential `t.Run` siblings, one per case).
 - ❌ Custom hand-written mocks (use `<package>/mock/*_mock.go`).
 - ❌ Editing the subject source file.
-- ❌ Editing generated artifacts (`*.gen.go`, `*_mock.go`, `*.sql.go`).
+- ❌ Editing generated artifacts (`*.gen.go`, `*_mock.go`).
 - ❌ `assert.ErrorIs` / `assert.NoError` (testifylint `require-error` rule).
 - ❌ Skipping `t.Parallel()` without a documented `-race` reason.
 - ❌ Skipping `t.Run` for any subcase.

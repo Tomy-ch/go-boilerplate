@@ -8,4 +8,4 @@ properties:
   imagePath:
     type: string
     description: 格納されたオブジェクトのパス（オブジェクトキー）。
-    example: "products/b1d4e0f2-3c5a-4b6d-8e7f-1a2b3c4d5e6f.png"
+    example: "products/019b7d3c-5a00-7b6d-8e7f-1a2b3c4d5e6f.png"

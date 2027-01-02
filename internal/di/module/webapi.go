@@ -40,7 +40,7 @@ func webapiModule() fx.Option {
 // sample-api:begin
 
 // provideCachedExchangeRateGateway は、素の為替レート gateway を TTL キャッシュ decorator で包み、
-// usecase へ注入する boundary.Gateway を返します。ADR-0110 (no-generic-cache-abstraction) の decorator seam 原理を Gateway
+// usecase へ注入する boundary.Gateway を返します。ADR-0117 (no-generic-cache-abstraction) の decorator seam 原理を Gateway
 // boundary へ適用し、TTL の時刻依存を infra 層 decorator に閉じます。
 func provideCachedExchangeRateGateway(
 	endpoint exchangerateext.Endpoint,
@@ -58,7 +58,7 @@ func provideCachedExchangeRateGateway(
 // provideExchangeRateDownstreamProfile は、env に応じた SSRF ガード設定で為替レート取得プロファイルを構築します。
 // private 網宛て接続の許可判定は allowPrivateNetworkForEnv に委ねます。DAST は疑似サービスを
 // ランナー上に立てて叩くため、許可されない環境ではその経路に到達できません。
-func provideExchangeRateDownstreamProfile(appCfg *config.ApplicationConfig) httpclient.DownstreamProfile {
+func provideExchangeRateDownstreamProfile(appCfg config.ApplicationConfig) httpclient.DownstreamProfile {
 	return exchangerateext.NewDownstreamProfile(allowPrivateNetworkForEnv(appCfg.Env()))
 }
 

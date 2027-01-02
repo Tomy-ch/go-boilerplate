@@ -82,6 +82,12 @@ func (u *usecase) UpdateProduct(
 			return err
 		}
 
+		if images != nil {
+			if err = ensureImagesReferenceable(*images, entity.Images(), u.clock.Now()); err != nil {
+				return err
+			}
+		}
+
 		statusRef, categoryRef, err := u.resolveUpdatedRefs(ctx, entity, params)
 		if err != nil {
 			return err

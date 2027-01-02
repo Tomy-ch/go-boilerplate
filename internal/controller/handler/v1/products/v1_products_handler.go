@@ -10,6 +10,7 @@ import (
 	"go-boilerplate/internal/controller/conv"
 	"go-boilerplate/internal/controller/ctxhelper"
 	"go-boilerplate/internal/controller/handler/v1/products/gen"
+	observabilitymw "go-boilerplate/internal/controller/httpstack/observability"
 	"go-boilerplate/internal/observability"
 	productuc "go-boilerplate/internal/usecase/product"
 	"go-boilerplate/internal/usecase/tools/paging"
@@ -23,24 +24,21 @@ import (
 const sortPublishedAtAsc = "publishedAt"
 
 type server struct {
-	tracer observability.LayerTracer
-	uc     productuc.Usecase
+	uc productuc.Usecase
 }
 
 // BindHandler は、商品一覧のハンドラを Echo に登録します。
 func BindHandler(e *echo.Echo, tf observability.TracerFactory, uc productuc.Usecase) {
 	gen.RegisterHandlers(e, gen.NewStrictHandler(&server{
-		tracer: tf.Controller(),
-		uc:     uc,
-	}, nil))
+		uc: uc,
+	}, []gen.StrictMiddlewareFunc{
+		observabilitymw.StrictMiddleware[gen.StrictHandlerFunc](tf.Controller()),
+	}))
 }
 
 // GetProducts は、商品を cursor ページネーションで取得します。認証は任意です。
 // includeUnpublished の指定時のみ未公開を含みます。
 func (s *server) GetProducts(ctx context.Context, request gen.GetProductsRequestObject) (gen.GetProductsResponseObject, error) {
-	ctx, endSpan := s.tracer.Start(ctx)
-	defer endSpan()
-
 	cursor, err := paging.NewCursor(request.Params.After, request.Params.First)
 	if err != nil {
 		return nil, err
@@ -57,8 +55,8 @@ func (s *server) GetProducts(ctx context.Context, request gen.GetProductsRequest
 	}
 
 	list, err := s.uc.ListProducts(ctx, ctxhelper.OptionalAuthn(ctx), productuc.ListProductsParams{
-		CategoryID:         conv.UUIDPtr(request.Params.CategoryId),
-		StatusID:           conv.UUIDPtr(request.Params.StatusId),
+		CategoryID:         ptr.Map(request.Params.CategoryId, conv.UUID),
+		StatusID:           ptr.Map(request.Params.StatusId, conv.UUID),
 		CategoryCodes:      categoryCodes,
 		StatusCodes:        statusCodes,
 		Keyword:            request.Params.Keyword,

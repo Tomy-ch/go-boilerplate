@@ -14,7 +14,7 @@ import (
 // 問い合わせが無ければ CreateIfAbsent が単一文で確保するので、並行しても衝突しません。
 //
 // この本体に外部副作用を足してはなりません（tx.Manager.Do の冪等性契約、
-// ADR-0035 (transaction-retry-idempotent-callers)）。
+// ADR-0038 (transaction-retry-idempotent-callers)）。
 func (u *usecase) AppendMessage(ctx context.Context, params AppendMessageParams) (MessageView, error) {
 	ctx, endSpan := u.tracer.Start(ctx)
 	defer endSpan()
@@ -25,7 +25,7 @@ func (u *usecase) AppendMessage(ctx context.Context, params AppendMessageParams)
 }
 
 func (u *usecase) appendForUser(ctx context.Context, params AppendMessageParams) (MessageView, error) {
-	i, err := u.resolveOrCreateInquiry(ctx, params.UserID)
+	i, err := u.lockOrCreateInquiry(ctx, params.UserID)
 	if err != nil {
 		return MessageView{}, err
 	}
@@ -38,13 +38,14 @@ func (u *usecase) appendForUser(ctx context.Context, params AppendMessageParams)
 	return u.appendMessage(ctx, i, author, params.Body)
 }
 
-func (u *usecase) resolveOrCreateInquiry(
+// lockOrCreateInquiry は、利用者の問い合わせをロックした状態で返します。無ければ作ります。
+func (u *usecase) lockOrCreateInquiry(
 	ctx context.Context,
 	userID uuid.UUID,
 ) (*inquiry.Inquiry, error) {
 	found, err := u.repo.FindActiveByUserID(ctx, userID)
 	if err == nil {
-		return found, nil
+		return u.repo.LockByID(ctx, found.ID())
 	}
 	if !xerrors.Is(err, apperror.ErrNotFound) {
 		return nil, err

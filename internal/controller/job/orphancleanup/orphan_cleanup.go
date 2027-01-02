@@ -1,6 +1,6 @@
 // Package orphancleanup は、死んだ serve instance が残した Realtime の受信先（queue と subscription）と
 // その lease を回収する one-shot ジョブを提供します。外部スケジューラ（k8s CronJob / cron）が
-// `cmd job orphan-cleanup` をワンショット起動する想定で、アプリケーション内では起動しません（ADR-0109）。
+// `cmd job orphan-cleanup` をワンショット起動する想定で、アプリケーション内では起動しません（ADR-0116）。
 package orphancleanup
 
 import (
@@ -8,6 +8,7 @@ import (
 
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
+	otelmetrics "go-boilerplate/internal/observability/metrics"
 	"go-boilerplate/internal/usecase/boundary/job"
 	ucrealtime "go-boilerplate/internal/usecase/realtime"
 	"go-boilerplate/pkg/xerrors"
@@ -41,7 +42,7 @@ type SweeperFactory func(ctx context.Context) (ucrealtime.OrphanSweeper, error)
 type jobImpl struct {
 	logging    logging.Logger
 	tracer     observability.LayerTracer
-	metrics    *observability.RealtimeMetrics
+	metrics    *otelmetrics.RealtimeMetrics
 	newSweeper SweeperFactory
 }
 
@@ -49,7 +50,7 @@ type jobImpl struct {
 func New(
 	logging logging.Logger,
 	tf observability.TracerFactory,
-	metrics *observability.RealtimeMetrics,
+	metrics *otelmetrics.RealtimeMetrics,
 	newSweeper SweeperFactory,
 ) job.Job {
 	return &jobImpl{
@@ -77,7 +78,7 @@ func (j *jobImpl) Execute(ctx context.Context, args []string) error {
 
 	sweeper, err := j.newSweeper(ctx)
 	if err != nil {
-		j.metrics.CleanupExecuted(ctx, observability.RealtimeResultError)
+		j.metrics.CleanupExecuted(ctx, otelmetrics.RealtimeResultError)
 
 		return err
 	}
@@ -88,13 +89,13 @@ func (j *jobImpl) Execute(ctx context.Context, args []string) error {
 
 	if err != nil {
 		j.logging.Named(jobName).Warn(ctx, abortedMessage, resultFields(result)...)
-		j.metrics.CleanupExecuted(ctx, observability.RealtimeResultError)
+		j.metrics.CleanupExecuted(ctx, otelmetrics.RealtimeResultError)
 
 		return err
 	}
 
 	j.logging.Named(jobName).Info(ctx, resultMessage, resultFields(result)...)
-	j.metrics.CleanupExecuted(ctx, observability.RealtimeResultOK)
+	j.metrics.CleanupExecuted(ctx, otelmetrics.RealtimeResultOK)
 
 	return nil
 }

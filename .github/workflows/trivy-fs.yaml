@@ -38,17 +38,17 @@ concurrency:
 jobs:
   trivy-fs:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-    # Job-scoped rather than workflow-scoped: once this file gained a second job,
-    # zizmor's excessive-permissions audit rates a workflow-level pull-requests:
-    # write as overly broad, because it would then also cover jobs that never
-    # comment.
+    # Above the sum of the step limits below, so that one scan running out of time leaves room
+    # for the other.
+    timeout-minutes: 30
     permissions:
       contents: read
       security-events: write
       actions: read
       pull-requests: write
     outputs:
+      trivy-fs: ${{ steps.fs-verdict.outputs.status }}
+      trivy-license: ${{ steps.license-report.outcome }}
       count: ${{ steps.summarize.outputs.count }}
       detail: ${{ steps.detail.outputs.markdown }}
     steps:
@@ -82,7 +82,6 @@ jobs:
             dl.google.com
             go.dev
             golang.org
-            downloads.sqlc.dev
             nodejs.org
             registry.npmjs.org
             get.pnpm.io
@@ -95,27 +94,35 @@ jobs:
             api.npmjs.org
             api.osv.dev
             npm.jsr.io
+            endevco.github.io
             mirror.gcr.io
             ghcr.io
             pkg-containers.githubusercontent.com
 
       - name: Checkout
+        timeout-minutes: 3
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_COMMITTER_EMAIL: ci@example.invalid
         with:
           persist-credentials: false
 
       - name: Setup mise and required tools
+        id: trivy-setup
+        timeout-minutes: 2
         uses: ./.github/actions/setup-mise
         with:
           tools: aqua:aquasecurity/trivy
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Trivy FS scan (JSON)
+        timeout-minutes: 3
         run: make -s trivy-fs-ci TRIVY_FORMAT=json > trivy-fs.json
         shell: bash
 
       - name: Create Trivy summary (Markdown)
         id: summarize
+        timeout-minutes: 1
         run: |
           set -euo pipefail
           
@@ -127,6 +134,7 @@ jobs:
           ' trivy-fs.json)
           
           echo "count=${COUNT}" >> "$GITHUB_OUTPUT"
+          jq -n --argjson count "${COUNT}" '{count: $count}' > scan-result.json
 
           if [ "$COUNT" -eq 0 ]; then
             echo "title=## ✅ Trivy FS: PASS (no vulnerabilities)" >> "$GITHUB_OUTPUT"
@@ -155,15 +163,18 @@ jobs:
           summary-file: trivy-fs-summary.md
 
       - name: Upload Trivy FS report
+        timeout-minutes: 1
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: trivy-fs
           path: |
             trivy-fs.json
             trivy-fs-summary.md
+            scan-result.json
 
       - name: Comment Trivy FS result on PR
         if: always() && github.event_name == 'pull_request'
+        timeout-minutes: 1
         continue-on-error: true
         uses: ./.github/actions/upsert-pr-comment
         with:
@@ -175,93 +186,34 @@ jobs:
           details-summary: '📄 Summary'
 
       - name: Trivy FS scan (SARIF)
-        if: always()
+        id: fs-sarif
+        if: ${{ !cancelled() && steps.trivy-setup.outcome == 'success' }}
+        timeout-minutes: 2
         run: make -s trivy-fs-ci TRIVY_FORMAT=sarif > trivy-fs.sarif
         shell: bash
 
-      - name: Upload Trivy FS SARIF to code scanning
-        if: always()
-        continue-on-error: true
-        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
-        with:
-          sarif_file: trivy-fs.sarif
-          category: trivy-fs
+      # Keep this after the SARIF scan, which it has to cover, and before the license scan, whose
+      # failure must not count against this one.
+      - name: Settle the vulnerability scan verdict
+        id: fs-verdict
+        if: steps.fs-sarif.outcome == 'success'
+        run: echo "status=success" >> "$GITHUB_OUTPUT"
+        shell: bash
 
-  # License inventory shares this workflow's trigger because it asks about the very
-  # same files, but it is a separate job so that its exit code, PR comment and
-  # artifact never mix with the vulnerability verdict above.
-  #
-  # Report-only until a prohibited-license policy exists, and it writes no SARIF for the same
-  # reason — see README.md § Notification triggers.
-  trivy-license:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      pull-requests: write
-
-    steps:
-      - name: Harden the runner
-        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
-        with:
-          egress-policy: block
-          dns-policy: allowed-domains-only
-          collect-process-info: false
-          enable-sudo: false
-          allowed-ips: |
-            127.0.0.100
-          allowed-domains: |
-            api.github.com
-            github.com
-            codeload.github.com
-            objects.githubusercontent.com
-            raw.githubusercontent.com
-            release-assets.githubusercontent.com
-            *.actions.githubusercontent.com
-            *.blob.core.windows.net
-            mise.jdx.dev
-            mise-versions.jdx.dev
-            mise.run
-            mise.en.dev
-            aquaproj.github.io
-            proxy.golang.org
-            sum.golang.org
-            index.golang.org
-            storage.googleapis.com
-            dl.google.com
-            go.dev
-            golang.org
-            downloads.sqlc.dev
-            nodejs.org
-            registry.npmjs.org
-            get.pnpm.io
-            astral.sh
-            pypi.org
-            files.pythonhosted.org
-            tuf-repo-cdn.sigstore.dev
-            rekor.sigstore.dev
-            fulcio.sigstore.dev
-            api.npmjs.org
-            api.osv.dev
-            npm.jsr.io
-
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Setup mise and required tools
-        uses: ./.github/actions/setup-mise
-        with:
-          tools: aqua:aquasecurity/trivy
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-
+      # Report-only until a prohibited-license policy exists, and it writes no SARIF for the same
+      # reason — see README.md § Notification triggers. Conditioned on the setup, so that a failed
+      # vulnerability scan hides nothing.
       - name: Trivy license scan (JSON)
+        id: license-scan
+        if: ${{ !cancelled() && steps.trivy-setup.outcome == 'success' }}
+        timeout-minutes: 2
         run: make -s trivy-license-ci TRIVY_FORMAT=json > trivy-license.json
         shell: bash
 
       - name: Create license summary (Markdown)
-        id: summarize
+        id: license-summary
+        if: ${{ !cancelled() && steps.license-scan.outcome == 'success' }}
+        timeout-minutes: 1
         run: |
           set -euo pipefail
 
@@ -314,6 +266,9 @@ jobs:
         shell: bash
 
       - name: Upload license report
+        id: license-report
+        if: ${{ !cancelled() && steps.license-summary.outcome == 'success' }}
+        timeout-minutes: 1
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: trivy-license
@@ -323,24 +278,50 @@ jobs:
 
       - name: Comment license result on PR
         if: always() && github.event_name == 'pull_request'
+        timeout-minutes: 1
         continue-on-error: true
         uses: ./.github/actions/upsert-pr-comment
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           marker: '<!-- trivy-license-result -->'
-          status: "${{ steps.summarize.outputs.review == '0' && 'success' || 'review' }}"
-          title: "${{ steps.summarize.outputs.title || '## ⚠️ License Scan: CUT OFF (no result produced)' }}"
+          status: "${{ steps.license-summary.outputs.review == '0' && 'success' || 'review' }}"
+          title: "${{ steps.license-summary.outputs.title || '## ⚠️ License Scan: CUT OFF (no result produced)' }}"
           body-file: trivy-license-summary.md
           details-summary: '📄 Summary'
 
-  # This job is report-only, so a finding leaves it green and the failure notification
-  # below can never fire for one. On a PR that is fine — the finding is in a comment
-  # addressed to the author, who introduced the dependency. On the weekly run there is
-  # no author and no change: the finding is a newly published advisory against code
-  # that stood still, which is the one case nothing else surfaces. Hence schedule only.
+      # After the license scan: this waits for code scanning to process the file, which the action
+      # allows more than two and a half minutes for.
+      - name: Upload Trivy FS SARIF to code scanning
+        if: ${{ !cancelled() && steps.fs-sarif.outcome == 'success' }}
+        timeout-minutes: 5
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: trivy-fs.sarif
+          category: trivy-fs
+
+      - name: Fail unless both scans completed
+        if: always()
+        shell: bash
+        env:
+          TRIVY_FS: ${{ steps.fs-verdict.outputs.status || 'failure' }}
+          TRIVY_LICENSE: ${{ steps.license-report.outcome == 'success' && 'success' || 'failure' }}
+        run: |
+          {
+            echo '| Check | Completed |'
+            echo '| --- | --- |'
+            echo "| trivy-fs | ${TRIVY_FS} |"
+            echo "| trivy-license | ${TRIVY_LICENSE} |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          [ "${TRIVY_FS}" = success ] && [ "${TRIVY_LICENSE}" = success ]
+
+  # A finding fails nothing, so the failure notification below never fires for one. Schedule only,
+  # because on a pull request the author already has the comment — see README.md § Notification
+  # triggers. Keep always(): a failed license scan must not swallow the finding.
   notify-detection:
     needs: trivy-fs
-    if: ${{ github.event_name == 'schedule' && needs.trivy-fs.outputs.count != '' && needs.trivy-fs.outputs.count != '0' }}
+    if: ${{ always() && github.event_name == 'schedule' && needs.trivy-fs.outputs.trivy-fs == 'success' && needs.trivy-fs.outputs.count != '' && needs.trivy-fs.outputs.count != '0' }}
     uses: ./.github/workflows/notify.yaml
     with:
       detected: Trivy FS found ${{ needs.trivy-fs.outputs.count }} fixable vulnerabilities
@@ -349,20 +330,20 @@ jobs:
       slack-webhook-url: ${{ secrets.SLACK_WEBHOOK_URL }}
 
   # See README.md § Notification triggers (why only scheduled runs notify, and why cancelled counts).
+  # The `trivy-license == 'success'` half reports a job that failed after both scans completed.
   notify-failure:
     needs: trivy-fs
-    if: ${{ always() && github.event_name == 'schedule' && contains(fromJSON('["failure", "cancelled"]'), needs.trivy-fs.result) }}
+    if: ${{ always() && github.event_name == 'schedule' && contains(fromJSON('["failure", "cancelled"]'), needs.trivy-fs.result) && (needs.trivy-fs.outputs.trivy-fs != 'success' || needs.trivy-fs.outputs.trivy-license == 'success') }}
     uses: ./.github/workflows/notify.yaml
     with:
       failed-job: trivy-fs
     secrets:
       slack-webhook-url: ${{ secrets.SLACK_WEBHOOK_URL }}
 
-  # The license job never fails on a finding, so reaching here means the scanner
-  # itself broke — exactly the silent weekly breakage this notification exists for.
+  # A license finding fails nothing, so reaching here means the scan did not complete.
   notify-failure-license:
-    needs: trivy-license
-    if: ${{ always() && github.event_name == 'schedule' && contains(fromJSON('["failure", "cancelled"]'), needs.trivy-license.result) }}
+    needs: trivy-fs
+    if: ${{ always() && github.event_name == 'schedule' && contains(fromJSON('["failure", "cancelled"]'), needs.trivy-fs.result) && needs.trivy-fs.outputs.trivy-license != 'success' }}
     uses: ./.github/workflows/notify.yaml
     with:
       failed-job: trivy-license

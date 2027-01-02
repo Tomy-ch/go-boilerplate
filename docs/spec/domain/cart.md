@@ -30,7 +30,7 @@
 これは「この 1 明細とこの 1 商品で在庫は足りるか」という 1 つの物についての問いなので、明細自身が
 答える（同 § One thing or a set）。結果は表示のための参考情報であり、カートの不変条件を左右しない。
 
-`id` は UUIDv7（[ADR-0037 (uuidv7-identifiers)]）で、生成は usecase 層が行いドメインへ渡す。有効期限
+`id` は UUIDv7（[ADR-0040 (uuidv7-identifiers)]）で、生成は usecase 層が行いドメインへ渡す。有効期限
 `expiresAt` も同様に、時刻境界（clock）から供給された `now` を受け取って算出する（ドメインは時刻へ直接
 依存しない）。
 
@@ -130,8 +130,8 @@ fields:
 - name: Clear
   signature: Clear()
   behavior: |
-    明細をすべて取り除く（DELETE /v1/carts/me、および購入確定後の空化）。空カートは正当な状態のため
-    エラーを返さず、カート自体は残る（有効期限も維持される）。
+    明細をすべて取り除く（DELETE /v1/carts/me、および期限切れのカートを使い直すとき）。空カートは正当な
+    状態のためエラーを返さず、カート自体は残る（有効期限も維持される）。
 
 - name: Merge
   signature: Merge(other *Cart, now time.Time) MergeResult
@@ -169,12 +169,6 @@ fields:
     有効期限を過ぎているかを返す（「期限切れ」の定義そのもの）。掃除ジョブの削除条件（SQL の WHERE）は
     この述語の実行形であって定義ではない。片方だけを変更してはならない。
 
-- name: IsEmpty
-  signature: IsEmpty() bool
-  behavior: |
-    明細を 1 件も持たないかを返す。購入確定へ進めるかの一次判定に用いる（空カートからの checkout は
-    usecase が拒否する）。
-
 - name: IsOwnedBy
   signature: IsOwnedBy(userID uuid.UUID) bool
   behavior: |
@@ -195,13 +189,13 @@ fields:
 - name: Cart.Subtotal
   signature: Subtotal(snapshots map[uuid.UUID]ProductSnapshot) (int64, error)
   behavior: |
-    自分の明細のうち購入可能なものだけを合算し、決済スケール（USD セント）の整数へ落とす。
+    自分の明細のうち購入を妨げる issue の無いものだけを合算し、決済スケール（USD セント）の整数へ落とす。
     丸めは合算の後に一度だけ行い、明細ごとの丸め誤差が積み上がらないようにする。snapshots に
-    含まれない明細と、突き合わせで issue が立った明細は入らない。幅に収まらない場合は
+    含まれない明細と、突き合わせで購入を妨げる issue が立った明細（Evaluation.BlocksPurchase）は
+    入らない。価格が変わっただけの明細は、現在の価格で入る。幅に収まらない場合は
     ErrSubtotalOutOfRange（422）。
     自分の明細集合から決まる問いなので、集約ルート自身が答える（同 § One thing or a set）。
-    **提示価格を書き換える前に呼ぶこと。** MarkSeen の後では値上がりが常に「差が無い」になり、
-    除外されるはずの明細が入る。
+    結果は提示価格に依らないため、MarkSeen の前後どちらで呼んでも同じ値になる。
 ```
 
 ## Value Objects
@@ -239,11 +233,16 @@ fields:
       returns: "[]Issue"
     - name: AvailableQuantity
       returns: "*int"
+    - name: BlocksPurchase
+      returns: bool          # 購入を妨げる issue が立っているか。価格の変化（priceIncreased / priceDecreased）は妨げない
 ```
 
 `Evaluate` は必ず非 nil の `issues` を返す。`Evaluation` のゼロ値は「まだ突き合わせていない」を
-表し、「問題が無い」ではない。合算へ入れるかの判定（パッケージ内の `hasNoIssue`）はこれを区別し、
-判らないものを問題無しへ倒さない。
+表し、「問題が無い」ではない。`BlocksPurchase` はこれを区別し、判らないものを「妨げない」へ倒さない。
+ゼロ値も、種別として知らない issue も、購入を妨げるものとして扱う。
+
+価格の変化が購入を妨げないのは、請求額が確定時の商品の価格で決まり、提示した価格に拘束されないため。
+この 2 つは利用者に気づかせるための issue で、小計とクーポンの対象明細はどちらもこの判定に従う。
 
 ```yaml
 enum: Issue                  # 明細を商品の観測値と突き合わせた結果
@@ -266,6 +265,12 @@ values:
     セッショントークンからゲストカートを明細込みで取得する。存在しない場合は NotFound。
     所有者確定済みのカートは token を持たないため、本メソッドで引くことはできない。
 
+- name: FindGuestCartRef
+  signature: FindGuestCartRef(ctx context.Context, token SessionToken) (GuestCartRef, error)
+  behavior: |
+    引き継ぎ前の確認に使う参照を返す。存在しない場合は NotFound。
+    期限切れの行も返し、呼び出し側は ID() と IsExpired(now) を使う。
+
 - name: FindByOwnerID
   signature: FindByOwnerID(ctx context.Context, userID uuid.UUID) (*Cart, error)
   behavior: |
@@ -281,7 +286,7 @@ values:
   signature: LockByIDs(ctx context.Context, ids []uuid.UUID) (Carts, error)
   behavior: |
     更新のためにカート群を id 昇順にまとめてロックして取得する。順序を固定するのは、複数カートを
-    同時にロックする処理どうしのデッドロックを構造的に避けるため（ADR-0036
+    同時にロックする処理どうしのデッドロックを構造的に避けるため（ADR-0039
     (ordered-pessimistic-row-locks)）。順序の義務を呼び出し側へ残さないよう、複数件のロックは
     このメソッドだけで行う。不存在の id は結果に現れないため、返る件数は引数より少なくなり得る
     （不存在の検証は呼び出し側の責務）。
@@ -298,6 +303,12 @@ values:
     既にある場合は衝突として扱わず既存のカートを返す点が Create との違い。並行して作成が競合した
     場合も、勝ったほうのカートが返る。存在確認と作成を分けると、その間に他の要求が作った場合に
     一意制約違反でトランザクションごと中断してしまうため、単一文で確保して行を返す。
+
+- name: EnsureOwnerCartID
+  signature: EnsureOwnerCartID(ctx context.Context, c *Cart) (uuid.UUID, error)
+  behavior: |
+    CreateOwnerIfAbsent と同じ単一文で所有者のカートを確保し、確定した ID を返す。
+    明細を読むのは、引き継ぎ元と引き継ぎ先の両方を LockByIDs で取得するとき。
 
 - name: Update
   signature: Update(ctx context.Context, c *Cart) error
@@ -338,4 +349,4 @@ values:
   `ErrInvalidQuantity` / `ErrTooManyItems` / `ErrInvalidSessionToken` / `ErrSubtotalOutOfRange`）
   → `apperror.ErrValidation`（422）。集約は衝突を表すエラーを持たない。
 
-[ADR-0037 (uuidv7-identifiers)]: ../../adr/0037-uuidv7-identifiers.md
+[ADR-0040 (uuidv7-identifiers)]: ../../adr/0040-uuidv7-identifiers.md

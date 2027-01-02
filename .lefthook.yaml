@@ -1,4 +1,4 @@
-# 手元で止める検査は、リモートに出てからでは手遅れになるものだけに絞る（ADR-0089）。
+# 手元で止める検査は、リモートに出てからでは手遅れになるものだけに絞る（ADR-0093）。
 commit-msg:
   commands:
     commitlint:
@@ -30,6 +30,7 @@ pre-push:
         - ".github/workflows/*.{yml,yaml}"
         - ".github/egress.toml"
         - "scripts/workflow/egress/*.go"
+        - "scripts/lib/workflow/*.go"
         - ".makefiles/github/egress.mk"
       run: make egress-check
 

@@ -2,22 +2,24 @@ package module
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/fx"
 
+	"go-boilerplate/internal/cli/stopgrace"
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/di/lifecycle"
-	"go-boilerplate/internal/di/shutdowner"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
+	otelhttpclient "go-boilerplate/internal/observability/httpclient"
+	otelmetrics "go-boilerplate/internal/observability/metrics"
 	"go-boilerplate/internal/usecase/boundary/job"
 )
 
 // realtimeCleanupRunDeps は、constructor を実際に走らせて jobs グループを集めるための依存です。
-// ConfigModule / ObservabilityModule / DatabaseModule は global（設定の読み込みと prometheus の既定
-// registry）へ触るため並列テストと競合します。cleanup module が要るのは設定 2 つと
+// ObservabilityModule / DatabaseModule は global（prometheus の既定 registry）へ触るため並列テストと競合します。cleanup module が要るのは設定 2 つと
 // Logger / TracerFactory / outbound クライアントだけなので、いずれも test 用の実装を直接差し込みます。
 //
 // fan-out を差し替えていないことが要点です。REALTIME_TOPIC が空の設定のままジョブを登録できることを
@@ -29,12 +31,13 @@ func realtimeCleanupRunDeps(t *testing.T) fx.Option {
 
 	return fx.Options(
 		lifecycle.Module(), clockModule(), RealtimeCleanupModule(),
-		fx.Provide(func() *config.EndpointConfig { return config.NewEndpointConfig(cfg) }),
-		fx.Provide(func() *config.RealtimeConfig { return config.NewRealtimeConfig(cfg) }),
+		fx.Provide(func() config.ApplicationConfig { return config.NewApplicationConfig(cfg) }),
+		fx.Provide(func() config.EndpointConfig { return config.NewEndpointConfig(cfg) }),
+		fx.Provide(func() config.RealtimeConfig { return config.NewRealtimeConfig(cfg) }),
 		fx.Provide(func() logging.Logger { return logging.NewTestLogger(t) }),
 		fx.Provide(func() observability.TracerFactory { return observability.NewNoopTracerFactory(t) }),
-		fx.Provide(func() *observability.OutboundHTTPClient { return observability.NewDisabledOutboundHTTPClient(true) }),
-		fx.Replace(observability.NewNoopRealtimeMetrics(t)),
+		fx.Provide(func() *otelhttpclient.OutboundHTTPClient { return otelhttpclient.NewDisabledOutboundHTTPClient(true) }),
+		fx.Replace(otelmetrics.NewNoopRealtimeMetrics(t)),
 	)
 }
 
@@ -44,9 +47,8 @@ func TestRealtimeCleanupModule_GraphIsValid(t *testing.T) {
 	// 実際の配線と同じ組み合わせ（internal/di/job.go の NewJobCore）で検証する。
 	// realtimeModule() とは同じ graph に載らないので、ここでも同居させない。
 	validateGraph(t, append(commonDeps(),
-		shutdowner.Module(),
 		InfrastructureModule(), UsecaseModule(),
-		JobModule(), RealtimeCleanupModule(),
+		JobModule(stopgrace.New(time.Minute)), RealtimeCleanupModule(),
 	)...)
 }
 
@@ -82,7 +84,7 @@ func Test_provideOrphanSweeperFactory(t *testing.T) {
 	factory := provideOrphanSweeperFactory(
 		config.NewRealtimeConfig(cfg),
 		config.NewEndpointConfig(cfg),
-		observability.NewDisabledOutboundHTTPClient(true),
+		otelhttpclient.NewDisabledOutboundHTTPClient(true),
 		nil,
 		observability.NewNoopTracerFactory(t),
 	)
@@ -95,15 +97,15 @@ func Test_provideOrphanSweeperFactory(t *testing.T) {
 			t.Parallel()
 
 			// クライアント構築は接続しないので、emulator が居なくてもここまで通る。
-			// endpoint の振り分け（store 側と fan-out 側）や table 名の配線ミスを、job 実行前に捕まえる。
-			cfg := config.MockConfigForTest(t)
+			cfg := config.MockConfigForTest(t, func(in *config.Loader) {
+				in.Realtime.Topic = "arn:aws:sns:us-east-1:000000000000:realtime"
+			})
 			rtCfg := config.NewRealtimeConfig(cfg)
-			rtCfg.SetTopic(t, "arn:aws:sns:us-east-1:000000000000:realtime")
 
 			sweeper, err := provideOrphanSweeperFactory(
 				rtCfg,
 				config.NewEndpointConfig(cfg),
-				observability.NewDisabledOutboundHTTPClient(true),
+				otelhttpclient.NewDisabledOutboundHTTPClient(true),
 				nil,
 				observability.NewNoopTracerFactory(t),
 			)(t.Context())

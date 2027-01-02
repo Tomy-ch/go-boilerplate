@@ -14,6 +14,8 @@ type Registrar interface {
 	// RegisterStart は、アプリケーションの開始時に実行される関数を登録します。
 	RegisterStart(start func(ctx context.Context) error)
 	// RegisterStop は、アプリケーションのシャットダウン時に実行される関数を登録します。
+	// [Module] が提供する Registrar は、fx.Invoke の失敗で構築が終わると、最初の RegisterStart より前に
+	// 登録した関数を呼びます。
 	RegisterStop(stop func(ctx context.Context) error)
 }
 

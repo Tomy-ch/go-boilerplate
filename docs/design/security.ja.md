@@ -56,7 +56,7 @@
 
 ### なぜ報告とゲートを分けるのか
 
-通常の PR は報告し、昇格 PR がゲートします。論拠は [ADR-0093](../adr/0093-multi-layer-security-scanning.ja.md) にありますが、要点はこうです。既存の依存ツリーから受け継いだ脆弱性は、その PR が持ち込んだものではなく、その PR の作者に直せるものでもありません。そこでブロックすれば、上流の修正が別のどこかで入るまで無関係な変更がすべて赤くなります。予想される帰結は、チェックの無効化か、赤いまま merge する習慣の定着です。どちらもゲートの価値を上回るコストです。
+通常の PR は報告し、昇格 PR がゲートします。論拠は [ADR-0097](../adr/0097-multi-layer-security-scanning.ja.md) にありますが、要点はこうです。既存の依存ツリーから受け継いだ脆弱性は、その PR が持ち込んだものではなく、その PR の作者に直せるものでもありません。そこでブロックすれば、上流の修正が別のどこかで入るまで無関係な変更がすべて赤くなります。予想される帰結は、チェックの無効化か、赤いまま merge する習慣の定着です。どちらもゲートの価値を上回るコストです。
 
 代わりに検出を抑止する（`ignore-unfixed`、ID の allowlist）のは、別の失敗との交換にすぎません。本当に問題になる昇格の瞬間にも黙らせてしまうためです。分離は両方の場所でシグナルを保ち、**判定**を対処できる人のいる場所へ置きます。
 
@@ -64,7 +64,7 @@
 
 CI が**実行するもの**と、アプリケーションが**リンクするもの**はリスクが異なります。Actions と base image は我々のコードより先に、ジョブの資格情報を持って動くため、より強く固定します。
 
-**バージョン参照は同一性ではない。** タグは付け替えられ、mutable な image タグは再ビルドされます。したがってバージョンは人間が読む意図としてソースに残し、不変の digest を SSOT である lockfile が持ちます——`.github/actions-pin.toml`（[ADR-0094](../adr/0094-sha-pinned-actions.ja.md)）と `docker/images-pin.toml`。どちらの検査も fail-closed で、未固定と未登録は別のエラーとして扱われ、片方がもう片方に化けることはありません。
+**バージョン参照は同一性ではない。** タグは付け替えられ、mutable な image タグは再ビルドされます。したがってバージョンは人間が読む意図としてソースに残し、不変の digest を SSOT である lockfile が持ちます——`.github/actions-pin.toml`（[ADR-0098](../adr/0098-sha-pinned-actions.ja.md)）と `docker/images-pin.toml`。どちらの検査も fail-closed で、未固定と未登録は別のエラーとして扱われ、片方がもう片方に化けることはありません。
 
 **検疫は時間を稼ぐ仕組みであり、日付を検証する仕組みではない。** アクションの経過日数は、リリースの公開日時と解決先 commit の日時のうち**新しい方**を採ります。どちらも単独では信用できません——リリースオブジェクトはタグの*名前*に紐づくため、タグが付け替えられても公開日時は据え置かれます（検疫が想定する脅威そのものです）。一方 commit の日時は committer が任意の過去時点へ設定できます。新しい方を採ることで、どちらか一方でも「新しい」と言う限り検疫が掛かりますが、これは自動化された乗っ取りに対する遅延であって、偽装された日付への防御ではありません。付け替えそのものの検知は lockfile の役割です——解決先の digest が変わり、差分は小さく、人間がそれを読みます。
 
@@ -142,7 +142,7 @@ Go のエコシステムは完全性をほぼ無償で与え、新しさにつ�
 
 ### PyPI
 
-Python のツールは、`mise.toml` が全ツールのバージョンを持つという原則に対する唯一の例外で、その理由は供給網側にあります。PyPI ツールはバージョンを固定してもほとんど何も固定できません——依存ツリーが install 時に解決されるため、同じ pin でも日によって別のツリーが入ります。そこで各ツールは、バージョンを `python/<tool>.in` で宣言し、解決結果——推移依存すべてと sha256 ハッシュ——を `python/<tool>.txt` が持ちます（[ADR-0084](../adr/0084-mise-ssot-drift-gate.ja.md)。仕組みは `python/README.md`）。install は常に `uv pip install --require-hashes -r <tool>.txt` で、バージョンかハッシュを欠く要求は拒否されるため、完全性の検証は install の一部であり、飛ばせる別工程ではありません。
+Python のツールは、`mise.toml` が全ツールのバージョンを持つという原則に対する唯一の例外で、その理由は供給網側にあります。PyPI ツールはバージョンを固定してもほとんど何も固定できません——依存ツリーが install 時に解決されるため、同じ pin でも日によって別のツリーが入ります。そこで各ツールは、バージョンを `python/<tool>.in` で宣言し、解決結果——推移依存すべてと sha256 ハッシュ——を `python/<tool>.txt` が持ちます（[ADR-0088](../adr/0088-mise-ssot-drift-gate.ja.md)。仕組みは `python/README.md`）。install は常に `uv pip install --require-hashes -r <tool>.txt` で、バージョンかハッシュを欠く要求は拒否されるため、完全性の検証は install の一部であり、飛ばせる別工程ではありません。
 
 **窓は 7 日**で、導出は npm と同じです。PyPI は悪性の publish を素早く検知して yank するため、やり過ごすべき区間は短い。したがってバージョンの引き上げは、最新のリリースではなく、既に窓を越えて枯れた最新のリリースを採ります。pin が意図的に遅れているときはコメントでそう述べ、`python/graphify.in` がその PyPI 側の実例です。
 
@@ -180,15 +180,17 @@ Python のツールは、`mise.toml` が全ツールのバージョンを持つ�
 
 ここまでの制御はリポジトリに**入ってくるもの**を守ります。以下は、動いているサービスがリクエストに対して**何をするか**を守ります。3 つのパターンが繰り返し現れ、これが再発見ではなく持ち越す価値のある部分です。
 
-**すべての境界で既定は拒否。** 外向きの dial ガード（`internal/observability/http_client_transport.go`、[ADR-0025](../adr/0025-egress-ssrf-guard.ja.md)）は link-local / multicast / unspecified / bogon を無条件に拒否し、loopback / private / CGNAT は呼び出し側が context で明示 opt-in しない限り拒否します。未設定は安全側の `false` に解決されます。エラー詳細の露出（`internal/controller/httpstack/errorhandler/detail_exposure.go`）も同じ形で、route 不一致・operation 未解決・`operationId` 空・未 opt-in がすべて**拒否**に評価されます。どちらの制御にも「書き忘れると開く」状態がありません。
+**すべての境界で既定は拒否。** 外向きの dial ガード（`internal/observability/httpclient/egress_guard.go`、[ADR-0025](../adr/0025-egress-ssrf-guard.ja.md)）は link-local（unicast と multicast）/ unspecified / bogon を無条件に拒否し、loopback / private / CGNAT は呼び出し側が context で明示 opt-in しない限り拒否します。未設定は安全側の `false` に解決されます。エラー詳細の露出（`internal/controller/httpstack/errorhandler/detail_exposure.go`）も同じ形で、route 不一致・operation 未解決・`operationId` 空・未 opt-in がすべて**拒否**に評価されます。どちらの制御にも「書き忘れると開く」状態がありません。
+
+**アプリは自分のスキーマを変えられない。** アプリは、migration が作った表の定義の変更も、削除も、`TRUNCATE` もできないデータベースの役割で接続します。migration は、表を所有する別の役割で動かします（[ADR-0033 (separate-database-roles)](../adr/0033-separate-database-roles.ja.md)）。
 
 **リクエスト境界の権威は spec。** リクエスト検証と認証は、ハンドラに手書きしたチェックではなく OpenAPI ドキュメントから実行時に強制されます（[ADR-0016](../adr/0016-spec-driven-request-validation.ja.md)）。直接の帰結として、**spec の差分をレビューすることがセキュリティ姿勢をレビューすること**になります。`security` 要求を書き忘れた operation はハンドラをどう書こうと無防備で、Go のレビューをいくら重ねても表に出ません。業務妥当性のルールは意図的にここに置きません。判定権限は domain 層が単独で持ちます（[ADR-0017](../adr/0017-validation-value-authority.ja.md)）ので、両者が互いへ滲み出しません。
 
-**URL 内のクレデンシャルは transport だけでなくログの問題でもある。** Realtime Delivery は SSE ストリームを**クエリパラメータ**で運ぶ ticket で認証します。`EventSource` が `Authorization` ヘッダを送れないためです（[ADR-0074](../adr/0074-query-ticket-stream-authentication.ja.md)）。この選択は、クレデンシャルを、インフラが既定でコピーするリクエストの部分——URL——へ移します。プロセス内での答えはログと span 属性からそれを削ることですが、それが届くのは自分のプロセスが書くものだけです。load balancer・proxy・CDN はそれぞれ独自にクエリ文字列をログするため、stream の経路ではデプロイ側がそれを除外またはマスクしなければなりません（[realtime-delivery.ja.md §4.2](realtime-delivery.ja.md#42-deployment-側)）。これが許容できる理由となる緩和策は、ticket が短命で単一の宛先に紐づき単一目的である——ストリームを認証するだけで何も認可しない——こと、そして明示的に失効可能なことです。なお stream の security scheme は OpenAPI ドキュメント上の第二の authenticator でもあるため、上の規則はそれにも当てはまります——`security` 要求を書き忘れた operation は無防備で、それを捕まえるのは spec の差分レビューです。
+**URL 内のクレデンシャルは transport だけでなくログの問題でもある。** Realtime Delivery は SSE ストリームを**クエリパラメータ**で運ぶ ticket で認証します。`EventSource` が `Authorization` ヘッダを送れないためです（[ADR-0078](../adr/0078-query-ticket-stream-authentication.ja.md)）。この選択は、クレデンシャルを、インフラが既定でコピーするリクエストの部分——URL——へ移します。プロセス内での答えはログと span 属性からそれを削ることですが、それが届くのは自分のプロセスが書くものだけです。load balancer・proxy・CDN はそれぞれ独自にクエリ文字列をログするため、stream の経路ではデプロイ側がそれを除外またはマスクしなければなりません（[realtime-delivery.ja.md §4.2](realtime-delivery.ja.md#42-deployment-側)）。これが許容できる理由となる緩和策は、ticket が短命で単一の宛先に紐づき単一目的である——ストリームを認証するだけで何も認可しない——こと、そして明示的に失効可能なことです。なお stream の security scheme は OpenAPI ドキュメント上の第二の authenticator でもあるため、上の規則はそれにも当てはまります——`security` 要求を書き忘れた operation は無防備で、それを捕まえるのは spec の差分レビューです。
 
 **逃げ道は名前付きで狭く、grep できる。** `ContextWithAllowPrivateNetwork`、エラースキーマを詳細露出へ opt-in させる `details` プロパティ、宣言された認証例外としての `/metrics`（[ADR-0020](../adr/0020-metrics-endpoint-auth-exception.ja.md)）は、いずれも検索して列挙できる具体的な seam です。汎用フラグは 1 つもありません。汎用フラグは「全員が立てるもの」になるからです。
 
-2 つの不在は保留ではなく意図です。アプリ内 rate limiter は持たず（[ADR-0108](../adr/0108-no-in-app-rate-limiter.ja.md)）、レスポンスは spec に対して検証しません（[ADR-0016](../adr/0016-spec-driven-request-validation.ja.md)）。SQL インジェクションはレビューではなく構造で扱い、クエリは sqlc 生成のためパラメータ化されます（[ADR-0027](../adr/0027-sqlc-type-safe-sql.ja.md)）。`gosec` は権威ある golangci gate で動きます（[ADR-0088](../adr/0088-layered-golangci-config.ja.md)）。
+2 つの不在は保留ではなく意図です。アプリ内 rate limiter は持たず（[ADR-0115](../adr/0115-no-in-app-rate-limiter.ja.md)）、レスポンスは spec に対して検証しません（[ADR-0016](../adr/0016-spec-driven-request-validation.ja.md)）。SQL インジェクションはレビューではなく構造で扱い、アプリケーションのクエリは、実行時にしか決まらない値を、生成した DAO か固定の SQL の定数を通して、バインドパラメータとして送ります。部分インデックスに合わせる必要がある条件は SQL に値を持つことがありますが、定数に限ります。固定の SQL の定数か `daoexpr` の関数の SQL に書いたものか、`daoexpr.EqConst` か `daoexpr.NotEqConst` に渡すものです。この 2 つの関数が受け取るのは英小文字と `_` だけの値で、列は検査の一覧に載ったものに限ります。DAO を使う場所では、ほかの書き方を `make go-dao-typecheck-ci` が拒否し、`depguard` が GORM を `internal/infrastructure/rdb/` の中に留めます（[ADR-0027](../adr/0027-gorm-gen-dao.ja.md)）。`gosec` は権威ある golangci gate で動きます（[ADR-0092](../adr/0092-layered-golangci-config.ja.md)）。
 
 再発見ではなくコピーする価値のある具体を 1 つ。Go の `netip.Addr.IsPrivate` は RFC1918 と ULA を覆いますが **CGNAT（`100.64.0.0/10`）を含みません**。そのためガードは自前の prefix チェックを持っています。標準ライブラリだけで dial ガードを再実装すると、この穴をそのまま引き継ぎます。
 
@@ -211,7 +213,7 @@ Python のツールは、`mise.toml` が全ツールのバージョンを持つ�
 節と、10 文字以上でそれより短い抜粋の全文を含む節を落とします。ファイルパス、GitHub の URL、
 コマンドだけの短い抜粋との一致は引用と数えません。より短い引用や言い換えは通過します。パターン検査が見分けるのは資格情報の形であり、
 内容の機密性ではありません。利用者名とパスワードを渡す引数は、値を素直に読み取れなければ、秘密が無くても
-拒みます。手元の場所は形で見分けるので、変わった形の場所は残ることがあり、場所に直接続く文は一緒に省かれることがあります。GitHub のスレッドへのリンクは `redirect.github.com` 経由に書き換え、
+拒みます。`--token` や `password` のような鍵の名前の引数に渡した値と、その名前に代入した値は、記号を含むものも、鍵の形をしていれば拒むので、その名前を説明する文や、見本の値を示す文も拒むことがあります。どちらも形で見分けるので、変わった形の資格情報は残ることがあります。手元の場所は形で見分けるので、変わった形の場所は残ることがあり、場所に直接続く文は一緒に省かれることがあります。GitHub のスレッドへのリンクは `redirect.github.com` 経由に書き換え、
 メンションは通知されない表記にします。明示的なプレビューは、同じ読解を公開せず手元に表示します。
 確認済みの Codex セッションも指定でき、その抜粋は Claude CLI を通じて同じ外部モデルへ渡ります。既定の送出が Codex の抜粋を送ることはありません。旧版の送出を止めるには
 checkout を更新してください。
@@ -244,8 +246,8 @@ checkout を更新してください。
 
 ## 関連
 
-- [ADR-0093](../adr/0093-multi-layer-security-scanning.ja.md) — 層構成スキャン、報告／ゲートの分離、ランナーのハードニング
-- [ADR-0094](../adr/0094-sha-pinned-actions.ja.md) — Actions の SHA 固定と供給網の隔離期間
-- [ADR-0105](../adr/0105-release-image-supply-chain.ja.md) — リリースイメージの完全性（署名・provenance・SBOM）
-- [ADR-0088](../adr/0088-layered-golangci-config.ja.md) — 静的解析時のインプロセスチェックとしての `gosec`
+- [ADR-0097](../adr/0097-multi-layer-security-scanning.ja.md) — 層構成スキャン、報告／ゲートの分離、ランナーのハードニング
+- [ADR-0098](../adr/0098-sha-pinned-actions.ja.md) — Actions の SHA 固定と供給網の隔離期間
+- [ADR-0111](../adr/0111-release-image-supply-chain.ja.md) — リリースイメージの完全性（署名・provenance・SBOM）
+- [ADR-0092](../adr/0092-layered-golangci-config.ja.md) — 静的解析時のインプロセスチェックとしての `gosec`
 - [`.github/workflows/README.md`](../../.github/workflows/README.md) — ワークフロー一覧と完全なトリガーマトリクス

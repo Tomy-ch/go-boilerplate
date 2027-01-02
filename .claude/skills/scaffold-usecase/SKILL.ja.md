@@ -32,7 +32,8 @@
 
 - `internal/usecase/<package>/<package>_usecase.go`（interface + `//go:generate mockgen` + DTOs + struct + constructor + methods）
 - `internal/usecase/<package>/<package>_usecase_test.go`（gomock テスト）
-- `internal/di/module/usecase.go`（`UsecaseModule` の `fx.Provide(...)` に `<package>.New` 追加）
+- `internal/di/module/usecase.go`（`UsecaseModule` の `fx.Provide(...)` に `<package>.New` 追加。コンストラクタが `Deps` を受け取る場合（Step 4）は、`fx.In` の構造体と `provide<Package>Usecase` を足し、代わりにその provider を登録する）
+- `internal/di/module/usecase_test.go`（provider を足したときだけ。`Deps` と、組み立てたユースケースのどちらにもゼロ値のフィールドが無いことを確かめる）
 
 **`make` トリガ**:
 
@@ -114,7 +115,8 @@ subagent が観点を返さない場合は最小デフォルトで継続、警�
 
 1. `<package>_usecase.go`（interface + `//go:generate mockgen` + DTOs + struct + constructor + methods）
 2. `<package>_usecase_test.go`（gomock テスト、subagent 観点使用）
-3. `internal/di/module/usecase.go` 更新 — `usecase` の `fx.Provide(...)` に `<package>.New` 追加
+3. `internal/di/module/usecase.go` 更新 — `usecase` の `fx.Provide(...)` に `<package>.New` を追加。コンストラクタが `Deps` を受け取る場合は `provide<Package>Usecase` を追加
+4. `internal/di/module/usecase_test.go` 更新 — provider を足したときだけ
 
 実装ファイル convention:
 
@@ -124,6 +126,7 @@ subagent が観点を返さない場合は最小デフォルトで継続、警�
 - DTO は `type XxxDTO struct { ... }` を spec DTOs から
 - `type usecase struct { tracer observability.LayerTracer; <deps...> }` を spec Dependencies から
 - `func New(tf observability.TracerFactory, <deps...>) Usecase { return &usecase{tracer: tf.Usecase(), <init...>} }`
+  - 引数を `tf` も含めて数える。`docs/rules.md` の「Function Signature Rules」がコンストラクタに定める上限を超えるなら、代わりに `type Deps struct { <deps...>; Tracer observability.TracerFactory }` と `func New(deps Deps) Usecase` を書く。形は usecase README の「Naming / Structure」にある。provider で写し忘れたフィールドは、コンパイルが通ったまま nil になる。そのため provider にもテストが要る。
 - 各メソッド本体:
   - `ctx, endSpan := u.tracer.Start(ctx); defer endSpan()`
   - `tx_required: true` なら body を `u.txm.Do(ctx, func(ctx context.Context) error { ... })` で wrap
@@ -161,12 +164,12 @@ go vet ./path/to/pkg/...
 
 手元で走らせたテストが失敗したとき: TODO + FB summary、自動 rollback なし。
 
-> **DI 検証（runtime）:** `go build` / `make go-test` は Fx グラフを構築しない — provider 欠落・`New` の未登録・コンストラクタのシグネチャ不整合は、コンパイル/テストではなく**アプリ起動時**に初めて失敗する。DI 登録（`fx.Provide(<package>.New)`）後はアプリが実際に起動するか確認する: `make serve` 稼働中なら保存で `air` が再ビルドするので、`api_server` のログが `[Fx] RUNNING`（"http server started"）に到達し、Fx の `provide` / `invoke` エラーが無いことを確認する。新規環境の注意: コンテナは **vendor モード**でビルドするため先に `make tidy-lib`（`vendor/` 生成）を実行する — 未生成だと Fx 実行前に `inconsistent vendoring` で失敗する。
+> **DI 検証（runtime）:** `go build` / `make go-test` は Fx グラフを構築しない — provider 欠落・`New` の未登録・コンストラクタのシグネチャ不整合は、コンパイル/テストではなく**アプリ起動時**に初めて失敗する。DI 登録（`<package>.New` またはその provider の `fx.Provide`）後はアプリが実際に起動するか確認する: `make dev-up` で起動中なら保存で `air` が再ビルドするので、`api_server` のログが `[Fx] RUNNING`（"http server started"）に到達し、Fx の `provide` / `invoke` エラーが無いことを確認する。新規環境の注意: コンテナは **vendor モード**でビルドするため先に `make tidy-lib`（`vendor/` 生成）を実行する — 未生成だと Fx 実行前に `inconsistent vendoring` で失敗する。
 
 ## Step 7. クロージング
 
 ```text
-<Package> usecase 層を生成しました。<N> ファイル作成 + DI 1 行追加。
+<Package> usecase 層を生成しました。<N> ファイル作成 + DI 登録。
 コンパイルは確かめました。テストと lint は手元で走らせていません。合否と coverage は CI で確かめます。
 次は scaffold-controller で handler、または scaffold-endpoint で残層を続行できます。
 ```
@@ -179,7 +182,7 @@ commit しない。次の scaffold skill を起動しない。
 
 "Exception: Skill Execution" 緩和:
 
-- 書き込みスコープ: `internal/usecase/<package>/`（新規ディレクトリ）+ `internal/di/module/usecase.go`（1 行追加）
+- 書き込みスコープ: `internal/usecase/<package>/`（新規ディレクトリ）+ `internal/di/module/usecase.go`（登録。コンストラクタが `Deps` を受け取る場合は `fx.In` の構造体と provider も）+ `internal/di/module/usecase_test.go`（その provider のテスト）
 - 既存パッケージディレクトリあれば中断
 
 保護対象:
@@ -216,7 +219,7 @@ commit しない。次の scaffold skill を起動しない。
 - [ ] プラン表示 + `AskUserQuestion` 確認
 - [ ] 実装ファイル書き込み（interface / DTOs / struct / constructor / methods）
 - [ ] テストファイル書き込み（gomock セット + subagent 観点）
-- [ ] `internal/di/module/usecase.go` に新 `fx.Provide` 追加
+- [ ] `internal/di/module/usecase.go` に新 `fx.Provide` 追加。provider を足した場合は、フィールドの写しをテストで固定した
 - [ ] `make gen-api` 実行、mock ファイル存在確認
 - [ ] 触ったパッケージで `go build` と `go vet` が通った
 - [ ] テストと lint を手順として走らせていない。手元で走らせていないものを最終サマリに書いた

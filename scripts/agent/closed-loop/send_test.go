@@ -14,6 +14,7 @@ import (
 
 	"go-boilerplate/pkg/exec"
 	mock_exec "go-boilerplate/pkg/exec/mock"
+	"go-boilerplate/pkg/xerrors"
 	"go-boilerplate/scripts/agent/closed-loop/issue"
 	"go-boilerplate/scripts/agent/closed-loop/reading"
 	"go-boilerplate/scripts/agent/closed-loop/send"
@@ -35,6 +36,9 @@ type sending struct {
 	// body は、作られた Issue の本文で、prompt は claude への問いです。
 	body, prompt string
 }
+
+// busyWriter は、書かれると send.ErrBusy を返します。deliver が使用中を示して戻ったことを、エラーで見分けるために使います。
+type busyWriter struct{}
 
 func Test_parseSendOptions(t *testing.T) {
 	t.Parallel()
@@ -141,7 +145,8 @@ func Test_runSend(t *testing.T) {
 			var out bytes.Buffer
 
 			require.NoError(t, runSend(t.Context(), sendOptions{previewWindow: "w1", previewSession: "s1"}, env, &out))
-			assert.Equal(t, "## Outcome\n\n要約できました\n\n分類候補 skill\n", out.String())
+			assert.Contains(t, out.String(), "## Outcome\n\n要約できました\n\n")
+			assert.Contains(t, out.String(), "分類候補 skill\n")
 			assert.Zero(t, s.count("gh issue"))
 		})
 	})
@@ -234,7 +239,7 @@ func Test_deliver(t *testing.T) {
 
 			env, s := sendEnvironment(t)
 
-			require.NoError(t, deliver(t.Context(), sendOptions{}, env, &bytes.Buffer{}))
+			require.NoError(t, deliver(t.Context(), sendOptions{transcripts: projectsOf(env)}, env, &bytes.Buffer{}))
 			assert.Equal(t, []string{"gh issue"}, s.locked)
 		})
 
@@ -244,7 +249,7 @@ func Test_deliver(t *testing.T) {
 			env, s := sendEnvironment(t)
 
 			require.NoError(t, deliver(t.Context(), sendOptions{noSummary: true, transcripts: projectsOf(env)}, env, &bytes.Buffer{}))
-			assert.Contains(t, s.body, "\nsummary_state: disabled\n")
+			assert.Empty(t, s.body)
 			assert.Zero(t, s.count("claude"))
 		})
 
@@ -253,6 +258,8 @@ func Test_deliver(t *testing.T) {
 
 			env, s := sendEnvironment(t)
 			s.failed = "gh issue"
+			put(t, recordsOf(env).Marks, "w1/feedbackNote",
+				"kind: skill\n## Suggested Improvement\n保存手順を追加する\n## Evidence\n復元チェックが失敗しました")
 
 			require.NoError(t, deliver(t.Context(), sendOptions{noSummary: true, transcripts: projectsOf(env)}, env, &bytes.Buffer{}))
 
@@ -260,8 +267,10 @@ func Test_deliver(t *testing.T) {
 
 			retry := sendOptions{retry: "w1", noSummary: true, transcripts: projectsOf(env)}
 
-			require.NoError(t, deliver(t.Context(), retry, env, &bytes.Buffer{}))
-			assert.Contains(t, s.body, "\nsummary_state: disabled\n")
+			env.errOut = busyWriter{}
+
+			require.NoError(t, retryWhileBusy(t, func() error { return deliver(t.Context(), retry, env, &bytes.Buffer{}) }))
+			assert.Contains(t, s.body, "保存手順を追加する")
 			assert.Zero(t, s.count("claude"))
 		})
 
@@ -288,11 +297,19 @@ func Test_deliver(t *testing.T) {
 		t.Run("終わったらロックを放す", func(t *testing.T) {
 			t.Parallel()
 
-			env, _ := sendEnvironment(t)
-			require.NoError(t, deliver(t.Context(), sendOptions{}, env, &bytes.Buffer{}))
+			env, s := sendEnvironment(t)
+			require.NoError(t, deliver(t.Context(), sendOptions{transcripts: projectsOf(env)}, env, &bytes.Buffer{}))
+			require.Equal(t, 1, s.count("gh issue"))
 
-			lock, err := send.Lock(recordsOf(env))
-			require.NoError(t, err)
+			var lock *os.File
+
+			require.NoError(t, retryWhileBusy(t, func() error {
+				var err error
+
+				lock, err = send.Lock(recordsOf(env))
+
+				return err
+			}))
 			require.NoError(t, lock.Close())
 		})
 	})
@@ -544,6 +561,8 @@ func Test_environment_model(t *testing.T) {
 	})
 }
 
+func (busyWriter) Write([]byte) (int, error) { return 0, send.ErrBusy }
+
 func (s *sending) count(call string) int {
 	count := 0
 
@@ -558,6 +577,22 @@ func (s *sending) count(call string) int {
 
 func sendOptionsError(args ...string) error {
 	_, err := parseSendOptions(args)
+
+	return err
+}
+
+// retryWhileBusy は、並行するテストのせいで使用中に見えるロックを待ちます。子プロセスは、exec するまで親の記述子の複製を
+// 持つので、放したロックもその間は残ります。
+func retryWhileBusy(t *testing.T, attempt func() error) error {
+	t.Helper()
+
+	var err error
+
+	eventually(t, func() bool {
+		err = attempt()
+
+		return !xerrors.Is(err, send.ErrBusy)
+	}, "放したはずのロックが使用中のまま")
 
 	return err
 }
@@ -612,7 +647,7 @@ func sendEnvironment(t *testing.T) (environment, *sending) {
 		"gh label":      "[]",
 		"gh pr":         "[]",
 		"gh issue":      url + "/issues/321\n",
-		"claude":        "## Outcome\n要約できました\n\nkinds: skill",
+		"claude":        "## Outcome\n要約できました\n## Suggested Improvement\n保存手順を追加する\n## Evidence\n復元時の確認が失敗しました\n\nkinds: skill",
 	}
 	answer := func(call string) (string, error) {
 		s.calls = append(s.calls, call)

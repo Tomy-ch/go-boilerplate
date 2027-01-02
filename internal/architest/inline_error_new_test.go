@@ -2,14 +2,10 @@ package architest
 
 import (
 	"fmt"
-	"io/fs"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
 	"testing"
-
-	pkgfs "go-boilerplate/pkg/fs"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -36,28 +32,14 @@ func TestNoInlineXerrorsNew(t *testing.T) {
 	scanned := 0
 
 	for _, root := range moduleSubdirs(t, "internal", "pkg", "cmd", "scripts") {
-		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, werr error) error {
-			if werr != nil {
-				return werr
-			}
-			if serr := skipDependencyTree(d); serr != nil {
-				return serr
-			}
-			if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-				return nil
-			}
-			src, rerr := pkgfs.OS{}.ReadFile(path)
-			if rerr != nil {
-				return rerr
-			}
-			lines := strings.Split(string(src), "\n")
+		err := walkFiles(root, isScannableGoFile, func(path string, content []byte) {
+			lines := strings.Split(string(content), "\n")
 			if isGeneratedGo(path, lines) {
-				return nil
+				return
 			}
 			scanned++
 			violations = append(violations, collectInlineXerrorsNew(lines, path)...)
-			return nil
-		})
+		}, dependencyTreeDir)
 		require.NoError(t, err)
 	}
 

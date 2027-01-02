@@ -1,6 +1,8 @@
 package main
 
 import (
+	"net/url"
+
 	root "go-boilerplate"
 	climigrate "go-boilerplate/internal/cli/migrate"
 	"go-boilerplate/internal/config"
@@ -12,31 +14,42 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/golang-migrate/migrate/v4"
+	_ "github.com/golang-migrate/migrate/v4/database/pgx/v5" // migrateDatabaseScheme のドライバーを登録する
+	"github.com/golang-migrate/migrate/v4/source"
 	"github.com/golang-migrate/migrate/v4/source/iofs"
-
-	// postgres driver for golang-migrate (required for runtime registration)
-	_ "github.com/golang-migrate/migrate/v4/database/postgres"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // migrateFilePlace は、埋め込み FS 内のマイグレーションディレクトリのパスです。
 const migrateFilePlace = "database/migrations"
 
+// migrateDatabaseScheme は、database/pgx/v5 のブランク import が登録するドライバー名と一致させます。
+const migrateDatabaseScheme = "pgx5"
+
+var (
+	errInvalidDatabaseURL     = xerrors.New("invalid database address: check DB_HOST and DB_PORT")
+	errInvalidDatabaseOptions = xerrors.New(
+		"invalid database connection settings: check DB_HOST, DB_PORT, DB_SSL_MODE " +
+			"and PG* variables such as PGSERVICE and PGSSLROOTCERT",
+	)
+)
+
 // newCLIConfig は、設定を読み込み、CLI オプションの DB 名上書きを反映した Config を生成します。
 // database が空でない場合は環境変数 DB_NAME を一時的に上書きしてから設定を構築します。
-func newCLIConfig(database string) (*config.Config, error) {
+func newCLIConfig(database string) (config.Config, error) {
 	if err := config.Load(); err != nil {
-		return nil, xerrors.Wrap(err, "failed to load config")
+		return config.Config{}, xerrors.Wrap(err, "failed to load config")
 	}
 	if database != "" {
 		restore, err := envutil.Override("DB_NAME", database)
 		if err != nil {
-			return nil, xerrors.Wrap(err, "failed to override DB_NAME env var")
+			return config.Config{}, xerrors.Wrap(err, "failed to override DB_NAME env var")
 		}
 		defer restore()
 	}
 	cfg, err := config.New()
 	if err != nil {
-		return nil, xerrors.Wrap(err, "failed to build config")
+		return config.Config{}, xerrors.Wrap(err, "failed to build config")
 	}
 	return cfg, nil
 }
@@ -112,9 +125,33 @@ func buildMigrateInstance(database string) (climigrate.Migrator, error) {
 		return nil, xerrors.Wrap(err, "failed to create migration source")
 	}
 
-	m, err := migrate.NewWithSourceInstance("iofs", src, driver.DSNWithTimeZoneString(dbCfg, osCfg))
+	dsn := driver.DSNWithTimeZone(dbCfg, osCfg)
+	dsn.Scheme = migrateDatabaseScheme
+
+	return openMigrate(src, dsn)
+}
+
+// openMigrate は、dsn のデータベースへ接続し、src を適用する golang-migrate のインスタンスを返します。
+func openMigrate(src source.Driver, dsn *url.URL) (climigrate.Migrator, error) {
+	m, err := migrate.NewWithSourceInstance("iofs", src, dsn.String())
 	if err != nil {
-		return nil, xerrors.Wrap(err, "failed to create migrate instance")
+		return nil, xerrors.Wrap(concealDSN(err), "failed to create migrate instance")
 	}
 	return m, nil
+}
+
+func concealDSN(err error) error {
+	var (
+		urlErr    *url.Error
+		configErr *pgconn.ParseConfigError
+	)
+	// 元のエラーはパスワードを含む接続 URL を保持するため、包まない。
+	switch {
+	case xerrors.As(err, &urlErr):
+		return errInvalidDatabaseURL
+	case xerrors.As(err, &configErr):
+		return errInvalidDatabaseOptions
+	default:
+		return err
+	}
 }

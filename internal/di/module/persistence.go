@@ -3,6 +3,7 @@ package module
 import (
 	couponbulkissuecs "go-boilerplate/internal/infrastructure/rdb/command_service/coupon"         // sample-api:line
 	productdiscontinuecs "go-boilerplate/internal/infrastructure/rdb/command_service/product"     // sample-api:line
+	userpurgecs "go-boilerplate/internal/infrastructure/rdb/command_service/user"                 // sample-api:line
 	dashboardqs "go-boilerplate/internal/infrastructure/rdb/query_service/dashboard"              // sample-api:line
 	productimageqs "go-boilerplate/internal/infrastructure/rdb/query_service/product"             // sample-api:line
 	productrankingqs "go-boilerplate/internal/infrastructure/rdb/query_service/product/ranking"   // sample-api:line
@@ -74,11 +75,14 @@ func persistenceModule() fx.Option {
 			fx.Provide(
 				// sample-api:begin
 				// productdiscontinuecs: 廃番に伴う代替クーポンの一括発行
-				// （docs/spec/usecase/product.md § Workflow — DiscontinueProduct、ADR-0034 の branch 3a）
+				// （docs/spec/usecase/product.md § Workflow — DiscontinueProduct、ADR-0036 の branch 3a）
 				productdiscontinuecs.New,
 				// couponbulkissuecs: 販促クーポンの一括発行
-				// （docs/spec/usecase/coupon.md § Workflow — IssuePromotionalCoupons、ADR-0114 の branch 3b）
+				// （docs/spec/usecase/coupon.md § Workflow — IssuePromotionalCoupons、ADR-0037 の branch 3b）
 				couponbulkissuecs.New,
+				// userpurgecs: 退会済みユーザーの物理削除
+				// （docs/spec/usecase/user.md § Command Service、ADR-0037 の branch 3b）
+				userpurgecs.New,
 				// sample-api:end
 			),
 		),

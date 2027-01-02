@@ -1,7 +1,7 @@
 // Package purchase は、購入ドメインを定義します。購入（Purchase）集約と明細（PurchaseDetail）を持ち、
 // 金額計算・売り越し検証・単価スナップショットの不変条件を保持します。
 //
-// 金額は 2 スケールモデル（ADR-0038 (two-scale-quantity-model)）で扱います。単価（unit_price）はドル主単位のサブセント可 decimal
+// 金額は 2 スケールモデル（ADR-0041 (two-scale-quantity-model)）で扱います。単価（unit_price）はドル主単位のサブセント可 decimal
 // （価格スケール）を money.Price で保持し、決済額（小計・税・送料・合計）は整数セント（決済スケール）で保持します。
 // 価格スケールから決済スケールへの丸めは切り捨てで、New 内の 1 箇所（小計算出）に集約します。
 package purchase
@@ -30,9 +30,19 @@ type DetailInput struct {
 
 // LockedProduct は、在庫ロック取得直後の商品スナップショットです。Price は単価スナップショットの元値（価格スケール）です。
 type LockedProduct struct {
-	id       uuid.UUID
-	price    money.Price
-	quantity int
+	id           uuid.UUID
+	price        money.Price
+	quantity     int
+	discontinued bool
+	published    bool
+}
+
+// LockedProductAttributes は、ロック済み商品スナップショットの生成に必要な属性一式です。
+type LockedProductAttributes struct {
+	Price        money.Price
+	Quantity     int
+	Discontinued bool
+	Published    bool
 }
 
 // PurchaseDetail は、購入明細を表す値オブジェクトです。UnitPrice は購入時点の単価スナップショット（価格スケール）です。
@@ -108,9 +118,15 @@ type settlementBasis struct {
 	Discount int
 }
 
-// NewLockedProduct は、ロック済み商品スナップショットを生成します。price は価格スケール（ドル decimal）です。
-func NewLockedProduct(id uuid.UUID, price money.Price, quantity int) LockedProduct {
-	return LockedProduct{id: id, price: price, quantity: quantity}
+// NewLockedProduct は、ロック済み商品スナップショットを生成します。attrs.Price は価格スケール（ドル decimal）です。
+func NewLockedProduct(id uuid.UUID, attrs LockedProductAttributes) LockedProduct {
+	return LockedProduct{
+		id:           id,
+		price:        attrs.Price,
+		quantity:     attrs.Quantity,
+		discontinued: attrs.Discontinued,
+		published:    attrs.Published,
+	}
 }
 
 // NewPurchaseDetail は、永続化済みの明細を組み立てます（Repository の読み出しで使用）。
@@ -126,10 +142,12 @@ func NewPurchaseDetail(id uuid.UUID, attrs PurchaseDetailAttributes) PurchaseDet
 }
 
 // validateDetails は、購入集約が保持する明細の集合が満たすべき不変条件を検証します。
-// 明細 ID / 商品 ID が未設定、数量が最小値未満の場合はそれぞれ ErrInvalidID / ErrInvalidQuantity を、
-// 同一商品 ID が重複する場合は ErrDuplicateProductID を返します。
 // 空の集合は呼び出し元が ErrEmptyDetails で扱うため、ここでは許容します。
 func validateDetails(details []PurchaseDetail) error {
+	if err := validateDetailCount(len(details)); err != nil {
+		return err
+	}
+
 	seen := make(map[uuid.UUID]struct{}, len(details))
 	for _, d := range details {
 		if d.id.IsNil() {
@@ -160,15 +178,13 @@ func buildDetails(inputs []DetailInput, locked []LockedProduct) ([]PurchaseDetai
 		lockedByID[l.id] = l
 	}
 
-	seen := make(map[uuid.UUID]struct{}, len(inputs))
 	details := make([]PurchaseDetail, 0, len(inputs))
 	subtotalDollars := decimal.FromInt(0)
 	for _, in := range inputs {
-		l, err := resolveLocked(in, lockedByID, seen)
+		l, err := resolveLocked(in, lockedByID)
 		if err != nil {
 			return nil, decimal.FromInt(0), err
 		}
-		seen[in.ProductID] = struct{}{}
 
 		details = append(details, PurchaseDetail{
 			id:        in.ID,
@@ -182,13 +198,41 @@ func buildDetails(inputs []DetailInput, locked []LockedProduct) ([]PurchaseDetai
 	return details, subtotalDollars, nil
 }
 
-// resolveLocked は、明細 1 件の入力を検証し、対応するロック済み商品を返します。
-// seen は既出の商品 ID の集合で、呼び出し元が返却後に in.ProductID を追加します。
-func resolveLocked(
-	in DetailInput,
-	lockedByID map[uuid.UUID]LockedProduct,
-	seen map[uuid.UUID]struct{},
-) (LockedProduct, error) {
+// EnsureDetailCount は、明細の数が上限を超えないことを検証します。
+// 超えていれば ErrTooManyDetails（422）を返します。空かどうかは見ません。
+func EnsureDetailCount(count int) error {
+	if err := validateDetailCount(count); err != nil {
+		return apperror.WithDetails(err, FieldDetails)
+	}
+
+	return nil
+}
+
+func validateDetailCount(count int) error {
+	if count > maxDetails {
+		return xerrors.Wrap(ErrTooManyDetails, fmt.Sprintf("details must be %d or fewer, got %d", maxDetails, count))
+	}
+
+	return nil
+}
+
+// EnsureDistinctProducts は、明細の商品 ID が重複していないことを検証します。
+// 重複していれば ErrDuplicateProductID（422）を返します。
+func EnsureDistinctProducts(inputs []DetailInput) error {
+	seen := make(map[uuid.UUID]struct{}, len(inputs))
+	for _, in := range inputs {
+		if _, dup := seen[in.ProductID]; dup {
+			return apperror.WithDetails(xerrors.Wrap(
+				ErrDuplicateProductID, fmt.Sprintf("product %s appears more than once", in.ProductID),
+			), FieldDetails)
+		}
+		seen[in.ProductID] = struct{}{}
+	}
+
+	return nil
+}
+
+func resolveLocked(in DetailInput, lockedByID map[uuid.UUID]LockedProduct) (LockedProduct, error) {
 	if in.ID.IsNil() {
 		return LockedProduct{}, xerrors.Wrap(ErrInvalidID, "detail id is required")
 	}
@@ -197,15 +241,16 @@ func resolveLocked(
 			ErrInvalidQuantity, fmt.Sprintf("quantity must be %d or greater, got %d", minQuantity, in.Quantity),
 		)
 	}
-	if _, dup := seen[in.ProductID]; dup {
-		return LockedProduct{}, xerrors.Wrap(
-			ErrDuplicateProductID, fmt.Sprintf("product %s appears more than once", in.ProductID),
-		)
-	}
 
 	l, ok := lockedByID[in.ProductID]
 	if !ok {
 		return LockedProduct{}, xerrors.Wrap(ErrProductNotFound, fmt.Sprintf("product %s is not available", in.ProductID))
+	}
+	if l.discontinued {
+		return LockedProduct{}, xerrors.Wrap(ErrProductDiscontinued, fmt.Sprintf("product %s", in.ProductID))
+	}
+	if !l.published {
+		return LockedProduct{}, xerrors.Wrap(ErrProductNotFound, fmt.Sprintf("product %s is not published", in.ProductID))
 	}
 	if in.Quantity > l.quantity {
 		return LockedProduct{}, xerrors.Wrap(
@@ -218,10 +263,12 @@ func resolveLocked(
 }
 
 // New は、購入明細の入力とロック済み在庫から購入集約を生成します。
-// 明細が空、同一 productID が重複、数量が最小値未満、明細に対応するロック済み商品が無い場合はそれぞれ
-// 検証エラー（422）を返し、要求数量がロック済み在庫を超える場合は ErrInsufficientStock（409）を返します。
+// 明細が空、明細の数が上限を超える、同一 productID が重複、数量が最小値未満、明細に対応する
+// ロック済み商品が無いか非公開の場合はそれぞれ検証エラー（422）を返し、要求数量がロック済み在庫を
+// 超える場合は ErrInsufficientStock（409）、廃番の商品を含む場合は ErrProductDiscontinued（409）を返します。
+// 廃番は非公開より先に判定するため、非公開でもある廃番の商品は ErrProductDiscontinued になります。
 // 単価は対応するロック済み商品の価格スナップショットとし、金額（小計・税・送料・合計）を整数で計算します
-// （税・送料の丸めは切り捨てで本メソッド内 1 箇所に集約）。ステータスは「未処理」で生成します。
+// （小計と税の端数は切り捨て、送料は固定額です）。ステータスは「未処理」で生成します。
 func New(
 	id uuid.UUID,
 	code string,
@@ -238,11 +285,14 @@ func New(
 	if userID.IsNil() {
 		return nil, xerrors.Wrap(ErrInvalidUserID, "userID is required")
 	}
-	// 名指しするのは検証エラーだけです。buildDetails は在庫不足（409）と採番済み明細 ID の不正
-	// （サーバ内部）も返し、どちらも「送った項目が不正」ではありません（付与の一般形は
-	// internal/domain/README.md の Validation を参照）。
 	if len(inputs) == 0 {
 		return nil, apperror.WithDetails(ErrEmptyDetails, FieldDetails)
+	}
+	if err := EnsureDetailCount(len(inputs)); err != nil {
+		return nil, err
+	}
+	if err := EnsureDistinctProducts(inputs); err != nil {
+		return nil, err
 	}
 
 	details, subtotalDollars, err := buildDetails(inputs, locked)
@@ -253,7 +303,7 @@ func New(
 		return nil, err
 	}
 
-	// 価格スケール→決済スケールの丸め（切り捨て）。以降は整数セントで計算する（ADR-0038 (two-scale-quantity-model)）。
+	// 価格スケール→決済スケールの丸め（切り捨て）。以降は整数セントで計算する（ADR-0041 (two-scale-quantity-model)）。
 	subtotalCents, err := subtotalDollars.Truncate(minorUnitDigits).ToScaledInt64(minorUnitDigits)
 	if err != nil {
 		return nil, xerrors.Join(ErrInvalidAmount, xerrors.Wrap(err, "subtotal exceeds the settlement range"))
@@ -297,7 +347,7 @@ func settle(basis settlementBasis) (int, int, int) {
 // は各イベントの発生日時（未発生は nil）です。ID / Code / UserID / StatusID が nil、StatusCode が不正、
 // 金額が負、明細が空の場合は検証エラーを返します。StatusCode と timestamps の組み合わせが状態遷移では
 // 到達し得ないもの（発送後のキャンセル、発送を伴わない配達 等）の場合も ErrInvalidStatusID を返します。
-// 明細は New と同じ不変条件（ID / 商品 ID が設定済み、数量が最小値以上、同一商品 ID が重複しない）を課します。
+// 明細は New と同じ不変条件（数が上限以下、ID / 商品 ID が設定済み、数量が最小値以上、同一商品 ID が重複しない）を課します。
 func Reconstruct(id uuid.UUID, attrs Attributes) (*Purchase, error) {
 	if id.IsNil() {
 		return nil, xerrors.Wrap(ErrInvalidID, "id is required")
@@ -474,7 +524,7 @@ func (d PurchaseDetail) UnitPrice() money.Price { return d.unitPrice }
 
 // LineTotal は、明細の小計（単価 × 数量）を価格スケールの十進量で返します。丸めません。
 // 決済スケールへの丸めは、購入の小計と値引き額がそれぞれ 1 箇所で行います
-// （ADR-0038 (two-scale-quantity-model)）。
+// （ADR-0041 (two-scale-quantity-model)）。
 func (d PurchaseDetail) LineTotal() decimal.Decimal {
 	return d.unitPrice.Decimal().Mul(decimal.FromInt(int64(d.quantity)))
 }

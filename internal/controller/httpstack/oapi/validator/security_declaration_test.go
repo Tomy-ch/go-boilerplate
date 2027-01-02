@@ -16,7 +16,7 @@ import (
 const bearerSchemeName = "BearerAuth"
 
 // streamTicketSchemeName は、query の stream ticket による認証を宣言する securityScheme の名前
-// （ADR-0074 (query-ticket-stream-authentication)）。
+// （ADR-0078 (query-ticket-stream-authentication)）。
 const streamTicketSchemeName = "StreamTicket"
 
 const (
@@ -84,7 +84,7 @@ var optionalAuthOperations = map[string]string{
 // operation の許可リスト。キーは "METHOD /path" 形式。
 //
 // ここに載る operation は Bearer を受け取らず、EventSource が付けられる query の ticket だけで認証する
-// （ADR-0074 (query-ticket-stream-authentication)）。認証必須である点は Bearer の operation と同じだが、
+// （ADR-0078 (query-ticket-stream-authentication)）。認証必須である点は Bearer の operation と同じだが、
 // 資格情報の経路が違うため、姿勢を読めるように分けて持つ。
 var streamTicketOperations = map[string]string{
 	"GET /v1/streams/{destination}": "SSE 接続。ブラウザの EventSource はヘッダを設定できないため query の ticket で認証する",

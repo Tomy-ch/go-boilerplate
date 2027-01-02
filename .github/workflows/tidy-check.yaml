@@ -23,7 +23,6 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      security-events: write
       pull-requests: write
     steps:
       - name: Harden the runner
@@ -56,7 +55,6 @@ jobs:
             dl.google.com
             go.dev
             golang.org
-            downloads.sqlc.dev
             nodejs.org
             registry.npmjs.org
             get.pnpm.io
@@ -69,9 +67,12 @@ jobs:
             api.npmjs.org
             api.osv.dev
             npm.jsr.io
+            endevco.github.io
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_COMMITTER_EMAIL: ci@example.invalid
         with:
           persist-credentials: false
 
@@ -79,22 +80,11 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
-          # cache: false — this job holds security-events: write. See README.md § Cache safety.
           cache: false
 
-      # `go mod verify` only checks modules already present in the local download
-      # cache, and it neither downloads what is missing nor reads go.sum. On its own
-      # it would report "all modules verified" here and mean nothing: this job's path
-      # filter fires when go.sum changes, which is exactly when setup-go's cache key
-      # (a hash of go.sum) misses and the cache is empty.
-      #
-      # `go mod download` is therefore what makes the check real — it fetches every
-      # module named in go.mod and fails if one does not match its go.sum hash.
-      # `go mod verify` then re-checks the fetched cache for tampering after the fact.
-      #
-      # Scope worth knowing: neither command inspects the committed vendor/ tree, and
-      # builds here run in vendor mode. This verifies that go.sum still describes the
-      # real upstream modules; it does NOT prove vendor/ matches them.
+      # Download first: `go mod verify` skips the modules that are not in the local cache, and
+      # setup-go above restores none. `go mod download` fetches every module in go.mod and fails
+      # when one does not match its go.sum hash. Neither command reads vendor/.
       - name: Verify module checksums
         run: |
           go mod download
@@ -108,9 +98,18 @@ jobs:
           set +e
           mkdir -p /tmp
 
-          go mod tidy
-          git diff --no-color -- go.mod go.sum > /tmp/go-mod-tidy.diff
-          code=$?
+          # A failed command writes no diff, so its own exit code has to be read before the diff's.
+          go mod tidy 2>&1 | tee /tmp/go-mod-tidy.diff
+          code="${PIPESTATUS[0]}"
+          reason='the command failed'
+
+          if [ "$code" -eq 0 ]; then
+            git diff --exit-code --no-color -- go.mod go.sum > /tmp/go-mod-tidy.diff
+            code=$?
+            reason='go.mod / go.sum differ'
+          else
+            echo "::error::\`go mod tidy\` itself failed with exit code $code"
+          fi
 
           echo "exit_code=$code" >> "$GITHUB_OUTPUT"
           if [ "$code" -eq 0 ]; then
@@ -118,7 +117,7 @@ jobs:
             echo "title=## ✅ go mod tidy: PASS" >> "$GITHUB_OUTPUT"
           else
             echo "status=failure" >> "$GITHUB_OUTPUT"
-            echo "title=## ❌ go mod tidy: FAIL" >> "$GITHUB_OUTPUT"
+            echo "title=## ❌ go mod tidy: FAIL ($reason)" >> "$GITHUB_OUTPUT"
           fi
 
           exit 0

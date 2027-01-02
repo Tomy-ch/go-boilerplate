@@ -24,11 +24,10 @@ Hand-written (`authn.go`) — the `Authn` slot:
 - `SetAuthnFailure(ctx, err) bool` — record an authentication failure; returns `false` when no slot is present
 - `AuthnFailure(ctx) error` — read the recorded failure; `nil` when authentication did not fail
 
-Hand-written (`stream_grant.go`) — the `StreamGrant` slot, filled by the `StreamTicket` security scheme (ADR-0074 (query-ticket-stream-authentication)) with the verified ticket's bindings. A rejected ticket is recorded through `SetAuthnFailure`, so the same fail-closed stage denies it:
+Hand-written (`stream_grant.go`) — the `StreamGrant` slot, filled by the `StreamTicket` security scheme (ADR-0078 (query-ticket-stream-authentication)) with the verified ticket's bindings. A rejected ticket is recorded through `SetAuthnFailure`, so the same fail-closed stage denies it:
 
 - `WithStreamGrant(ctx) context.Context` — install an empty slot (call before authentication)
 - `SetStreamGrant(ctx, grant) bool` — write the verified `realtime.StreamGrant`; `false` when no slot is present
-- `GetStreamGrant(ctx) (realtime.StreamGrant, bool)` — read; `ok=false` when unset
 - `RequireStreamGrant(ctx) (realtime.StreamGrant, error)` — read, returning `ErrStreamGrantMissing` when unset
 - `SetStreamRevalidator(ctx, fn) bool` / `GetStreamRevalidator(ctx) (fn, bool)` — the same slot also carries a way to verify the *same* ticket again. Establishing a stream connection runs ticket verification, then external I/O, then registration, and a revocation arriving in between misses a connection that is not indexed yet; re-verifying once after registration closes that window. The credential itself stays inside the security scheme — what travels is the closure
 

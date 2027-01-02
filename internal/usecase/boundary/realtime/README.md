@@ -33,8 +33,9 @@ type EventLogStore interface {
 
 type StreamTicketStore interface {
     Save(ctx context.Context, ticket StreamTicket) error
-    Find(ctx context.Context, hash TicketHash, asOf time.Time) (StreamTicket, bool, error)  // expired ⇒ ok=false
-    Invalidate(ctx context.Context, subject string, destination StreamID) error
+    Find(ctx context.Context, hash TicketHash, destination StreamID, asOf time.Time) (StreamTicket, bool, error)  // other destination, expired or revoked ⇒ ok=false
+    RevokedUntil(ctx context.Context, subject string, destination StreamID) (time.Time, bool, error)  // no revocation record ⇒ ok=false
+    Invalidate(ctx context.Context, revocation TicketRevocation) error            // every ticket issued up to RevokedUntil, saved before or after
 }
 
 type InstanceLeaseStore interface {
@@ -75,10 +76,11 @@ type Notification struct {            // Kind selects which of the two is popula
 | Invariant | Where it is enforced |
 | --- | --- |
 | A serialized event is at most `MaxSerializedBytes` (64 KiB) — the whole envelope, not the payload alone | `DeliveryEvent.Validate`, called by the publisher once the outbox's `message_id` has filled `EventID` in, and by every `EventLogStore.Append` before it stores |
-| `Sequence` is decimal on the wire, gap-free in a stream, and its zero value carries no meaning — "not yet allocated" is the `ok` of `SequenceAllocator.Current`, never a sentinel value | `Sequence.String`; the allocator and ADR-0072 |
-| Re-appending the same `EventID` at the same position succeeds; a different `EventID` there is `ErrSequenceConflict` | `EventLogStore.Append` (the outbox relay retries without a special case) |
+| `Sequence` is decimal on the wire, gap-free in a stream, and its zero value carries no meaning — "not yet allocated" is the `ok` of `SequenceAllocator.Current`, never a sentinel value | `Sequence.String`; the allocator and ADR-0076 |
+| Re-appending the same `EventID` at the same position succeeds; a different `EventID` there is `ErrSequenceConflict` | `EventLogStore.Append` (the outbox relay re-appends without a special case; a conflict is permanent and stops the stream) |
 | A cursor is only meaningful for the ticket's own `Destination` | `StreamTicket.Destination`; the stream handler compares them |
 | Expiry is decided by the caller's clock (`asOf`), never by the store's clean-up | `StreamTicketStore.Find`, `InstanceLeaseStore.ListExpired` / `AcquireCleanup` |
+| A revocation covers every ticket issued up to `RevokedUntil`, whenever it is saved, and a later call never shortens it | `StreamTicketStore.Invalidate`; `Find` answers `ok=false`, and an error when it cannot tell |
 | A cleanup owner may close only a lease that is still expired — `Heartbeat` leaves `CleanupOwner` untouched, so ownership alone cannot tell a dead instance from one that came back | `InstanceLeaseStore.ReleaseCleanup` re-checks `ExpiredBefore` in the same condition |
 
 `EventLogRetention` (7 days) is defined here because both sides read it — the store to expire items, the

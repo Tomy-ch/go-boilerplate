@@ -9,7 +9,6 @@ include .makefiles/docker/compose.mk
 # DB関連
 include .makefiles/database/vars.mk
 # Go言語関連
-include .makefiles/go/vars.mk
 # Node関連
 include .makefiles/node/vars.mk
 # 負荷配分（重いターゲットが参照するため、それらより前に読む）
@@ -18,7 +17,6 @@ include .makefiles/load.mk
 # 依存されないファイル
 # DB関連
 include .makefiles/database/migrate.mk
-include .makefiles/database/dml-merge.mk
 include .makefiles/database/seed.mk
 include .makefiles/database/fix.mk
 include .makefiles/database/gen.mk
@@ -47,10 +45,10 @@ include .makefiles/github/workflows.mk
 include .makefiles/go/fmt.mk
 include .makefiles/go/gen.mk
 include .makefiles/go/golangci-lint.mk
+include .makefiles/go/dao-typecheck.mk
 include .makefiles/go/installer.mk
 include .makefiles/go/lib.mk
 include .makefiles/go/test.mk
-include .makefiles/go/sqlc.mk
 # ドキュメント関連
 include .makefiles/docs/gen.mk
 # OpenAPI関連
@@ -64,6 +62,7 @@ include .makefiles/markdown/lint.mk
 include .makefiles/node/scripts.mk
 # AI 開発フィードバック（Closed Loop）関連
 include .makefiles/agents/closed-loop.mk
+include .makefiles/agents/opencode.mk
 # エージェント向けの静音実行
 include .makefiles/agents/quiet.mk
 # Python関連

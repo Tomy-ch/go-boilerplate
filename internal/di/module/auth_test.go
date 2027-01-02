@@ -46,7 +46,7 @@ func Test_provideJWKSDownstreamProfile(t *testing.T) {
 
 		t.Run("それ以外の env では private network を許可しない profile を構築する", func(t *testing.T) {
 			t.Parallel()
-			appCfg := config.NewApplicationConfig(&config.Config{})
+			appCfg := config.NewApplicationConfig(config.Config{})
 			assert.False(t, provideJWKSDownstreamProfile(appCfg).Profile.AllowPrivateNetwork)
 		})
 	})
@@ -60,7 +60,7 @@ func Test_authModule(t *testing.T) {
 		t.Helper()
 		return fx.Options(
 			authModule(),
-			fx.Provide(func() *config.ApplicationConfig {
+			fx.Provide(func() config.ApplicationConfig {
 				return config.NewApplicationConfig(config.MockConfigForTest(t))
 			}),
 		)

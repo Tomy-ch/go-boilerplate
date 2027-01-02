@@ -63,7 +63,7 @@ type GroupNodeView struct {
 }
 
 // SummaryView は、購入集計のユースケース出力 DTO です。全フィールドは GetPurchaseSummary が定義する
-// 同一の母集団から算出されるため、フィールド間で不整合は生じません。
+// 同一の母集団から算出します。ItemsTotal と Groups は別のクエリで読むため、他のフィールドと同一時点とは限りません。
 type SummaryView struct {
 	// TotalCount / TotalAmount は、購入件数と支払金額（小計 - 値引き額 + 税額 + 送料）の合計です。
 	// 対象がない場合はいずれも 0 で、TotalAmount は USD セント単位の整数です。
@@ -84,6 +84,7 @@ type Usecase interface {
 	// 集計は認証主体の userID に限定され、他ユーザーの購入は含みません。キャンセル済みの購入は除外します。
 	// params.GroupBy を指定した場合は、明細金額をその単位へ分解した内訳も返します。
 	// 対象の購入がない場合はゼロ値を返します。グループ化指定が不正な場合は InvalidArgument を返します。
+	// 支払金額の合計が int64 に収まらない場合は Internal を返します。
 	GetPurchaseSummary(ctx context.Context, authn *auth.Authn, params GetSummaryParams) (SummaryView, error)
 }
 
@@ -126,12 +127,16 @@ func (u *usecase) GetPurchaseSummary(
 		return SummaryView{}, err
 	}
 
+	view, err := toSummaryView(statuses)
+	if err != nil {
+		return SummaryView{}, err
+	}
+
 	itemsTotal, groups, err := u.summarizeItems(ctx, userID, params.Window, params.GroupBy)
 	if err != nil {
 		return SummaryView{}, err
 	}
 
-	view := toSummaryView(statuses)
 	view.ItemsTotal = itemsTotal
 	view.Groups = groups
 	return view, nil
@@ -176,11 +181,16 @@ func validateGroupBy(groupBy []GroupKind) error {
 
 // toSummaryView は、ステータス別の集計結果を総計へ畳み込みつつ出力 DTO へ写像します。
 // 総計をステータス別集計から導くことで、総件数・合計金額と内訳が同一スナップショットで整合します。
-func toSummaryView(results []query.PurchaseStatusSummaryReadModel) SummaryView {
+func toSummaryView(results []query.PurchaseStatusSummaryReadModel) (SummaryView, error) {
 	view := SummaryView{StatusBreakdown: make([]StatusCountView, len(results))}
 	for i, r := range results {
+		total := view.TotalAmount + r.TotalAmount
+		// 和の増減が加えた値の符号と食い違うのは、int64 の範囲を超えて折り返したときだけ。
+		if (total > view.TotalAmount) != (r.TotalAmount > 0) {
+			return SummaryView{}, xerrors.Wrap(apperror.ErrInternal, "purchase summary total amount exceeds int64")
+		}
 		view.TotalCount += r.Count
-		view.TotalAmount += r.TotalAmount
+		view.TotalAmount = total
 		view.StatusBreakdown[i] = StatusCountView{
 			StatusID:    r.StatusID,
 			StatusCode:  r.StatusCode,
@@ -189,7 +199,7 @@ func toSummaryView(results []query.PurchaseStatusSummaryReadModel) SummaryView {
 			TotalAmount: r.TotalAmount,
 		}
 	}
-	return view
+	return view, nil
 }
 
 // toGroups は、商品単位の集計行を groupBy の指定順に入れ子のマップへ畳み込み、その総和も返します。
@@ -225,17 +235,19 @@ func levelsOf(row query.PurchaseItemSummaryReadModel, groupBy []GroupKind) []gro
 // accumulate は、1 行の金額を levels がたどる各階層のノードへ加算し、更新後のマップを返します。
 // どの階層のノードもその配下の総和を持つため、内訳の合計は常に親と一致します。
 func accumulate(groups map[string]GroupNodeView, levels []groupLevel, amount decimal.Decimal) map[string]GroupNodeView {
-	if len(levels) == 0 {
-		return groups
-	}
-	if groups == nil {
+	if groups == nil && len(levels) > 0 {
 		groups = make(map[string]GroupNodeView, 1)
 	}
-	level := levels[0]
-	node := groups[level.key]
-	node.Name = level.name
-	node.ItemsTotal = node.ItemsTotal.Add(amount)
-	node.Groups = accumulate(node.Groups, levels[1:], amount)
-	groups[level.key] = node
+	siblings := groups
+	for i, level := range levels {
+		node := siblings[level.key]
+		node.Name = level.name
+		node.ItemsTotal = node.ItemsTotal.Add(amount)
+		if node.Groups == nil && i < len(levels)-1 {
+			node.Groups = make(map[string]GroupNodeView, 1)
+		}
+		siblings[level.key] = node
+		siblings = node.Groups
+	}
 	return groups
 }

@@ -10,6 +10,7 @@ import (
 	"go-boilerplate/internal/controller/conv"
 	"go-boilerplate/internal/controller/ctxhelper"
 	"go-boilerplate/internal/controller/handler/v1/products/count/gen"
+	observabilitymw "go-boilerplate/internal/controller/httpstack/observability"
 	"go-boilerplate/internal/observability"
 	productuc "go-boilerplate/internal/usecase/product"
 	"go-boilerplate/pkg/ptr"
@@ -18,22 +19,20 @@ import (
 )
 
 type server struct {
-	tracer observability.LayerTracer
-	uc     productuc.Usecase
+	uc productuc.Usecase
 }
 
 // BindHandler は、商品検索の一致件数ハンドラを Echo に登録します。
 func BindHandler(e *echo.Echo, tf observability.TracerFactory, uc productuc.Usecase) {
-	gen.RegisterHandlers(e, gen.NewStrictHandler(&server{tracer: tf.Controller(), uc: uc}, nil))
+	gen.RegisterHandlers(e, gen.NewStrictHandler(&server{uc: uc}, []gen.StrictMiddlewareFunc{
+		observabilitymw.StrictMiddleware[gen.StrictHandlerFunc](tf.Controller()),
+	}))
 }
 
 // GetProductsCount は、検索条件に一致する公開商品の件数を取得します。
 func (s *server) GetProductsCount(
 	ctx context.Context, request gen.GetProductsCountRequestObject,
 ) (gen.GetProductsCountResponseObject, error) {
-	ctx, endSpan := s.tracer.Start(ctx)
-	defer endSpan()
-
 	categoryCodes, err := conv.Int16sPtr(request.Params.CategoryCodes)
 	if err != nil {
 		return nil, err
@@ -45,8 +44,8 @@ func (s *server) GetProductsCount(
 	}
 
 	view, err := s.uc.CountProducts(ctx, ctxhelper.OptionalAuthn(ctx), productuc.CountProductsParams{
-		CategoryID:         conv.UUIDPtr(request.Params.CategoryId),
-		StatusID:           conv.UUIDPtr(request.Params.StatusId),
+		CategoryID:         ptr.Map(request.Params.CategoryId, conv.UUID),
+		StatusID:           ptr.Map(request.Params.StatusId, conv.UUID),
 		CategoryCodes:      categoryCodes,
 		StatusCodes:        statusCodes,
 		Keyword:            request.Params.Keyword,

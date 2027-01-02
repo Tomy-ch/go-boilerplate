@@ -1,6 +1,6 @@
 # infrastructure/realtime
 
-Realtime Delivery の fan-out 基盤（[ADR-0073](../../../docs/adr/0073-sns-sqs-instance-fanout.ja.md)）の
+Realtime Delivery の fan-out 基盤（[ADR-0077](../../../docs/adr/0077-sns-sqs-instance-fanout.ja.md)）の
 adapter 群です。event を EventLog へ append してから全 serve インスタンスを起こす publish 側と、1 つの
 インスタンスの queue と subscription をそのインスタンスが生きている間だけ所有する receive 側を持ちます。
 
@@ -20,7 +20,7 @@ subscription・不透明な receipt を伴う通知・wakeup・revocation だけ
 |`aws/attributes.go`|`AttributesBuilder` — インスタンス queue を作るときの属性集合。production の builder（`NewQueueAttributes(QueueAttributesInput{TopicARN, DLQARN})`）は全部を返す|
 |`aws/topic.go`|`EnsureTopic` — ARN を返す冪等な `CreateTopic`。`realtime-init` と contract test 用（アプリケーションの起動時には決して呼ばない）|
 |`aws/policy.go`|queue の access policy: `aws:SourceArn` が wakeup topic のときに限り `sns.amazonaws.com` からの `sqs:SendMessage` を許可する|
-|`aws/message.go`|wire 形式: ADR-0073 が定める wakeup の body `{eventId, streamId, sequence}`、revocation の body `{subject, destination}`、および両者を分ける `type` message attribute|
+|`aws/message.go`|wire 形式: ADR-0077 が定める wakeup の body `{eventId, streamId, sequence}`、revocation の body `{subject, destination}`、および両者を分ける `type` message attribute|
 |`local/attributes.go`|emulator 用の属性集合 — GoAWS が受け付けるものだけ（後述）|
 |`testkit/`|contract test 用のクライアントと実行ごとの topic。ARN は常に API 応答から取り、組み立てない|
 
@@ -30,19 +30,21 @@ subscription・不透明な receipt を伴う通知・wakeup・revocation だけ
 | --- | --- |
 | wakeup | topic へ body `{"eventId","streamId","sequence"}`（sequence は 10 進文字列）と message attribute `type=wakeup` で `Publish`。body は payload を運ばない: client は必ず EventLog から供給されるので、wakeup が重複しても同じ catch-up 読み出しになる |
 | revocation | 同じ topic へ body `{"subject","destination"}` と `type=revocation` で `Publish` |
-| `Provision(id)` | `CreateQueue(<prefix>-<id>)` → `GetQueueAttributes(QueueArn)` → `SetQueueAttributes`（`AttributesBuilder` の集合）→ `Subscribe(protocol=sqs, endpoint=queue ARN)` → `SetSubscriptionAttributes(RawMessageDelivery=true)`。同じ `id` に対して冪等で、2 つ目の `id` は `ErrConflict`。途中で失敗した場合は作った分を teardown するので、起動に失敗しても何も残らない。queue 名は決定的なので、orphan-cleanup job は lease だけから queue に辿り着ける。subscription は `ListSubscriptionsByTopic` から queue ARN で探す |
+| `Provision(id)` | `CreateQueue(<prefix>-<id>)` → `GetQueueAttributes(QueueArn)` → `SetQueueAttributes`（`AttributesBuilder` の集合）→ `Subscribe(protocol=sqs, endpoint=queue ARN)` → `SetSubscriptionAttributes(RawMessageDelivery=true)`。同じ `id` に対して冪等で、先の `id` の受信先が準備済み・残存・作成結果が不明のいずれかである間、2 つ目の `id` は `ErrConflict`。途中で失敗した場合は作った分を teardown する。消せなかったものは覚えておき、次の `Provision` が、残った subscription を先に解除し（解除できなければ失敗する）、残った queue は使い直す。queue 名は決定的なので、orphan-cleanup job は lease だけから queue に辿り着ける。subscription は `ListSubscriptionsByTopic` から queue ARN で探す |
 | `Receive(limit)` | `WaitTimeSeconds=20`・`MaxNumberOfMessages=min(limit,10)`・`MessageAttributeNames=[All]` の `ReceiveMessage`。`type` を読めないメッセージは `Kind` が空のまま receipt 付きで返るので、consumer は永遠に再配送させる代わりに削除できる |
 | `Delete(n)` | receipt handle による `DeleteMessage` |
-| `Teardown()` | `Unsubscribe` → `DeleteQueue`。前段が失敗しても各段を試み、失敗は束ねる — 残ったものは orphan-cleanup job が回収する |
-| `Reclaim(id)` | `ListSubscriptionsByTopic`（ページを辿る）→ `Unsubscribe` → `GetQueueUrl` → `DeleteQueue`。順序が `Teardown` と同じ理由も同じで、違うのは instance 自身の状態ではなく識別子から辿る点。削除する queue の名前は、一覧が返した endpoint が持つ実際の名前と、現在の `QueuePrefix` から導ける名前の両方。lease は queue への参照を持たないため、設定から導くだけでは prefix を変えた後に旧世代の残骸へ届かず、しかも「無いものは成功」なので回収は成功を報告し、残骸を辿る唯一の索引である lease が消えてしまう。既に無いものは成功として扱うので、繰り返しても同じ状態に収束する。確認待ちの subscription は ARN の代わりに `PendingConfirmation` を持つため触らない |
+| `Teardown()` | `Unsubscribe` → `DeleteQueue`。前段が失敗しても各段を試み、失敗は束ねる — 残ったものは orphan-cleanup job が回収する。`CreateQueue` か `Subscribe` から識別子を得られず（エラー、または空の応答）、その後に `Provision` が成功していない場合も失敗を返す。消すための識別子が無いまま resource が在り得るためで、このエラーを受けた呼び出し側が lease を残す |
+| `Reclaim(id)` | `ListSubscriptionsByTopic`（最後まで辿る）→ `GetQueueUrl` → `DeleteQueue` → `Unsubscribe`。instance 自身の状態ではなく識別子から辿る。先に queue を消すのは `Teardown` と逆の順序で、queue を削除できなかった subscription は残す。その endpoint が queue の名前の唯一の記録であり得るためで、次の回収はそこから queue を見つける。解除は一覧を読み終えてから始めるので、残りのページをずらさない。既に使った `NextToken` が返ったら、一覧を `ErrUnavailable` で終える。それまでに見つけた分の回収は試み、このエラーを受けた掃除役が lease を残す。削除する queue の名前は、一覧が返した endpoint が持つ実際の名前と、現在の `QueuePrefix` から導ける名前の両方。lease は queue への参照を持たないため、設定から導くだけでは prefix を変えた後に旧世代の残骸へ届かず、しかも「無いものは成功」なので回収は成功を報告し、残骸を辿る唯一の索引である lease が消えてしまう。既に無いものは成功として扱うので、繰り返しても同じ状態に収束する。確認待ちの subscription は ARN の代わりに `PendingConfirmation` を持つため触らない |
 
-`Receive` と `Delete` は「受信先が無い」を通常の失敗と区別します。キャッシュした識別子を捨てて
-`ErrReceivingEndGone` を返し（`currentQueueURL` も未 provision のとき同じ sentinel を返します）、**作り直しはしません**。
+`Receive` と `Delete` は「受信先が無い」を通常の失敗と区別します。キャッシュした queue の識別子を捨て（subscription は
+queue が消えても残り得るので、識別子を残します）、`ErrReceivingEndGone` を返し（`currentQueueURL` も `Provision` が
+完了するまでは同じ sentinel を返します）、**作り直しはしません**。
 作り直しは受信先より先に lease を書く順序でなければならず（lease に指されない queue は誰にも回収できない。設計 §2.5）、
 その順序を持つのはこの package ではなく両者を合成する側だからです。`internal/controller/realtime` の受信ループがこの
 エラーで `Reprovisioner` に依頼し、DI module がそれを `LeaseKeeper.Beat` → `Provision` の順で組み立てます。
 「まだ作っていない」を同じ sentinel に畳んでいるのが、ループを修復可能に保つ要点です。作り直しに失敗すると
-（AWS は queue の削除から同名 queue の作成まで 60 秒を要求します）手元の状態は空のまま残るので、次の周回が別のエラーへ
+（AWS は queue の削除から同名 queue の作成まで 60 秒を要求します）巻き戻しで何が残ったかに関係なく、受信先は
+準備未完了のままなので、次の周回が別のエラーへ
 落ちて誰も対処しない形にならないよう、同じ修復へ届く必要があります。
 
 固定値は `aws/attributes.go` にあります: visibility timeout 30 秒、long polling 20 秒、
@@ -52,11 +54,11 @@ subscription・不透明な receipt を伴う通知・wakeup・revocation だけ
 ## エラーの分類
 
 publisher は outbox publisher なので、そのエラーは relay の dead-letter 規則
-（[ADR-0058](../../../docs/adr/0058-outbox-dead-on-permanent-error.ja.md)）が読むものです。
+（[ADR-0062](../../../docs/adr/0062-outbox-dead-on-permanent-error.ja.md)）が読むものです。
 
 | 失敗 | 分類 | 効果 |
 | --- | --- | --- |
-| payload が `DeliveryEvent` でない、封筒が不正、`eventId` ≠ outbox の `message_id`（`ErrEventIDMismatch`） | `apperror.ErrPermanent` | 行は dead になり、その stream は先頭で止まる（ordering chain、[ADR-0072](../../../docs/adr/0072-postgres-state-dynamodb-eventlog.ja.md)） |
+| payload が `DeliveryEvent` でない、封筒が不正または大きすぎる、wakeup を組み立てられない、`eventId` ≠ outbox の `message_id`（`ErrEventIDMismatch`） | `apperror.ErrPermanent` | 行は dead になり、その stream は先頭で止まる（ordering chain、[ADR-0076](../../../docs/adr/0076-postgres-state-dynamodb-eventlog.ja.md)） |
 | `realtime.ErrSequenceConflict`（その位置に別の event が既にある） | `ErrPermanent` | 同上 — retry してもその位置は空かない |
 | EventLog に到達できない / SNS の `Publish` が失敗 | `ErrRetryable`（+ `ErrUnavailable`） | `next_attempt_at` が先へ進む。retry は冪等に再 append し（同じ `eventId` なら成功）改めて publish する — wakeup が 2 度出るが無害 |
 

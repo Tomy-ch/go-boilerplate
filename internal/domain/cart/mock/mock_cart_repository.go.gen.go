@@ -101,6 +101,21 @@ func (mr *MockRepositoryMockRecorder) DeleteExpired(ctx, now, limit any) *gomock
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteExpired", reflect.TypeOf((*MockRepository)(nil).DeleteExpired), ctx, now, limit)
 }
 
+// EnsureOwnerCartID mocks base method.
+func (m *MockRepository) EnsureOwnerCartID(ctx context.Context, c *cart.Cart) (uuid.UUID, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "EnsureOwnerCartID", ctx, c)
+	ret0, _ := ret[0].(uuid.UUID)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// EnsureOwnerCartID indicates an expected call of EnsureOwnerCartID.
+func (mr *MockRepositoryMockRecorder) EnsureOwnerCartID(ctx, c any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "EnsureOwnerCartID", reflect.TypeOf((*MockRepository)(nil).EnsureOwnerCartID), ctx, c)
+}
+
 // FindByOwnerID mocks base method.
 func (m *MockRepository) FindByOwnerID(ctx context.Context, userID uuid.UUID) (*cart.Cart, error) {
 	m.ctrl.T.Helper()
@@ -129,6 +144,21 @@ func (m *MockRepository) FindBySessionToken(ctx context.Context, token cart.Sess
 func (mr *MockRepositoryMockRecorder) FindBySessionToken(ctx, token any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindBySessionToken", reflect.TypeOf((*MockRepository)(nil).FindBySessionToken), ctx, token)
+}
+
+// FindGuestCartRef mocks base method.
+func (m *MockRepository) FindGuestCartRef(ctx context.Context, token cart.SessionToken) (cart.GuestCartRef, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "FindGuestCartRef", ctx, token)
+	ret0, _ := ret[0].(cart.GuestCartRef)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// FindGuestCartRef indicates an expected call of FindGuestCartRef.
+func (mr *MockRepositoryMockRecorder) FindGuestCartRef(ctx, token any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindGuestCartRef", reflect.TypeOf((*MockRepository)(nil).FindGuestCartRef), ctx, token)
 }
 
 // LockByID mocks base method.

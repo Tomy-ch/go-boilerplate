@@ -14,7 +14,7 @@ import (
 	"go-boilerplate/pkg/xerrors"
 )
 
-// TicketTTL は、発行した ticket で新しい接続を始められる期間です（ADR-0074）。
+// TicketTTL は、発行した ticket で新しい接続を始められる期間です（ADR-0078）。
 // 確立済みの接続はこれとは別に最大接続時間で区切られます。
 const TicketTTL = 5 * time.Minute
 
@@ -45,8 +45,8 @@ type TicketIssuer interface {
 
 // TicketVerifier は、接続時に提示された ticket を検証します。
 type TicketVerifier interface {
-	// Verify は、生値の hash に対応する ticket が期限内にあり、destination が一致するときその束縛（StreamGrant）を
-	// 返します。無い・期限切れ・destination 違いはいずれも ErrTicketInvalid で、理由は区別しません（README）。
+	// Verify は、生値の hash に対応する ticket が期限内で失効しておらず、destination が一致するとき、
+	// その束縛（StreamGrant）を返します。無い・期限切れ・失効・destination 違いはいずれも ErrTicketInvalid で、理由は区別しません（README）。
 	// store が読めなければ apperror.ErrUnavailable です。
 	Verify(ctx context.Context, value string, destination rt.StreamID) (rt.StreamGrant, error)
 }
@@ -92,6 +92,7 @@ func (s *ticketService) Issue(ctx context.Context, in IssueTicketInput) (TicketV
 	}
 
 	now := s.clock.Now()
+	// 期限を秒精度で保存する store でも、返す期限と検証で使う期限を一致させる。
 	ticket := rt.StreamTicket{
 		Hash:          hashTicket(value),
 		Subject:       in.Subject,
@@ -99,7 +100,7 @@ func (s *ticketService) Issue(ctx context.Context, in IssueTicketInput) (TicketV
 		Scope:         in.Scope,
 		InitialCursor: in.InitialCursor,
 		IssuedAt:      now,
-		ExpiresAt:     now.Add(TicketTTL),
+		ExpiresAt:     now.Add(TicketTTL).Truncate(time.Second),
 	}
 	if err := s.store.Save(ctx, ticket); err != nil {
 		return TicketView{}, err
@@ -116,21 +117,18 @@ func (s *ticketService) Verify(ctx context.Context, value string, destination rt
 		return rt.StreamGrant{}, xerrors.Wrap(ErrTicketInvalid, "ticket is empty")
 	}
 
-	ticket, ok, err := s.store.Find(ctx, hashTicket(value), s.clock.Now())
+	ticket, ok, err := s.store.Find(ctx, hashTicket(value), destination, s.clock.Now())
 	if err != nil {
 		return rt.StreamGrant{}, err
 	}
 
 	if !ok {
-		return rt.StreamGrant{}, xerrors.Wrap(ErrTicketInvalid, "ticket is unknown or expired")
-	}
-
-	if ticket.Destination != destination {
-		return rt.StreamGrant{}, xerrors.Wrap(ErrTicketInvalid, "ticket is bound to another destination")
+		return rt.StreamGrant{}, xerrors.Wrap(ErrTicketInvalid, "ticket is not valid for the destination")
 	}
 
 	return rt.StreamGrant{
 		Subject: ticket.Subject, Destination: ticket.Destination, Scope: ticket.Scope, InitialCursor: ticket.InitialCursor,
+		IssuedAt: ticket.IssuedAt,
 	}, nil
 }
 

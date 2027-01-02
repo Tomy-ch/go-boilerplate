@@ -57,7 +57,7 @@ type CouponBulkIssuePostRequest struct {
 	// 応答側の CouponDiscount と同じ形ですが、要求として受け取る側は宣言に無いフィールドを拒むため別に持ちます。
 	Discount CouponDiscountInput `json:"discount"`
 
-	// ExpiresAt 発行するクーポンの有効期限。販促の終了日を名指しする操作なので、日数ではなく絶対時刻で 受け取ります。現在時刻以前を指定した場合は、発行した瞬間に失効するクーポンになるため 422 を返します。
+	// ExpiresAt 発行するクーポンの有効期限。販促の終了日を名指しする操作なので、日数ではなく絶対時刻で 受け取ります。現在時刻以前を指定した場合は、発行した瞬間に失効するクーポンになるため 422 を返します。 受給者が 0 人のときは 1 枚も発行しないため、期限を検証せず 200 を返します。
 	//
 	// Example: 2026-12-31T14:59:59Z
 	ExpiresAt time.Time `json:"expiresAt"`
@@ -106,7 +106,7 @@ type CouponDiscountInput struct {
 	// Example: 2000
 	MaxAmount *int64 `json:"maxAmount"`
 
-	// Value 種別における値。定額なら差し引く金額、定率なら対象額に掛ける率を、 正確な十進量を保つ decimal 文字列で表します（例 `"0.15"` は 15% 引き）。 定額の金額は商品の price と同じ USD のドル建てで（例 `"5.00"` は 5 ドル引き）、 USD セント単位の整数で表す maxAmount や minPurchaseAmount とは桁が違います。 定額で引く額は対象額が上限です。セント未満の桁も受け付けますが、値引き額を求める時点で セント未満は切り捨てられます（四捨五入ではありません）。 ドメインの検証に落ちる値（定率で 0 以下または 1 超など）は 422 を返します。 JSON number は IEEE754 double として復元され精度を失うため、文字列で表現します。
+	// Value 種別における値。定額なら差し引く金額、定率なら対象額に掛ける率を、 正確な十進量を保つ decimal 文字列で表します（例 `"0.15"` は 15% 引き）。 定額の金額は商品の price と同じ USD のドル建てで（例 `"5.00"` は 5 ドル引き）、 USD セント単位の整数で表す maxAmount や minPurchaseAmount とは桁が違います。 定額で引く額は対象額が上限です。セント未満の桁も受け付けますが、値引き額を求める時点で セント未満は切り捨てられます（四捨五入ではありません）。 定額は 0.01 以上である必要があります（それ未満は値引き額が必ず 0 になるため）。 ドメインの検証に落ちる値（定額で 0.01 未満、定率で 0 以下または 1 超など）は 422 を返します。 JSON number は IEEE754 double として復元され精度を失うため、文字列で表現します。
 	//
 	// Example: 0.15
 	Value string `json:"value"`
@@ -201,6 +201,9 @@ type MethodNotAllowed405 = ErrorResponse
 // NotFound404 エラーレスポンスの共通スキーマ（base）。 details は返さない。details を返すエンドポイントは ErrorResponseWithDetails を参照する。
 type NotFound404 = ErrorResponse
 
+// PayloadTooLarge413 エラーレスポンスの共通スキーマ（base）。 details は返さない。details を返すエンドポイントは ErrorResponseWithDetails を参照する。
+type PayloadTooLarge413 = ErrorResponse
+
 // ServiceUnavailable503 エラーレスポンスの共通スキーマ（base）。 details は返さない。details を返すエンドポイントは ErrorResponseWithDetails を参照する。
 type ServiceUnavailable503 = ErrorResponse
 
@@ -216,8 +219,8 @@ type PostCouponsBulkIssueParams struct {
 	// このヘッダを宣言する操作は、ハンドラが必ず idempotency.Run 経由で処理する契約（完全性テストで機械検証）。
 	//
 	// キーの一意性は認証主体ごとに判定し、全操作で共通です。再送の扱いは次のとおりです。
-	// - 初回が成功していれば、同じキーと同じ本文の再送には初回の応答をそのまま返します。
-	// - 同じキーを別の操作や別の本文に使うと 422（code は IDEMPOTENCY_KEY_REUSED）です。
+	// - 初回が成功していれば、同じキーと同じ要求の再送には初回の応答をそのまま返します。同じ要求とは、メソッドと実際のパスが同じで、本文と、その操作がこの仕様で宣言するパラメータ（パス・クエリ・ヘッダー）の値がすべて同じ要求です。宣言の無いクエリやヘッダーは比べません。
+	// - 同じキーを別の要求に使うと 422（code は IDEMPOTENCY_KEY_REUSED）です。
 	// - 失敗した応答（4xx / 5xx）はキーを消費しません。本文を直して同じキーで再送すれば、新しく実行されます。
 	// - 初回の処理中に同じキーで再送すると 409（code は IDEMPOTENCY_KEY_IN_PROGRESS）です。時間をおいて再送してください。
 	// - キーは最初の要求を受け付けてから少なくとも 24 時間保持します。保持期間を過ぎて掃除された後の再送は、新しい実行として扱います。

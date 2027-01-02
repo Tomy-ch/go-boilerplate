@@ -74,6 +74,10 @@ cluster may read it too (practice specific to the cluster lives only in this SKI
 
 ## 2. Flow
 
+At assignment intake, before opening its branch, run `sh .agents/closed-loop/marks.sh --worker-start`.
+Save the returned assignment ID under `Closed Loop` in `tmp/cluster-record.md`.
+Use that ID when continuing the assignment after automatic compaction. Start a fresh assignment only after the previous one is finished.
+
 1. **Cut a working branch** (when you receive an assignment). The worktree is handed over detached. Cut it as in
    `/impl-issue`, in its step that secures the environment (name it `feature/<n>-<slug>`; do not use a name that matches the protected patterns —
    `local.md` *Names*). Make the first push explicit with `-u origin <branch>`.
@@ -281,6 +285,28 @@ files point here).
 - Do not make the lead the subject of an observation. Omit the subject, or use "エージェント" or "所有者".
 
 ## 8. The summary at seams
+
+As soon as actionable friction is found, and before sending a blocked, handoff, or merge-ready report, checkpoint it
+with `sh .agents/closed-loop/marks.sh --worker-note <assignment-id>` using stdin. Give one Feedback classification
+(`skill`, `architecture`, `documentation`, `tooling`, `ai-misread`, `ci`, or `developer-experience`) and the three sections below.
+Each checkpoint replaces the previous one, so carry forward any finding that still applies.
+
+```text
+kind: skill
+## Friction
+<what happened and under which conditions>
+## Evidence
+<a test/check result or this repository's PR or commit reference>
+## Suggested Improvement
+<which skill, rule, document, CI job, or tool should change and how>
+```
+
+Use paraphrased evidence suitable for a repository Issue. Omit transcript excerpts, secrets and local paths.
+If there was no actionable finding, leave the checkpoint empty. When the assignment is merged, handed off for
+someone else to finish, or withdrawn, run `sh .agents/closed-loop/marks.sh --worker-finish <assignment-id>`
+after the final checkpoint and any final marks, then run `sh .agents/closed-loop/send.sh --hook`.
+After a manual compaction that ends the current development window while the assignment is still active, use
+`--worker-start` to record the next window.
 
 When you hand back the head, when the lead tells you of a merge, and when the assignment changes, end the reply with
 one block that the owner can paste into /compact in that window. A window cannot run /compact itself.

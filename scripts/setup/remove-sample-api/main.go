@@ -2,6 +2,7 @@
 package main
 
 import (
+	"context"
 	"io"
 	"io/fs"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"go-boilerplate/pkg/xerrors"
 	"go-boilerplate/scripts/setup/lib/cliargs"
 	"go-boilerplate/scripts/setup/lib/files"
+	"go-boilerplate/scripts/setup/lib/gitcommit"
 	"go-boilerplate/scripts/setup/lib/markerbaseline"
 	"go-boilerplate/scripts/setup/lib/workflowdecl"
 )
@@ -18,10 +20,14 @@ import (
 const toolName = "remove-sample-api"
 
 func main() {
-	os.Exit(cliargs.Main(run, os.Args[1:], os.Stdout, os.Stderr))
+	tool := func(root string, args []string, stdout, stderr io.Writer) error {
+		return run(context.Background(), root, args, stdout, stderr)
+	}
+
+	os.Exit(cliargs.Main(tool, os.Args[1:], os.Stdout, os.Stderr))
 }
 
-func run(root string, args []string, stdout, stderr io.Writer) error {
+func run(ctx context.Context, root string, args []string, stdout, stderr io.Writer) error {
 	flags, dryRun := cliargs.New(toolName, stderr)
 	if _, err := cliargs.Parse(flags, args, 0); err != nil {
 		return err
@@ -29,7 +35,7 @@ func run(root string, args []string, stdout, stderr io.Writer) error {
 
 	var report strings.Builder
 
-	failure := remove(root, *dryRun, &report)
+	failure := remove(ctx, root, *dryRun, &report)
 	_, err := io.WriteString(stdout, report.String())
 
 	if failure != nil {
@@ -39,7 +45,7 @@ func run(root string, args []string, stdout, stderr io.Writer) error {
 	return xerrors.Wrap(err, "結果を書き出せません")
 }
 
-func remove(root string, dryRun bool, report *strings.Builder) error {
+func remove(ctx context.Context, root string, dryRun bool, report *strings.Builder) error {
 	report.WriteString(describeStart(root, dryRun))
 
 	if _, err := unusedSharedPaths(root); err != nil {
@@ -52,29 +58,43 @@ func remove(root string, dryRun bool, report *strings.Builder) error {
 	}
 
 	// 止まる理由は、書き始める前に見つける。
-	result, err := apply(root, true)
+	planned, err := apply(root, true)
 	if err != nil {
 		return err
 	}
 
+	before, err := gitcommit.ReadState(ctx, root)
+	if err != nil {
+		return xerrors.Wrap(err, "撤去の前の Git の状態を読めません")
+	}
+
 	if dryRun {
-		report.WriteString(describeRemoval(result, true) + describeDryRunEnd())
+		report.WriteString(describeRemoval(planned, true) + describeDryRunEnd())
 
 		return nil
 	}
 
-	result, err = apply(root, false)
+	result, err := apply(root, false)
 	if err != nil {
-		return err
+		report.WriteString(describeRenumbered("番号を詰める予定だったファイル", planned.renumbered))
+
+		return xerrors.Wrap(err, restoreHint)
 	}
 
+	result.before = before
 	report.WriteString(describeRemoval(result, false))
 
-	return finish(root, hasBaseline, result.deleted, report)
+	return xerrors.Wrap(finish(root, hasBaseline, result, report), restoreHint)
 }
 
 func apply(root string, dryRun bool) (removal, error) {
 	stripped, err := stripFiles(root, dryRun)
+	if err != nil {
+		return removal{}, err
+	}
+
+	// 印を落とすと中身が変わるので、ハッシュはその後に取る。
+	renumbered, err := planRenumbering(root)
 	if err != nil {
 		return removal{}, err
 	}
@@ -89,21 +109,35 @@ func apply(root string, dryRun bool) (removal, error) {
 		return removal{}, err
 	}
 
-	return removal{deleted: deleted, stripped: stripped, undeclared: undeclared}, nil
+	if !dryRun {
+		if err := renumber(root, renumbered); err != nil {
+			return removal{}, err
+		}
+	}
+
+	return removal{deleted: deleted, stripped: stripped, undeclared: undeclared, renumbered: renumbered}, nil
 }
 
 // finish は、撤去した後の木に合わせて記録を書き、空になった置き場と、使う道具の無くなった部品を片付ける。
-func finish(root string, hasBaseline bool, deleted []string, report *strings.Builder) error {
+func finish(root string, hasBaseline bool, result removal, report *strings.Builder) error {
 	shared, err := unusedSharedPaths(root)
 	if err != nil {
 		return err
 	}
 
-	if err := writeSnapshot(root, append(registeredPaths(), shared...)); err != nil {
+	record := snapshot{
+		RegisteredPaths: append(registeredPaths(), shared...),
+		Residues:        residueWords(),
+		Renumbered:      result.renumbered,
+		BaseCommit:      result.before.Commit,
+		MissingBefore:   result.before.Missing,
+		AddedBefore:     result.before.Added,
+	}
+	if err := writeSnapshot(root, record); err != nil {
 		return err
 	}
 
-	report.WriteString(describeEmptied(removeEmptyDirectories(root, deleted)))
+	report.WriteString(describeEmptied(removeEmptyDirectories(root, result.deleted)))
 
 	removed, err := files.Remove(root, shared, false)
 	if err != nil {

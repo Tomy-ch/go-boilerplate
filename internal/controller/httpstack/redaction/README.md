@@ -4,7 +4,7 @@ Removes credential values from a request URI and its query parameters before eit
 
 ## Role
 
-The stream ticket travels as a query parameter (ADR-0074 (query-ticket-stream-authentication)), so
+The stream ticket travels as a query parameter (ADR-0078 (query-ticket-stream-authentication)), so
 the request URI itself carries a credential. Every place that logs a request — the access log, the
 error handler, the panic recovery — must pass the URI and the query map through a `Redactor` first.
 The rule is enforced in the HTTP stack, not left to handlers.

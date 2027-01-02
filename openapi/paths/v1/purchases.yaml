@@ -56,9 +56,10 @@ post:
   description: |
     明細（商品IDと数量）の配列から購入を作成します。認証必須です。
     在庫減算・購入作成・明細作成を単一トランザクションで原子的に行い、在庫不足（売り越し）は 409 で
-    購入を成立させません。明細の空配列・同一 productId の重複は 422 です。
+    購入を成立させません。廃番の商品が 1 つでもあれば購入全体を拒否します。明細の検証で最初に見つかった違反が廃番なら 409 です。明細の空配列・51 件以上の明細・同一 productId の重複は 422 です。
+    存在しない商品と非公開の商品は、区別せず 422 を返します。
     退会が確定済みのユーザーは認証の時点で 401 です。受付から成立までの間に退会が確定した場合のみ 409 になります。
-    Idempotency-Key により二重 POST を冪等化します。金額はすべて USD セント単位の整数です。
+    Idempotency-Key により二重 POST を冪等化します。同じ Idempotency-Key の再送では displayCurrency も比べます。初回と指定の有無が違えば 422 です。金額はすべて USD セント単位の整数です。
     displayCurrency 指定時は合計金額の参考換算額（referenceAmount）を返します（非永続・レート障害時は null）。
   security:
     - BearerAuth: []
@@ -86,6 +87,8 @@ post:
       $ref: '../../components/schemas/errors/MethodNotAllowed405.yaml'
     '409':
       $ref: '../../components/schemas/errors/Conflict409.yaml'
+    '413':
+      $ref: '../../components/schemas/errors/PayloadTooLarge413.yaml'
     '422':
       $ref: '../../components/schemas/errors/UnprocessableEntity422.yaml'
     '500':

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -44,6 +45,26 @@ func Test_fetchArtifact(t *testing.T) {
 		t.Run("互換性のない seed は飛ばした理由を出力して一つ前へ進む", func(t *testing.T) {
 			t.Parallel()
 			checkIncompatibleSeedFallback(t)
+		})
+		t.Run("移管前の seed しかなければ保存せず欠落を返す", func(t *testing.T) {
+			t.Parallel()
+			item := sampleArtifactRun()
+			destination := filepath.Join(t.TempDir(), "seed")
+			run := func(_ string, args ...string) (string, error) {
+				if args[1] == "list" {
+					if args[5] == item.Workflow {
+						return artifactJSON(t, []artifactRun{item}), nil
+					}
+					return "[]", nil
+				}
+				writeArtifactFixture(t, args[8], item, seedGraphArtifact)
+				return "", nil
+			}
+			var out bytes.Buffer
+			_, err := fetchArtifact(run, "NewOwner/Repo", testArtifactBranch, seedGraphArtifact, destination, nil, &out)
+			require.ErrorIs(t, err, errNoArtifact)
+			assert.NoDirExists(t, destination)
+			assert.Contains(t, out.String(), errSeedOwnerMismatch.Error())
 		})
 		t.Run("最新成功成果物が期限切れなら飛ばしたrunを出力して有効な旧成果物を選ぶ", func(t *testing.T) {
 			t.Parallel()
@@ -1136,7 +1157,14 @@ func Test_lockArtifactDestination(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, first.Close())
 
+			// 並行するテストが作る子プロセスは、exec するまで親の記述子の複製を持つので、放したロックもその間は残る。
+			deadline := time.Now().Add(20 * time.Second)
 			second, err := lockArtifactDestination(destination)
+			for xerrors.Is(err, syscall.EWOULDBLOCK) {
+				time.Sleep(10 * time.Millisecond)
+				require.True(t, time.Now().Before(deadline), "放したはずのロックが使用中のまま")
+				second, err = lockArtifactDestination(destination)
+			}
 			require.NoError(t, err)
 			require.NoError(t, second.Close())
 		})

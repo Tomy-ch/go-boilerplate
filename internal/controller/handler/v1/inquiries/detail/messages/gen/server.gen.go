@@ -150,6 +150,8 @@ func RegisterHandlersWithOptions(router EchoRouter, si ServerInterface, options 
 
 type BadRequest400JSONResponse ErrorResponse
 
+type Conflict409JSONResponse ErrorResponse
+
 type Forbidden403JSONResponse ErrorResponse
 
 type InternalServerError500JSONResponse ErrorResponse
@@ -157,6 +159,8 @@ type InternalServerError500JSONResponse ErrorResponse
 type MethodNotAllowed405JSONResponse ErrorResponse
 
 type NotFound404JSONResponse ErrorResponse
+
+type PayloadTooLarge413JSONResponse ErrorResponse
 
 type ServiceUnavailable503JSONResponse ErrorResponse
 
@@ -383,6 +387,34 @@ func (response PostInquiriesDetailMessages405JSONResponse) VisitPostInquiriesDet
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(405)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PostInquiriesDetailMessages409JSONResponse struct{ Conflict409JSONResponse }
+
+func (response PostInquiriesDetailMessages409JSONResponse) VisitPostInquiriesDetailMessagesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Conflict409JSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PostInquiriesDetailMessages413JSONResponse struct{ PayloadTooLarge413JSONResponse }
+
+func (response PostInquiriesDetailMessages413JSONResponse) VisitPostInquiriesDetailMessagesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.PayloadTooLarge413JSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
 	_, err := buf.WriteTo(w)
 	return err
 }

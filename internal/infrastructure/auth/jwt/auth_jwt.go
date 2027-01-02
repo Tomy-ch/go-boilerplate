@@ -24,8 +24,6 @@ import (
 const (
 	// defaultLeeway は、IdP と検証側のクロックずれを吸収する既定の許容幅です。
 	defaultLeeway = 60 * time.Second
-	// scopeClaim は、OAuth2 標準のスコープクレーム名です（スペース区切りの単一文字列）。
-	scopeClaim = "scope"
 )
 
 // defaultAllowedAlgs は、許可アルゴリズムを注入しなかった場合の既定 allowlist です。
@@ -44,9 +42,6 @@ var (
 	ErrJWTAuthenticatorInvalidPublicKey = xerrors.New("jwt authenticator: invalid public key")
 	// ErrJWTAuthenticatorInvalidParams は、コンストラクタの必須パラメータが不足している場合の設定エラーです。
 	ErrJWTAuthenticatorInvalidParams = xerrors.New("jwt authenticator: invalid params")
-
-	// errUnexpectedSigningMethod は、署名方式が RSA 系（RS* / PS*）でない場合のエラーです。
-	errUnexpectedSigningMethod = xerrors.New("unexpected signing method type")
 )
 
 // Params は、JWT Authenticator の検証パラメータです。
@@ -160,7 +155,7 @@ func NewJWKS(params JWKSParams, client httpclient.Client) (authbd.Authenticator,
 	return NewWithKeyResolver(params.Params, resolver)
 }
 
-// buildJWKSURLProvider は、JWKS URL の供給関数を返します（静的指定か OIDC discovery かは NewJWKS の doc を参照）。
+// buildJWKSURLProvider は、JWKS URL の供給関数を返します（静的指定か OIDC discovery かは README の Constructors を参照）。
 func buildJWKSURLProvider(params JWKSParams, client httpclient.Client) (func(context.Context) (string, error), error) {
 	if url := strings.TrimSpace(params.JWKSURL); url != "" {
 		// override は same-origin を免除するが、https は環境ゲート（AllowInsecureURL）で構築時に強制する。
@@ -221,38 +216,6 @@ func buildAuthenticator(params Params, keyResolver KeyResolver) (authbd.Authenti
 	}, nil
 }
 
-// Authenticate は access token（JWT）を検証し、検証済みの Authn を返します。
-// cred が nil の場合は無効トークンとして扱います。
-// 検証失敗はすべて ErrJWTAuthenticatorInvalidToken（= apperror.ErrUnauthenticated）へ正規化します。
-// 署名鍵を取得できない・ctx が終了した場合は検証の結論を出せていないため正規化せず、
-// apperror.ErrCanceled / apperror.ErrUnavailable を運ぶ原因をそのまま返します。
-func (a *authenticator) Authenticate(ctx context.Context, cred *authbd.Credential) (*authbd.Authn, error) {
-	if cred == nil {
-		return nil, xerrors.Wrap(ErrJWTAuthenticatorInvalidToken, "credential is nil")
-	}
-
-	claims := jwtlib.MapClaims{}
-	token, err := a.parser.ParseWithClaims(cred.Token(), claims, a.keyFunc(ctx))
-	if err != nil || !token.Valid {
-		if xerrors.Is(err, apperror.ErrCanceled) || xerrors.Is(err, apperror.ErrUnavailable) {
-			return nil, err
-		}
-		return nil, xerrors.Join(ErrJWTAuthenticatorInvalidToken, err)
-	}
-
-	if err := a.verifyType(token); err != nil {
-		return nil, err
-	}
-
-	subject, err := claims.GetSubject()
-	if err != nil || strings.TrimSpace(subject) == "" {
-		return nil, xerrors.Wrap(ErrJWTAuthenticatorInvalidToken, "subject missing")
-	}
-
-	// issuer は parser が iss クレームを params.Issuer と一致検証済みのため、その期待値を採用する。
-	return authbd.New(subject, a.issuer, extractScopes(claims), map[string]any(claims))
-}
-
 // Drain は、鍵解決が切り離して走らせている作業の完了を待ちます（Drainer 実装）。
 // 固定公開鍵のように待つ対象を持たない鍵解決では何もしません。
 func (a *authenticator) Drain(ctx context.Context) error {
@@ -261,41 +224,4 @@ func (a *authenticator) Drain(ctx context.Context) error {
 		return nil
 	}
 	return d.Drain(ctx)
-}
-
-// keyFunc は、ctx を捕捉した jwtlib.Keyfunc を返します。署名検証に用いる公開鍵を KeyResolver 経由で解決します。
-// 解決する鍵は RSA 公開鍵であるため、RSA 系（RS* / PS*）以外の署名方式は
-// alg allowlist をすり抜けても鍵種別不一致として拒否します（鍵混同の防御）。
-func (a *authenticator) keyFunc(ctx context.Context) jwtlib.Keyfunc {
-	return func(token *jwtlib.Token) (any, error) {
-		switch token.Method.(type) {
-		case *jwtlib.SigningMethodRSA, *jwtlib.SigningMethodRSAPSS:
-			kid, _ := token.Header["kid"].(string)
-			return a.keyResolver.ResolveKey(ctx, kid)
-		default:
-			return nil, errUnexpectedSigningMethod
-		}
-	}
-}
-
-// verifyType は expectedType が設定されている場合に typ ヘッダを検証し、ID Token 等の誤用を拒否します。
-func (a *authenticator) verifyType(token *jwtlib.Token) error {
-	if a.expectedType == "" {
-		return nil
-	}
-	typ, _ := token.Header["typ"].(string)
-	if !strings.EqualFold(typ, a.expectedType) {
-		return xerrors.Wrap(ErrJWTAuthenticatorInvalidToken, "unexpected token type")
-	}
-	return nil
-}
-
-// extractScopes は OAuth2 標準 scope クレーム（スペース区切り文字列）を []string に分割します。
-// scope クレームが無い場合、文字列型でない場合、または空の場合は nil を返します。
-func extractScopes(claims jwtlib.MapClaims) []string {
-	raw, ok := claims[scopeClaim].(string)
-	if !ok {
-		return nil
-	}
-	return strings.Fields(raw)
 }

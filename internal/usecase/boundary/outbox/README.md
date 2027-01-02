@@ -26,15 +26,15 @@ is what makes a stream's delivery a contiguous prefix rather than a set with hol
 
 `MarkFailed` does not dead-letter. A row becomes `dead` only through `MarkDead`,
 which the relay calls when the publisher classified the failure as permanent
-(see [ADR-0058](../../../../docs/adr/0058-outbox-dead-on-permanent-error.md)).
+(see [ADR-0062](../../../../docs/adr/0062-outbox-dead-on-permanent-error.md)).
 
 ## Why Abstract?
 
 - Ensure testability of emit / relay / GC logic without a real database
-- Keep Usecase and the relay engine depending on a persistence port, not on sqlc or `FOR UPDATE SKIP LOCKED` SQL details
+- Keep Usecase and the relay engine depending on a persistence port, not on `FOR UPDATE SKIP LOCKED` SQL details
 - Allow mock substitution in tests for deterministic behavior
 - Share one contract between the in-transaction `Insert` (usecase) and the claim/mark/replay/SLI calls (relay engine)
 
 ## Implementation
 
-`internal/infrastructure/rdb/system_cqrs/outbox/` provides the concrete RDB implementation backed by sqlc-generated queries.
+`internal/infrastructure/rdb/system_cqrs/outbox/` provides the concrete RDB implementation.

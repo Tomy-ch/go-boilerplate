@@ -8,9 +8,11 @@ import (
 	"github.com/spf13/cobra"
 
 	outboxcli "go-boilerplate/internal/cli/outbox"
+	"go-boilerplate/internal/cli/stopgrace"
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/di"
 	outboxbndry "go-boilerplate/internal/usecase/boundary/outbox"
+	"go-boilerplate/pkg/uuid"
 )
 
 // newOutboxRelayCommand は、outbox relay コマンドを生成します（replay サブコマンドを含む）。
@@ -28,11 +30,10 @@ func newOutboxRelayCommand() *cobra.Command {
 	// （internal/cli/outbox/README.md の --channel を参照）。
 	cmd.Flags().StringVar(&channel, "channel", "", "担当する配送チャネル（http / realtime）")
 	_ = cmd.MarkFlagRequired("channel")
-	cmd.AddCommand(newOutboxReplayCommand())
+	cmd.AddCommand(newOutboxReplayCommand(newOutboxReplayRun(di.RunOutboxReplay)))
 	return cmd
 }
 
-// outboxRelayRun は outboxcli.RunRelay への薄い委譲殻です。
 func outboxRelayRun(channel string) error {
 	ch, err := outboxbndry.ParseChannel(channel)
 	if err != nil {
@@ -43,28 +44,34 @@ func outboxRelayRun(channel string) error {
 	if err != nil {
 		return err
 	}
-	appCfg := config.NewApplicationConfig(cfg)
+	grace := stopgrace.New(config.NewApplicationConfig(cfg).ShutdownTimeout())
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	app := di.NewOutboxRelayApp(appCfg.ShutdownTimeout(), ch)
+	app := di.NewOutboxRelayApp(cfg, ch, grace)
 	startApp, stopApp := di.NewApplicationServer(app)
 
-	return outboxcli.RunRelay(ctx, appCfg.ShutdownTimeout(), startApp, stopApp)
+	return outboxcli.RunRelay(ctx, grace, startApp, stopApp)
 }
 
 // newOutboxReplayCommand は、dead 行を pending へ戻す replay サブコマンドを生成します。
-func newOutboxReplayCommand() *cobra.Command {
+func newOutboxReplayCommand(replay outboxcli.ReplayFunc) *cobra.Command {
 	var messageID string
 
 	cmd := &cobra.Command{
 		Use:   "replay",
 		Short: "dead 状態の outbox 行を pending へ戻します。",
 		Long: "replay コマンドは、dead 状態の outbox 行を pending へ戻し再 publish 対象に復帰させます。\n" +
-			"--message-id 指定時は当該行のみ、未指定なら全 dead 行が対象です。",
+			"--message-id 指定時は当該行のみ、未指定なら全 dead 行が対象です。空の値と位置引数は受け付けません。\n" +
+			"--message-id を複数回指定した場合は、最後の値だけを使い、検査します。",
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			count, err := outboxcli.RunReplayWith(cmd.Context(), messageID, di.RunOutboxReplay)
+			var rawMessageID *string
+			if cmd.Flags().Changed("message-id") {
+				rawMessageID = &messageID
+			}
+			count, err := outboxcli.RunReplayWith(cmd.Context(), rawMessageID, replay)
 			if err != nil {
 				return err
 			}
@@ -74,4 +81,20 @@ func newOutboxReplayCommand() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&messageID, "message-id", "", "対象の message_id（未指定なら全 dead 行）")
 	return cmd
+}
+
+func newOutboxReplayRun(
+	replay func(ctx context.Context, cfg config.Config, messageID *uuid.UUID) (int64, error),
+) outboxcli.ReplayFunc {
+	return func(ctx context.Context, messageID *uuid.UUID) (int64, error) {
+		cfg, err := config.SetUpConfig()
+		if err != nil {
+			return 0, err
+		}
+
+		ctx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
+		defer stop()
+
+		return replay(ctx, cfg, messageID)
+	}
 }

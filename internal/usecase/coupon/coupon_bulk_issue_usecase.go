@@ -9,8 +9,8 @@ import (
 	"go-boilerplate/internal/usecase/boundary/auth"
 	"go-boilerplate/internal/usecase/boundary/authz"
 	"go-boilerplate/internal/usecase/coupon/command"
+	"go-boilerplate/internal/usecase/tools/datetime"
 	"go-boilerplate/pkg/decimal"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 	"go-boilerplate/pkg/xerrors"
 )
@@ -47,6 +47,8 @@ type IssuePromotionalCouponsParams struct {
 	ScopeKind string
 	// ScopeTargetID は、適用範囲が絞る対象の識別子です。全体では nil です。
 	ScopeTargetID *uuid.UUID
+	// MaxAmount は、定率の値引きが 1 回に引ける額の上限（USD セント）です。上限を設けない場合は nil です。
+	MaxAmount *int64
 	// ExpiresAt は、発行するクーポンの有効期限です。販促の終了日を名指しするため絶対時刻で受けます。
 	ExpiresAt time.Time
 }
@@ -82,7 +84,7 @@ func (u *usecase) IssuePromotionalCoupons(
 		return IssuePromotionalCouponsView{}, err
 	}
 
-	discount, err := newDiscount(params.DiscountKind, params.DiscountValue)
+	discount, err := newDiscount(params.DiscountKind, params.DiscountValue, params.MaxAmount)
 	if err != nil {
 		return IssuePromotionalCouponsView{}, err
 	}
@@ -95,6 +97,7 @@ func (u *usecase) IssuePromotionalCoupons(
 		return IssuePromotionalCouponsView{}, err
 	}
 
+	expiresAt := datetime.TruncateToMicrosecond(params.ExpiresAt)
 	now := u.clock.Now()
 
 	var view IssuePromotionalCouponsView
@@ -107,7 +110,7 @@ func (u *usecase) IssuePromotionalCoupons(
 
 		// 上限は書き込みの前に判定します（分類は docs/spec/usecase/coupon.md の
 		// Workflow — IssuePromotionalCoupons の invariants を参照）。
-		recipients, cerr := u.userRepo.CountByActive(ctx, ptr.To(true))
+		recipients, cerr := u.userRepo.CountByActive(ctx, new(true))
 		if cerr != nil {
 			return cerr
 		}
@@ -118,7 +121,7 @@ func (u *usecase) IssuePromotionalCoupons(
 		result, ierr := u.bulkIssueCmd.IssuePromotionalCoupons(ctx, command.IssuePromotionalCouponsParams{
 			Scope:     scope,
 			Discount:  discount,
-			ExpiresAt: params.ExpiresAt,
+			ExpiresAt: expiresAt,
 			IssuedAt:  now,
 		})
 		if ierr != nil {
@@ -133,7 +136,7 @@ func (u *usecase) IssuePromotionalCoupons(
 
 		view = IssuePromotionalCouponsView{
 			IssuedAt:          now,
-			ExpiresAt:         params.ExpiresAt,
+			ExpiresAt:         expiresAt,
 			RecipientCount:    result.RecipientCount,
 			IssuedCouponCount: result.IssuedCouponCount,
 		}
@@ -147,15 +150,22 @@ func (u *usecase) IssuePromotionalCoupons(
 	return view, nil
 }
 
-// newDiscount は、要求が渡した名前をドメインの値引きへ写します。
-// 名前の解決も値の検証もドメインが行い、ここは 2 つを繋ぐだけです。
-func newDiscount(kindName string, value decimal.Decimal) (coupon.Discount, error) {
+// newDiscount は、種別の名前と値から値引きを組み立てます。maxAmount が nil でなければ、上限を設けます。
+func newDiscount(kindName string, value decimal.Decimal, maxAmount *int64) (coupon.Discount, error) {
 	kind, err := coupon.NewDiscountKindByName(kindName)
 	if err != nil {
 		return coupon.Discount{}, err
 	}
 
-	return coupon.NewDiscount(kind, value)
+	discount, err := coupon.NewDiscount(kind, value)
+	if err != nil {
+		return coupon.Discount{}, err
+	}
+	if maxAmount == nil {
+		return discount, nil
+	}
+
+	return discount.WithMaxAmount(*maxAmount)
 }
 
 // ensureFlatDiscountWithinCap は、定額値引きが一括発行の上限に収まることを確かめます。

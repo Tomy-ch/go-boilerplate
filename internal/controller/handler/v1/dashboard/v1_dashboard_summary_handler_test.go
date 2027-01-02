@@ -8,13 +8,13 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/controller/ctxhelper"
+	"go-boilerplate/internal/controller/handler/testkit/testauth"
 	"go-boilerplate/internal/controller/handler/v1/dashboard/gen"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/boundary/auth"
 	dashboarduc "go-boilerplate/internal/usecase/dashboard"
 	mock_dashboarduc "go-boilerplate/internal/usecase/dashboard/mock"
 	"go-boilerplate/internal/usecase/tools/timewindow"
-	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 
 	"github.com/labstack/echo/v5"
@@ -22,19 +22,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 )
-
-// authnContext は、内部ユーザー ID を解決済みの認証コンテキストを返すテストヘルパーです。
-func authnContext(t *testing.T, userID uuid.UUID) context.Context {
-	t.Helper()
-	ctx := ctxhelper.WithAuthn(context.Background())
-	authn, err := auth.New("subject", "issuer", nil, nil)
-	require.NoError(t, err)
-
-	resolved, err := authn.WithUserID(userID)
-	require.NoError(t, err)
-	require.True(t, ctxhelper.SetAuthn(ctx, *resolved))
-	return ctx
-}
 
 // summaryViewFixture は、ダッシュボード集計ビューを生成するテストヘルパーです。
 func summaryViewFixture(t *testing.T) dashboarduc.SummaryView {
@@ -87,7 +74,7 @@ func Test_server_GetDashboardSummary(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_dashboarduc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			userID := uuidtestkit.NewTestFromSalt(t, "hd_user")
 			view := summaryViewFixture(t)
@@ -100,7 +87,10 @@ func Test_server_GetDashboardSummary(t *testing.T) {
 				},
 			)
 
-			resp, err := s.GetDashboardSummary(authnContext(t, userID), gen.GetDashboardSummaryRequestObject{})
+			resp, err := s.GetDashboardSummary(
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", userID),
+				gen.GetDashboardSummaryRequestObject{},
+			)
 			require.NoError(t, err)
 
 			r, ok := resp.(gen.GetDashboardSummary200JSONResponse)
@@ -119,7 +109,7 @@ func Test_server_GetDashboardSummary(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_dashboarduc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			after := time.Date(2026, time.July, 1, 0, 0, 0, 0, time.UTC)
 			before := time.Date(2026, time.August, 1, 0, 0, 0, 0, time.UTC)
@@ -133,7 +123,7 @@ func Test_server_GetDashboardSummary(t *testing.T) {
 			)
 
 			_, err := s.GetDashboardSummary(
-				authnContext(t, uuidtestkit.NewTestFromSalt(t, "hd_params")),
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "hd_params")),
 				gen.GetDashboardSummaryRequestObject{
 					Params: gen.GetDashboardSummaryParams{OrderedAfter: &after, OrderedBefore: &before},
 				},
@@ -151,7 +141,7 @@ func Test_server_GetDashboardSummary(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_dashboarduc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			var captured timewindow.Window
 			uc.EXPECT().GetDashboardSummary(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
@@ -162,7 +152,7 @@ func Test_server_GetDashboardSummary(t *testing.T) {
 			)
 
 			_, err := s.GetDashboardSummary(
-				authnContext(t, uuidtestkit.NewTestFromSalt(t, "hd_noparams")),
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "hd_noparams")),
 				gen.GetDashboardSummaryRequestObject{},
 			)
 			require.NoError(t, err)
@@ -180,14 +170,14 @@ func Test_server_GetDashboardSummary(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_dashboarduc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 			uc.EXPECT().GetDashboardSummary(gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
 
 			after := time.Date(2026, time.August, 1, 0, 0, 0, 0, time.UTC)
 			before := time.Date(2026, time.July, 1, 0, 0, 0, 0, time.UTC)
 
 			_, err := s.GetDashboardSummary(
-				authnContext(t, uuidtestkit.NewTestFromSalt(t, "hd_badwindow")),
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "hd_badwindow")),
 				gen.GetDashboardSummaryRequestObject{
 					Params: gen.GetDashboardSummaryParams{OrderedAfter: &after, OrderedBefore: &before},
 				},
@@ -200,7 +190,7 @@ func Test_server_GetDashboardSummary(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_dashboarduc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			_, err := s.GetDashboardSummary(context.Background(), gen.GetDashboardSummaryRequestObject{})
 			require.ErrorIs(t, err, ctxhelper.ErrUnauthenticatedUser)
@@ -211,13 +201,13 @@ func Test_server_GetDashboardSummary(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_dashboarduc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			uc.EXPECT().GetDashboardSummary(gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(dashboarduc.SummaryView{}, apperror.ErrPermissionDenied)
 
 			_, err := s.GetDashboardSummary(
-				authnContext(t, uuidtestkit.NewTestFromSalt(t, "hd_user_err")),
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "hd_user_err")),
 				gen.GetDashboardSummaryRequestObject{},
 			)
 			require.ErrorIs(t, err, apperror.ErrPermissionDenied)

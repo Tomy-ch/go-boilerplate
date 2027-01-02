@@ -2,8 +2,10 @@ package module
 
 import (
 	"testing"
+	"time"
 
 	"go-boilerplate/internal/apperror"
+	"go-boilerplate/internal/cli/stopgrace"
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/di/module/core"
 	"go-boilerplate/internal/di/server"
@@ -14,6 +16,7 @@ import (
 	"github.com/labstack/echo/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/fx"
 )
 
 func TestServeSignInModule(t *testing.T) {
@@ -22,7 +25,8 @@ func TestServeSignInModule(t *testing.T) {
 		core.AuthnModule(), core.ValidatorModule(), core.RedactionModule(),
 		core.SecurityCookieModule(), core.BasicAuthModule(), core.SkipperModule(),
 		InfrastructureModule(), RealtimeAdapterModule(), UsecaseModule(),
-		server.MiddlewareModule(), server.Module(), server.HookModule(),
+		fx.Provide(provideRealtimeFanout, provideRevocationNotifier, provideAccessRevoker),
+		server.MiddlewareModule(), server.Module(), server.HookModule(stopgrace.New(time.Minute)),
 		ServeSignInModule(), ControllerModule(),
 	)
 	validateGraph(t, opts...)
@@ -30,21 +34,21 @@ func TestServeSignInModule(t *testing.T) {
 
 func Test_provideSignInService(t *testing.T) {
 	t.Parallel()
-	service := provideSignInService(signInParams{Local: &config.LocalSignInConfig{}})
+	service := provideSignInService(signInParams{Local: config.LocalSignInConfig{}})
 	_, err := service.Start(t.Context(), signin.StartParams{})
 	require.ErrorIs(t, err, apperror.ErrUnavailable)
 }
 
 func Test_provideLocalSignInProfile(t *testing.T) {
 	t.Parallel()
-	profile := provideLocalSignInProfile(&config.LocalSignInConfig{})
+	profile := provideLocalSignInProfile(config.LocalSignInConfig{})
 	assert.Equal(t, localsignin.RequiredDownstream(), profile.Name)
 	assert.Equal(t, 1, profile.Profile.MaxAttempts)
 }
 
 func Test_provideBFFScheme(t *testing.T) {
 	t.Parallel()
-	schemes, err := provideBFFScheme(&config.LocalSignInConfig{}, nil)
+	schemes, err := provideBFFScheme(config.LocalSignInConfig{}, nil)
 	require.NoError(t, err)
 	assert.Empty(t, schemes)
 }

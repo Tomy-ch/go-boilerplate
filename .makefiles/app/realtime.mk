@@ -24,10 +24,15 @@ realtime-provision: require-db-owner
 # （理由は docs/maintenance/db-worktree-pool.md「A slot's two stores are reset together」）。
 # host から実行するのは、接続先が公開ポートで足り、slot-acquire に app イメージのビルドを
 # 持ち込まないため（table の作成は realtime-provision の担当なので、ここは削除だけ）。
+# 解決した名前が空なら、インフラの起動にも table の削除にも進まない。
+override REQUIRE_REALTIME_TABLES = : "$${REALTIME_TABLE_SUFFIX:?この worktree は Realtime の table を持ちません。make slot-acquire を実行してください}"
+
 realtime-reset: require-db-owner
 	@echo "🧹 この checkout の Realtime Delivery の table を削除します..."
-	@$(DB_SLOT_ENV); $(COMPOSE_INFRA) --profile development up -d --wait $(INFRA_NO_RECREATE_SH) dynamodb_local
-	@$(DB_SLOT_ENV_EXPORTED); go run ./scripts/app/realtime-reset $(ARGS)
+	@$(call hold_slot); \
+		$(DB_SLOT_ENV); $(REQUIRE_REALTIME_TABLES); $(RESOLVE_INFRA_FLAG); \
+		$(COMPOSE_INFRA) --profile development up -d --wait $(INFRA_NO_RECREATE_SH) dynamodb_local || exit 1; \
+		$(DB_SLOT_ENV_EXPORTED); $(REQUIRE_REALTIME_TABLES); go run ./scripts/app/realtime-reset $(ARGS)
 
 # 共有インフラ上で走るため、資源は実行ごとに一意な名前で作り終了時に消す（scripts/app/realtime-smoke）。
 realtime-smoke:

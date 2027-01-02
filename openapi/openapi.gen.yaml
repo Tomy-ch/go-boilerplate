@@ -1,11 +1,11 @@
 openapi: 3.0.3
 info:
   title: Go Boilerplate API
-  termsOfService: https://github.com/Tomy-ch/go-boilerplate-echo-oapi-sqlc
+  termsOfService: https://github.com/CompBaseline/go-boilerplate
   contact:
     name: TomyC258460
     url: https://x.com/TomyC258460
-  version: 2.3.0
+  version: 3.0.0
   description: |
     Reference specification for the sample API (users, products, purchases). It exercises every layer
     of the Onion Architecture end to end: cursor and offset pagination, creation and partial update,
@@ -191,17 +191,25 @@ paths:
       tags:
         - ready
       summary: サーバー全体のレディネスチェック
-      description: サーバー全体がリクエストを受け付ける準備ができているかを確認するためのレディネスチェックエンドポイントです。
+      description: |
+        サーバー全体がリクエストを受け付ける準備ができているかを確認するためのレディネスチェックエンドポイントです。
+        データベースの応答を確認できないときは、200 ではなくエラーを返します。
+
+        ロードバランサーの振り分けと再起動の判断には、DB を見ない /health か /healthz を使います。/ready は、起動やデプロイの確認と監視に使います。DB は全台で共有するため、振り分けに使うと DB の切り替え中に全台が外れることがあります。
       security: []
       responses:
         '200':
-          description: サーバーはリクエストを受け付ける準備ができています。
+          description: データベースが応答しています。任意の依存が落ちていても 200 を返し、`status` が `degraded` になります。
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ReadyResponse'
         '405':
           $ref: '#/components/responses/MethodNotAllowed405'
+        '500':
+          $ref: '#/components/responses/InternalServerError500'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable503'
   /version:
     get:
       operationId: GetVersion
@@ -374,7 +382,7 @@ paths:
         '500':
           $ref: '#/components/responses/InternalServerError500'
         '503':
-          description: SERVICE_UNAVAILABLE は未構成、AUTH_PROVIDER_UNAVAILABLE は上流の障害、AUTH_CHALLENGE_UNSUPPORTED は対応外の追加入力です。
+          description: SERVICE_UNAVAILABLE は未構成か、サーバーの期限切れなどの一時的な失敗、AUTH_PROVIDER_UNAVAILABLE は上流の障害、AUTH_CHALLENGE_UNSUPPORTED は対応外の追加入力です。
           content:
             application/json:
               schema:
@@ -474,7 +482,7 @@ paths:
         '500':
           $ref: '#/components/responses/InternalServerError500'
         '503':
-          description: SERVICE_UNAVAILABLE は未構成、AUTH_PROVIDER_UNAVAILABLE は上流の障害、AUTH_CHALLENGE_UNSUPPORTED は対応外の追加入力です。
+          description: SERVICE_UNAVAILABLE は未構成か、サーバーの期限切れなどの一時的な失敗、AUTH_PROVIDER_UNAVAILABLE は上流の障害、AUTH_CHALLENGE_UNSUPPORTED は対応外の追加入力です。
           content:
             application/json:
               schema:
@@ -549,6 +557,8 @@ paths:
           $ref: '#/components/responses/MethodNotAllowed405'
         '409':
           $ref: '#/components/responses/Conflict409'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge413'
         '422':
           $ref: '#/components/responses/UnprocessableEntity422'
         '500':
@@ -622,6 +632,8 @@ paths:
           $ref: '#/components/responses/MethodNotAllowed405'
         '409':
           $ref: '#/components/responses/Conflict409'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge413'
         '422':
           $ref: '#/components/responses/UnprocessableEntity422'
         '500':
@@ -663,6 +675,8 @@ paths:
           $ref: '#/components/responses/MethodNotAllowed405'
         '409':
           $ref: '#/components/responses/Conflict409'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge413'
         '422':
           $ref: '#/components/responses/UnprocessableEntity422'
         '500':
@@ -678,7 +692,9 @@ paths:
         ユーザーを退会させます。認証必須で、管理者（admin）または本人のみ実行できます。
         ユーザーを論理削除し、同時に退会イベントを発行します（両者は同一トランザクションで、
         退会だけが成立してイベントが失われることはありません）。
-        退会に伴う関連データの後始末は、このイベントを受け取る側で結果整合として行います。
+        退会が成立すると、応答を返す前に、対象ユーザーの購読の権利の失効を試みます。
+        失効の失敗だけでは、退会の成否も返すステータスも変わりません。失効のやり直しと、退会に伴う
+        関連データの後始末は、このイベントを受け取る側で結果整合として行います。
         進行中の購入（完了 / キャンセル / 配達済みのいずれでもない購入）が 1 件でも残っている場合は
         409 で拒否します。退会済みユーザーおよび存在しないユーザーは 404 を返します。
         管理者でない主体が他ユーザーを退会させようとした場合は 403 で拒否します。
@@ -1110,6 +1126,8 @@ paths:
           $ref: '#/components/responses/Forbidden403'
         '405':
           $ref: '#/components/responses/MethodNotAllowed405'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge413'
         '422':
           $ref: '#/components/responses/UnprocessableEntity422'
         '500':
@@ -1254,6 +1272,8 @@ paths:
           $ref: '#/components/responses/MethodNotAllowed405'
         '409':
           $ref: '#/components/responses/Conflict409'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge413'
         '422':
           $ref: '#/components/responses/UnprocessableEntity422'
         '500':
@@ -1277,8 +1297,9 @@ paths:
         どの購入が残っているかは GET /v1/purchases に productId を指定して辿れます。
         **カートの明細は取り除きません。** 以降の取得で discontinued の issue が立ち、なぜ買えないのかが
         利用者に伝わります。黙って明細が減るより、理由が残るほうが正しいためです。
-        クーポンの受給対象は**実行時点でその明細を保持していた確定済みユーザー**です。ゲストのカートは
-        影響を受けますが受給者にはならず、退会済みユーザーも対象外です。実行後に明細を入れた利用者も対象外です。
+        クーポンの受給対象は**実行時点で期限切れでないカートにその明細を保持していた確定済みユーザー**です。
+        ゲストのカートは影響を受けますが受給者にはならず、退会済みユーザーも対象外です。実行後に明細を入れた
+        利用者も対象外です。期限切れのカートは、影響を受けるカートの件数にも数えません。
         廃番は取り消せません。廃番の商品に公開日時を設定する部分更新は 422 で拒まれます。
         **Idempotency-Key を受け付けます**。同一キーの再送は初回の結果をそのまま返し、クーポンが二重に
         発行されることはありません。
@@ -1316,6 +1337,8 @@ paths:
           $ref: '#/components/responses/MethodNotAllowed405'
         '409':
           $ref: '#/components/responses/Conflict409'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge413'
         '422':
           $ref: '#/components/responses/UnprocessableEntity422'
         '500':
@@ -1333,8 +1356,9 @@ paths:
         認証必須で、管理者（admin）のみ実行できます（非 admin は 403）。この見積もりは廃番を実行できる
         主体だけが見るべき情報であり、廃番そのものと同じ権限で守ります。
         返すのは影響カート件数・影響利用者数・進行中購入件数の 3 つです。
-        **影響カート件数と影響利用者数は一致しません。** カートは所有者が確定していなくても持てるため、
+        **影響利用者数は影響カート件数以下で、一致するとは限りません。** カートは所有者が確定していなくても持てるため、
         ゲストのカートは影響を受けますがクーポンの受給者にはなりません。退会済みユーザーも対象外です。
+        期限切れのカートは、どちらの件数にも数えません。
         **行をロックしないため、返した瞬間から古くなります。** 押した結果がこの見積もりと食い違うことは
         あり、実際に何が起きたかは実行（POST /v1/products/{productId}/discontinue）の応答が返します。
         進行中購入件数が 1 以上であれば実行は 409 で拒まれます。どの購入かは
@@ -1413,6 +1437,8 @@ paths:
           $ref: '#/components/responses/MethodNotAllowed405'
         '409':
           $ref: '#/components/responses/Conflict409'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge413'
         '422':
           $ref: '#/components/responses/UnprocessableEntity422'
         '500':
@@ -1597,6 +1623,7 @@ paths:
           description: 換算元の通貨コード
           schema:
             type: string
+            maxLength: 3
             example: USD
         - name: quote
           in: query
@@ -1604,6 +1631,7 @@ paths:
           description: 換算先の通貨コード
           schema:
             type: string
+            maxLength: 3
             example: JPY
         - name: original
           in: query
@@ -1730,9 +1758,10 @@ paths:
       description: |
         明細（商品IDと数量）の配列から購入を作成します。認証必須です。
         在庫減算・購入作成・明細作成を単一トランザクションで原子的に行い、在庫不足（売り越し）は 409 で
-        購入を成立させません。明細の空配列・同一 productId の重複は 422 です。
+        購入を成立させません。廃番の商品が 1 つでもあれば購入全体を拒否します。明細の検証で最初に見つかった違反が廃番なら 409 です。明細の空配列・51 件以上の明細・同一 productId の重複は 422 です。
+        存在しない商品と非公開の商品は、区別せず 422 を返します。
         退会が確定済みのユーザーは認証の時点で 401 です。受付から成立までの間に退会が確定した場合のみ 409 になります。
-        Idempotency-Key により二重 POST を冪等化します。金額はすべて USD セント単位の整数です。
+        Idempotency-Key により二重 POST を冪等化します。同じ Idempotency-Key の再送では displayCurrency も比べます。初回と指定の有無が違えば 422 です。金額はすべて USD セント単位の整数です。
         displayCurrency 指定時は合計金額の参考換算額（referenceAmount）を返します（非永続・レート障害時は null）。
       security:
         - BearerAuth: []
@@ -1760,6 +1789,8 @@ paths:
           $ref: '#/components/responses/MethodNotAllowed405'
         '409':
           $ref: '#/components/responses/Conflict409'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge413'
         '422':
           $ref: '#/components/responses/UnprocessableEntity422'
         '500':
@@ -1854,6 +1885,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PurchaseGetDetailResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest400'
         '401':
           $ref: '#/components/responses/Unauthorized401'
         '404':
@@ -1876,6 +1909,7 @@ paths:
         status を「キャンセル」へ更新し canceledAt をセットします。完了・キャンセル済み、および
         発送済み（shippedAt）・配達済み（deliveredAt）の購入は 409 で拒否します。
         キャンセル時に購入明細分の在庫を復元します（作成時の在庫減算と対称・同一トランザクションで強整合）。
+        在庫を戻すと上限を超える場合も 409 で拒否します。
         他ユーザーの購入は 404 で存在を秘匿します。金額はすべて USD セント単位の整数です。
       security:
         - BearerAuth: []
@@ -1979,6 +2013,8 @@ paths:
           $ref: '#/components/responses/Conflict409'
         '500':
           $ref: '#/components/responses/InternalServerError500'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable503'
   /v1/purchases/{purchaseCode}/deliver:
     patch:
       operationId: PatchPurchasesDeliver
@@ -2016,6 +2052,8 @@ paths:
           $ref: '#/components/responses/Conflict409'
         '500':
           $ref: '#/components/responses/InternalServerError500'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable503'
   /v1/dashboard/summary:
     get:
       operationId: GetDashboardSummary
@@ -2098,6 +2136,8 @@ paths:
           $ref: '#/components/responses/Unauthorized401'
         '405':
           $ref: '#/components/responses/MethodNotAllowed405'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity422'
         '500':
           $ref: '#/components/responses/InternalServerError500'
         '503':
@@ -2149,8 +2189,8 @@ paths:
       summary: 自分のカートへの明細の設定（数量の upsert）
       description: |
         呼び出し主体のカートに、指定した商品の数量を設定します。加算ではなく設定なので、
-        同じ要求を何回送っても結果は変わりません。**冪等性は明細の自然キー (cart_id, product_id) から
-        来るため、Idempotency-Key を必要としません**（自然キーを持たない POST /v1/purchases との対比）。
+        同じカートに対しては、同じ要求を何回送っても数量は変わりません。
+        **冪等性は明細の自然キー (cart_id, product_id) から来るため、Idempotency-Key を必要としません**（自然キーを持たない POST /v1/purchases との対比）。
         主体は認証済みユーザー（Bearer トークンの内部 UserID）か、ゲスト（X-Cart-Session ヘッダ）の
         いずれかで、両方が提示された場合は認証済みユーザーが優先されます。
         認証は任意ですが、**提示された資格情報が無効な場合は匿名として通さず 401 を返します**
@@ -2159,6 +2199,9 @@ paths:
         発行して sessionToken に載せて返すので、以降のリクエストで X-Cart-Session に載せてください。
         提示されたトークンでカートを引けなかった場合、その値では作らず新しい値を発行します
         （トークンの秘匿だけがゲストカートへの到達を守っているため、値をクライアントに選ばせません）。
+        **ゲストのトークンが未提示・未知・期限切れの場合、成功した要求ごとに新しいカートとトークンを作ります**。
+        最初の応答を受け取れずに同じ要求を送り直すと別のカートになり、先のカートのトークンは取り戻せません。
+        応答の sessionToken に値があるときは保存し、以降のリクエストの X-Cart-Session に使ってください。
         **有効期限を過ぎたカートは空から始まります**。所有者が確定したカートは行を保ったまま明細を捨て、
         ゲストは新しいカートを作ります。いずれも取得（GET）が期限切れを空のカートとして見せる契約と一致します。
         設定後、応答はカート全体を明細ごとの再評価つきで返します（GET と同じ内容です）。
@@ -2192,6 +2235,8 @@ paths:
           $ref: '#/components/responses/MethodNotAllowed405'
         '409':
           $ref: '#/components/responses/Conflict409'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge413'
         '422':
           $ref: '#/components/responses/UnprocessableEntity422'
         '500':
@@ -2262,7 +2307,8 @@ paths:
         **Idempotency-Key を受け付けます**。同一キーの再送は初回の結果をそのまま返し、報告が失われません。
         同一キーを内容の異なる要求で使い回した場合は 422 で拒否します（冪等性の一般的な扱いであり、
         引き継ぎそのものの失敗ではありません）。
-        カートの 5 つの操作でこれを採るのはここだけで、他は明細の自然キーが冪等性を供給します。
+        カートの 5 つの操作でこれを採るのはここだけで、
+        他は、同じカートに対してなら明細の自然キーが冪等性を供給します。
         本 op 自体は DB の SELECT / UPDATE / DELETE のみで外部依存を持ちませんが、認証段
         （外部 IdP の JWKS 参照）の一時障害で応答不能となり得るため、認証を伴う op の先例に倣い 503 を宣言します。
       security:
@@ -2306,9 +2352,11 @@ paths:
 
         母集団は保有一覧（`GET /v1/users/me/coupons`）と異なります。使用済み・失効済みと、
         いまのカートでは値引きが 0 になるクーポンは並びません。値引き額は購入確定時と同じ規則で決まります。
+        対象はいま購入できる明細だけで、価格が変わっただけの明細は現在の価格で入ります。
 
-        **ロックを取らないため、返した値は返した瞬間から古くなります。** 確定までの間にカートの中身や
-        クーポンの状態が変われば確定時の値引き額は変わり得るので、値引きが 0 になる確定は購入側が 422 で拒みます。
+        **ロックを取らないため、返した値は返した瞬間から古くなります。** 確定時の値引き額は、
+        購入の要求で送られた明細と、その時点の商品の価格・クーポンの状態から計算し直します。カートは読みません。
+        この一覧と違う額になり得るので、値引きが 0 になる確定は購入側が 422 で拒みます。
 
         カートを持たない場合と、使えるクーポンが 1 枚も無い場合は、いずれもエラーではなく空配列を返します。
         ゲストはクーポンの受給者になれないため、認証を必須とします。
@@ -2327,6 +2375,8 @@ paths:
           $ref: '#/components/responses/Unauthorized401'
         '405':
           $ref: '#/components/responses/MethodNotAllowed405'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity422'
         '500':
           $ref: '#/components/responses/InternalServerError500'
         '503':
@@ -2345,6 +2395,7 @@ paths:
         受給者は退会していない利用者に限ります。存在しない、または退会済みの `userId` は 404 を返します。
         適用範囲に `category` / `product` を指定した場合も、その対象が存在しなければ 404 を返します。
         存在しない対象を範囲にしたクーポンは誰にも使えないため、発行してから気づくことを避けます。
+        usableFrom / expiresAt はマイクロ秒未満を切り捨ててから検証・保存し、応答も切り捨てた値を返します。
         発行されたクーポンは未使用の状態で作られ、GET /v1/users/me/coupons に並びます。
         他の発行経路のクーポンと区別されません。
         **発行は取り消せません。** 使用済み・失効済みのいずれもクーポンの行は残り、無効化する経路も
@@ -2383,6 +2434,8 @@ paths:
           $ref: '#/components/responses/MethodNotAllowed405'
         '409':
           $ref: '#/components/responses/Conflict409'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge413'
         '422':
           $ref: '#/components/responses/UnprocessableEntity422'
         '500':
@@ -2409,6 +2462,7 @@ paths:
         キーの管理だけなので、リトライでは必ず同じキーを送ってください。
         適用範囲に `category` / `product` を指定した場合、その対象が存在しなければ 404 を返します。
         存在しない対象を範囲にしたクーポンは誰にも使えないため、発行してから気づくことを避けます。
+        expiresAt はマイクロ秒未満を切り捨てて扱い、応答も切り捨てた値を返します。
         受給対象の人数が上限を超える場合は 409 を返します。409 はこの一義で、要求の形が原因になることは
         ありません（形の誤りは 400 / 422 です）。
         発行されたクーポンは GET /v1/users/me/coupons に並び、他の発行経路のクーポンと区別されません。
@@ -2443,6 +2497,8 @@ paths:
           $ref: '#/components/responses/MethodNotAllowed405'
         '409':
           $ref: '#/components/responses/Conflict409'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge413'
         '422':
           $ref: '#/components/responses/UnprocessableEntity422'
         '500':
@@ -2465,6 +2521,10 @@ paths:
         POST /v1/campaigns/{campaignId}/suspend を使います。
         テンプレートが実際にクーポンへ解決できるかはここで確かめます。誰も受け取れないキャンペーンを
         作れてしまわないためです。値引き種別・適用範囲種別が既知でない場合は 422 を返します。
+        適用範囲に `category` / `product` を指定した場合、その対象が存在しなければ 404 を返します。
+        存在しない対象を範囲にすると、受け取れても誰にも使えないクーポンを配ることになるためです。
+        startsAt / endsAt / couponExpiresAt / usableFrom はマイクロ秒未満を切り捨ててから検証・保存し、
+        応答も切り捨てた値を返します。
         コードは前後の空白を落とし大文字に揃えて保存されます。**既に使われているコードは 409 です。**
         本 op は DB の SELECT / INSERT のみで外部依存を持ちませんが、認証段（外部 IdP の JWKS 参照）の
         一時障害で応答不能となり得るため、認証を伴う op の先例に倣い 503 を宣言します。
@@ -2491,10 +2551,14 @@ paths:
           $ref: '#/components/responses/Unauthorized401'
         '403':
           $ref: '#/components/responses/Forbidden403'
+        '404':
+          $ref: '#/components/responses/NotFound404'
         '405':
           $ref: '#/components/responses/MethodNotAllowed405'
         '409':
           $ref: '#/components/responses/Conflict409'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge413'
         '422':
           $ref: '#/components/responses/UnprocessableEntity422'
         '500':
@@ -2586,6 +2650,8 @@ paths:
           $ref: '#/components/responses/MethodNotAllowed405'
         '409':
           $ref: '#/components/responses/Conflict409'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge413'
         '422':
           $ref: '#/components/responses/UnprocessableEntity422'
         '500':
@@ -2647,10 +2713,15 @@ paths:
       summary: 問い合わせ一覧の取得（運営）
       description: |
         問い合わせを更新日時の新しい順に 1 ページ取得します。**管理者ロールが必要です**。
-        本文は含めません。一覧は問い合わせの行だけで組み立て、最新メッセージの内容は履歴か feed の
-        購読で受け取ります。
+        本文は含めません。一覧は問い合わせの行だけで組み立て、最新メッセージの内容は履歴で受け取ります。
         ページングは keyset で、応答の nextCursor をそのまま after に渡して続きを取得します。
+        この一覧は最新順の閲覧用で、更新の途中で全件を 1 度ずつ返すことは保証しません。
+        ページの取得の間に更新された問い合わせは先頭側へ移るため、続きのページには現れないことがあります。
+        購読を使わずに最新の状態を得るには、after を付けずに最初のページから取得し直してください。
         一覧画面を購読で更新する場合は POST /v1/inquiries/feed/stream-ticket を使います。
+        **最初のページの streamCursor を購読の開始位置に渡してください**。一覧の取得と購読の開始の間に
+        確定した更新を取りこぼしません。2 ページ目以降の値を使うと、ページの取得の間の更新が抜けることがあります。
+        購読の開始位置は、ページングの after（nextCursor）とは別の値です。
         本 op 自体は DB の SELECT のみで外部依存を持ちませんが、認証段（外部 IdP の JWKS 参照）の
         一時障害で応答不能となり得るため、認証を伴う op の先例に倣い 503 を宣言します。
       security:
@@ -2686,10 +2757,10 @@ paths:
       description: |
         呼び出し主体自身の問い合わせについて、メッセージを位置の昇順で 1 ページ取得します。
         パスに他者の識別子を持たないため、他人の問い合わせは取得できません。
-        **応答の streamCursor を購読の開始位置に渡してください**。このページを読んだ時点の stream の
+        **応答の streamCursor を購読の開始位置に渡してください**。メッセージを読む前の stream の
         現在位置を返し、messages はその位置以下だけを含むため、履歴の取得と購読の開始の間に追加された
         メッセージを取りこぼしません。
-        まだ問い合わせを持たない主体には、空の messages と streamCursor = 0 を 200 で返します
+        まだ問い合わせを持たない主体には、空の messages と streamCursor = "0" を 200 で返します
         （問い合わせが無いことは誤りではありません）。
         本 op 自体は DB の SELECT のみで外部依存を持ちませんが、認証段（外部 IdP の JWKS 参照）の
         一時障害で応答不能となり得るため、認証を伴う op の先例に倣い 503 を宣言します。
@@ -2755,6 +2826,8 @@ paths:
           $ref: '#/components/responses/MethodNotAllowed405'
         '409':
           $ref: '#/components/responses/Conflict409'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge413'
         '422':
           $ref: '#/components/responses/UnprocessableEntity422'
         '500':
@@ -2810,6 +2883,13 @@ paths:
         一覧画面を更新するための feed を購読する ticket を発行します。**管理者ロールが必要です**。
         feed が運ぶのは「どの問い合わせがどこまで進んだか」だけで、本文は含みません。
         本文が要る場合は履歴を取得してください。
+        接続するときは、一覧（GET /v1/inquiries）の最初のページの streamCursor を after に渡してください。
+        Last-Event-ID も after も無いと ticket の発行時点から始まり、一覧の取得から発行までの更新が抜けます。
+        一覧が先の更新を既に含んでいると、行より古い状態の通知が届くことがあります。通知は行を上書きする値ではなく、
+        読み直しの合図として扱ってください。
+        410 か RESYNC を受けたら接続を閉じて自動の再接続を止め、一覧を最初のページから読み直し、
+        新しい ticket と新しい接続で始めます。
+        前の接続の Last-Event-ID は送らないでください（after より優先されます）。
         応答の形と生値の扱いは自分の問い合わせの ticket（POST /v1/inquiries/me/stream-ticket）と同じです。
         本 op は ticket store への書き込みを行います。認証段（外部 IdP の JWKS 参照）や ticket store の
         一時障害で応答不能となり得るため 503 を宣言します。
@@ -2915,6 +2995,10 @@ paths:
           $ref: '#/components/responses/NotFound404'
         '405':
           $ref: '#/components/responses/MethodNotAllowed405'
+        '409':
+          $ref: '#/components/responses/Conflict409'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge413'
         '422':
           $ref: '#/components/responses/UnprocessableEntity422'
         '500':
@@ -2974,8 +3058,8 @@ components:
         このヘッダを宣言する操作は、ハンドラが必ず idempotency.Run 経由で処理する契約（完全性テストで機械検証）。
 
         キーの一意性は認証主体ごとに判定し、全操作で共通です。再送の扱いは次のとおりです。
-        - 初回が成功していれば、同じキーと同じ本文の再送には初回の応答をそのまま返します。
-        - 同じキーを別の操作や別の本文に使うと 422（code は IDEMPOTENCY_KEY_REUSED）です。
+        - 初回が成功していれば、同じキーと同じ要求の再送には初回の応答をそのまま返します。同じ要求とは、メソッドと実際のパスが同じで、本文と、その操作がこの仕様で宣言するパラメータ（パス・クエリ・ヘッダー）の値がすべて同じ要求です。宣言の無いクエリやヘッダーは比べません。
+        - 同じキーを別の要求に使うと 422（code は IDEMPOTENCY_KEY_REUSED）です。
         - 失敗した応答（4xx / 5xx）はキーを消費しません。本文を直して同じキーで再送すれば、新しく実行されます。
         - 初回の処理中に同じキーで再送すると 409（code は IDEMPOTENCY_KEY_IN_PROGRESS）です。時間をおいて再送してください。
         - キーは最初の要求を受け付けてから少なくとも 24 時間保持します。保持期間を過ぎて掃除された後の再送は、新しい実行として扱います。
@@ -3137,6 +3221,7 @@ components:
       schema:
         type: string
         format: date-time
+        maxLength: 35
         example: '2026-07-01T00:00:00+09:00'
     OrderedBeforeParam:
       name: orderedBefore
@@ -3150,6 +3235,7 @@ components:
       schema:
         type: string
         format: date-time
+        maxLength: 35
         example: '2026-08-01T00:00:00+09:00'
     PurchaseGroupByParam:
       name: groupBy
@@ -3365,6 +3451,7 @@ components:
       schema:
         type: string
         format: uuid
+        maxLength: 36
         example: b1d4e0f2-3c5a-4b6d-8e7f-1a2b3c4d5e6f
     ShippableLimitParam:
       name: limit
@@ -3415,8 +3502,8 @@ components:
         このヘッダを宣言する操作は、ハンドラが必ず idempotency.Run 経由で処理する契約（完全性テストで機械検証）。
 
         キーの一意性は認証主体ごとに判定し、全操作で共通です。再送の扱いは次のとおりです。
-        - 初回が成功していれば、同じキーと同じ本文の再送には初回の応答をそのまま返します。
-        - 同じキーを別の操作や別の本文に使うと 422（code は IDEMPOTENCY_KEY_REUSED）です。
+        - 初回が成功していれば、同じキーと同じ要求の再送には初回の応答をそのまま返します。同じ要求とは、メソッドと実際のパスが同じで、本文と、その操作がこの仕様で宣言するパラメータ（パス・クエリ・ヘッダー）の値がすべて同じ要求です。宣言の無いクエリやヘッダーは比べません。
+        - 同じキーを別の要求に使うと 422（code は IDEMPOTENCY_KEY_REUSED）です。
         - 失敗した応答（4xx / 5xx）はキーを消費しません。本文を直して同じキーで再送すれば、新しく実行されます。
         - 初回の処理中に同じキーで再送すると 409（code は IDEMPOTENCY_KEY_IN_PROGRESS）です。時間をおいて再送してください。
         - キーは最初の要求を受け付けてから少なくとも 24 時間保持します。保持期間を過ぎて掃除された後の再送は、新しい実行として扱います。
@@ -3470,6 +3557,7 @@ components:
       schema:
         type: string
         format: uuid
+        maxLength: 36
         example: 0198a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a60
   securitySchemes:
     BffServiceAuth:
@@ -3519,7 +3607,7 @@ components:
       in: query
       name: ticket
       description: |
-        SSE 接続の認証に用いる不透明な stream ticket（ADR-0074 (query-ticket-stream-authentication)）。
+        SSE 接続の認証に用いる不透明な stream ticket（ADR-0078 (query-ticket-stream-authentication)）。
         EventSource はリクエストヘッダを設定できないため query に載せます。
         feature の認可を通った後に発行され、subject / destination / scope / expiry に束縛されます。
         発行から 5 分間は新しい接続に再利用でき、期限後・失効後の新規接続は 401 で拒否されます。
@@ -4081,7 +4169,7 @@ components:
         salesAmount:
           type: string
           pattern: ^\d+(\.\d+)?$
-          description: 集計期間内の売上金額（明細の単価 × 数量の総和、キャンセル済みの購入を除く）。 価格スケールの正確な decimal 文字列で、決済スケール（セント整数）へは丸めません （丸めは決済確定の 1 箇所のみ・ADR-0038）。順位はこの正確な値で決まります。
+          description: 集計期間内の売上金額（明細の単価 × 数量の総和、キャンセル済みの購入を除く）。 価格スケールの正確な decimal 文字列で、決済スケール（セント整数）へは丸めません （丸めは決済確定の 1 箇所のみ・ADR-0041）。順位はこの正確な値で決まります。
           example: '839.58'
     ProductQuantityRankingResponse:
       type: object
@@ -4127,7 +4215,7 @@ components:
         imagePath:
           type: string
           description: 格納されたオブジェクトのパス（オブジェクトキー）。
-          example: products/b1d4e0f2-3c5a-4b6d-8e7f-1a2b3c4d5e6f.png
+          example: products/019b7d3c-5a00-7b6d-8e7f-1a2b3c4d5e6f.png
     RequestPostV1ProductImages:
       $ref: '#/components/schemas/ProductImagePostRequest'
     RequestPostV1Products:
@@ -4747,8 +4835,9 @@ components:
         issues:
           type: array
           description: |
-            この明細の再評価結果。空配列なら現時点で購入可能です。
-            subtotalAmount の合算対象になるのは、この配列が空の明細だけです。
+            この明細の再評価結果。空配列なら問題は見つかっていません。
+            priceIncreased と priceDecreased は価格が変わったことの知らせで、購入を妨げません。
+            この 2 つ以外が 1 つでも立った明細は、今は購入できず、subtotalAmount にも入りません。
           items:
             $ref: '#/components/schemas/CartItemIssue'
         availableQuantity:
@@ -4761,7 +4850,7 @@ components:
           example: 1
     CartResponse:
       description: |
-        カートのレスポンススキーマ。カート参照・投入・削除の各操作で共有します。
+        カートのレスポンススキーマ。カート参照・投入の各操作で共有します。
         カートは在庫を押さえず、確定単価も持ちません。買うつもりの控えであって、
         売り越しの禁止も請求額の確定も購入成立時の関心です。
       type: object
@@ -4788,8 +4877,9 @@ components:
           type: integer
           format: int64
           description: |
-            小計。issues が空の明細（現時点で購入可能なもの）だけを単価×数量で合算した参考値で、
+            小計。いま購入できる明細だけを単価×数量で合算した参考値で、
             USD セント単位の整数です。請求額ではありません。
+            issues が空の明細と、issues が priceIncreased か priceDecreased だけの明細が入ります。
             合算は decimal のまま行い、最後に一度だけ最小単位へ丸めます。
             合算対象が 1 件も無い場合は 0 です。
           example: 3998
@@ -4826,8 +4916,7 @@ components:
           enum:
             - ok
             - degraded
-            - unhealthy
-          description: サーバーのレディネス状態
+          description: サーバーのレディネス状態です。ok はデータベースも任意の依存も応答している状態、 degraded はデータベースは応答しているが、任意の依存が 1 つ以上落ちている状態です。
           example: ok
         applicationTime:
           type: string
@@ -4837,7 +4926,7 @@ components:
         dbRespondedAt:
           type: string
           format: date-time
-          description: データベースが最後に正常に応答した日時
+          description: 今回の確認にデータベースが応答した日時
           example: '2024-06-01T12:00:00Z'
         dbLatencyMs:
           type: integer
@@ -5035,7 +5124,9 @@ components:
         total:
           type: integer
           format: int64
-          description: 全件数
+          description: |
+            条件に一致する全件数の目安です。一覧とは別に数えるため、その間にデータが変わると、
+            同じ応答の一覧と合わないことがあります（一覧に項目があっても 0 になり得ます）。
           example: 100
         limit:
           type: integer
@@ -5384,9 +5475,9 @@ components:
       properties:
         imagePath:
           type: string
-          description: 画像パス。画像アップロード（POST /v1/products/images）で得たパスを渡します。 アップロード API が採番したキーだけを受け付けるよう形式を固定しています。未参照オブジェクトの回収（product-image-gc）は、この値がストレージのキーと完全一致することを前提に孤児を判定するためです。UUID を小文字に限るのは、categoryId / statusId と違いこの値が UUID として解釈されず文字列のまま突き合わされるためで、大文字表記を許すと同じキーを指しながら一致せず、生きている画像を孤児と誤判定します。
+          description: 画像パス。画像アップロード（POST /v1/products/images）で得たパスを渡します。 アップロード API が採番したキーだけを受け付けるよう形式を固定しています。未参照オブジェクトの回収（product-image-gc）は、この値がストレージのキーと完全一致することを前提に孤児を判定するためです。UUID を小文字に限るのは、categoryId / statusId と違いこの値が UUID として解釈されず文字列のまま突き合わされるためで、大文字表記を許すと同じキーを指しながら一致せず、生きている画像を孤児と誤判定します。 新しく紐付けられるのは、アップロードから 23 時間以内のパスだけです。過ぎている場合は 422 を返すので、画像をアップロードし直してください。時刻はパスに含まれる UUIDv7 から読むため、UUIDv7 でないパスも 422 です。更新で、その商品に既に付いているパスを送る場合は、この制限を受けません。
           pattern: ^products/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(png|jpg|webp)$
-          example: products/b1d4e0f2-3c5a-4b6d-8e7f-1a2b3c4d5e6f.png
+          example: products/019b7d3c-5a00-7b6d-8e7f-1a2b3c4d5e6f.png
         displaySort:
           type: integer
           format: int32
@@ -5541,7 +5632,7 @@ components:
         images:
           type: array
           nullable: true
-          description: 商品画像。送ると集合ごと置き換えます（差分更新ではありません）。null を指定すると画像を全て取り除きます。 置き換え後の枚数は 1 商品あたり 20 枚までです。 同じ商品の中で displaySort が重複する場合は業務不変条件違反として 422 を返します。 置き換えで外れた画像は、猶予期間の経過後に未参照オブジェクトの回収（product-image-gc）が ストレージから削除します。
+          description: 商品画像。送ると集合ごと置き換えます（差分更新ではありません）。null を指定すると画像を全て取り除きます。 置き換え後の枚数は 1 商品あたり 20 枚までです。 同じ商品の中で displaySort が重複する場合は業務不変条件違反として 422 を返します。 置き換えで外れ、どの商品からも参照されなくなった画像は、アップロードから猶予期間（既定 24 時間）を過ぎていれば、 未参照オブジェクトの回収（product-image-gc）の対象になります。猶予期間は、外した時からは数えません。
           maxItems: 20
           items:
             $ref: '#/components/schemas/ProductImageInput'
@@ -5578,8 +5669,9 @@ components:
       type: object
       description: |
         商品廃番の実行結果。何が起きたかを件数で返します。
-        affectedCartCount と affectedUserCount は一致しません。カートは所有者が確定していなくても持てるため、
+        affectedCartCount と affectedUserCount は一致するとは限りません。カートは所有者が確定していなくても持てるため、
         ゲストのカートは影響を受けますがクーポンの受給者にはなりません。退会済みユーザーも対象外です。
+        期限切れのカートは、どちらにも数えません。
       required:
         - discontinuedAt
         - affectedCartCount
@@ -5594,12 +5686,12 @@ components:
         affectedCartCount:
           type: integer
           format: int64
-          description: この実行で影響を受けたカートの件数。所有者が確定していないゲストのカートも含みます。 明細は取り除かれず、以降の取得で discontinued の issue が立ちます。
+          description: この実行で影響を受けたカートの件数。ゲストのカートも含み、期限切れのカートは含みません。 明細は取り除かれず、以降の取得で discontinued の issue が立ちます。
           example: 12
         affectedUserCount:
           type: integer
           format: int64
-          description: この実行でクーポンの受給対象になった確定済みユーザーの数。ゲストのカートと退会済みユーザーは 含みません。そのため affectedCartCount 以下になります。
+          description: この実行でクーポンの受給対象になった確定済みユーザーの数。ゲストのカート、退会済みユーザー、 期限切れのカートの所有者は含みません。そのため affectedCartCount 以下になります。
           example: 9
         issuedCouponCount:
           type: integer
@@ -5612,8 +5704,8 @@ components:
         商品を廃番にしたときの影響の見積もり。押す前に規模を見せるための読み取りです。
         **行をロックしないため、返した瞬間から古くなります。** 実行時の件数がこれと一致する保証はなく、
         実際に何が起きたかは実行の応答が返します。
-        affectedCartCount と affectedUserCount が一致しないのは実行時と同じ理由で、ゲストのカートは
-        影響を受けますがクーポンの受給者にはならないためです。
+        affectedCartCount と affectedUserCount が一致するとは限らないのは実行時と同じ理由で、ゲストのカートは
+        影響を受けますがクーポンの受給者にはならないためです。期限切れのカートは、どちらにも数えません。
       required:
         - affectedCartCount
         - affectedUserCount
@@ -5622,12 +5714,12 @@ components:
         affectedCartCount:
           type: integer
           format: int64
-          description: この商品の明細を持つカートの件数。所有者が確定していないゲストのカートも含みます。
+          description: この商品の明細を持つカートの件数。ゲストのカートも含み、期限切れのカートは含みません。
           example: 12
         affectedUserCount:
           type: integer
           format: int64
-          description: クーポンの受給対象になる確定済みユーザーの数。ゲストのカートと退会済みユーザーは含みません。 そのため affectedCartCount 以下になります。
+          description: クーポンの受給対象になる確定済みユーザーの数。ゲストのカート、退会済みユーザー、期限切れのカートの所有者は含みません。 そのため affectedCartCount 以下になります。
           example: 9
         inProgressPurchaseCount:
           type: integer
@@ -5749,7 +5841,7 @@ components:
       type: object
       description: |
         購入作成リクエスト。明細（商品IDと数量）の配列を受け取ります。
-        明細は 1 件以上必須で、同一 productId の重複は許可しません（いずれも 422）。
+        明細は 1 件以上 50 件以下で、同一 productId の重複は許可しません（いずれも 422）。
         クーポンを 1 枚まで適用できます。併用はできません。
       additionalProperties: false
       required:
@@ -5758,8 +5850,8 @@ components:
         details:
           type: array
           description: |
-            購入明細の配列。1 件以上必須で、同一 productId の重複は不可です。
-            空配列・重複はドメインで検証し 422 を返します（スキーマでは制約せず単一の検証責務に集約）。
+            購入明細の配列。1 件以上 50 件以下で、同一 productId の重複は不可です。
+            空配列・上限の超過・重複はドメインで検証し 422 を返します（スキーマでは制約せず単一の検証責務に集約）。
           items:
             $ref: '#/components/schemas/PurchaseDetailInput'
         couponId:
@@ -6119,8 +6211,9 @@ components:
       description: |
         いまのカートに対して使えるクーポンの一覧。
 
-        **ロックを取らないため、返した値は返した瞬間から古くなります。** 確定までの間にカートの中身や
-        クーポンの状態が変われば、確定時の値引き額は変わり得ます。値引きが 0 になる確定は 422 で拒みます。
+        **ロックを取らないため、返した値は返した瞬間から古くなります。** 確定時の値引き額は、
+        購入の要求で送られた明細と、その時点の商品の価格・クーポンの状態から計算し直すため、この一覧と
+        違う額になり得ます。値引きが 0 になる確定は 422 で拒みます。
 
         母集団は保有一覧（`GET /v1/users/me/coupons`）と異なります。使用済み・失効済みと、
         いまのカートでは値引きが 0 になるクーポンは並びません。
@@ -6153,7 +6246,7 @@ components:
         value:
           type: string
           pattern: ^\d+(\.\d+)?$
-          description: 種別における値。定額なら差し引く金額、定率なら対象額に掛ける率を、 正確な十進量を保つ decimal 文字列で表します（例 `"0.15"` は 15% 引き）。 定額の金額は商品の price と同じ USD のドル建てで（例 `"5.00"` は 5 ドル引き）、 USD セント単位の整数で表す maxAmount や minPurchaseAmount とは桁が違います。 定額で引く額は対象額が上限です。セント未満の桁も受け付けますが、値引き額を求める時点で セント未満は切り捨てられます（四捨五入ではありません）。 ドメインの検証に落ちる値（定率で 0 以下または 1 超など）は 422 を返します。 JSON number は IEEE754 double として復元され精度を失うため、文字列で表現します。
+          description: 種別における値。定額なら差し引く金額、定率なら対象額に掛ける率を、 正確な十進量を保つ decimal 文字列で表します（例 `"0.15"` は 15% 引き）。 定額の金額は商品の price と同じ USD のドル建てで（例 `"5.00"` は 5 ドル引き）、 USD セント単位の整数で表す maxAmount や minPurchaseAmount とは桁が違います。 定額で引く額は対象額が上限です。セント未満の桁も受け付けますが、値引き額を求める時点で セント未満は切り捨てられます（四捨五入ではありません）。 定額は 0.01 以上である必要があります（それ未満は値引き額が必ず 0 になるため）。 ドメインの検証に落ちる値（定額で 0.01 未満、定率で 0 以下または 1 超など）は 422 を返します。 JSON number は IEEE754 double として復元され精度を失うため、文字列で表現します。
           example: '0.15'
         maxAmount:
           type: integer
@@ -6246,7 +6339,7 @@ components:
         expiresAt:
           type: string
           format: date-time
-          description: 発行するクーポンの有効期限。販促の終了日を名指しする操作なので、日数ではなく絶対時刻で 受け取ります。現在時刻以前を指定した場合は、発行した瞬間に失効するクーポンになるため 422 を返します。
+          description: 発行するクーポンの有効期限。販促の終了日を名指しする操作なので、日数ではなく絶対時刻で 受け取ります。現在時刻以前を指定した場合は、発行した瞬間に失効するクーポンになるため 422 を返します。 受給者が 0 人のときは 1 枚も発行しないため、期限を検証せず 200 を返します。
           example: '2026-12-31T14:59:59Z'
     CouponBulkIssueResponse:
       type: object
@@ -6383,7 +6476,9 @@ components:
         total:
           type: integer
           format: int32
-          description: キャンペーンの総件数
+          description: |
+            キャンペーンの総件数の目安です。一覧を読んだ後に数えるため、その間にキャンペーンが増えると、
+            同じ応答の一覧と合わないことがあります。
           example: 12
     CampaignsPostRequest:
       type: object
@@ -6493,9 +6588,13 @@ components:
           example: '2026-09-01T12:34:56.789Z'
     InquiryListResponse:
       type: object
-      description: 運営向け一覧 1 ページ。更新日時の新しい順。
+      description: |
+        運営向け一覧 1 ページ。更新日時の新しい順。
+        streamCursor は items を読む前の更新フィードの現在位置で、items はこれより後の更新を含むことがある。
+        更新がまだ 1 件も無ければ "0"。
       required:
         - items
+        - streamCursor
       properties:
         items:
           type: array
@@ -6506,6 +6605,8 @@ components:
           nullable: true
           description: 次ページ取得用の不透明カーソル。次ページが無ければ null。
           example: MjAyNi0wOS0wMVQxMjozNDo1Ni43ODlaCjAxOThhMWIy
+        streamCursor:
+          $ref: '#/components/schemas/StreamCursor'
     InquiryMessage:
       type: object
       description: |
@@ -6555,7 +6656,7 @@ components:
       type: object
       description: |
         問い合わせの履歴 1 ページ。
-        streamCursor はこのページを読んだ時点の stream の現在位置で、messages はこれ以下の位置だけを含む。
+        streamCursor はメッセージを読む前の stream の現在位置で、messages はこれ以下の位置だけを含む。まだ 1 通も無ければ "0"。
         購読を始めるときにこの値を開始位置として渡せば、履歴の取得と購読の間の event を取りこぼさない。
       required:
         - messages
@@ -6579,11 +6680,7 @@ components:
           description: 次ページの開始位置。次ページが無ければ null。
           example: 20
         streamCursor:
-          type: integer
-          format: int64
-          minimum: 0
-          description: このページを読んだ時点の stream の現在位置。まだ 1 通も無ければ 0。
-          example: 12
+          $ref: '#/components/schemas/StreamCursor'
     InquiryMessagePostRequest:
       type: object
       description: 問い合わせへ追加する 1 通。
@@ -6639,6 +6736,18 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
+    InternalServerError500:
+      description: サーバーエラーが発生しました。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    ServiceUnavailable503:
+      description: サービスが一時的に利用できません。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
     BadRequest400:
       description: リクエストが不正です。
       content:
@@ -6657,20 +6766,8 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
-    InternalServerError500:
-      description: サーバーエラーが発生しました。
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/ErrorResponse'
-    ServiceUnavailable503:
-      description: サービスが一時的に利用できません。
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/ErrorResponse'
     PayloadTooLarge413:
-      description: ファイルサイズが大きすぎます。
+      description: リクエスト本文が大きすぎます。
       content:
         application/json:
           schema:

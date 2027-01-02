@@ -25,7 +25,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"flag"
 	"fmt"
@@ -40,13 +39,14 @@ import (
 
 	"go-boilerplate/pkg/xerrors"
 	"go-boilerplate/scripts/lib/ghfiles"
+	"go-boilerplate/scripts/lib/pinlock"
 	"go-boilerplate/scripts/lib/pinselection"
 	"go-boilerplate/scripts/lib/yamlblock"
 )
 
 const (
 	lockFile        = "docker/images-pin.toml"
-	filePerm        = 0o644
+	filePerm        = 0o600
 	inspectTimeout  = 60 * time.Second
 	hoursPerDay     = 24
 	createdTimeCols = 3 // "2006-01-02 15:04:05.000 +0000 UTC" を最初の 3 フィールドで再構成
@@ -104,10 +104,6 @@ var (
 	errDigestUnparsable = xerrors.New("Digest 行を解析できません")
 	// errCreatedUnparsable は、inspect 出力から image config の created を解析できなかった場合のエラー。
 	errCreatedUnparsable = xerrors.New("created を解析できません")
-	// errLockInvalidLine は、lockfile に代入として解釈できない行があった場合のエラー。
-	errLockInvalidLine = xerrors.New("lockfile に解釈できない行があります")
-	// errLockDuplicateKey は、lockfile に同一キーが複数回現れた場合のエラー。
-	errLockDuplicateKey = xerrors.New("lockfile にキーの重複があります")
 	// errLockMissingImage は、参照されている image が lockfile に登録されていない場合のエラー。
 	errLockMissingImage = xerrors.New("lockfile に未登録の base image があります")
 	// errNoReferences は、走査したファイルに固定対象の image 参照が 1 つも無かった場合のエラー。
@@ -416,7 +412,7 @@ func resolveApproved(
 		return err
 	}
 	existing, err := readLock(filepath.Join(root, lockFile))
-	if !isIgnorableLockErr(err) {
+	if !pinlock.IsIgnorable(err) {
 		return xerrors.Wrap(err, "read lockfile")
 	}
 
@@ -771,41 +767,9 @@ func writeLock(path string, lock map[string]string) error {
 	return os.WriteFile(path, []byte(b.String()), filePerm)
 }
 
-// isIgnorableLockErr は、lockfile 読み込みエラーのうち無視して続行してよいものを判定する。
-// nil（成功）と「ファイル不在」（初回 resolve）のみ true。それ以外（解釈できない行・キー重複・
-// 権限エラー等）は fail-close 対象。
-func isIgnorableLockErr(err error) bool {
-	return err == nil || xerrors.Is(err, os.ErrNotExist)
-}
-
-// readLock は lockfile を image:tag→digest として読む。空行とコメント行以外で代入として解釈
-// できない行、および既出キーの再定義はエラーにする。読み飛ばしや後勝ちの上書きは、そのエントリが
-// 「存在しない」あるいは「行順で決まる」状態を警告なく作り、lockfile が SSOT として機能しなくなる。
+// readLock は、lockfile を image:tag→digest として読む。
 func readLock(path string) (map[string]string, error) {
-	f, err := os.Open(path) //nolint:gosec // path is constructed from cwd + literal filename
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = f.Close() }()
-	lock := map[string]string{}
-	sc := bufio.NewScanner(f)
-	for lineNo := 1; sc.Scan(); lineNo++ {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		m := lockRe.FindStringSubmatch(line)
-		if m == nil {
-			return nil, xerrors.Wrap(errLockInvalidLine,
-				fmt.Sprintf("%d 行目: %q（make pin-images-resolve を実行するか該当行を削除してください）", lineNo, line))
-		}
-		if _, dup := lock[m[1]]; dup {
-			return nil, xerrors.Wrap(errLockDuplicateKey,
-				fmt.Sprintf("%d 行目: %q（make pin-images-resolve を実行するか重複行を削除してください）", lineNo, m[1]))
-		}
-		lock[m[1]] = m[2]
-	}
-	return lock, sc.Err()
+	return pinlock.Read(path, lockRe, "make pin-images-resolve")
 }
 
 func rel(root, p string) string {

@@ -42,7 +42,7 @@
 | 破ってはいけないルール（層の依存、生成コード、ドメイン制約、DTO 境界、トランザクション、エラー、コメント） | `docs/rules.md` |
 | 変更の実施手順（API / DB / ビジネスロジックのフロー、関連コードの見つけ方） | `docs/development-flow.md` |
 | テスト規約（構成、命名、`require`/`assert`、モック、カバレッジ例外） | `docs/testing-conventions.md`（DoD は `docs/rules.md`） |
-| 技術選定の根拠（ファイルごとの ADR: onion / OpenAPI-first / sqlc / echo / fx / worker / o11y） | `docs/adr/`（索引: `docs/adr/README.md`）。ADR は「何を決め、何を却下したか」を記録します。個別ケースの判断基準は `docs/design/` に在ることがあります |
+| 技術選定の根拠（ファイルごとの ADR: onion / OpenAPI-first / GORM Gen / echo / fx / worker / o11y） | `docs/adr/`（索引: `docs/adr/README.md`）。ADR は「何を決め、何を却下したか」を記録します。個別ケースの判断基準は `docs/design/` に在ることがあります |
 | 層ごと / パッケージごとの詳細 | `internal/**/README.md`、`pkg/**/README.md` |
 | 横断的関心とサブシステム設計 —— 個別ケースの判断基準（データアクセスの配置、認証、セキュリティ方針、非同期サブシステム、…） | `docs/design/README.md` —— 索引を開いてください。ここに挙げた例は目録ではありません |
 | なぜ AI 支援が標準経路なのか、エージェント環境の統制がどう判定・再評価・撤去されるか | ADR-0007 / ADR-0008 と、その解釈である `docs/design/agent-environment.md` |
@@ -224,7 +224,7 @@ AI エージェントは、明示的な指示が無い限り、以下のディ�
 
 - `internal/`
 - `pkg/`
-- `database/`（`database/dml/**`。`database/migrations/**` は新規ファイルのみ。既存のマイグレーションを編集しないこと）
+- `database/`（`database/migrations/**` は新規ファイルのみ。既存のマイグレーションを編集しないこと）
 - `openapi/`
 
 ユーザーが明示的に要求しない限り、他のトップレベルディレクトリ（例: `cmd/`、`docker/`、
@@ -257,7 +257,7 @@ AI エージェントは、明示的な指示が無い限り、以下のディ�
   引き続き統べます（「X に触れる前に確認する」といった手順を守ってください）。
 - **スキル実行中でもハード保護されるもの:**
   - `AGENTS.md`
-  - 生成ファイル: `**/*.gen.go`、`*.sql.go`、`*_mock.go`、`**/openapi.gen.yaml`
+  - 生成ファイル: `**/*.gen.go`、`*_mock.go`、`**/openapi.gen.yaml`
   - `docs/` 配下の生成物: `docs/openapi/**`、`docs/coverage/**`、`docs/db-schema/**`、`docs/godoc/**`、`docs/portal/docs.json`、`docs/portal/guides/**`
   - `.claude/settings.json` の `permissions.deny` 配下のもの
 - `docs/` 配下の正典 Markdown（`architecture.md`、`rules.md`、`decisions.md`、
@@ -269,7 +269,6 @@ AI エージェントは、明示的な指示が無い限り、以下のディ�
 ## 生成ファイルを編集しないこと
 
 - `**/*.gen.go`
-- `**/*.sql.go`
 - `*_mock.go`
 - `**/openapi.gen.yaml`
 - `docs/` 配下の生成物: `docs/openapi/**`、`docs/coverage/**`、`docs/db-schema/**`、`docs/godoc/**`、`docs/portal/docs.json`、`docs/portal/guides/**`
@@ -377,7 +376,7 @@ URLs" 参照）。commit / compare / blob / release の URL はクロスリフ�
 コード生成:
 
 - `make gen-api` —— OpenAPI 仕様から API コードを生成（oapi-codegen + mock）
-- `make gen-query` —— SQL ファイルから SQL クエリコードを生成（sqlc）
+- `make gen-query` —— マイグレーションから DAO を生成（GORM Gen）。スキーマのダンプとスキーマのページも作る
 - `make gen` —— 上記とドキュメントを一括（`gen-api` → `gen-query` → `gen-docs`）
 - `make tidy-lib` —— 依存を変更したあとの `go mod tidy` + `go mod vendor`
 
@@ -390,7 +389,7 @@ URLs" 参照）。commit / compare / blob / release の URL はクロスリフ�
 - `make go-test` —— カバレッジ付きで全テストを実行
 - `make go-lint-fast` + `make go-test-arch` —— 手元の答えが要るときに使う軽い対。他ファイルへ波及する
   ものだけを見る。DB 不要で、分ではなく秒。どちらもゲートではない —— 可否は `make go-lint` / `make go-test` と CI が
-  決める（ADR-0088）
+  決める（ADR-0092）
 - `make md-lint` / `make md-fix` —— Markdown の Lint / 自動修正
 - `make sql-lint` / `make sql-fix` —— SQL の Lint / 自動修正
 

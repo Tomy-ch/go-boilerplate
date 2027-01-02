@@ -11,7 +11,7 @@
 監査対象は**すべての**宣言元である。読まれないツールは永久に更新されないためである。
 
 - `mise.toml` と `mise.tool.toml` の `[tools]` — ホスト / 共用の宣言と、`tool` プロファイル（Docker tool-runner と CI）の宣言。どちらも mise の設定であり、同じ key をそれぞれに宣言できる。
-- `python/*.in` — PyPI のツール。解決結果は `python/*.txt` にハッシュ付きで固定される（[ADR-0084 (mise-ssot-drift-gate)](../../../docs/adr/0084-mise-ssot-drift-gate.ja.md)）。こちらの bump は 2 ファイルの変更になる（pin を書き換えてから `make py-lock`）。
+- `python/*.in` — PyPI のツール。解決結果は `python/*.txt` にハッシュ付きで固定される（[ADR-0088 (mise-ssot-drift-gate)](../../../docs/adr/0088-mise-ssot-drift-gate.ja.md)）。こちらの bump は 2 ファイルの変更になる（pin を書き換えてから `make py-lock`）。
 
 ## 使用タイミング
 
@@ -53,7 +53,7 @@
 以下は引き続き保護対象（スキル実行中でも変更不可）。
 
 - `AGENTS.md` / `CLAUDE.md`
-- 生成ファイル（`**/*.gen.go`, `*.sql.go`, `*_mock.go`, `**/openapi.gen.yaml`, `docs/` の生成物）
+- 生成ファイル（`**/*.gen.go`, `*_mock.go`, `**/openapi.gen.yaml`, `docs/` の生成物）
 - バージョン bump と無関係な全てのファイル
 
 ## 実行ステップ
@@ -79,7 +79,7 @@
 - **stable な最新バージョン**（`-rc` / `-beta` / `-alpha` / `-pre` / `-dev` 等の pre-release タグは除外）
 - **公開日時**（ISO 8601）
 
-`go` / `node` / `python` の言語ランタイムは [ADR-0095](../../../docs/adr/0095-malicious-package-detection-via-cooldown.ja.md) により**公開 cooldown の対象外**であり、経過日数を理由に `pending` へ分類しない。それでも公開日と互換性リスクは記録する（ランタイムは別途、LTS を待つ方針で管理される）。免除されるのはバージョン値だけであり、ランタイム bump が動かす Docker base image の digest は引き続き `images-pin` のゲートを受ける（ステップ 8）。
+`go` / `node` / `python` の言語ランタイムは [ADR-0099](../../../docs/adr/0099-malicious-package-detection-via-cooldown.ja.md) により**公開 cooldown の対象外**であり、経過日数を理由に `pending` へ分類しない。それでも公開日と互換性リスクは記録する（ランタイムは別途、LTS を待つ方針で管理される）。免除されるのはバージョン値だけであり、ランタイム bump が動かす Docker base image の digest は引き続き `images-pin` のゲートを受ける（ステップ 8）。
 
 GitHub Releases 系は `gh api` を優先する（`GITHUB_TOKEN` 経由で認証され rate limit が緩和される）。それ以外のエンドポイントは `curl -fsSL` で取得する。
 
@@ -105,7 +105,7 @@ GitHub Releases 系は `gh api` を優先する（`GITHUB_TOKEN` 経由で認証
 
 ✅ 更新候補（公開から 7 日以上経過 / supply-chain quarantine 通過）:
   - golangci-lint: 2.12.2 → 2.13.0 （公開 2026-05-18, 17 日前）
-  - sqlc（mise.tool.toml）: 1.31.1 → 1.32.0 （公開 2026-04-29, 36 日前）
+  - gofumpt（mise.tool.toml）: 0.11.0 → 0.12.0 （公開 2026-04-29, 36 日前）
 
 ⚠️ supply-chain quarantine（公開から 7 日未満、通知のみ）:
   - air: 1.65.3 → 1.66.0 （公開 2026-06-02, 2 日前）
@@ -148,7 +148,7 @@ backend、ツールキー、候補バージョン、**宣言元のファイル�
 - 承認された宣言元のファイル（`mise.toml` または `mise.tool.toml`）内の該当行を特定する。同じ key がもう一方にも宣言されていても、承認が名指ししたファイルだけを変える
 - バージョンリテラルだけを置換する。key（`aqua:owner/repo` / `go:path/to/module` / 短い名前）と、もとが `v` prefix を使っていた場合はその慣習を保持する
 - key の並び順を変えない、無関係な key を触らない、`[settings]` table も触らない
-- **pin が最新より前で止まっている理由を書き残さない。見かけたら消す。** 上流の最新版とその齢を名指しするメモは、[ADR-0095](../../../docs/adr/0095-malicious-package-detection-via-cooldown.ja.md) が述べ `tool-cooldown` が機械で強制している方針の再掲であり、添えた 2 つの事実はどちらも腐る。齢は翌日に、名指しした最新は次の上流リリースで嘘になる。同じ問いには `make tool-cooldown-outdated` が毎回腐らずに答える。しかも上流の最新だけでなく、この repo の窓を満たす最新まで答える。残るのは版に依存しない制約 — なぜその backend を選んだか、下限とそれを要求しているもの — で、そちらは残す
+- **pin が最新より前で止まっている理由を書き残さない。見かけたら消す。** 上流の最新版とその齢を名指しするメモは、[ADR-0099](../../../docs/adr/0099-malicious-package-detection-via-cooldown.ja.md) が述べ `tool-cooldown` が機械で強制している方針の再掲であり、添えた 2 つの事実はどちらも腐る。齢は翌日に、名指しした最新は次の上流リリースで嘘になる。同じ問いには `make tool-cooldown-outdated` が毎回腐らずに答える。しかも上流の最新だけでなく、この repo の窓を満たす最新まで答える。残るのは版に依存しない制約 — なぜその backend を選んだか、下限とそれを要求しているもの — で、そちらは残す
 
 全承認分の置換を memory 上で計算したあと、影響を受ける mise ファイルをそれぞれ **1 回だけ書き出す**（ファイルごとに atomic single-pass）。
 

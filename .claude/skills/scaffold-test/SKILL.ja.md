@@ -16,7 +16,7 @@
 - **HTTP 境界の統合テスト**（`internal/integration/` 配下）→ `scaffold-integration-test` を使う。本スキルは同一パッケージ内ユニットテスト専用。
 - 既存テストファイル全体の書き直し → 手で編集する。
 - 実装コードの生成 → 本スキルは test ファイルしか書かない。
-- 生成ファイル (`*.gen.go` / `*_mock.go` / `*.sql.go`) に対するテスト。
+- 生成ファイル (`*.gen.go` / `*_mock.go`) に対するテスト。
 
 ## 読む / 書く
 
@@ -48,7 +48,7 @@
 **触らない**:
 
 - 対象ソースファイル本体（`<subject>.go`）。
-- 生成成果物（`**/*.gen.go` / `*_mock.go` / `*.sql.go`）。
+- 生成成果物（`**/*.gen.go` / `*_mock.go`）。
 - `*/mock/` 配下（読むだけ）。
 - 他パッケージの test ファイル。
 
@@ -203,7 +203,7 @@ func Test<Subject>(t *testing.T) {
 - **意味的品質バー（`docs/testing-conventions.md` section 10）を満たす。** 生成する各ケースはその分岐*固有*の outcome を assert すること — エラー分岐は固有 sentinel を `require.ErrorIs`、成功 / 状態変更分岐は結果の値 / フィールド、境界は両側 — 分岐が実行されたことだけを示す空虚な `require.NoError` / `assert.NotNil` のみの本体にしない。 §10 のアンチパターン（弱いアサーション、ケース名の過剰約束、内部結合の脆さ、過剰モック、時刻リテラル漏れ、冗長コメント）を一切出力しない。 これは `test-review` がレビューする節と同一 — リストを本スキルに再掲せず runtime で読む。
 - **テストヘルパ**は package 内既存のもの（例: `newValidUser(t)`）を再利用。 未定義かつ同じ fixture を 3 回以上繰り返すならば、test ファイル末尾に `t.Helper()` 付きの unexported ヘルパを生成。
 - **`uuid.NewTestFromSalt(t, "<salt>")`** がテスト内で deterministic な UUID を取得する canonical 手段（`pkg/uuid`）。
-- **`ptr.To(...)` / `ptr.Copy(...)`** は nullable ポインタフィールドで利用（domain README の "Handling time and ID" / "Invariants" 節 参照）。
+- **`new(...)` / `ptr.Copy(...)`** は nullable ポインタフィールドで利用（domain README の "Handling time and ID" / "Invariants" 節 参照）。
 - **mock セットアップ**: 対象が DI 注入インタフェースを使う場合、対応する `mock.NewMock<Interface>(t)` を生成し、 `.EXPECT().<Method>(...).Return(...)` を対象の呼び出し順序通りに並べる。
 - **import**: 同一 package の sibling test と同じ構成に揃える。未使用 import は入れない。
 
@@ -257,7 +257,7 @@ chain モードでは以下をスキップ:
 - ❌ table-driven `for` ループ（禁止 — 常にケース毎の逐次 `t.Run` sibling で書く）。
 - ❌ 手書き mock（`<package>/mock/*_mock.go` を使う）。
 - ❌ subject ソースファイルの編集。
-- ❌ 生成物の編集（`*.gen.go` / `*_mock.go` / `*.sql.go`）。
+- ❌ 生成物の編集（`*.gen.go` / `*_mock.go`）。
 - ❌ `assert.ErrorIs` / `assert.NoError`（testifylint `require-error`）。
 - ❌ コメント付き `-race` 理由なしでの `t.Parallel()` 省略。
 - ❌ サブケースでの `t.Run` 省略。

@@ -46,7 +46,7 @@ type DiscontinueImpactView struct {
 
 // DiscontinueProduct は、admin が商品を廃番にし、何が起きたかを件数で返します。
 // 非公開化・進行中購入の判定・代替クーポンの一括発行を 1 トランザクションで行います。
-// 分岐の判別根拠は ADR-0034 (commandservice-atomicity-criterion) の Worked instances、
+// 分岐の判別根拠は ADR-0036 (commandservice-atomicity-criterion) の Worked instances、
 // ロック順序と再実行時の規律は docs/spec/usecase/product.md の Workflow — DiscontinueProduct を参照。
 func (u *usecase) DiscontinueProduct(
 	ctx context.Context,
@@ -148,7 +148,7 @@ func (u *usecase) GetDiscontinueImpact(
 		return DiscontinueImpactView{}, err
 	}
 
-	impact, err := u.discontinueImpactQuery.EstimateDiscontinueImpact(ctx, id)
+	impact, err := u.discontinueImpactQuery.EstimateDiscontinueImpact(ctx, id, u.clock.Now())
 	if err != nil {
 		return DiscontinueImpactView{}, err
 	}

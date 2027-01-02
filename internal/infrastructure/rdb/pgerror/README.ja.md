@@ -27,7 +27,7 @@ pgerror は **DB driver が返すエラーをアプリケーション共通エ�
 
 - PostgreSQL SQLSTATE を `apperror` へ変換
 - DB 接続不可エラーの判定
-- `pgx.ErrNoRows` を `NotFound` へ変換
+- pgx・`database/sql`・GORM の「行がない」エラーを `NotFound` へ変換
 - Infrastructure → Usecase 間のエラー仕様を統一
 
 これにより **DB 実装依存のエラー判定をアプリケーションコードから分離**できます。
@@ -49,7 +49,7 @@ flowchart TB
 
 この関数は **Infrastructure 層から Usecase 層へ返すエラーの唯一の正規化ポイント**として使用することが推奨されます。
 
-影響行数を返す書き込み系クエリ（sqlc `:execrows`）には `NormalizeExecResult` を使います。これは `NormalizeError` をエラーに適用したうえで、**影響行数 0 を `apperror.ErrNotFound` として扱い**、存在しない行への `UPDATE` / `DELETE` がサイレント成功せずに NotFound で失敗するようにします。この「0 件判定」は各 repository に inline せず、`NormalizeError` と同じここに集約し、全書き込み経路で共有します。
+影響行数 0 が対象の不在を意味する書き込みでは、その `RowsAffected` を `NormalizeExecResult` へ渡します。これは `NormalizeError` をエラーに適用したうえで、**影響行数 0 を `apperror.ErrNotFound` として扱い**、存在しない行への `UPDATE` / `DELETE` がサイレント成功せずに NotFound で失敗するようにします。この「0 件判定」は各 repository に inline せず、`NormalizeError` と同じここに集約し、全書き込み経路で共有します。
 
 ```go
 func NormalizeExecResult(affected int64, err error) error
@@ -74,23 +74,28 @@ func NormalizeReconstructError(err error) error
 |22001|string too long|InvalidArgument|
 |22021|符号化できない文字（`text` 引数の NUL バイト等）|InvalidArgument|
 |22P02|invalid text representation|InvalidArgument|
-|42501|insufficient privilege|PermissionDenied|
+|42501|insufficient privilege（アプリケーションが接続に使うロールの権限不足）|Internal|
 |40001|serialization failure|Unavailable|
 |40P01|deadlock detected|Unavailable|
 |55P03|lock not available（`lock_timeout` 失効）|Unavailable|
 |57014|query canceled|Unavailable|
+|57P01|admin shutdown|Unavailable|
+|57P02|crash shutdown|Unavailable|
+|57P03|cannot connect now（起動中または停止中）|Unavailable|
+|53300|too many connections|Unavailable|
 
 これらに該当しない PostgreSQL エラーは `Internal` エラーへ変換されます。
 
 ## 特別処理
 
-### pgx.ErrNoRows
+### 行がない
 
-`pgx.ErrNoRows` は PostgreSQL SQLSTATE ではないため特別扱いされます。
+`pgx.ErrNoRows`・`sql.ErrNoRows`・`gorm.ErrRecordNotFound` は PostgreSQL SQLSTATE ではないため特別扱いされます。
+`IsNoRows` も、同じ 3 つに一致します。
 
 ```mermaid
 flowchart TB
-    NoRows["pgx.ErrNoRows"] --> NotFound["NotFound"]
+    NoRows["pgx.ErrNoRows / sql.ErrNoRows / gorm.ErrRecordNotFound"] --> NotFound["NotFound"]
 ```
 
 これにより Repository 層は
@@ -100,6 +105,9 @@ return NormalizeError(err)
 ```
 
 のみで `NotFound` エラーを扱えます。
+
+GORM でこのエラーを返すのは `Take`・`First`・`Last` だけです。`Find` と `Scan` は行が無くても成功するので、1 行を読むときは `Take` を
+使ってください。
 
 ## 接続不可エラー判定
 
@@ -112,8 +120,10 @@ func IsUnavailable(err error) bool
 以下のエラーが接続不可として扱われます。
 
 - context.DeadlineExceeded
+- driver.ErrBadConn（`database/sql/driver`: その接続はもう使えない）
 - net.Error（タイムアウト・接続拒否・DNS 失敗など）
-- PostgreSQL SQLSTATE 08XXX（接続例外）
+- io.ErrUnexpectedEOF / pgconn.ErrConnClosed（接続が閉じた）
+- PostgreSQL SQLSTATE 08XXX（接続例外）・57P01・57P02・57P03・53300
 
 なお context.Canceled（クライアントのキャンセル/切断）は接続不可ではなく、クライアント起因エラー（`apperror.ErrCanceled`、HTTP 499 Client Closed Request）として分類されます。
 
@@ -140,16 +150,44 @@ func IsLockNotAvailable(err error) bool // 55P03 lock_not_available（lock_timeo
 
 ## エラーラッピング
 
-`NormalizeError` は `apperror` の sentinel と元の DB エラーを `xerrors.Join` で結合し、元のエラーを chain に保持します。
+`NormalizeError` は `apperror` の sentinel と `SafeError(err)` を `xerrors.Join` で結合します。元のエラーには `xerrors.Is` / `xerrors.As` で届きますが、その文は表示されません。
 
 これにより `xerrors.Is` は
 
 - アプリケーションエラー種別（例: `apperror.ErrConflict`）
-- 元の DB エラー（例: 下層の `pgconn.PgError` / `pgx.ErrNoRows`）
+- 元の DB エラー（例: 下層の `pgconn.PgError` / `pgx.ErrNoRows` / `gorm.ErrRecordNotFound`）
 
 の両方に一致します。
 
 （`NormalizeExecResult` の 0 件ケースは例外で、結合すべき下層の DB エラーが無いため `xerrors.Wrap(apperror.ErrNotFound, ...)` を使います。）
+
+## エラーの文
+
+DB のエラーの説明には、SQL に渡した値が入ることがあります。`SafeError` は、どの環境でも、決まった項目だけで文を組み直し、判定は元のエラーに委ねます。
+
+```go
+func SafeError(err error) error
+```
+
+|失敗|文|
+|---|---|
+|PostgreSQL のエラー|深刻度、SQLSTATE、表・列・型・制約の名前、SQL の中の位置|
+|引数の変換|何番目の引数か|
+|列の読み取り|何番目の列か|
+|接続|接続先と原因をそのまま。接続中にサーバーが返した説明も含む|
+|行なし、取り消し、期限切れ、閉じた接続、終わったトランザクション、引数の数の誤り、GORM の条件なしの更新・削除、GORM の無いフィールド|そのエラーの固定の文。切れた接続が取り消しや期限切れと重なったときは、取り消し・期限切れの文|
+|そのほかの通信の失敗|失敗の種類|
+|それ以外|`database driver error` と型の名前|
+
+値を文に出さないための決まり:
+
+- DB のエラーは、`apperror` の sentinel を付ける前に `NormalizeError` へ渡すこと。`NormalizeError` は分類済みのエラーをそのまま返すため、先に分類を付けた生の DB エラーは、元の文のまま残ります。
+- DB の関数は、自分で起こすエラーの名前の欄（`TABLE` / `COLUMN` / `DATATYPE` / `CONSTRAINT`）に値を入れないこと。この名前は表示されます。
+- 接続中に呼ばれる処理（`pgconn` の `AfterConnect` / `ValidateConnect`）で、引数つきの SQL を実行しないこと。その失敗は接続の失敗として扱われ、原因の文がそのまま表示されます。
+- `SafeError` が返すエラーに、`Unwrap`・`Cause`・独自の書式を足さないこと。
+
+driver のクエリトレーサーもエラーを `SafeError` に通すため、span とクエリログも同じ決まりに従います。トランザクションマネージャがログに残す
+エラーと、結果の分からない `COMMIT` に付ける原因も同じです。
 
 ## 必要度
 
@@ -173,7 +211,7 @@ func IsLockNotAvailable(err error) bool // 55P03 lock_not_available（lock_timeo
 
 - DB エラー仕様をテストから隠蔽
 - CI でのエラーハンドリング安定化
-- sqlc / repository テストの可読性向上
+- repository テストの可読性向上
 
 ## 注意点
 

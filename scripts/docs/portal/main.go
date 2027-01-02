@@ -84,7 +84,7 @@ func (t tool) read(name string) ([]byte, error) {
 }
 
 func (t tool) write(name string, body []byte) error {
-	if err := os.WriteFile(t.path(name), body, filePerm); err != nil {
+	if err := os.WriteFile(t.path(name), body, filePerm); err != nil { //nolint:gosec // Pages が配るファイルなので、誰でも読める権限が要る
 		return xerrors.Wrap(err, "write "+name)
 	}
 

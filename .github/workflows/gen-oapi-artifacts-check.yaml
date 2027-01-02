@@ -16,6 +16,10 @@ on:
       - 'mise.toml'
       - 'mise.tool.toml'
       - 'docs/openapi/index.html'
+      - 'scripts/workflow/gen-diff-report/**'
+      - 'pkg/exec/**'
+      - 'pkg/xerrors/**'
+      - 'go.mod'
   workflow_dispatch:
 
 permissions:
@@ -65,7 +69,6 @@ jobs:
             dl.google.com
             go.dev
             golang.org
-            downloads.sqlc.dev
             nodejs.org
             registry.npmjs.org
             get.pnpm.io
@@ -78,15 +81,24 @@ jobs:
             api.npmjs.org
             api.osv.dev
             npm.jsr.io
+            endevco.github.io
 
       # fetch-depth: 0 so the PR's base and head commits are present locally. The default
       # shallow checkout fetches only the merge commit, so the `git diff` that classifies the
       # cause below cannot resolve either parent.
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_COMMITTER_EMAIL: ci@example.invalid
         with:
           fetch-depth: 0
           persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+          cache: true
 
       - name: Setup mise and required tools
         uses: ./.github/actions/setup-mise
@@ -109,104 +121,26 @@ jobs:
           files="$(git diff --cached --name-only)"
           if [ -n "$files" ]; then
             echo "has_diff=true" >> "$GITHUB_OUTPUT"
-            printf "%s\n" "$files" > /tmp/changed_files.txt
           else
             echo "has_diff=false" >> "$GITHUB_OUTPUT"
-            : > /tmp/changed_files.txt
           fi
 
-      # Classify the PR so the report can name the actual cause:
-      #   - source_modified:   a hand-written spec under openapi/ changed, so a forgotten
-      #                        `make gen-api` is likely
-      #   - artifact_modified: the generated output was edited directly, which is a rule violation
-      #   - neither:           generator-side drift (non-deterministic output / dependency update)
-      #                        is more likely
-      # `openapi/openapi.gen.yaml` is generated output, so it is excluded from the source set even
-      # though it lives under `openapi/`.
-      - name: Detect source modifications in this PR
-        id: source_mod
-        if: github.event_name == 'pull_request' && steps.gen_diff.outputs.has_diff == 'true'
-        shell: bash
+      # Keep this step non-blocking. The staged file list alone decides the verdict.
+      - name: Build PR comment body
+        id: comment
+        continue-on-error: true
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          LABEL: OpenAPI generated output
+          SOURCE_NAME: the hand-written spec under `openapi/`
+          COMMAND: make gen-bundle-oapi && make gen-api-docs
+          SOURCE: '^openapi/'
+          GENERATED: '^(openapi/openapi\.gen\.yaml|docs/openapi/index\.html)$'
+          GENERATOR: '^(redocly\.yaml|mise(\.tool)?\.toml|makefile)$|^\.makefiles/.+\.mk$|^\.github/(actions/setup-mise/|workflows/gen-oapi-artifacts-check\.yaml$)'
         run: |
-          set -euo pipefail
-          base_sha="${BASE_SHA-}"
-          head_sha="${HEAD_SHA-}"
-          # Surface a diff failure rather than degrading to an empty file list, which would
-          # silently misreport every cause below as generator-side drift.
-          if ! changed="$(git diff --name-only "$base_sha" "$head_sha")"; then
-            echo "::warning::failed to diff ${base_sha}..${head_sha}; cause classification skipped"
-            changed=""
-          fi
-          if grep -E '^openapi/' <<< "$changed" | grep -vE '^openapi/openapi\.gen\.yaml$' > /dev/null; then
-            echo "source_modified=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "source_modified=false" >> "$GITHUB_OUTPUT"
-          fi
-          if grep -qE '^openapi/openapi\.gen\.yaml$|^docs/openapi/index\.html$' <<< "$changed"; then
-            echo "artifact_modified=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "artifact_modified=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Build PR comment body
-        id: comment
-        if: github.event_name == 'pull_request'
-        shell: bash
-        env:
-          HAS_DIFF: ${{ steps.gen_diff.outputs.has_diff }}
-          SOURCE_MODIFIED: ${{ steps.source_mod.outputs.source_modified }}
-          ARTIFACT_MODIFIED: ${{ steps.source_mod.outputs.artifact_modified }}
-        run: |
-          set -euo pipefail
-          out=/tmp/gen-oapi-comment.md
-          if [ "${HAS_DIFF-}" != "true" ]; then
-            echo "title=## ✅ No differences in OpenAPI generated output were detected" >> "$GITHUB_OUTPUT"
-            echo "No differences in OpenAPI generated output were detected." > "$out"
-            exit 0
-          fi
-          # Disable SC2016: `make ...` in the notification message is shown literally (must not expand)
-          # shellcheck disable=SC2016
-          if [ "${SOURCE_MODIFIED-}" = "true" ]; then
-            echo "title=## 🧾 Differences in OpenAPI generated output have been detected" >> "$GITHUB_OUTPUT"
-            printf '%s\n' "Run \`make gen-bundle-oapi && make gen-api-docs\` locally and commit the changes." > "$out"
-          elif [ "${ARTIFACT_MODIFIED-}" = "true" ]; then
-            echo "title=## ✋ OpenAPI generated output was edited directly" >> "$GITHUB_OUTPUT"
-            printf '%s\n' "This PR changes OpenAPI generated output without changing any hand-written spec under \`openapi/\`. Generated files must not be hand-edited (see \`AGENTS.md\`). Discard the edit, run \`make gen-bundle-oapi && make gen-api-docs\` so the output comes from the generator, and commit that instead." > "$out"
-          else
-            echo "title=## ⚠️ Drift in OpenAPI generated output detected (openapi/ unchanged)" >> "$GITHUB_OUTPUT"
-            printf '%s\n' "This PR does not modify anything under \`openapi/\`, so this may be generator-side drift (non-deterministic output, dependency version differences, stale generated artifacts on the base, etc.). Run \`make gen-bundle-oapi && make gen-api-docs\` locally and commit, or update the base via \`auto-generate-docs\` and then rebase / merge." > "$out"
-          fi
-          # fence_for mirrors upsert-pr-comment's fenceFor: this call passes the body through untouched, so it sizes its own fence. See README.md § PR comment fencing.
-          # `-a`: without it a single NUL byte makes grep report a binary match and print nothing,
-          # collapsing the fence back to three backticks.
-          fence_for() {
-            local longest len
-            longest="$({ grep -a -o '`\{1,\}' "$1" || true; } | awk '{ if (length($0) > n) n = length($0) } END { print n + 0 }')"
-            len=$(( longest + 1 ))
-            if [ "$len" -lt 3 ]; then len=3; fi
-            printf '%*s' "$len" '' | tr ' ' '\140'
-          }
-
-          # The list is fenced, never put in an inline span: a path may carry a backtick. See README.md § PR comment fencing.
-          list=/tmp/gen-oapi-filelist.txt
-          # Trimmed before the fence is sized, so the action's length cap cannot cut an already-fenced
-          # body (README.md § PR comment fencing). A backtick run never spans a `/`, so a path bounds
-          # the fence at 256 and it cannot crowd out the 45000 default.
-          list_limit=40000
-          head -c "$list_limit" /tmp/changed_files.txt > "$list"
-          if [ "$(wc -c < /tmp/changed_files.txt)" -gt "$list_limit" ]; then
-            printf '\n... (file list truncated)\n' >> "$list"
-          fi
-          fence="$(fence_for "$list")"
-          {
-            echo ""
-            echo "${fence}text"
-            cat "$list"
-            echo "${fence}"
-          } >> "$out"
+          go run ./scripts/workflow/gen-diff-report -out /tmp/gen-oapi-comment.md
+          cat /tmp/gen-oapi-comment.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Comment generated artifacts result on PR
         if: always() && github.event_name == 'pull_request'

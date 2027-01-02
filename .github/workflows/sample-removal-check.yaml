@@ -3,34 +3,17 @@ run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', 
 
 on:
   workflow_dispatch:
-  # Mirrors scripts/setup/remove-sample-api/manifest.go, plus what the rebuild reads.
+  # A change to the sample itself does not start this check. The next release note does.
   pull_request:
     paths:
+      - '.github/release/**'
       - '.github/workflows/sample-removal-check.yaml'
-      - 'scripts/app/app-boot-check/**'
-      - '.github/actions/setup-mise/action.yaml'
-      - '.github/actions/setup-postgres/action.yaml'
-      - 'cmd/**.go'
-      - 'internal/**'
-      - 'pkg/**.go'
-      - '*.go'
-      - 'database/**'
-      - 'docker-compose.yaml'
-      - 'docker/tools/Dockerfile'
-      - 'docker/database/sql/004-init-extensions-test-db.sql'
-      - 'openapi/**'
-      - 'docs/**'
-      - 'scripts/**'
-      - '.makefiles/**'
-      - 'makefile'
-      - 'go.mod'
-      - 'go.sum'
-      - 'sqlc.yaml'
+      - 'scripts/setup/**'
+      - '.makefiles/github/operation/setup-repository.mk'
+      - '.makefiles/setup/tools.mk'
       - 'mise.toml'
       - 'mise.tool.toml'
-      - 'env/.env'
-      - 'env/.env.ci'
-      - '.github/settings/checks.json'
+      - '.github/actions/setup-mise/**'
 
 permissions:
   contents: read
@@ -48,8 +31,6 @@ jobs:
     env:
       ENV: ci
       DB: test
-      DB_USER: postgres
-      DB_PASSWORD: postgres-password
       PORT: 8080
     services:
       database:
@@ -123,7 +104,6 @@ jobs:
             dl.google.com
             go.dev
             golang.org
-            downloads.sqlc.dev
             nodejs.org
             registry.npmjs.org
             get.pnpm.io
@@ -136,6 +116,7 @@ jobs:
             api.npmjs.org
             api.osv.dev
             npm.jsr.io
+            endevco.github.io
             docker.io
             index.docker.io
             registry-1.docker.io
@@ -148,11 +129,14 @@ jobs:
             ghcr.io
             pkg-containers.githubusercontent.com
             dl-cdn.alpinelinux.org
+            cdn.alpinelinux.org
             deb.debian.org
             security.debian.org
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_COMMITTER_EMAIL: ci@example.invalid
         with:
           persist-credentials: false
 
@@ -160,7 +144,8 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
-          cache: true
+          # Why a manual run goes without it: README.md, Cache safety.
+          cache: ${{ github.event_name == 'pull_request' }}
 
       - name: Setup mise and required tools
         uses: ./.github/actions/setup-mise
@@ -176,35 +161,52 @@ jobs:
         with:
           container_id: ${{ job.services.database.id }}
           db: ${{ env.DB }}
-          user: ${{ env.DB_USER }}
-          password: ${{ env.DB_PASSWORD }}
-          init_sql: docker/database/sql/004-init-extensions-test-db.sql
+          user: postgres
+          password: postgres-password
+          init_sql: docker/database/sql/lib/prepare-database.sql
 
       # setup-localize:begin
       - name: Localize the repository
         env:
           MODULE: example-api
           REPOSITORY: example-org/example-api
-          APP_NAME: example-api
+          APP_NAME: example-app
           OPENAPI_TITLE: Example API
-          COPILOT_TITLE: Example API
+          COPILOT_TITLE: Example Copilot Instructions
           COPYRIGHT_HOLDER: Example Org
           COPYRIGHT_YEAR: "2026"
           CODE_OWNERS: "@example-org/tech-leads"
         run: |
           bash scripts/setup/verify-setup/localize-ci.sh
-          make gen-sqlc
           make setup-verify
       # setup-localize:end
 
       - name: Materialize ci env for embedding
         run: make materialize-env
 
+      # A separate database: the migrations that build these tables are gone once the sample is removed.
+      - name: Verify the DAO regenerates after the localization
+        shell: bash
+        env:
+          CONTAINER_ID: ${{ job.services.database.id }}
+        run: |
+          set -euo pipefail
+          docker exec "$CONTAINER_ID" createdb -U postgres -O app_owner -T "$DB" localized
+          make db-migrate-ci-up DB=localized
+          dao=internal/infrastructure/rdb/dao/gen
+          cp -R "$dao" "$RUNNER_TEMP/dao-localized"
+          find "$dao" -name '*.gen.go' -delete
+          for _ in 1 2; do
+            DB_NAME=localized make gen-dao-ci
+            diff -r "$RUNNER_TEMP/dao-localized" "$dao"
+          done
+
       - name: Record the pre-removal Git baseline
         run: |
           git add -A
           git -c user.name='Sample Removal Check' -c user.email='sample-removal@users.noreply.github.com' \
             -c core.hooksPath=/dev/null commit --allow-empty --no-gpg-sign -m 'CI: Record the pre-removal tree'
+          test "$(git log -1 --format=%ce)" = 'sample-removal@users.noreply.github.com'
           status=$(git status --porcelain)
           test -z "$status"
 
@@ -214,9 +216,7 @@ jobs:
       # 撤去の直後に再生成し、残ったサンプル API を古い埋め込み仕様が隠すのを防ぐ。
 
       # `gen-query` is deliberately not included: it dumps the schema of a live DB, which this
-      # job only builds further down. Nothing reads its artifacts (`models.gen.go`,
-      # `*.gen.sql.go`) from a test, and the code that did is deleted with the sample, so
-      # `go build` covers the same ground.
+      # job only builds further down. The DAO is regenerated and compared there.
       - name: Regenerate from the shrunken spec
         run: make gen-bundle-oapi gen-go-code
 
@@ -239,13 +239,34 @@ jobs:
       - name: Verify the remaining checks still match their declaration
         run: make pr-checks-check
 
+      # `migration-check` rejects a gap or a duplicate in a project that starts from this tree.
+      - name: Verify the kept migrations are numbered without gaps
+        run: make check-migration-up-version check-migration-down-version check-migration-up-gap check-migration-down-gap
+
       - name: Migrate & seed core-only schema
         run: |
-          go run ./cmd/ migrate-up --database "${DB}"
-          go run ./cmd/ db-seed --database "${DB}"
+          make db-migrate-ci-up DB="${DB}"
+          make db-seed-ci DB="${DB}"
+
+      - name: Verify the DAO regenerates without the sample
+        shell: bash
+        run: |
+          set -euo pipefail
+          test ! -e internal/infrastructure/rdb/dao/gen/app
+          dao=internal/infrastructure/rdb/dao/gen
+          cp -R "$dao" "$RUNNER_TEMP/dao-removed"
+          find "$dao" -name '*.gen.go' -delete
+          for _ in 1 2; do
+            make gen-dao-ci
+            diff -r "$RUNNER_TEMP/dao-removed" "$dao"
+          done
 
       - name: Verify build
         run: go build ./...
+
+      # The mocks have been regenerated by now, so the tests this step loads compile.
+      - name: Verify how the DAO is used without the sample
+        run: make go-dao-typecheck-ci
 
       - name: Boot the sample-free server
         run: go run ./scripts/app/app-boot-check
@@ -256,9 +277,10 @@ jobs:
       - name: Verify tests
         run: make go-test
 
-      # `make go-test` leaves `scripts/` out, so the setup tools that stay are tested here.
-      - name: Verify the remaining setup tools
-        run: go test ./scripts/setup/...
+      # `make go-test` leaves `scripts/` out, so the setup tools and the DAO check are tested here. The DAO check has its own samples,
+      # which show that it still finds violations when no product code uses the DAO.
+      - name: Verify the remaining setup tools and the DAO check
+        run: go test ./scripts/setup/... ./scripts/lint/dao-typecheck/...
 
       - name: Verify sample removal (exact deletion + no dangling refs)
         run: go run ./scripts/setup/verify-sample-removal
@@ -282,3 +304,21 @@ jobs:
             fi
           done
           echo "verification tool self-destruct: OK"
+
+      - name: Check whether goaws crashed
+        if: failure()
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GOAWS_CONTAINER: ${{ job.services.goaws.id }}
+        run: |
+          set +e
+          timeout -k 5 30 docker logs "${GOAWS_CONTAINER}" 2>&1 | grep -a '^fatal error: concurrent map' | cat > /dev/null
+          codes=("${PIPESTATUS[@]}")
+          if [ "${codes[1]}" -eq 0 ]; then
+            echo "::error title=goaws crashed::The SNS / SQS emulator stopped on its own data race, which can fail this job whatever the change was. See .github/workflows/README.md, Notes."
+          elif [ "${codes[0]}" -ne 0 ] || [ "${codes[1]}" -ne 1 ]; then
+            echo "The goaws log could not be read, so whether goaws crashed is unknown."
+          else
+            echo "The goaws log shows no data race crash."
+          fi

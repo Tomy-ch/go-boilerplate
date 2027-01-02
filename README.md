@@ -1,11 +1,11 @@
 # go-boilerplate
 
-![Go Version](https://img.shields.io/github/go-mod/go-version/Tomy-ch/go-boilerplate)
-![License](https://img.shields.io/github/license/Tomy-ch/go-boilerplate)
+![Go Version](https://img.shields.io/github/go-mod/go-version/CompBaseline/go-boilerplate)
+![License](https://img.shields.io/github/license/CompBaseline/go-boilerplate)
 
 A backend base project built with **Golang × Echo × OpenAPI × PostgreSQL × Onion Architecture**.
 
-It integrates widely used OSS — `uber/fx` (DI), `sqlc` (type-safe SQL), `golang-migrate`
+It integrates widely used OSS — `uber/fx` (DI), GORM Gen (typed queries), `golang-migrate`
 (migrations), `oapi-codegen` (OpenAPI codegen) and OpenTelemetry — into a **contract-driven,
 type-safe, layered backend** with production-grade concerns (background processing,
 reliability, observability) already wired.
@@ -80,7 +80,7 @@ Docker bind-mount performance all depend on POSIX shells and Linux paths).
 Starting from a clean machine (mise not yet installed):
 
 ```bash
-git clone https://github.com/Tomy-ch/go-boilerplate.git
+git clone https://github.com/CompBaseline/go-boilerplate.git
 cd go-boilerplate
 
 # 1. Install mise (https://mise.jdx.dev/getting-started.html), then activate it in your
@@ -94,9 +94,11 @@ make install-tools
 make activate-tools
 
 # 3. Start locally (API + PostgreSQL + otel-lgtm) and initialize the DBs.
+make vendor-sync
+make infra-up
+make db-init
 make serve
 make tools
-make db-init
 ```
 
 `make serve` starts the API on <http://localhost:8080> and Grafana on <http://localhost:3000>.
@@ -160,7 +162,7 @@ a pull request.
 
 | Step | Command | Notes |
 | --- | --- | --- |
-| Generate | `make gen` | OpenAPI → server code / mocks, SQL → type-safe Go, then the docs. Generated files are never hand-edited; CI regenerates and fails on a diff. |
+| Generate | `make gen` | OpenAPI → server code / mocks, migrated schema → models and DAO, then the docs. Generated files are never hand-edited; CI regenerates and fails on a diff. |
 | Auto-fix | `make go-fix` | Go formatting and lint auto-fix. `make md-fix` / `make sql-fix` for Markdown and SQL. |
 | Static analysis | `make go-lint` | golangci-lint, including the depguard rules that make the layer boundaries a build error. |
 | Test | `make go-test` | Go tests with coverage. Run `make db-init` first — the suite expects a DB that is migrated **and** seeded. |
@@ -168,8 +170,8 @@ a pull request.
 What is checked mechanically, so review does not have to:
 
 - **Layer boundaries** — depguard rejects a forbidden import, and `internal/architest` asserts the structural rules as ordinary tests
-- **Contract-first** — the OpenAPI document and the SQL files are the inputs; CI fails when a committed generated artifact differs from what regeneration produces
-- **Commit hygiene** — lefthook stops only what is too late to fix after a push (commit messages, secrets, unpinned actions, jobs without an egress limit); every other check runs in CI ([ADR-0089](docs/adr/0089-local-hooks-irreversible-only.md))
+- **Contract-first** — the OpenAPI document and the SQL migrations are the inputs; CI fails when a committed generated artifact differs from what regeneration produces
+- **Commit hygiene** — lefthook stops only what is too late to fix after a push (commit messages, secrets, unpinned actions, jobs without an egress limit); every other check runs in CI ([ADR-0093](docs/adr/0093-local-hooks-irreversible-only.md))
 
 Conventions: [docs/development-flow.md](docs/development-flow.md) ·
 [docs/testing-conventions.md](docs/testing-conventions.md) ·
@@ -249,7 +251,7 @@ and live there.
 The read and write sides are asymmetric on purpose, which is why only one of them has an arrow
 into the domain: `QueryService` returns DTOs and never touches a domain type, whereas
 `CommandService` receives the decided aggregate. The discriminator between all three is in
-[ADR-0032 (lightweight-cqrs)](docs/adr/0032-lightweight-cqrs.md).
+[ADR-0034 (lightweight-cqrs)](docs/adr/0034-lightweight-cqrs.md).
 
 Boundaries are enforced in CI (`golangci-lint` depguard), not just documented. Full detail:
 [docs/architecture.md](docs/architecture.md) and [docs/rules.md](docs/rules.md).
@@ -291,7 +293,7 @@ The source of truth lives close to the code. Start here and follow the link that
 ### Contracts, data & tooling
 
 - [openapi/README.md](openapi/README.md) — API contracts (OpenAPI-first)
-- [database/README.md](database/README.md) — migrations & SQL (sqlc)
+- [database/README.md](database/README.md) — migrations, seed data, operational SQL & schema dump
 - [storage/README.md](storage/README.md) — object-storage seed content (directory layout = key layout)
 - [env/README.md](env/README.md) — environment variables (embedded per-environment)
 - [.makefiles/README.md](.makefiles/README.md) — every `make` target
@@ -309,7 +311,7 @@ The top level is split by **what a directory is answerable for**, not by file ty
 - `internal/` — the application, laid out by onion layer. Its own README states the layers and their dependency direction
 - `pkg/` — utilities that do not know this application exists, so they stay framework-agnostic and reusable
 - `openapi/` — the API contract, written before the code that serves it
-- `database/` — migrations and the SQL that code generation reads
+- `database/` — migrations, seed data, operational SQL, and the schema dump
 - `storage/` — objects seeded into the bucket; the directory layout is the key layout
 - `env/` — per-environment variables, embedded into the binary
 - `docker/` — one image or service per directory
@@ -336,7 +338,7 @@ it is an upstream image the compose file pins, configured by `docker/mock-auth-s
 | Object Storage | S3-compatible (AWS SDK v2; Garage for local) |
 | Message Queue | SQS-compatible (AWS SDK v2; ElasticMQ for local) |
 | Authentication | JWT / JWKS verification (golang-jwt, go-jose) |
-| Query | sqlc |
+| Query | GORM Gen (typed DAO) |
 | Migration | golang-migrate |
 | Logging | zap (+ OpenTelemetry via otelzap) |
 | Observability | OpenTelemetry (OTLP) / Prometheus |

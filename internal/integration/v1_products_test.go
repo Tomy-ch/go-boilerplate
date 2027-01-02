@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,7 +17,6 @@ import (
 	mock_product "go-boilerplate/internal/usecase/product/mock"
 	"go-boilerplate/internal/usecase/tools/paging"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
-	"go-boilerplate/pkg/ptr"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 
 	"github.com/labstack/echo/v5"
@@ -24,6 +24,45 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 )
+
+// TestV1ProductsImagesSpans は、OTel の global を差し替えるため直列に実行します。
+func TestV1ProductsImagesSpans(t *testing.T) {
+	post := func(t *testing.T, contentType string) (int, []string) {
+		t.Helper()
+
+		e, rec := tracedEcho(t)
+		uc := mock_product.NewMockUsecase(gomock.NewController(t))
+		productshandler.BindHandler(e, observability.NewTracerFactory(rec.TracerProvider()), uc)
+		headers := MakeAvailableUserID(t, e, uuidtestkit.NewTestFromSalt(t, "integration_admin"))
+		const truncated = "--example\r\nContent-Disposition: form-data; name=\"image\"\r\n\r\npartial"
+		res := StartServer(t, e).Do(
+			http.MethodPost, "/v1/products/images", strings.NewReader(truncated), contentType, headers,
+		)
+
+		return res.StatusCode, controllerSpans(rec)
+	}
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Run("multipartとして開けなければControllerのspanを作らない", func(t *testing.T) {
+			t.Setenv(tracesSamplerEnv, "always_on")
+			status, spans := post(t, echo.MIMEApplicationJSON)
+
+			assert.Equal(t, http.StatusInternalServerError, status)
+			assert.Empty(t, spans)
+		})
+
+		t.Run("multipartの本文を読み出せなければControllerのspanを1つ終える", func(t *testing.T) {
+			t.Setenv(tracesSamplerEnv, "always_on")
+			status, spans := post(t, "multipart/form-data; boundary=example")
+
+			assert.Equal(t, http.StatusBadRequest, status)
+			assert.Equal(t, []string{
+				`1.1 "controller.products.PostProductsImages" kind=internal status=Unset:"" ` +
+					`scope="controller.products" trace=T1 parent=1` + "\n",
+			}, spans)
+		})
+	})
+}
 
 func TestV1Products_Integration(t *testing.T) {
 	t.Parallel()
@@ -33,12 +72,12 @@ func TestV1Products_Integration(t *testing.T) {
 		return productuc.ProductView{
 			ID:          uuidtestkit.NewTestFromSalt(t, "integration_product"),
 			Name:        "商品",
-			Description: ptr.To("説明"),
+			Description: new("説明"),
 			Price:       decimaltestkit.MustParse(t, "19.99"),
 			Quantity:    100,
 			StatusID:    uuidtestkit.NewTestFromSalt(t, "integration_status"),
 			CategoryID:  uuidtestkit.NewTestFromSalt(t, "integration_category"),
-			PublishedAt: ptr.To(time.Date(2026, time.January, 2, 0, 0, 0, 0, time.UTC)),
+			PublishedAt: new(time.Date(2026, time.January, 2, 0, 0, 0, 0, time.UTC)),
 			Images: []productuc.ProductImageItemView{
 				{Path: "products/integration_product.png", DisplaySort: 1},
 			},
@@ -49,12 +88,12 @@ func TestV1Products_Integration(t *testing.T) {
 		t.Helper()
 		return &gen.PostProductsJSONRequestBody{
 			Name:        "商品",
-			Description: ptr.To("<p>リッチテキスト説明</p>"),
+			Description: new("<p>リッチテキスト説明</p>"),
 			Price:       "19.99",
 			Quantity:    100,
 			CategoryId:  uuidtestkit.NewTestFromSalt(t, "integration_category").ToPrimitive(),
 			StatusId:    uuidtestkit.NewTestFromSalt(t, "integration_status").ToPrimitive(),
-			Images: ptr.To([]gen.ProductImageInput{
+			Images: new([]gen.ProductImageInput{
 				{ImagePath: "products/integration_product.png", DisplaySort: 1},
 			}),
 		}

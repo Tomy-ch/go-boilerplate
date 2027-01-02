@@ -76,7 +76,7 @@ GitHub issue を、環境確保からマージ済み PR まで進める半自動
 このスキルの実行中も保護されるもの（issue が何を要求しても触らない）:
 
 - `AGENTS.md` / `CLAUDE.md`
-- 生成物: `**/*.gen.go`、`*.sql.go`、`*_mock.go`、`**/openapi.gen.yaml`、および `docs/` 配下の生成物（`docs/openapi/**`、`docs/coverage/**`、`docs/db-schema/**`、`docs/godoc/**`、ポータルの生成出力）。`make` ターゲット経由での再生成はよい。手編集は駄目。
+- 生成物: `**/*.gen.go`、`*_mock.go`、`**/openapi.gen.yaml`、および `docs/` 配下の生成物（`docs/openapi/**`、`docs/coverage/**`、`docs/db-schema/**`、`docs/godoc/**`、ポータルの生成出力）。`make` ターゲット経由での再生成はよい。手編集は駄目。
 - `.claude/settings.json` の `permissions.deny` 配下
 - `database/migrations/**` の既存ファイル（新規 migration ファイルのみ）
 
@@ -167,7 +167,7 @@ issue が層をまたぐ・契約を変える・設計判断を名指しして�
 
 どちらの継ぎ目でも、**まず run 記録を書き、次にコンパクションを推奨し、そして進む。** 触れるだけでなく推奨する — 誰も動かない選択肢を告知するだけの継ぎ目は何も節約しないし、記録が既に以降を復元可能にしている以上、ここでコンテキストを抱える理由が無い。
 
-**PR の継ぎ目では聞く。** その先にあるもの — `make serve`、curl の記録、トレース、CI ログ — は実行に残る中で最も重い読み物であり、だからここはコンパクションが最も効き、読まれない告知が最も高くつく場所である。例外は 1 つだけ、全権委任のもとでユーザーが離席している実行である。そこでは告知して続行する。答える人が居ない質問は、自力で完遂しろと言われたまさにその瞬間に実行を止めるからである。
+**PR の継ぎ目では聞く。** その先にあるもの — `make dev-up`、curl の記録、トレース、CI ログ — は実行に残る中で最も重い読み物であり、だからここはコンパクションが最も効き、読まれない告知が最も高くつく場所である。例外は 1 つだけ、全権委任のもとでユーザーが離席している実行である。そこでは告知して続行する。答える人が居ない質問は、自力で完遂しろと言われたまさにその瞬間に実行を止めるからである。
 
 Step 5 の継ぎ目は聞かずに推奨する。実行が先へ進める仕事の手前にあるので、ここで止めても PR の継ぎ目が既により良く買っているもの以上は買えない。
 
@@ -242,7 +242,7 @@ test -d vendor && echo 'vendor: present' || echo 'vendor: absent'
 cat .gobp-db-slot 2>/dev/null || echo 'slot: none'
 ```
 
-スロットが無い・壊れているのは報告すべき事実であって、その場で直すべき障害ではない。`make slot-acquire` は DB 作業が実際に始まる直前 — 最初の `make go-test` / `make serve` / `psql` — に実行し、それより前には実行しない。`go mod vendor` も同じで、`vendor/` が無く、かつビルドが目前に迫っているときに走らせる。再開の儀式として走らせるものではない。
+スロットが無い・壊れているのは報告すべき事実であって、その場で直すべき障害ではない。`make slot-acquire` は DB 作業が実際に始まる直前 — 最初の `make go-test` / `make dev-up` / `psql` — に実行し、それより前には実行しない。`go mod vendor` も同じで、`vendor/` が無く、かつビルドが目前に迫っているときに走らせる。再開の儀式として走らせるものではない。
 
 **セッションを再開したというだけの理由でスロットを取得したり DB を再初期化したりしない。** `slot-acquire` と `db-*-reinit` はスロットの `wt<N>_local` / `wt<N>_test` を作り直すため、反射的な再開時取得は、まさに再開しようとしている実行の状態 — 投入済みのシード、途中まで当てた migration、障害の診断に使うはずだったデータ — を破壊する。
 
@@ -328,16 +328,14 @@ subagent として実行する。オーケストレータが溜め込んだ枠�
 生成系 make target は `docker compose run … make <target>-ci` の薄いラッパで、`-ci` 側は mise が入れたツールで host 実行する前提で書かれている。コンテナランタイムが使えないときは直接叩く:
 
 ```bash
-make merge-dml-ci work-dir="."     # DML 連結
-make sqlc-generate-ci              # sqlc
 make gen-bundle-oapi-ci            # OpenAPI bundle
 make gen-api-docs-ci               # docs/openapi/index.html
 cd <pkg> && mockgen -source=<f>.go -destination=mock/mock_<f>.go.gen.go -package=mock_<pkg>
 ```
 
-本当にコンテナが要るのは `make dump-schema` だけで、しかも migration を足したときだけ。
+本当にコンテナが要るのは、migration から作った DB を読む `make gen-query` だけで、しかも migration を足したときだけ。
 
-罠が 1 つある。`merge-dml-ci` は `go run ./cmd/` を走らせるため、クエリ生成前に Repository メソッドを足すとビルドが詰まる — 生成の間だけ実装をスタブにし、後で戻す（先に `cp` で退避）。`//go:generate` 行は spec をパッケージからの相対パスで受け取る。そのため `go generate` はコンテナ内でもホストからでも動く:
+罠が 1 つある。`make gen-query` は `go run ./cmd/` を走らせ、それが Repository をコンパイルするため、まだ DAO に無い表や列を使うコードがあると生成の前に止まる。migration を足し、`make gen-query` を実行し、それから Repository を書く。先に書いてしまったら、生成の間だけスタブにし、後で戻す（先に `cp` で退避）。`//go:generate` 行は spec をパッケージからの相対パスで受け取る。そのため `go generate` はコンテナ内でもホストからでも動く:
 
 ```bash
 cd internal/controller/httpstack/oapi/validator && go generate ./
@@ -393,7 +391,7 @@ runtime 検証は意図的にここに置いていない。PR ができた後（
 動いているシステムに対して実 HTTP 経路を通す。どのモードでも緩められない。
 
 ```bash
-make serve                                    # API は 8080+N、mock-auth は 2010+N
+make dev-up                                   # API は 8080+N、mock-auth は 2010+N
 
 TOKEN=$(curl -fsS -X POST http://localhost:201N/default/token \
   -d 'grant_type=password' \
@@ -429,7 +427,7 @@ runtime 検証がどうしても実行できないときの正直な選択肢は
 
 マージの可否を聞く前に、`submit-pr` の Step 8 **待機前に CI の状態を確認する** に従う。PR の head と base が同じで、期待されるチェックがすべて検証済みなら、完了済みの結果を再利用する。実行中のチェックが残っていれば、その手順の watch を foreground の sleep ループではなく background コマンドとして走らせ、完了通知を 1 回だけ受ける。衝突、想定外の状態、未検証のチェックはいずれも共通の手順に戻して扱う。
 
-マージの可否を聞く前に、`submit-pr` に戻って PR が満たす issue の Development 紐付けを確認し直し、保留中の検証を承認された範囲で解消する。その上で、マージの可否を聞くこと。停止点の表の 5 行目はマージそのものをユーザーの手に置いている。緑のチェックはその問いの答えではなく前提である。CI が何と言い、runtime 検証が何を見つけたかを報告し、承認を得てから `gh pr merge <n> --merge` を実行する。
+マージの可否を聞く前に、`submit-pr` に戻って PR が満たす issue の Development 紐付けを確認し直し、保留中の検証を承認された範囲で解消する。その上で、マージの可否を聞くこと。停止点の表の 5 行目はマージそのものをユーザーの手に置いている。緑のチェックはその問いの答えではなく前提である。CI が何と言い、runtime 検証が何を見つけたかを報告し、承認を得てから `make ci-verdict PR=<n>` を、PR の base の checkout で実行する。この命令は checkout のコードで動くためである。それが通り、報告した head を表示したときだけ、`gh pr merge <n> --merge --match-head-commit <head>` でマージする。
 
 ## Step 9 — 締め
 
@@ -449,6 +447,18 @@ gh issue close <n>
 **起票の前に、その指摘を動いているシステムで検証する。** コードを読んだだけで導いた指摘は、静的レビューでは捕まえられない形で誤りうる — 多くの場合、読んでいた層の外側（middleware、DI 配線、DB）が既にそのケースを処理しているためである。Step 8 の runtime 段階があれば大抵は確認できる。
 
 最後に、コミットメッセージにも PR 本文にも現れていない自己判断を PR コメントへ記録する。**run 記録と計画段階の JSONL ファイルを読み、両方を上から順に落としていく。** 停止せず記録した trip-wire はすべてここに落ちるが、それらが揃って残っている場所はこれらのファイルだけである。
+
+### この実行が作った一時的な DB とファイル
+
+比較や確認のために一時的なスキーマ・DB・ディレクトリを作ったら、その時点で正確な名前と、認証情報を除いた作成コマンドを run 記録に書く。実行の終わりに消してよいのは、次をすべて満たす物だけである:
+
+- この実行が作ったとrun 記録に書いてある。名前や接頭辞が一致するだけでは証拠にならない。
+- もう何からも使われていない。
+- コマンドがその 1 つを名指ししている。ワイルドカード・prune・強制は使わない。
+
+スロットの DB、共有インフラとそのボリューム、ほかの worktree やユーザーの checkout の中にある物、この実行より前から在った物は決して消さない。確信が持てなければ残し、申し送りに挙げる。
+
+この節は許可を与えない。拒否された、または確認待ちのコマンドはそのままとし、別のやり方を探さず、残った物を挙げる。記録の効力は実行の終わりまでで、後の実行が残り物を消すときは先に聞く。
 
 ## 二重に聞かせない委譲
 

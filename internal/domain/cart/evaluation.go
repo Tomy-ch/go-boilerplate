@@ -1,6 +1,8 @@
 package cart
 
 import (
+	"slices"
+
 	"go-boilerplate/internal/domain/lexicon/money"
 	"go-boilerplate/pkg/ptr"
 )
@@ -78,13 +80,10 @@ func (e Evaluation) Issues() []Issue {
 // AvailableQuantity は、IssueInsufficientStock のときの今買える上限を返します。それ以外は nil です。
 func (e Evaluation) AvailableQuantity() *int { return ptr.Copy(e.availableQuantity) }
 
-// hasNoIssue は、突き合わせで issue が 1 つも立たなかったかどうかを返します。
-// 「購入可能」は在籍に基づく別の判定を指す語なので用いません（docs/spec/glossary.md）。
-//
-// ゼロ値（issues == nil）は「まだ突き合わせていない」を表すため false を返します。nil の判定を
-// 落として len(e.issues) == 0 だけにしてはなりません（設計意図は docs/spec/domain/cart.md の
-// Value Objects の Evaluation）。
-func (e Evaluation) hasNoIssue() bool { return e.issues != nil && len(e.issues) == 0 }
+// BlocksPurchase は、購入を妨げる issue が立っている場合と、まだ突き合わせていないゼロ値の場合に true を返します。
+func (e Evaluation) BlocksPurchase() bool {
+	return e.issues == nil || slices.ContainsFunc(e.issues, Issue.blocksPurchase)
+}
 
 // Evaluate は、明細を商品の観測値と突き合わせて再評価結果を返します。
 // snapshot が nil の場合は商品を引けなかったことを表し、IssueNotFound だけが立ちます。
@@ -120,4 +119,13 @@ func (i CartItem) Evaluate(snapshot *ProductSnapshot) Evaluation {
 	}
 
 	return Evaluation{issues: issues, availableQuantity: availableQuantity}
+}
+
+func (i Issue) blocksPurchase() bool {
+	switch i {
+	case IssuePriceIncreased, IssuePriceDecreased:
+		return false
+	default:
+		return true
+	}
 }

@@ -170,7 +170,6 @@ Pointer manipulation utilities using generics.
 
 |Function|Description|
 |---|---|
-|`To[T]`|Create a pointer from a value|
 |`Copy[T]`|Copy a pointer (nil-safe)|
 |`Map[T,U]`|Apply a function to the pointed-to value, preserving nil|
 |`Deref[T]`|Dereference a pointer, returning a fallback when nil|
@@ -232,11 +231,12 @@ Generates UUIDv7 and supports database integration (`sql.Scanner` / `driver.Valu
 |`NewTestFromSalt`|Generate deterministic UUID for testing|
 |`String`|Return string representation|
 |`IsNil`|Check if zero value|
+|`Time`|Return the generation time carried by a UUIDv7 (reports `false` for anything else)|
 |`Equal`|Compare UUIDs|
 |`EqualPtr`|Compare against a `*UUID` (nil-safe)|
 |`Bytes`|Return the raw `[16]byte`|
 |`ToPtr`|Return a pointer to the value|
-|`ToPrimitive` / `FromPrimitive`|Convert to / from `github.com/google/uuid` (e.g. sqlc integration)|
+|`ToPrimitive` / `FromPrimitive`|Convert to / from `github.com/google/uuid` (e.g. at the OpenAPI boundary)|
 |`MarshalJSON` / `UnmarshalJSON`|JSON string wire representation (rejects a non-string value; `null` is a no-op)|
 |`Scan` / `Value`|DB integration interface implementation|
 

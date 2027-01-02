@@ -19,10 +19,88 @@
 | --- | --- | --- | --- |
 | **auth ミドルウェア**（`httpstack/oapi` + `oapi/auth`） | RS / controller | 保護ルートで `security:` を強制: `Bearer` 抽出→Authenticator→IdentityResolver を**リクエストの** context 下で実行、`Authn` を context へ、資格情報を拒否した場合は `401`、検証を遂行できなかった場合は分類に応じたステータス | 検証ロジック・業務ロジック |
 | **Authenticator**（`infrastructure/auth/jwt`） | RS / infrastructure | 署名（RS256 allowlist）+ claim（`iss`/`aud`/`exp`/`nbf`/`sub`）+ `typ=at+jwt` を検証、`kid` で鍵解決 | 鍵発行・identity・HTTP ポリシー |
-| **JWKS resolver**（`jwt/jwks.go`） | RS / infrastructure | 回復力のある `httpclient` 経由で JWK Set を取得、`kid → RSA 鍵` を TTL キャッシュ、miss 時に cooldown 下で再取得 | claim 検証 |
+| **JWKS resolver**（`jwt/jwks.go`） | RS / infrastructure | 回復力のある `httpclient` 経由で JWK Set を取得、`kid → RSA 鍵` を TTL キャッシュ、未知の `kid` では cooldown 下で再取得、不在が確定した `kid` の再取得を抑止（negative cache）、鍵ローテーションに耐える | claim 検証 |
 | **IdentityResolver**（`usecase/boundary/auth`） | RS / usecase 境界 | `(issuer, subject)` → 内部 `userID`、未知/削除は `401` | トークン検証 |
+| **IdentityRegistrar**（`usecase/boundary/auth`） | RS / usecase 境界 | resolver が後で読む `(issuer, subject)` → `userID` のリンクを作成、呼び出し元のトランザクションに参加、対が既にリンク済みなら `409` | 誰が登録してよいかの判断 |
 | **疑似 provider** | provider（dev） | access/id token 発行、JWKS + discovery 提供、Authorization Code Flow + PKCE | 本番利用。RS 自身のテストが決定的に駆動しなければならないもの |
 | **`AUTH_*` config** | config | issuer / audience / JWKS URL / アルゴリズム / clock-skew / cache-TTL | ロジック |
+
+<!-- sample-api:begin -->
+### 登録と本人の登録状態
+
+保護リソースは内部 identity を要求するため、最初の登録で行き詰まる。内部ユーザーをまだ持たない subject は
+`401` で拒否され、内部ユーザーを作る endpoint にも到達できない。`user_identities.user_id` は `users(id)` への
+遅延できない外部キーを持つので、ユーザーより先にリンクを用意しておくこともできない。
+
+例外はコードで推測せず、spec で宣言する。自分で内部ユーザーを作る route は、`BearerAuth` の代わりに
+security scheme `BearerAuthRegistration` を宣言する。ミドルウェアはトークンを同じように検証し、解決の段だけを
+省くので、`Authn` の `UserID` は未解決のまま残る。保護リソースの operation は、引き続き `BearerAuth` による
+解決を要求する。
+
+ここから 2 つのことが決まる:
+
+- **handler は `RequireUserID` を使えない** — 内部ユーザーがまだ存在しない。`Authn` から `Issuer()` と
+  `Subject()` を読んで usecase へ渡し、内部 ID は usecase が発行する。
+- **再登録を拒否するのは事前チェックではなくデータベースである。** usecase はユーザーと identity のリンクを
+  1 つのトランザクションで書くため、同じ subject で usecase まで届いた 2 回目の登録は、一意制約（`email` か
+  `(issuer, subject)`）に違反し、登録全体がロールバックされる。同じ `Idempotency-Key` での再試行は、保存済みの結果を
+  返すだけで、そこまで届かない。読んでから書くガードは冗長で、競合にも弱い。
+
+`BearerAuthRegistration` を使うのは `POST /v1/users` だけである。読み取り専用の
+`GET /v1/users/me/registration-status` は `BearerAuthRegistrationStatus` を宣言する。同じ JWT を検証し、検証済みの
+issuer と subject を登録状態の usecase の中で解決する。有効なユーザーには `registered`、identity が無い場合は
+`eligible`、soft-delete 済みのユーザーには `unavailable` を返す。
+無効な資格情報は 401、利用不可に分類される依存先の失敗は 503、想定外の検証・参照の失敗は 500 を返す。
+レスポンスは `Cache-Control: no-store` を付ける。返すのは、リクエスト時点での登録可否である。
+
+物理 purge は identity のリンクも消す。その subject は新しいユーザーとして再び登録でき、新しいアカウントに
+welcome クーポンを受け取る。行が残っている soft-delete 済みのユーザーは、引き続き `unavailable` である。
+BFF は業務ロールを要求する前に登録状態を確認し、subject が登録済みになってからロールを要求する。保護された
+API リクエストは、それぞれ自分で identity の解決と認可を行う。
+<!-- sample-api:end -->
+
+### BFF が所有するサインイン
+
+`POST /v1/sign-ins` は認証を開始し、`POST /v1/sign-ins/challenges` は現在の challenge に回答する。どちらの
+operation も、保護された TLS 接続を使う認証済みの BFF のためのものである。service authenticator が未設定なら、
+リクエストは handler の前で拒否される。provider を持たない handler は 503 を返す。
+
+ユーザーの資格情報の検証とアカウントの保護は provider が担う。リクエスト数の制限は、デプロイの edge が
+fleet 全体に対して適用する（[ADR-0115](../adr/0115-no-in-app-rate-limiter.ja.md)）。GBP は BFF の資格情報を検証し、
+adapter が設定されている場合は continuation のライフサイクルを所有し、provider の結果を正規化する。challenge は、
+認証済みの BFF とログイン試行に結び付いた 1 回限りの continuation を持つ。BFF はこの値をサーバー側に保持し、
+公開するのは入力の種類だけである。未知の challenge と、結果が確定しない上流の応答は、その試行を終わらせる。
+
+完了すると、BFF は検証済みの access token、その期限、トークンの issuer と subject を受け取る。業務ロールを
+取得する前に、アプリケーションの登録状態を確認する。フェデレーションは、既存のブラウザの redirect と callback を
+引き続き使う。
+
+単独で成り立つ契約では、代表的な challenge として、設定済みの認証アプリのコードを使う。continuation の期限切れや、
+結果が分からない上流の失敗の後は、BFF が新しい試行を始める。429 の後は、待ってから新しい試行を始める。遅れて
+届いた応答は、それが属する試行にだけ影響する。ケースは次のとおり。
+
+- 即時の完了
+- challenge の後の完了
+- 最初または繰り返しの challenge
+- 不正な形式の入力
+- 呼び出し元またはユーザーの拒否
+- 無効または使用済みの continuation
+- スロットリング
+- provider の停止または設定の欠落
+- 未対応の provider の結果
+- 内部の失敗
+
+opt-in のローカル adapter が配線されるのは、local としてビルドし、development モードで動かした API だけである。
+専用の HTTPS listener が 2 つのサインイン operation を提供し、HTTP listener は BFF の資格情報を拒否する。サービス
+JWT は、固定されたローカルの公開鍵・issuer・audience・呼び出し元を持ち、標準の access token の verifier とは別で
+ある。adapter は合成の資格情報を評価してから、既存の mock の token endpoint を呼ぶ。GBP は返された access token を
+通常の JWT authenticator で検証し、期待する外部 subject であることを確認してからサインインを完了する。
+
+GBP は provider を呼ぶ前に、BFF ごとの試行 ID を予約する。ID は少なくとも 24 時間、再起動をまたいで保持され、
+既存の冪等性の GC が消すまで残る。データベースに保存するのは予約だけである。確定した拒否も、不確かな provider の
+結果も、試行を消費する。challenge の状態は応答したプロセスの中に残り、不可分に消費され、試行の開始から遅くとも
+3 分で失効する。再起動は、未完了の continuation を無効にする。fixture と BFF の資格情報のパラメータは
+[ローカル環境ガイド（英語）](../maintenance/local-environment.md#local-bff-sign-in)にある。
 
 設計原則（不変条件）:
 
@@ -34,7 +112,7 @@
 - **ストリームには第二の authenticator が存在する。** 長寿命の SSE 接続は `EventSource` 経由では
   `Authorization` ヘッダを運べないため、Realtime Delivery はクエリパラメータとして渡す短命・単一目的の
   **stream ticket** でこれを認証し、JWT とは別の security scheme として登録する
-  （[ADR-0074 (query-ticket-stream-authentication)](../adr/0074-query-ticket-stream-authentication.ja.md)、
+  （[ADR-0078 (query-ticket-stream-authentication)](../adr/0078-query-ticket-stream-authentication.ja.md)、
   [realtime-delivery.ja.md §2.4](realtime-delivery.ja.md#24-ticket-の-lifecycle)）。これは JWT を提示する
   もう1つの手段ではない — このフィーチャーはまず上記の通常のトークン経路で subject を宛先へ認可し、その
   あとで初めて ticket を要求する。したがって認可はここで決まったままであり、ticket はその判断をヘッダを
@@ -212,7 +290,7 @@ RS 側の JWKS リゾルバは、リクエストごとの再取得なしでこ�
 
 状態遷移の end-to-end は `internal/integration/jwks_rotation_test.go` が決定的に押さえており、`internal/integration/testdata/` 配下の golden JWKS / PEM に対して、実際の HTTP 境界越しに各フェーズを駆動します。
 
-> **疑似プロバイダはローテーションを再現できません。** JWKS の `kid` を `issuerId` から導出し、issuer あたり 1 本だけ公開するため、1 つの JWKS に 2 つの `kid` を載せることも、その間で署名鍵を移すことも、到達可能などの設定でもできません。したがって上のフェーズはテスト自身の fixture だけで駆動され、その fixture はプロバイダと共有せずテストが所有します。これは意図的な取引です——ローテーションは RS 側リゾルバの性質であり、テストが検証しているのはそのリゾルバだからです。
+> **疑似プロバイダはローテーションを再現できません。** JWKS の `kid` を `issuerId` から導出し、issuer あたり 1 本だけ公開するため、1 つの JWKS に 2 つの `kid` を載せることも、その間で署名鍵を移すことも、到達できるどの設定でもできません。したがって上のフェーズはテスト自身の fixture だけで駆動され、その fixture はプロバイダと共有せずテストが所有します。これは意図的な取引です——ローテーションは RS 側リゾルバの性質であり、テストが検証しているのはそのリゾルバだからです。
 
 ---
 
@@ -220,12 +298,12 @@ RS 側の JWKS リゾルバは、リクエストごとの再取得なしでこ�
 
 | 観点 | 配置 |
 | --- | --- |
-| auth 強制（ミドルウェア・priority 6） | `internal/controller/httpstack/oapi/oapi.go`, `oapi/auth/auth.go` |
+| auth 強制（ミドルウェア・priority 7） | `internal/controller/httpstack/oapi/oapi.go`, `oapi/auth/auth.go` |
 | Authenticator 境界インタフェース | `internal/usecase/boundary/auth/{authenticator,credential,auth,resolver}.go` |
-| JWT 検証コア | `internal/infrastructure/auth/jwt/auth_jwt.go` |
-| JWKS 解決（`kid` lookup・TTL キャッシュ・refresh cooldown） | `internal/infrastructure/auth/jwt/jwks.go` |
+| JWT 検証コア | `internal/infrastructure/auth/jwt/auth_jwt.go`（構築）、`verify.go`（検証） |
+| JWKS 解決（`kid` lookup・TTL キャッシュ・未知 `kid` の refresh cooldown・negative cache・鍵のローテーション） | `internal/infrastructure/auth/jwt/jwks.go`（解決・キャッシュ）、`jwks_refresh.go`（更新）、`jwks_fetch.go`（取得・解析） |
 | dev 限定スタブ（`Bearer debug:<subject>`、`ci` / `test` env） | `internal/infrastructure/auth/local/auth_local.go` |
-| identity 解決（`sub` → 内部 `userID`） | `internal/infrastructure/auth/` 配下のプロジェクト固有の `IdentityResolver`。基盤の既定は `internal/infrastructure/auth/identity/` の passthrough |
+| identity 解決（`sub` → 内部 `userID`） | プロジェクト固有の `IdentityResolver`。DB を読むなら `internal/infrastructure/rdb/` の下に置く（GORM の DAO を使えるのがそこだけのため）。基盤の既定は `internal/infrastructure/auth/identity/` の passthrough |
 | DI 配線（env 駆動の authenticator 選択・JWKS downstream profile） | `internal/di/module/core/auth.go`, `internal/di/module/auth.go` |
 | スキャン用の実 JWT 実行文脈（`dast` env: mock provider へ http で JWKS backed authenticator を配線） | `env/.env.dast`, `.github/workflows/zap-api-scan.yaml` |
 | config（`AUTH_*`） | `internal/config/envspec.go`, `internal/config/model.go` |
@@ -236,12 +314,12 @@ RS 側の JWKS リゾルバは、リクエストごとの再取得なしでこ�
 
 ## 5. インテグレーターが実装すること
 
-1. **config で RS を IdP に向ける。** `AUTH_ISSUER`（token の `iss` と一致必須）・`AUTH_AUDIENCE`・`ENDPOINT_JWKS`（IdP の `jwks_uri`）。ローカルでは `env/.env` がこれらを疑似プロバイダに向け、`ENDPOINT_JWKS` は split-horizon でコンテナ内部ホストを指す。任意: `AUTH_ALLOWED_ALGORITHMS`（既定 `RS256`）・`AUTH_CLOCK_SKEW`（`60s`）・`AUTH_JWKS_CACHE_TTL`（`5m`）。
-2. **mock を実 IdP に差し替える**のは上記 env 値の変更のみ — JWKS + claim 契約はバイト等価なので Go 変更は不要。`iss` はホスト解決可能に、`ENDPOINT_JWKS` は API コンテナから到達可能に保つ。
+1. **config で RS を IdP に向ける。** `AUTH_ISSUER`（token の `iss` と一致必須）・`AUTH_AUDIENCE`・`ENDPOINT_JWKS`（IdP の `jwks_uri`。変数の定義は必須だが、値は空でよい — 空にすると OIDC discovery で issuer から `jwks_uri` を導出する。下の注記を参照）。ローカルでは `env/.env` が、split-horizon に従って `ENDPOINT_JWKS` にコンテナ内部ホストを明示する。任意: `AUTH_ALLOWED_ALGORITHMS`（既定 `RS256`）・`AUTH_CLOCK_SKEW`（`60s`）・`AUTH_JWKS_CACHE_TTL`（`1h`）。
+2. **mock を実 IdP に差し替える**のは上記 env 値の変更のみ — RS が依存するのは JWKS + claim の契約なので、Go 変更は不要。`iss` はホスト解決可能に、`ENDPOINT_JWKS` は API コンテナから到達可能に保つ。
 3. **IdP 方言を追加**する（標準コアから外れる場合）— Cognito `token_use` / `aud`→`client_id`、Azure `scp` / `roles`、EC 鍵、opaque token — は [jwt README](../../internal/infrastructure/auth/jwt/README.ja.md) の拡張ポイントで。
 4. **identity 解決**は `(issuer, subject)` を内部ユーザーに対応づける。自前のユーザーストア向けに `IdentityResolver` の実装を用意する。用意しない場合 DI は passthrough 既定を配線し、内部 UserID は未解決のまま通る — つまりここでは未知・無効化された subject を拒否しない。
 
-> **前方注記（`#584` / PR #618・本ブランチ未収録）:** RS 側の OIDC *discovery* — `ENDPOINT_JWKS` を空にして issuer の `/.well-known/openid-configuration` から `jwks_uri` を導出（issuer 厳密一致 + same-origin + https）し、`AUTH_JWKS_DISCOVERY_TTL` / `AUTH_JWKS_UNKNOWN_KID_COOLDOWN` を伴う — は別途着地する。本ブランチでは RS は `ENDPOINT_JWKS` から JWKS URL を**静的**に解決する。疑似プロバイダは到達された issuer URL で discovery 文書を提供する。
+> **JWKS URL の解決（静的 / discovery）。** 既定では、RS は `ENDPOINT_JWKS` から JWKS URL を**静的**に解決する — `env/.env` が設定しているのはこれ（split-horizon）。`ENDPOINT_JWKS` を空にすると、RS は issuer の `/.well-known/openid-configuration` から **OIDC discovery** で `jwks_uri` を導出し（issuer 厳密一致 + same-origin + https）、専用の `AUTH_JWKS_DISCOVERY_TTL`（既定 `24h`）でキャッシュする。これとは独立に、`AUTH_JWKS_UNKNOWN_KID_COOLDOWN`（既定 `60s`）が、未知の `kid` による JWKS 再取得の最小間隔を定める。疑似プロバイダは、どちらのモードにも、到達された issuer URL で discovery 文書を提供する。
 
 ---
 
@@ -253,7 +331,7 @@ RS 側の JWKS リゾルバは、リクエストごとの再取得なしでこ�
 | **ID Token** | エンドユーザーに関する OIDC トークン（`token_use=id`、`aud=client_id`、`typ=JWT`）。access token として使っては**ならない** — RS は `typ` 検査で拒否する。 |
 | **JWKS** | JSON Web Key Set。RS が署名検証のために取得する公開鍵群（RFC 7517）。 |
 | **`kid`** | JWT ヘッダの Key ID。どの JWKS 鍵で署名を検証するかを選ぶ。 |
-| **OIDC discovery** | `issuer` / `jwks_uri` / endpoint を広告する `/.well-known/openid-configuration` 文書。Provider が提供し、RS が消費するのは `#584` discovery モード時のみ。 |
+| **OIDC discovery** | `issuer` / `jwks_uri` / endpoint を広告する `/.well-known/openid-configuration` 文書。Provider が提供し、RS が消費するのは discovery モード（`ENDPOINT_JWKS` が空）のときだけ。 |
 | **`issuer` / `iss`** | トークン発行者識別子。RS は厳密一致を要求する。 |
 | **`audience` / `aud`** | 想定受信者。RS は設定の audience を要求する。 |
 | **PKCE (S256)** | Proof Key for Code Exchange（RFC 7636）: `code_challenge = base64url(sha256(code_verifier))`。token endpoint が再計算して照合する。`plain` は受理しない。 |

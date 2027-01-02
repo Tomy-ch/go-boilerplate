@@ -13,7 +13,7 @@ Goアプリケーション向けバックエンドアーキテクチャです。
 
 - Pragmatic Onion Architecture
 - OpenAPI-first 開発
-- SQL-first データアクセス
+- SQL で定義するスキーマと、生成した型付きのデータアクセス
 - Dependency Injection
 - CIによる構造的安全性の担保
 
@@ -63,17 +63,23 @@ flowchart LR
 
 このルールにより、**コアドメインの安定性**が保たれます。
 
-### SQL-first Data Access
+### SQL-defined Schema, Generated Data Access
 
-データアクセスは **ORMではなくSQL中心** に設計されています。
+**スキーマを定義するのは SQL マイグレーションだけです。** マイグレーション適用後のデータベースから、GORM Gen で model と
+型付きの DAO を生成し、クエリはその DAO を使って Go で書きます。使ってよい GORM の書き方は、このリポジトリの検査が絞ります。
 
-SQLクエリは明示的に定義され、`sqlc` により型安全なGoコードへ変換されます。
+DAO でも `daoexpr` でも書けない文と、それらで書くと大事な点が変わる文は、固定の SQL で書いて一覧に載せます。その文が
+マイグレーション適用後のスキーマに合うことと、正しい結果を返すことは、データベースのテストが確かめます。
 
 利点：
 
-- クエリの完全な制御
-- コンパイル時の型安全性
-- 明確なパフォーマンス特性
+- スキーマを、実行される DDL のままレビューできる
+- 文を繰り返さずに検索条件を組み立てられる
+- DAO のクエリでは、列名の変更がコンパイルエラーになり、データベースの型が異なる列どうしの比較のように、
+  コンパイルを通るものは検査が拒否する
+
+根拠: [ADR-0026 (sql-schema-generated-queries)](adr/0026-sql-schema-generated-queries.ja.md)、
+[ADR-0027 (gorm-gen-dao)](adr/0027-gorm-gen-dao.ja.md)。
 
 ### Structural Safety
 
@@ -221,7 +227,7 @@ DIを利用することで、レイヤ間の結合度を低く保つことがで
 以下のコンポーネントで生成が利用されています。
 
 - OpenAPI server interface (`oapi-codegen`)
-- SQL query binding (`sqlc`)
+- データベースの model と DAO（GORM Gen）
 
 ルール：
 
@@ -241,7 +247,7 @@ internal/
 アプリケーションコード
 
 database/
-SQLクエリとマイグレーション
+マイグレーション、シードデータ、運用 SQL、スキーマダンプ
 
 openapi/
 API契約

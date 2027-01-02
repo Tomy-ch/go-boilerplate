@@ -59,7 +59,6 @@ jobs:
             dl.google.com
             go.dev
             golang.org
-            downloads.sqlc.dev
             nodejs.org
             registry.npmjs.org
             get.pnpm.io
@@ -72,9 +71,14 @@ jobs:
             api.npmjs.org
             api.osv.dev
             npm.jsr.io
+            endevco.github.io
+            tuf-repo.github.com
+            releases.astral.sh
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_COMMITTER_EMAIL: ci@example.invalid
         with:
           persist-credentials: false
 
@@ -103,7 +107,7 @@ jobs:
         run: |
           set +e
           status=success
-          for cat in migrations dml seed; do
+          for cat in migrations seed; do
             make "sql-lint-${cat}-ci" 2>&1 | tee "/tmp/sqlfluff_${cat}.log"
             code=${PIPESTATUS[0]}
             echo "exit_code_${cat}=${code}" >> "$GITHUB_OUTPUT"
@@ -118,7 +122,6 @@ jobs:
         env:
           LINT_STATUS: ${{ steps.lint.outputs.status }}
           EXIT_CODE_MIGRATIONS: ${{ steps.lint.outputs.exit_code_migrations }}
-          EXIT_CODE_DML: ${{ steps.lint.outputs.exit_code_dml }}
           EXIT_CODE_SEED: ${{ steps.lint.outputs.exit_code_seed }}
         run: |
           set -euo pipefail
@@ -143,7 +146,7 @@ jobs:
           }
 
           # The action's length cap slices a body without regard for fences and does not re-fence on
-          # this path, so a body trimmed there loses the closing fence built here. Three logs of
+          # this path, so a body trimmed there loses the closing fence built here. Two logs of
           # this size stay under the action's 45000 character default.
           log_limit=12000
 
@@ -171,12 +174,11 @@ jobs:
           category_code() {
             case "$1" in
               migrations) echo "${EXIT_CODE_MIGRATIONS-}" ;;
-              dml)        echo "${EXIT_CODE_DML-}" ;;
               seed)       echo "${EXIT_CODE_SEED-}" ;;
             esac
           }
 
-          for cat in migrations dml seed; do
+          for cat in migrations seed; do
             if [ "$(category_code "$cat")" = "0" ]; then
               printf -- '- ✅ %s\n' "$cat" >> "$out"
             else
@@ -185,7 +187,7 @@ jobs:
           done
           echo "" >> "$out"
 
-          for cat in migrations dml seed; do
+          for cat in migrations seed; do
             if [ "$(category_code "$cat")" = "0" ]; then icon="✅"; else icon="🚨"; fi
             body="/tmp/sqlfluff_${cat}_body.log"
             prepare_log "/tmp/sqlfluff_${cat}.log" "$body"

@@ -2,23 +2,36 @@ package stream
 
 import (
 	"context"
+	"maps"
 	"sync"
 	"time"
 
+	"github.com/labstack/echo/v5"
 	"golang.org/x/sync/semaphore"
 
+	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
+	otelmetrics "go-boilerplate/internal/observability/metrics"
 	"go-boilerplate/internal/usecase/boundary/clock"
 	rt "go-boilerplate/internal/usecase/boundary/realtime"
 	ucrealtime "go-boilerplate/internal/usecase/realtime"
 	"go-boilerplate/pkg/xerrors"
-
-	"github.com/labstack/echo/v5"
 )
 
 // registryLoggerName は、接続の出来事を出すロガーの名前です。
 const registryLoggerName = "realtime-stream"
+
+// 確定前に接続を断った理由。realtime.connections.rejected の reason label に載る安定値です。
+// 停止中の拒否は closeReasonDraining と同じ語を使います（同じ事情の別の現れ方のため）。
+const (
+	// rejectReasonCapacity は、この instance の接続数が上限に達していたことを表します。
+	rejectReasonCapacity = "capacity"
+	// rejectReasonAdmission は、初回 replay の枠が空くのを待ち切れなかったことを表します。
+	rejectReasonAdmission = "admission"
+	// rejectReasonDegraded は、Realtime の依存が不調で新規接続を受けられないことを表します。
+	rejectReasonDegraded = "degraded"
+)
 
 var _ Streamer = (*Registry)(nil)
 
@@ -30,7 +43,7 @@ type Registry struct {
 	sleeper  clock.Sleeper
 	logging  logging.Logger
 	tracer   observability.LayerTracer
-	metrics  *observability.RealtimeMetrics
+	metrics  *otelmetrics.RealtimeMetrics
 	health   FanoutHealth
 	set      Settings
 	// sem は、初回 replay と catch-up が共有する同時実行数の枠です。
@@ -54,7 +67,7 @@ func NewRegistry(
 	sleeper clock.Sleeper,
 	log logging.Logger,
 	tf observability.TracerFactory,
-	metrics *observability.RealtimeMetrics,
+	metrics *otelmetrics.RealtimeMetrics,
 	health FanoutHealth,
 	set Settings,
 ) *Registry {
@@ -84,7 +97,7 @@ func (r *Registry) Stream(c *echo.Context, req StreamRequest) error {
 	conn, err := r.register(req)
 	if err != nil {
 		r.metrics.ConnectionRejected(ctx, rejectionReason(err))
-		hintRetryAfter(c)
+		HintRetryAfter(c)
 
 		return err
 	}
@@ -93,23 +106,24 @@ func (r *Registry) Stream(c *echo.Context, req StreamRequest) error {
 	defer r.unregister(ctx, conn)
 
 	// 索引へ載せた直後に ticket を検証し直します。索引より前に動かさないこと
-	// （README「What happens on connect」step 5 / ADR-0074）。
+	// （README「What happens on connect」step 5 / ADR-0078）。
 	if req.Revalidate != nil {
 		if err := req.Revalidate(ctx); err != nil {
 			// 索引に載った後に断るので、閉じる理由をここで確定させます。置かないと
 			// unregister の既定（client の切断）が理由になり、拒否と切断が同じ値で混ざります。
 			conn.close(closeReasonRevalidationFailed)
 
+			if xerrors.Is(err, apperror.ErrUnavailable) {
+				HintRetryAfter(c)
+			}
+
 			return err
 		}
 	}
 
 	// 初回 replay の枠は確定より前に取ります（README「Runtime」）。
-	if err := r.admit(ctx); err != nil {
-		conn.close(rejectReasonAdmission)
-		r.metrics.ReplayAdmissionTimedOut(ctx)
-		r.metrics.ConnectionRejected(ctx, rejectionReason(err))
-		hintRetryAfter(c)
+	if err := r.admit(ctx, conn); err != nil {
+		r.refuseAdmission(ctx, c, err)
 
 		return err
 	}
@@ -192,80 +206,6 @@ func (r *Registry) Drain(ctx context.Context) error {
 	return nil
 }
 
-// pump は、確定済みの接続へ書き続けます。戻るときが接続の終わりです。
-// 指示は event より先に届けます — STOP が満杯の buffer の後ろで待つ状態を作らないためです。
-func (r *Registry) pump(ctx context.Context, conn *connection, w *sseWriter) {
-	heartbeat := startTicker(ctx, r.sleeper, func() time.Duration { return heartbeatInterval })
-	lifetime := startTicker(ctx, r.sleeper, func() time.Duration { return maxConnectionLifetime })
-
-	for {
-		if ev, ok := conn.takeControl(); ok {
-			_ = w.writeControl(ev)
-
-			return
-		}
-
-		select {
-		case ev := <-conn.control:
-			_ = w.writeControl(ev)
-
-			return
-		case e := <-conn.events:
-			if !r.deliver(ctx, conn, w, e) {
-				return
-			}
-		case <-heartbeat:
-			if !r.writeOrClose(conn, w.writeHeartbeat()) {
-				return
-			}
-		case <-lifetime:
-			_ = w.writeControl(reauthenticateControl())
-			conn.close(closeReasonLifetime)
-
-			return
-		case <-conn.quit:
-			if ev, ok := conn.takeControl(); ok {
-				_ = w.writeControl(ev)
-			}
-
-			return
-		case <-ctx.Done():
-			conn.close(closeReasonCanceled)
-
-			return
-		}
-	}
-}
-
-// deliver は、1 件の event を short span で包んで書き出します。span の親はこの接続で、
-// event を生んだ command の trace へは link を張ります（長寿命の接続をその子にしないため。
-// docs/design/realtime-delivery.md §3.4）。
-func (r *Registry) deliver(ctx context.Context, conn *connection, w *sseWriter, e rt.DeliveryEvent) bool {
-	ctx, endSpan := r.tracer.StartWithLink(ctx, e.Origin)
-	defer endSpan()
-
-	if !r.writeOrClose(conn, w.writeEvent(e)) {
-		return false
-	}
-
-	// 発生から書き終わりまで。2 つの instance をまたぐので時計のずれを含みます。
-	r.metrics.DeliveryLatency(ctx, float64(time.Since(e.OccurredAt).Milliseconds()))
-
-	return true
-}
-
-// writeOrClose は、書き込みの結果を接続の継続可否に変えます。失敗は client 側の事情なので、
-// 期限切れか切断かだけを記録して閉じます。
-func (r *Registry) writeOrClose(conn *connection, err error) bool {
-	if err == nil {
-		return true
-	}
-
-	conn.close(writeFailureReason(err))
-
-	return false
-}
-
 // rejectionReason は、確定前の拒否を realtime.connections.rejected の reason へ写します。
 func rejectionReason(err error) string {
 	switch {
@@ -298,7 +238,7 @@ func (r *Registry) register(req StreamRequest) (*connection, error) {
 	}
 
 	r.nextID++
-	conn := newConnection(r.nextID, req.Subject, req.Destination)
+	conn := newConnection(r.nextID, req)
 	r.conns[conn.id] = conn
 	addIndex(r.byStream, conn.stream, conn)
 	addIndex(r.bySubject, conn.subject, conn)
@@ -325,16 +265,63 @@ func (r *Registry) unregister(ctx context.Context, conn *connection) {
 	close(conn.done)
 }
 
-// admit は、初回 replay の枠を有界時間だけ待って確保します。取れなければ 503 で断ります。
-func (r *Registry) admit(ctx context.Context) error {
-	waitCtx, cancel := context.WithTimeout(ctx, admissionWait)
+// admit は、初回 replay の枠を有界時間だけ待って確保します。
+// 確保できなければ接続を閉じ、最初に閉じた理由に対応するエラーを返します。
+func (r *Registry) admit(ctx context.Context, conn *connection) error {
+	waitCtx, cancel := context.WithTimeoutCause(ctx, admissionWait, errAdmissionWaitElapsed)
 	defer cancel()
 
+	go func() {
+		select {
+		case <-conn.quit:
+			cancel()
+		case <-waitCtx.Done():
+		}
+	}()
+
 	if err := r.sem.Acquire(waitCtx, 1); err != nil {
-		return ErrReplayAdmission
+		conn.close(waitEndReason(waitCtx))
+
+		return closedBeforeCommit(conn)
 	}
 
-	return nil
+	return r.confirmSlot(ctx, conn)
+}
+
+// confirmSlot は、枠を確保する間に接続か要求が終わっていないかを確かめます。終わっていれば枠を返して断ります。
+func (r *Registry) confirmSlot(ctx context.Context, conn *connection) error {
+	if ctx.Err() != nil {
+		conn.close(closeReasonCanceled)
+	}
+
+	select {
+	case <-conn.quit:
+		r.sem.Release(1)
+
+		return closedBeforeCommit(conn)
+	default:
+		return nil
+	}
+}
+
+func (r *Registry) refuseAdmission(ctx context.Context, c *echo.Context, err error) {
+	timedOut := xerrors.Is(err, ErrReplayAdmission)
+	if timedOut {
+		r.metrics.ReplayAdmissionTimedOut(ctx)
+	}
+
+	if timedOut || xerrors.Is(err, ErrDraining) {
+		r.metrics.ConnectionRejected(ctx, rejectionReason(err))
+		HintRetryAfter(c)
+	}
+}
+
+// snapshot は、いま索引に載っている接続の写しを返します。
+func (r *Registry) snapshot() map[uint64]*connection {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	return maps.Clone(r.conns)
 }
 
 // startDraining は、新規接続の受付を止め、そのとき保持していた接続を返します。
@@ -349,6 +336,29 @@ func (r *Registry) startDraining() []*connection {
 	}
 
 	return conns
+}
+
+// waitEndReason は、枠を取れずに終わった待ちを、接続を閉じる理由に写します。
+func waitEndReason(waitCtx context.Context) string {
+	if xerrors.Is(context.Cause(waitCtx), errAdmissionWaitElapsed) {
+		return rejectReasonAdmission
+	}
+
+	return closeReasonCanceled
+}
+
+// closedBeforeCommit は、確定前に閉じた接続を断るエラーを返します。conn が閉じた後に呼びます。
+func closedBeforeCommit(conn *connection) error {
+	switch conn.reason {
+	case rejectReasonAdmission:
+		return ErrReplayAdmission
+	case closeReasonDraining:
+		return ErrDraining
+	case closeReasonRevoked:
+		return ucrealtime.ErrTicketInvalid
+	default:
+		return xerrors.Wrap(apperror.ErrCanceled, "stream connection ended before commit")
+	}
 }
 
 // values は、索引の 1 区画を slice にします。

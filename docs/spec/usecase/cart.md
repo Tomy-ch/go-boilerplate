@@ -2,8 +2,7 @@
 
 > `/v1/carts/me`（カート参照・投入・削除・ログイン時マージ）の usecase spec。
 > カートの主体は認証済みユーザーとゲストセッションの 2 種類あり、その解決を担うのがこの層。
-> 購入への接続（カート → 購入確定）は本 usecase ではなく合成層
-> [`internal/usecase/checkout`](../../../internal/usecase/checkout) が担う（後述の Notes）。
+> カートから購入を作る経路は、このサンプルに入れない（後述の Notes）。
 
 ## Overview
 
@@ -38,7 +37,7 @@ methods:
   - name: MergeOnLogin     # ログイン直後。ゲストカートをユーザーへ引き継ぐ
     signature: MergeOnLogin(ctx context.Context, params MergeOnLoginParams) (MergeCartResult, error)
   - name: PurgeExpired     # 期限切れ掃除ジョブの実行本体
-    signature: PurgeExpired(ctx context.Context, limit int32) (int, error)
+    signature: PurgeExpired(ctx context.Context, batchSize int32) (int, error)
 ```
 
 ## DTOs
@@ -100,7 +99,7 @@ output:
     - name: ImagePath
       type: "*string"      # 代表画像のオブジェクトキー。引けなかった場合と代表画像が無い場合は nil
     - name: Issues
-      type: "[]ItemIssue"  # 空なら購入可能
+      type: "[]ItemIssue"  # 空なら問題なし。価格の変化だけなら購入を妨げない（docs/spec/domain/cart.md の Evaluation）
     - name: AvailableQuantity
       type: "*int"         # insufficientStock のとき、今買える上限
 
@@ -153,9 +152,9 @@ steps:
   - 明細の productID を集めて product.Repository.FindByIDs で現在値を取得する（ロックしない）
   - 商品から ProductSnapshot を切り出し、明細ごとに CartItem.Evaluate へ渡して結果を受け取る
       （引けなかった明細には nil を渡す。判定の中身はドメインが持つ）
-  - MarkSeen で提示価格を更新し、Touch で有効期限を延長して Update
   - 商品の観測値を Cart.Subtotal へ渡し、返った値を SubtotalAmount として CartView に添える
-      （合算も丸めもドメインが持つ。提示価格を書き換える前に呼ぶ）
+      （合算も丸めもドメインが持つ。求まらない場合はカートの状態を進めないため、提示価格を書き換える前に呼ぶ）
+  - MarkSeen で提示価格を更新し、Touch で有効期限を延長して Update
 calls:
   - cart_repository.FindByOwnerID
   - cart_repository.FindBySessionToken
@@ -236,6 +235,12 @@ errors:
 **冪等キーを使わない。** 冪等性は明細の自然キー `(cart_id, product_id)` と「設定」という意味論から
 来るため、`docs/design/idempotency.md` § 1 の適用条件（自然キーを持たない書き込み）に当たらない。
 
+**冪等なのは、カートが決まった後に限る。** 所有者のカートと、有効なトークンを提示したゲストのカートは、
+送り直しても同じカートになる。トークンが無い・未知・期限切れのゲストの要求は、送るたびに新しいカートを
+採番するので、最初の応答を失って送り直すと別のカートになり、先のカートのトークンは取り戻せない。
+これは許す。カートは在庫を押さえず、残っても誰の買い物も妨げない。冪等キーの仕組みは認証された主体を
+スコープに取るため、ゲストの最初の要求にはそのまま使えない。
+
 ### RemoveItem
 
 ```yaml
@@ -298,14 +303,17 @@ errors:
 ```yaml
 tx_required: true
 steps:
-  - SessionToken からゲストカートを引く。無い、または期限切れなら空の MergeCartResult を返して終了
-  - UserID の引き継ぎ先を CreateOwnerIfAbsent で確保し、返ったカートから id を得る
+  - SessionToken からゲストカートの ID と有効期限を引く。無い、または期限切れなら空の MergeCartResult を返して終了
+  - UserID の引き継ぎ先を EnsureOwnerCartID で確保し、確定した ID を得る
   - 2 件を LockByIDs でまとめてロックする（★所有権を評価する前にロックする）
   - ロック後にどちらかが消えていれば、何もせず空の MergeCartResult を返して終了
-  - owner.Merge(guest) → Touch → Update → guest を Delete（Update が成功したあとに消す）
+  - 引き継ぎ先が期限切れなら Clear で空にする（行は残す。期限ちょうどは期限切れではない）
+  - owner.Merge(guest) → Touch → guest を Delete → owner を Update（保存時に owner へ新しく挿入される明細は
+    guest の明細の ID を使うため、guest の行が残ったまま保存すると主キーが衝突する。同じ商品の行が
+    owner に残っていれば、その行が更新され、明細の ID も owner のものが残る。Update に失敗すれば Delete ごと巻き戻る）
   - Merge が報告した clamped / dropped を MergeCartResult として返す
 calls:
-  - cart_repository.FindBySessionToken / CreateOwnerIfAbsent / LockByIDs / Update / Delete
+  - cart_repository.FindGuestCartRef / EnsureOwnerCartID / LockByIDs / Update / Delete
   - clock.Now
 errors:
   - なし（引き継ぐものが無くても成功）
@@ -317,41 +325,40 @@ errors:
 **引き継ぎ先を「無ければ作る」で確保する。** 存在確認と作成を分けると、その間に同じユーザーのカートが
 並行して作られた場合に一意制約違反でトランザクションごと中断し、同じトランザクションの中では続けられなく
 なる。一意インデックスが単一文の中で裁定する形にすれば競合が構造的に起きず、やり直しの機構をどこにも
-置かずに済む。作成の有無は返さず、直後に所有者で引き直して勝ったほうの行を得る。
+置かずに済む。単一文の `RETURNING` で確定した ID を得る。確保した所有者行のロックはトランザクション終了まで保持される。
 
 **所有権を評価する前にロックする。** 守るべき条件は「この 2 件が引き継ぎの対象である」ことなので、
-その判定より先にロックを取る（ADR-0036 (ordered-pessimistic-row-locks)）。複数件のロックは `LockByIDs`
+その判定より先にロックを取る（ADR-0039 (ordered-pessimistic-row-locks)）。複数件のロックは `LockByIDs`
 だけで行い、順序の義務を呼び出し側へ残さない。
 
 **引き継ぎ元は行ごと消える。** ゲストカートを再所有するのではなく、明細を取り込んでから破棄する。
 元のセッショントークンでそのカートへ到達する経路は、状態として残らない。
 
-**引き継ぎ済みの再送は成功になる。** 引き継ぎ元は消えているので `FindBySessionToken` が引けず、空の
+**引き継ぎ済みの再送は成功になる。** 引き継ぎ元は消えているので `FindGuestCartRef` が引けず、空の
 `MergeCartResult` が返る。状態としても報告としても冪等だが、`clamped` / `dropped` は再送では失われるため、
 それを受け取りたい呼び出し側のために `Idempotency-Key` を受け付ける。カートの 5 operation でこれを採るのは
-ここだけで、他は明細の自然キーが冪等性を供給する。
+ここだけで、他は、同じカートに対してなら明細の自然キーが冪等性を供給する。
 
 ### PurgeExpired
 
 ```yaml
 tx_required: false           # DeleteExpired が単一文で完結する
 steps:
-  - clock.Now を基準に cart_repository.DeleteExpired(now, limit) を呼び、削除件数を返す
-  - 消し切ることを意図せず、ジョブ側が件数上限で区切って繰り返し呼ぶ
+  - batchSize が 0 以下なら既定値を使う
+  - clock.Now を 1 回だけ取り、すべてのバッチで同じ時刻を基準にする
+  - cart_repository.DeleteExpired(now, batchSize) を、削除件数が batchSize を下回るまで繰り返し、合計を返す
+  - 途中で失敗したら再試行せず、それまでに確定した合計とエラーを返す
 calls:
   - cart_repository.DeleteExpired
   - clock.Now
 errors:
-  - なし（削除 0 件は正常）
+  - 業務エラーは無い（削除 0 件は正常）。Repository の失敗と取り消しは、確定した合計とともにそのまま返す
 ```
 
 ## Notes
 
-- **checkout への接続はこの usecase が持たない。** 業務ユースケース同士が直接呼び合うと連鎖ができて
-  業務操作の境界が追跡できなくなるため、カートから購入を作る経路は合成層
-  [`internal/usecase/checkout`](../../../internal/usecase/checkout) が担う。checkout は cart Repository から
-  明細を読み、purchase へ渡し、成立後に同一 tx でカートを空にして `cart.checkedOut.v1` を outbox へ発行する
-  （その Workflow は checkout 側の spec が持つ）。cart usecase は自分から購入を知らない。
+- **カートから購入を作る経路は、このサンプルに入れない。** 購入（`POST /v1/purchases`）は明細を直接受け取る。
+  カートを読まず、購入が成立してもカートを変えない（[`docs/spec/usecase/checkout.md`](./checkout.md)）。
 - **カートは在庫を押さえない。** 売り越しの禁止は購入成立時に商品行を悲観ロックして行われる
   （[`docs/spec/domain/purchase.md`](../domain/purchase.md)）。本 usecase の再評価は拘束力を持たず、
   表示から購入までの間に在庫が尽きることは正常な結末として扱う。

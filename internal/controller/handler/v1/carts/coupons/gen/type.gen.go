@@ -50,8 +50,9 @@ func (e CouponScopeKind) Valid() bool {
 
 // CartCouponListResponse いまのカートに対して使えるクーポンの一覧。
 //
-// **ロックを取らないため、返した値は返した瞬間から古くなります。** 確定までの間にカートの中身や
-// クーポンの状態が変われば、確定時の値引き額は変わり得ます。値引きが 0 になる確定は 422 で拒みます。
+// **ロックを取らないため、返した値は返した瞬間から古くなります。** 確定時の値引き額は、
+// 購入の要求で送られた明細と、その時点の商品の価格・クーポンの状態から計算し直すため、この一覧と
+// 違う額になり得ます。値引きが 0 になる確定は 422 で拒みます。
 //
 // 母集団は保有一覧（`GET /v1/users/me/coupons`）と異なります。使用済み・失効済みと、
 // いまのカートでは値引きが 0 になるクーポンは並びません。
@@ -191,6 +192,29 @@ type ErrorResponse struct {
 	RequestId string `json:"requestId"`
 }
 
+// ErrorResponseWithDetails 詳細識別子付きエラーレスポンススキーマ。 この schema を error レスポンスに宣言したエンドポイントだけが details を返せる（opt-in）。 未宣言のエンドポイントでは errorhandler が details を fail-closed で落とす。
+type ErrorResponseWithDetails struct {
+	// Code 機械的に処理可能なエラーコード
+	//
+	// Example: EXAMPLE_ERROR
+	Code string `json:"code"`
+
+	// Details エラー詳細を示す公開可能な識別子(任意)。検証エラーでは不正なフィールド名が入る
+	//
+	// Example: ["firstName","email"]
+	Details *[]string `json:"details,omitempty"`
+
+	// Message 人間が読めるエラーメッセージ
+	//
+	// Example: 定義されたエラーメッセージ
+	Message string `json:"message"`
+
+	// RequestId リクエストID
+	//
+	// Example: abcdefghijklmnopqrstuvwxyz
+	RequestId string `json:"requestId"`
+}
+
 // InternalServerError500 エラーレスポンスの共通スキーマ（base）。 details は返さない。details を返すエンドポイントは ErrorResponseWithDetails を参照する。
 type InternalServerError500 = ErrorResponse
 
@@ -202,3 +226,6 @@ type ServiceUnavailable503 = ErrorResponse
 
 // Unauthorized401 エラーレスポンスの共通スキーマ（base）。 details は返さない。details を返すエンドポイントは ErrorResponseWithDetails を参照する。
 type Unauthorized401 = ErrorResponse
+
+// UnprocessableEntity422 詳細識別子付きエラーレスポンススキーマ。 この schema を error レスポンスに宣言したエンドポイントだけが details を返せる（opt-in）。 未宣言のエンドポイントでは errorhandler が details を fail-closed で落とす。
+type UnprocessableEntity422 = ErrorResponseWithDetails

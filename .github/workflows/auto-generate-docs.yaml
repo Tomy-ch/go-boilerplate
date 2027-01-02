@@ -55,7 +55,6 @@ jobs:
             dl.google.com
             go.dev
             golang.org
-            downloads.sqlc.dev
             nodejs.org
             registry.npmjs.org
             get.pnpm.io
@@ -68,6 +67,7 @@ jobs:
             api.npmjs.org
             api.osv.dev
             npm.jsr.io
+            endevco.github.io
             docker.io
             index.docker.io
             registry-1.docker.io
@@ -80,11 +80,14 @@ jobs:
             ghcr.io
             pkg-containers.githubusercontent.com
             dl-cdn.alpinelinux.org
+            cdn.alpinelinux.org
             deb.debian.org
             security.debian.org
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_COMMITTER_EMAIL: ci@example.invalid
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -173,6 +176,8 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_COMMITTER_EMAIL: ci@example.invalid
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -210,7 +215,7 @@ jobs:
           if [ -n "${AUTO_PR_APP_ID}" ] && [ -n "${AUTO_PR_APP_PRIVATE_KEY}" ]; then
             echo 'configured=true' >> "${GITHUB_OUTPUT}"
           else
-            echo '::warning::AUTO_PR_APP_ID / AUTO_PR_APP_PRIVATE_KEY are not configured; the pull request is opened with GITHUB_TOKEN, whose events start no workflow, so its required checks never report and the merge stays blocked.'
+            echo '::warning::AUTO_PR_APP_ID / AUTO_PR_APP_PRIVATE_KEY are not configured; the pull request is opened with GITHUB_TOKEN, so its checks wait until someone with write access selects "Approve workflows to run" on the pull request.'
             echo 'configured=false' >> "${GITHUB_OUTPUT}"
           fi
 
@@ -231,8 +236,8 @@ jobs:
         uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
         with:
           # Falls back to GITHUB_TOKEN when the app is not configured: the pull request still opens,
-          # it just carries no checks. A skipped step leaves an empty output, which is falsy, so the
-          # fallback is reached exactly when the token was not minted.
+          # but its checks wait for approval. A skipped step leaves an empty output, which is falsy,
+          # so the fallback is reached exactly when the token was not minted.
           token: ${{ steps.app-token.outputs.token || github.token }}
           commit-message: "Chore: auto update docs"
           branch: auto/docs-update/${{ github.ref_name }}

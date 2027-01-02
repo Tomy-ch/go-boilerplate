@@ -7,6 +7,7 @@ import (
 
 	"go-boilerplate/internal/config"
 	domaincampaign "go-boilerplate/internal/domain/campaign"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/infrastructure/system"
@@ -58,7 +59,7 @@ func newRaceTxManager(t *testing.T, testDB driver.DatabaseDriver) tx.Manager {
 //
 // これが DoD「総枚数上限が並行引き換えの下で守られる」の機械的な証明です。判定の前にロックを取らなければ、
 // 両者とも「まだ 1 枚残っている」を読んで 2 枚配ってしまいます
-// （ADR-0036 (ordered-pessimistic-row-locks) の決定 2）。
+// （ADR-0039 (ordered-pessimistic-row-locks) の決定 2）。
 //
 // tx を 2 本同時に生かす必要があるため testkit.WithinTx（tx 1 本 + ロールバック）では表現できません。
 // 先行役をコミットさせる必要から、検証用の行は後始末で物理削除します。
@@ -277,11 +278,17 @@ func cleanupRaceRows(
 ) {
 	t.Helper()
 
-	db := driver.New(ctx, testDB)
-	_, err := db.Exec(ctx, "DELETE FROM campaign_claims WHERE campaign_id = $1", ids.CampaignID)
+	q := query.Use(driver.Gorm(ctx, testDB))
+	_, err := q.CampaignClaim.WithContext(driver.WithQueryName(ctx, "test.delete_claims")).
+		Where(q.CampaignClaim.CampaignID.Eq(ids.CampaignID)).
+		Delete()
 	require.NoError(t, err)
-	_, err = db.Exec(ctx, "DELETE FROM campaigns WHERE id = $1", ids.CampaignID)
+	_, err = q.Campaign.WithContext(driver.WithQueryName(ctx, "test.delete_campaign")).
+		Where(q.Campaign.ID.Eq(ids.CampaignID)).
+		Delete()
 	require.NoError(t, err)
-	_, err = db.Exec(ctx, "DELETE FROM coupons WHERE id = $1", ids.CouponID)
+	_, err = q.Coupon.WithContext(driver.WithQueryName(ctx, "test.delete_coupon")).
+		Where(q.Coupon.ID.Eq(ids.CouponID)).
+		Delete()
 	require.NoError(t, err)
 }

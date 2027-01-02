@@ -22,7 +22,7 @@ Do NOT use this skill for:
 - **HTTP-boundary integration tests** under `internal/integration/` — use `scaffold-integration-test` instead. This skill produces same-package unit tests.
 - Rewriting an entire existing test file — this skill writes new tests; for incremental edits, edit by hand.
 - Generating implementation code (writes test files only; never edits the subject under test).
-- Writing tests against generated files (`*.gen.go`, `*_mock.go`, `*.sql.go`).
+- Writing tests against generated files (`*.gen.go`, `*_mock.go`).
 
 ## What This Skill Reads / Writes
 
@@ -47,15 +47,10 @@ Do NOT use this skill for:
 
 - One test file alongside the subject, named `<subject>_test.go` (where `<subject>` is the source file basename without `.go`). If the file already exists, the skill appends new top-level `TestXxx` functions rather than rewriting it — and asks first.
 
-**Triggers (via `make`)**:
-
-- `make go-fix` — auto-format the generated test file.
-- `make go-test` — run the produced tests + verify the package's coverage did not regress.
-
 **Never touches**:
 
 - The subject source file (`<subject>.go`).
-- Generated artifacts (`**/*.gen.go`, `*_mock.go`, `*.sql.go`).
+- Generated artifacts (`**/*.gen.go`, `*_mock.go`).
 - Mocks under `*/mock/` directories (consumed as-is).
 - Other packages' test files.
 
@@ -210,7 +205,7 @@ Additional generation rules:
 - **Satisfy the semantic quality bar (`docs/testing-conventions.md` section 10).** Each generated case must assert its branch's *distinctive* outcome — error branches via `require.ErrorIs` on the specific sentinel, success / state-mutating branches on the resulting value / field, boundary cases on both sides — never a vacuous `require.NoError` / `assert.NotNil`-only body that merely proves the branch executed. Do not emit any section-10 anti-pattern (weak assertion, name over-promising the assertion, brittle internals coupling, over-mocking, time-literal pinning leak, redundant comments). This is the same section `test-review` reviews against — do NOT restate the list here, read it at runtime.
 - **Test helpers** declared in the same package (e.g. `newValidUser(t)`) are reused as-is. If a helper does not yet exist but the same fixture would be repeated 3+ times across the produced tests, generate an unexported `t.Helper()`-tagged helper at the bottom of the test file.
 - **`uuid.NewTestFromSalt(t, "<salt>")`** is the canonical way to obtain a deterministic UUID inside tests (per `pkg/uuid`).
-- **`ptr.To(...)` / `ptr.Copy(...)`** are used for nullable pointer fields per the domain README's "Handling time and ID" / "Invariants" sections.
+- **`new(...)` / `ptr.Copy(...)`** are used for nullable pointer fields per the domain README's "Handling time and ID" / "Invariants" sections.
 - **Mock setup**: when the target consumes injected interfaces, instantiate the corresponding `mock.NewMock<Interface>(t)` and wire `.EXPECT().<Method>(...).Return(...)` calls. The order and argument matchers should mirror the target's call sequence.
 - **Imports**: assemble the import block exactly as the same-package sibling tests do. Do not add unused imports.
 
@@ -218,19 +213,13 @@ If the test file already exists, do not rewrite it — append the new `TestXxx` 
 
 ## Step 6. Verify
 
-Run, in order:
+Build the subject package once. Leave formatting to `/commit` and CI. CI compiles and runs the generated tests. Check that coverage does not drop and meets the threshold in `docs/testing-conventions.md`.
 
-1. `make go-fix` — formats the new test file. If any non-target file is reformatted, surface the diff to the user.
-2. `make go-test` — confirms the new tests pass and that the package's coverage stays at or above its prior level (and above the 90 % project threshold for new / modified packages, per `docs/testing-conventions.md`).
-3. **Mutation-check the regression-critical cases.** For any case written to lock in a specific behavior or guard a known / just-fixed bug (not generic coverage cases), prove the test actually catches the regression: temporarily inject the regression into the **subject** (flip the condition, drop the guard, swap the field / arg), re-run just that test, confirm it **FAILs**, then revert the mutation. A test that still passes under the mutation protects nothing — strengthen the assertion until it fails. This is the difference between a real regression test and a tautology; do it on the regression-critical cases, not every case.
+```bash
+go build ./path/to/pkg/...
+```
 
-If `make go-test` fails:
-
-- Leave the produced test file in place so the user can inspect it.
-- Surface the failing test name + assertion message.
-- Do NOT auto-rollback — the user decides whether to amend the test or the subject.
-
-If coverage regressed below 90 % despite tests passing, surface the gap and propose the missing viewpoint(s) for a follow-up invocation.
+Read the subject against the new tests. For each regression-critical case, name a change to the subject that would restore the regression and the assertion that would fail. Strengthen the assertion when you cannot identify one. If the user explicitly requests a local regression check, run only the affected test and report its result.
 
 ## Chainability
 
@@ -258,7 +247,7 @@ The strict 1:1 rule (no bundling; skip-test exemption only for an unverifiable s
 - ❌ Table-driven `for`-loop tests (forbidden — always write sequential `t.Run` siblings, one per case).
 - ❌ Custom hand-written mocks (use `<package>/mock/*_mock.go`).
 - ❌ Editing the subject source file.
-- ❌ Editing generated artifacts (`*.gen.go`, `*_mock.go`, `*.sql.go`).
+- ❌ Editing generated artifacts (`*.gen.go`, `*_mock.go`).
 - ❌ `assert.ErrorIs` / `assert.NoError` (testifylint `require-error` rule).
 - ❌ Skipping `t.Parallel()` without a documented `-race` reason.
 - ❌ Skipping `t.Run` for any subcase.
@@ -273,7 +262,7 @@ The strict 1:1 rule (no bundling; skip-test exemption only for an unverifiable s
 - ✅ Deterministic fixtures (fixed `baseTime`, `uuid.NewTestFromSalt(t, ...)`).
 - ✅ `t.Helper()` on helper functions in the produced test file.
 - ✅ Satisfy the section-10 semantic quality bar (each case asserts its branch's distinctive outcome; no anti-pattern emitted) — read from `docs/testing-conventions.md`, not restated here.
-- ✅ Mutation-check regression-critical cases (inject the regression into the subject, confirm the test FAILs, revert) — a case that stays green under the mutation is a tautology, not a guard.
+- ✅ Identify which assertion detects each critical regression.
 
 ## Checklist
 
@@ -289,4 +278,4 @@ Before reporting completion, confirm:
 - [ ] All error assertions use `require.*`, all terminal value checks use `assert.*`.
 - [ ] Mocks come from `<package>/mock/`; no custom mocks added.
 - [ ] The subject source file was not edited.
-- [ ] `make go-fix` + `make go-test` passed; coverage did not regress.
+- [ ] CI owns test execution and coverage.

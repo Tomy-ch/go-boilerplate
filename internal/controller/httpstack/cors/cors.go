@@ -14,7 +14,7 @@ import (
 const corsMaxAgeSeconds = 600
 
 // Middleware は、CORSミドルウェアを設定して返します。
-func Middleware(secCfg *config.SecurityConfig) echo.MiddlewareFunc {
+func Middleware(secCfg config.SecurityConfig) echo.MiddlewareFunc {
 	return middleware.CORSWithConfig(buildCORSConfig(secCfg.AllowedOrigins()))
 }
 

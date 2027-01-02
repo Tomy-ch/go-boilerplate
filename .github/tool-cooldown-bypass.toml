@@ -14,7 +14,5 @@
 #
 # 期限切れは宣言が変わらなくても訪れるので、回収はスケジュール実行が担う。
 
-"npm:markdownlint-cli2@0.25.0" = { expires = 2026-12-29, issue = 1642, reason = "供給網トリアージ LOW。発行者継続、配布20ファイルが公開タグと一致、実行時依存の変更は冷却期間を満たす js-yaml のパッチのみ" }
-"uv@0.13.16" = { expires = 2026-12-30, issue = 1735, reason = "供給網トリアージ LOW。Python 3.14.11 の取得に必要。公式の変更不能なリリースで、主要3配布物の署名とタグコミットの一致を確認。Linux x64 は約295万取得で公開侵害報告なし。CI とツールランナーに使用" }
-"go:github.com/go-delve/delve/cmd/dlv@1.28.0" = { expires = 2026-12-26, issue = 1905, reason = "供給網トリアージ LOW。公開者は継続。Go モジュールのチェックサムと公式タグのコミットを照合。Go の最小版引き上げと既存デバッガーの対応範囲内の修正で、Go 依存の増加はない" }
-"hadolint@2.17.0" = { expires = 2027-01-02, issue = 1905, reason = "供給網トリアージ LOW。公開者は継続。Linux の amd64 と arm64 の配布物を公式のタグコミットの署名と照合。Dockerfile の検査改善と XML 出力ライブラリ変更に対応" }
+"aqua:google/osv-scanner@2.8.1" = { expires = 2027-01-06, issue = 2391, reason = "先行採用を承認。公開タグ間で OSV-SCALIBR の更新を確認。2.8.0 の Apple M5 での起動不良を修正した版を採用" }
+"aqua:trufflesecurity/trufflehog@3.101.0" = { expires = 2027-01-06, issue = 2391, reason = "先行採用を承認。公開タグ間で新しい検出器とサービスへの資格情報検証を確認。Homebrew と Void Linux で採用済み" }

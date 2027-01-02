@@ -2,6 +2,7 @@ package buildinfo
 
 import (
 	"runtime"
+	"strings"
 	"testing"
 
 	"go-boilerplate/internal/config"
@@ -9,6 +10,7 @@ import (
 	"go-boilerplate/pkg/xerrors"
 
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	dto "github.com/prometheus/client_model/go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -76,7 +78,6 @@ func TestNewCollector(t *testing.T) {
 			c := NewCollector(appCfg, bi)
 			require.NotNil(t, c)
 
-			// 生成時に解決済みのラベル値が emit されることを確認する。
 			labels, value := gatherLabels(t, c)
 			assert.InDelta(t, 1.0, value, 0)
 			assert.Equal(t, "v1.5.0", labels[labelVersion])
@@ -146,6 +147,24 @@ func TestCollector_Collect(t *testing.T) {
 			assert.Equal(t, runtime.Version(), labels[labelGoVersion])
 		})
 
+		t.Run("名前と型と説明が期待値と一致する", func(t *testing.T) {
+			t.Parallel()
+
+			bi := mock_system.NewMockBuildInfo(gomock.NewController(t))
+			bi.EXPECT().Version().Return("v1.5.0")
+			bi.EXPECT().Revision().Return("abcdef1")
+			bi.EXPECT().BuildDate().Return("2026-06-28T17:00:00Z")
+
+			expected := `
+# HELP app_build_info Application build and runtime information. The value is always 1.
+# TYPE app_build_info gauge
+app_build_info{build_date="2026-06-28T17:00:00Z",environment="test",go_version="` + runtime.Version() +
+				`",revision="abcdef1",service="TestApp",version="v1.5.0"} 1
+`
+			appCfg := config.NewApplicationConfig(config.MockConfigForTest(t))
+			require.NoError(t, testutil.CollectAndCompare(NewCollector(appCfg, bi), strings.NewReader(expected)))
+		})
+
 		t.Run("ビルド情報が空の場合はunknownに丸められる", func(t *testing.T) {
 			t.Parallel()
 
@@ -155,8 +174,7 @@ func TestCollector_Collect(t *testing.T) {
 			bi.EXPECT().Revision().Return("")
 			bi.EXPECT().BuildDate().Return("")
 
-			appCfg := config.NewApplicationConfig(config.MockConfigForTest(t))
-			appCfg.SetApplicationEnv(t, "")
+			appCfg := config.NewApplicationConfig(config.MockConfigForTest(t, func(in *config.Loader) { in.App.Env = "" }))
 
 			labels, value := gatherLabels(t, NewCollector(appCfg, bi))
 

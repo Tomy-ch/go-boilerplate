@@ -4,7 +4,7 @@
 
 - A **consume-driven driving adapter**, on par with the outbox relay and the worker engine — another
   entry point into the mechanism, not a new layer. It is the receive half of the fan-out
-  ([ADR-0073](../../../docs/adr/0073-sns-sqs-instance-fanout.md)): the serve instance's own queue
+  ([ADR-0077](../../../docs/adr/0077-sns-sqs-instance-fanout.md)): the serve instance's own queue
   (`realtime.InstanceSubscription`) is drained here and every notification is handed to the connection
   side.
 - The engine owns only the **loop, the per-batch coalescing and the wait control**. What a wakeup
@@ -26,6 +26,11 @@
 - `Waker.Wake(ctx, streamID, upTo)` / `Revoker.Revoke(ctx, subject, destination)` — the receivers.
   Both are called synchronously on the loop, so an implementation only marks or signals; it never waits
   for a replay. Duplicates are normal and must be idempotent.
+- `RevocationReconciler.Begin()` / `Reconcile(ctx) error` — the receiver that finds revocations whose
+  notification never arrived, by checking open connections against the revocation records. `Begin` takes
+  the connections open now; `Reconcile` checks those still unchecked and keeps what it could not read.
+  It waits for reads, so it runs beside the loop, not on it: a slow read must not delay the revocations
+  that do arrive. `Run` returns only after it has stopped.
 - `FanoutObserver.ObserveFanout(err)` — the receiver told the outcome of every receive, successful or not.
   Whether notifications are arriving is knowable only to whoever tries to receive them, so the loop reports
   it outward instead of letting the readiness endpoint poll the queue and compete with this loop for messages.
@@ -47,6 +52,11 @@
 | error | log, wait `ErrorBackoff` | let a transient fault settle instead of hot-looping against it |
 | `ctx` done | return `nil` | checked at loop top, after an error, and by the sleeper |
 
+- **Missed revocations** are checked right after a successful re-provision, and once more 90 s after the
+  receiving end was created — at startup too. A re-provision during a check is taken up when that check
+  ends, and the 90 s count from there. A check that fails is retried `ErrorBackoff` after it
+  ended ([`docs/design/realtime-delivery.md`](../../../docs/design/realtime-delivery.md) §2.5).
+  Each attempt is counted in `realtime.revocation_check.executions`, unless server shutdown interrupts it.
 - **Coalescing** is per batch: wakeups for the same stream collapse to the highest sequence, because
   each one only says "re-read after your cursor". Coalescing *across* batches is the registry's, not the
   engine's.
@@ -61,7 +71,7 @@
 ## Test strategy
 
 As for the other loop-driven controllers ([`../README.md`](../README.md)): the instance subscription and the lease
-keeper are generated mocks, the sleeper is mocked so no test sleeps, and the loop is exercised as a
+keeper are generated mocks, the sleeper is mocked and the revocation checks run on `testing/synctest` time so no test really sleeps, and the loop is exercised as a
 loop — one iteration's effect (batch → sinks → deletes, with the coalescing asserted
 through the generated `Waker` / `Revoker` mocks recording what they received), stop semantics (cancel at loop top, inside a receive, inside the backoff), the
 per-iteration error path (backoff and continue, delete failure logged), and the settings defaults.

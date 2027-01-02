@@ -18,11 +18,14 @@ import (
 	"go-boilerplate/internal/usecase/tools/paging"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
+	"go-boilerplate/pkg/xerrors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 )
+
+var errDenied = xerrors.Wrap(authz.ErrForbidden, "denied")
 
 // newAllowAuthorizer は、Authorize が常に許可（nil）を返す Authorizer モックを返します。
 func newAllowAuthorizer(ctrl *gomock.Controller) *mock_authz.MockAuthorizer {
@@ -31,19 +34,21 @@ func newAllowAuthorizer(ctrl *gomock.Controller) *mock_authz.MockAuthorizer {
 	return a
 }
 
-// newDenyAuthorizer は、Authorize が常に拒否（ErrForbidden）を返す Authorizer モックを返します。
-func newDenyAuthorizer(ctrl *gomock.Controller) *mock_authz.MockAuthorizer {
+func newDenyAuthorizer(ctrl *gomock.Controller, authn *authbd.Authn) *mock_authz.MockAuthorizer {
 	a := mock_authz.NewMockAuthorizer(ctrl)
-	a.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(authz.ErrForbidden)
+	a.EXPECT().Authorize(gomock.Any(), authn, authz.ActionUserList, authz.NewResource("user", nil)).Return(errDenied)
 	return a
 }
 
 // newTestAuthn は、テスト用の認証主体（Authn）を返します。
 func newTestAuthn(t *testing.T) *authbd.Authn {
 	t.Helper()
-	authn, err := authbd.New(uuidtestkit.NewTestFromSalt(t, "caller").String(), authbd.IssuerMock, nil, nil)
+	callerID := uuidtestkit.NewTestFromSalt(t, "caller")
+	authn, err := authbd.New(callerID.String(), authbd.IssuerMock, nil, nil)
 	require.NoError(t, err)
-	return authn
+	resolved, err := authn.WithUserID(callerID)
+	require.NoError(t, err)
+	return resolved
 }
 
 // newSearchTestUser は、検索テスト用のユーザーエンティティを生成するヘルパーです。
@@ -89,284 +94,6 @@ func TestNew(t *testing.T) {
 	})
 }
 
-func Test_usecase_ListUsersByKeyword(t *testing.T) {
-	t.Parallel()
-
-	ctx := context.Background()
-	lt := observability.NewMockUsecaseLayerTracer(t)
-	now := time.Date(2025, time.January, 1, 0, 0, 0, 0, time.UTC)
-
-	prefectureID := uuidtestkit.NewTestFromSalt(t, "prefecture_domain")
-	keyword := "Grace Lee"
-	keywords := []string{"Grace", "Lee"}
-	active := new(true)
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("キーワードでユーザーを検索でき、都道府県名を解決した結果が返る", func(t *testing.T) {
-			t.Parallel()
-
-			page := 1
-			perPage := 100
-			p, err := paging.NewPageFrom1Based(&page, &perPage)
-			require.NoError(t, err)
-
-			userDomain := newSearchTestUser(t, prefectureID, now)
-			prefectureDomain, err := prefecture.New(prefectureID, "Tokyo", 1)
-			require.NoError(t, err)
-
-			ctrl := gomock.NewController(t)
-			userRepo := mock_user.NewMockRepository(ctrl)
-			userRepo.EXPECT().
-				SearchByKeyword(gomock.Any(), keywords, active, p.Limit32(), p.Offset32()).
-				Return(user.Users{userDomain}, nil)
-			pftRepo := mock_prefecture.NewMockRepository(ctrl)
-			pftRepo.EXPECT().
-				FindByIDs(gomock.Any(), []uuid.UUID{prefectureID}).
-				Return(prefecture.Prefectures{prefectureDomain}, nil)
-
-			uc := &usecase{tracer: lt, userRepo: userRepo, pftRepo: pftRepo, authorizer: newAllowAuthorizer(ctrl)}
-
-			filter := &SearchParams{Keyword: new(keyword), Active: active}
-			actual, err := uc.ListUsersByKeyword(ctx, newTestAuthn(t), filter, p)
-			require.NoError(t, err)
-
-			expected := UserSearchResults{
-				{
-					ID:             userDomain.ID(),
-					FirstName:      userDomain.FirstName(),
-					LastName:       userDomain.LastName(),
-					Email:          userDomain.Email(),
-					Phone:          userDomain.Phone(),
-					PostalCode:     userDomain.PostalCode(),
-					PrefectureName: prefectureDomain.Name(),
-					City:           userDomain.City(),
-					Street:         userDomain.Street(),
-					Building:       userDomain.Building(),
-					RegisteredAt:   userDomain.CreatedAt(),
-					DeletedAt:      userDomain.DeletedAt(),
-				},
-			}
-			assert.Equal(t, expected, actual)
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("ユーザー検索時にエラーが発生した場合、エラーが返される", func(t *testing.T) {
-			t.Parallel()
-			expectedErr := testkit.ExpectedDBError()
-
-			page := 1
-			perPage := 100
-			p, err := paging.NewPageFrom1Based(&page, &perPage)
-			require.NoError(t, err)
-
-			ctrl := gomock.NewController(t)
-			userRepo := mock_user.NewMockRepository(ctrl)
-			userRepo.EXPECT().
-				SearchByKeyword(gomock.Any(), keywords, active, p.Limit32(), p.Offset32()).
-				Return(nil, expectedErr)
-
-			uc := &usecase{tracer: lt, userRepo: userRepo, authorizer: newAllowAuthorizer(ctrl)}
-
-			filter := &SearchParams{Keyword: new(keyword), Active: active}
-			actual, err := uc.ListUsersByKeyword(ctx, newTestAuthn(t), filter, p)
-			require.ErrorIs(t, err, expectedErr)
-			require.Nil(t, actual)
-		})
-
-		t.Run("都道府県取得時にエラーが発生した場合、エラーが返される", func(t *testing.T) {
-			t.Parallel()
-			expectedErr := testkit.ExpectedDBError()
-
-			page := 1
-			perPage := 100
-			p, err := paging.NewPageFrom1Based(&page, &perPage)
-			require.NoError(t, err)
-
-			userDomain := newSearchTestUser(t, prefectureID, now)
-
-			ctrl := gomock.NewController(t)
-			userRepo := mock_user.NewMockRepository(ctrl)
-			userRepo.EXPECT().
-				SearchByKeyword(gomock.Any(), keywords, active, p.Limit32(), p.Offset32()).
-				Return(user.Users{userDomain}, nil)
-			pftRepo := mock_prefecture.NewMockRepository(ctrl)
-			pftRepo.EXPECT().
-				FindByIDs(gomock.Any(), []uuid.UUID{prefectureID}).
-				Return(nil, expectedErr)
-
-			uc := &usecase{tracer: lt, userRepo: userRepo, pftRepo: pftRepo, authorizer: newAllowAuthorizer(ctrl)}
-
-			filter := &SearchParams{Keyword: new(keyword), Active: active}
-			actual, err := uc.ListUsersByKeyword(ctx, newTestAuthn(t), filter, p)
-			require.ErrorIs(t, err, expectedErr)
-			require.Nil(t, actual)
-		})
-
-		t.Run("ユーザーの都道府県が解決できない場合、ErrInternal が返される", func(t *testing.T) {
-			t.Parallel()
-
-			page := 1
-			perPage := 100
-			p, err := paging.NewPageFrom1Based(&page, &perPage)
-			require.NoError(t, err)
-
-			userDomain := newSearchTestUser(t, prefectureID, now)
-
-			ctrl := gomock.NewController(t)
-			userRepo := mock_user.NewMockRepository(ctrl)
-			userRepo.EXPECT().
-				SearchByKeyword(gomock.Any(), keywords, active, p.Limit32(), p.Offset32()).
-				Return(user.Users{userDomain}, nil)
-			pftRepo := mock_prefecture.NewMockRepository(ctrl)
-			pftRepo.EXPECT().
-				FindByIDs(gomock.Any(), []uuid.UUID{prefectureID}).
-				Return(prefecture.Prefectures{}, nil)
-
-			uc := &usecase{tracer: lt, userRepo: userRepo, pftRepo: pftRepo, authorizer: newAllowAuthorizer(ctrl)}
-
-			filter := &SearchParams{Keyword: new(keyword), Active: active}
-			actual, err := uc.ListUsersByKeyword(ctx, newTestAuthn(t), filter, p)
-			require.ErrorIs(t, err, apperror.ErrInternal)
-			require.Nil(t, actual)
-		})
-
-		t.Run("filter が nil の場合、ErrInvalidArgument エラーになる", func(t *testing.T) {
-			t.Parallel()
-
-			page := 1
-			perPage := 100
-			p, err := paging.NewPageFrom1Based(&page, &perPage)
-			require.NoError(t, err)
-
-			ctrl := gomock.NewController(t)
-			uc := &usecase{tracer: observability.NewNoopTracerFactory(t).Usecase(), authorizer: newAllowAuthorizer(ctrl)}
-			actual, err := uc.ListUsersByKeyword(ctx, newTestAuthn(t), nil, p)
-			require.ErrorIs(t, err, apperror.ErrInvalidArgument)
-			require.Nil(t, actual)
-		})
-
-		t.Run("page が nil の場合、ErrInvalidArgument エラーになる", func(t *testing.T) {
-			t.Parallel()
-
-			ctrl := gomock.NewController(t)
-			uc := &usecase{tracer: observability.NewNoopTracerFactory(t).Usecase(), authorizer: newAllowAuthorizer(ctrl)}
-			actual, err := uc.ListUsersByKeyword(ctx, newTestAuthn(t), &SearchParams{}, nil)
-			require.ErrorIs(t, err, apperror.ErrInvalidArgument)
-			require.Nil(t, actual)
-		})
-
-		t.Run("認可が拒否される場合、ErrForbidden が返りリポジトリへ到達しない", func(t *testing.T) {
-			t.Parallel()
-			ctrl := gomock.NewController(t)
-
-			page := 1
-			perPage := 100
-			p, err := paging.NewPageFrom1Based(&page, &perPage)
-			require.NoError(t, err)
-
-			// userRepo は EXPECT を持たないため、認可より先にリポジトリを呼ぶ実装に戻ると失敗する。
-			u := &usecase{
-				tracer:     lt,
-				authorizer: newDenyAuthorizer(ctrl),
-				userRepo:   mock_user.NewMockRepository(ctrl),
-				pftRepo:    mock_prefecture.NewMockRepository(ctrl),
-			}
-
-			actual, err := u.ListUsersByKeyword(ctx, newTestAuthn(t), &SearchParams{}, p)
-			require.Nil(t, actual)
-			require.ErrorIs(t, err, authz.ErrForbidden)
-		})
-	})
-}
-
-func Test_usecase_CountUsersByKeyword(t *testing.T) {
-	t.Parallel()
-
-	ctx := context.Background()
-	keyword := "Grace Lee"
-	keywords := []string{"Grace", "Lee"}
-	active := new(true)
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("キーワードに基づくユーザー数の取得が正常に実行されること", func(t *testing.T) {
-			t.Parallel()
-
-			ctrl := gomock.NewController(t)
-			userRepo := mock_user.NewMockRepository(ctrl)
-			tf := observability.NewNoopTracerFactory(t)
-
-			expectedCount := int64(10)
-			userRepo.EXPECT().
-				CountByKeyword(gomock.Any(), keywords, active).
-				Return(expectedCount, nil)
-
-			u := &usecase{tracer: tf.Usecase(), userRepo: userRepo, authorizer: newAllowAuthorizer(ctrl)}
-
-			filter := &SearchParams{Active: active, Keyword: new(keyword)}
-			actualCount, err := u.CountUsersByKeyword(ctx, newTestAuthn(t), filter)
-			require.NoError(t, err)
-			assert.Equal(t, expectedCount, actualCount)
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("ユーザー数の取得時にエラーが発生した場合、エラーが返されること", func(t *testing.T) {
-			t.Parallel()
-
-			ctrl := gomock.NewController(t)
-			userRepo := mock_user.NewMockRepository(ctrl)
-			tf := observability.NewNoopTracerFactory(t)
-
-			expectedErr := testkit.ExpectedDBError()
-			userRepo.EXPECT().
-				CountByKeyword(gomock.Any(), keywords, active).
-				Return(int64(0), expectedErr)
-
-			u := &usecase{tracer: tf.Usecase(), userRepo: userRepo, authorizer: newAllowAuthorizer(ctrl)}
-
-			filter := &SearchParams{Active: active, Keyword: new(keyword)}
-			actualCount, err := u.CountUsersByKeyword(ctx, newTestAuthn(t), filter)
-			require.ErrorIs(t, err, expectedErr)
-			assert.Equal(t, int64(0), actualCount)
-		})
-
-		t.Run("filter が nil の場合、ErrInvalidArgument エラーになる", func(t *testing.T) {
-			t.Parallel()
-
-			ctrl := gomock.NewController(t)
-			u := &usecase{tracer: observability.NewNoopTracerFactory(t).Usecase(), authorizer: newAllowAuthorizer(ctrl)}
-			actualCount, err := u.CountUsersByKeyword(context.Background(), newTestAuthn(t), nil)
-			require.ErrorIs(t, err, apperror.ErrInvalidArgument)
-			assert.Equal(t, int64(0), actualCount)
-		})
-
-		t.Run("認可が拒否される場合、ErrForbidden が返りリポジトリへ到達しない", func(t *testing.T) {
-			t.Parallel()
-			ctrl := gomock.NewController(t)
-
-			// userRepo は EXPECT を持たないため、認可より先にリポジトリを呼ぶ実装に戻ると失敗する。
-			u := &usecase{
-				tracer:     observability.NewNoopTracerFactory(t).Usecase(),
-				authorizer: newDenyAuthorizer(ctrl),
-				userRepo:   mock_user.NewMockRepository(ctrl),
-			}
-
-			actual, err := u.CountUsersByKeyword(ctx, newTestAuthn(t), &SearchParams{})
-			assert.Equal(t, int64(0), actual)
-			require.ErrorIs(t, err, authz.ErrForbidden)
-		})
-	})
-}
-
 func Test_usecase_ListUsersByKeywordWithTotal(t *testing.T) {
 	t.Parallel()
 
@@ -389,7 +116,7 @@ func Test_usecase_ListUsersByKeywordWithTotal(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("一覧と総件数をまとめて取得できること", func(t *testing.T) {
+		t.Run("同じ検索語と active で一覧と総件数を取得し、都道府県名を解決してまとめて返す", func(t *testing.T) {
 			t.Parallel()
 
 			userDomain := newSearchTestUser(t, prefectureID, now)
@@ -403,7 +130,7 @@ func Test_usecase_ListUsersByKeywordWithTotal(t *testing.T) {
 				Return(user.Users{userDomain}, nil)
 			userRepo.EXPECT().
 				CountByKeyword(gomock.Any(), keywords, active).
-				Return(int64(1), nil)
+				Return(int64(10), nil)
 			pftRepo := mock_prefecture.NewMockRepository(ctrl)
 			pftRepo.EXPECT().
 				FindByIDs(gomock.Any(), []uuid.UUID{prefectureID}).
@@ -415,8 +142,54 @@ func Test_usecase_ListUsersByKeywordWithTotal(t *testing.T) {
 			require.NoError(t, err)
 			require.NotNil(t, actual)
 			require.Len(t, actual.Items, 1)
-			assert.Equal(t, int64(1), actual.Total)
+			assert.Equal(t, int64(10), actual.Total)
+			assert.Equal(t, userDomain.ID(), actual.Items[0].ID)
 			assert.Equal(t, prefectureDomain.Name(), actual.Items[0].PrefectureName)
+		})
+
+		t.Run("総件数が一覧の件数を下回っても、補正もエラーもせずそのまま返す", func(t *testing.T) {
+			t.Parallel()
+
+			prefectureDomain, err := prefecture.New(prefectureID, "Tokyo", 1)
+			require.NoError(t, err)
+
+			ctrl := gomock.NewController(t)
+			userRepo := mock_user.NewMockRepository(ctrl)
+			userRepo.EXPECT().
+				SearchByKeyword(gomock.Any(), keywords, active, p.Limit32(), p.Offset32()).
+				Return(user.Users{newSearchTestUser(t, prefectureID, now)}, nil)
+			userRepo.EXPECT().CountByKeyword(gomock.Any(), keywords, active).Return(int64(0), nil)
+			pftRepo := mock_prefecture.NewMockRepository(ctrl)
+			pftRepo.EXPECT().
+				FindByIDs(gomock.Any(), []uuid.UUID{prefectureID}).
+				Return(prefecture.Prefectures{prefectureDomain}, nil)
+
+			u := &usecase{tracer: lt, userRepo: userRepo, pftRepo: pftRepo, authorizer: newAllowAuthorizer(ctrl)}
+
+			actual, err := u.ListUsersByKeywordWithTotal(ctx, newTestAuthn(t), filter, p)
+			require.NoError(t, err)
+			require.NotNil(t, actual)
+			assert.Len(t, actual.Items, 1)
+			assert.Equal(t, int64(0), actual.Total)
+		})
+
+		t.Run("該当ユーザーが0件の場合、空リストと総件数0が返る", func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			userRepo := mock_user.NewMockRepository(ctrl)
+			userRepo.EXPECT().
+				SearchByKeyword(gomock.Any(), []string{}, nil, p.Limit32(), p.Offset32()).
+				Return(user.Users{}, nil)
+			userRepo.EXPECT().CountByKeyword(gomock.Any(), []string{}, nil).Return(int64(0), nil)
+			pftRepo := mock_prefecture.NewMockRepository(ctrl)
+			pftRepo.EXPECT().FindByIDs(gomock.Any(), []uuid.UUID{}).Return(prefecture.Prefectures{}, nil)
+
+			u := &usecase{tracer: lt, userRepo: userRepo, pftRepo: pftRepo, authorizer: newAllowAuthorizer(ctrl)}
+
+			actual, err := u.ListUsersByKeywordWithTotal(ctx, newTestAuthn(t), &SearchParams{}, p)
+			require.NoError(t, err)
+			assert.Equal(t, &UserSearchListView{Items: UserSearchResults{}, Total: 0}, actual)
 		})
 	})
 
@@ -477,6 +250,64 @@ func Test_usecase_ListUsersByKeywordWithTotal(t *testing.T) {
 			require.Nil(t, actual)
 		})
 
+		t.Run("都道府県取得でエラーが発生した場合、エラーが返り総件数を取得しない", func(t *testing.T) {
+			t.Parallel()
+			expectedErr := testkit.ExpectedDBError()
+
+			ctrl := gomock.NewController(t)
+			userRepo := mock_user.NewMockRepository(ctrl)
+			userRepo.EXPECT().
+				SearchByKeyword(gomock.Any(), keywords, active, p.Limit32(), p.Offset32()).
+				Return(user.Users{newSearchTestUser(t, prefectureID, now)}, nil)
+			pftRepo := mock_prefecture.NewMockRepository(ctrl)
+			pftRepo.EXPECT().FindByIDs(gomock.Any(), []uuid.UUID{prefectureID}).Return(nil, expectedErr)
+
+			u := &usecase{tracer: lt, userRepo: userRepo, pftRepo: pftRepo, authorizer: newAllowAuthorizer(ctrl)}
+
+			actual, err := u.ListUsersByKeywordWithTotal(ctx, newTestAuthn(t), filter, p)
+			require.ErrorIs(t, err, expectedErr)
+			require.Nil(t, actual)
+		})
+
+		t.Run("都道府県が解決できない場合、ErrInternal が返り総件数を取得しない", func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			userRepo := mock_user.NewMockRepository(ctrl)
+			userRepo.EXPECT().
+				SearchByKeyword(gomock.Any(), keywords, active, p.Limit32(), p.Offset32()).
+				Return(user.Users{newSearchTestUser(t, prefectureID, now)}, nil)
+			pftRepo := mock_prefecture.NewMockRepository(ctrl)
+			pftRepo.EXPECT().FindByIDs(gomock.Any(), []uuid.UUID{prefectureID}).Return(prefecture.Prefectures{}, nil)
+
+			u := &usecase{tracer: lt, userRepo: userRepo, pftRepo: pftRepo, authorizer: newAllowAuthorizer(ctrl)}
+
+			actual, err := u.ListUsersByKeywordWithTotal(ctx, newTestAuthn(t), filter, p)
+			require.ErrorIs(t, err, apperror.ErrInternal)
+			require.Nil(t, actual)
+		})
+
+		t.Run("page が nil の場合、ErrInvalidArgument が返る", func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+			u := &usecase{tracer: observability.NewNoopTracerFactory(t).Usecase(), authorizer: newAllowAuthorizer(ctrl)}
+			actual, err := u.ListUsersByKeywordWithTotal(ctx, newTestAuthn(t), filter, nil)
+			require.ErrorIs(t, err, apperror.ErrInvalidArgument)
+			require.Nil(t, actual)
+		})
+
+		t.Run("認可が拒否される場合、入力が不正でも ErrForbidden が返る", func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+
+			authn := newTestAuthn(t)
+			u := &usecase{tracer: lt, authorizer: newDenyAuthorizer(ctrl, authn)}
+
+			actual, err := u.ListUsersByKeywordWithTotal(ctx, authn, nil, nil)
+			require.ErrorIs(t, err, errDenied)
+			assert.Nil(t, actual)
+		})
+
 		t.Run("認可が拒否される場合、ErrForbidden が返りリポジトリへ到達しない", func(t *testing.T) {
 			t.Parallel()
 			ctrl := gomock.NewController(t)
@@ -486,17 +317,17 @@ func Test_usecase_ListUsersByKeywordWithTotal(t *testing.T) {
 			p, err := paging.NewPageFrom1Based(&page, &perPage)
 			require.NoError(t, err)
 
-			// userRepo は EXPECT を持たないため、認可より先にリポジトリを呼ぶ実装に戻ると失敗する。
+			authn := newTestAuthn(t)
 			u := &usecase{
 				tracer:     lt,
-				authorizer: newDenyAuthorizer(ctrl),
+				authorizer: newDenyAuthorizer(ctrl, authn),
 				userRepo:   mock_user.NewMockRepository(ctrl),
 				pftRepo:    mock_prefecture.NewMockRepository(ctrl),
 			}
 
-			actual, err := u.ListUsersByKeywordWithTotal(ctx, newTestAuthn(t), &SearchParams{}, p)
-			require.Nil(t, actual)
-			require.ErrorIs(t, err, authz.ErrForbidden)
+			actual, err := u.ListUsersByKeywordWithTotal(ctx, authn, &SearchParams{}, p)
+			require.ErrorIs(t, err, errDenied)
+			assert.Nil(t, actual)
 		})
 	})
 }
@@ -710,135 +541,9 @@ func Test_usecase_authorizeUserCollection(t *testing.T) {
 			t.Parallel()
 			ctrl := gomock.NewController(t)
 
-			u := &usecase{authorizer: newDenyAuthorizer(ctrl)}
+			u := &usecase{authorizer: newDenyAuthorizer(ctrl, authn)}
 
-			require.ErrorIs(t, u.authorizeUserCollection(ctx, authn), authz.ErrForbidden)
-		})
-	})
-}
-
-func Test_usecase_listByKeyword(t *testing.T) {
-	t.Parallel()
-
-	ctx := context.Background()
-	lt := observability.NewMockUsecaseLayerTracer(t)
-	now := time.Date(2025, time.January, 1, 0, 0, 0, 0, time.UTC)
-
-	prefectureID := uuidtestkit.NewTestFromSalt(t, "prefecture_domain")
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("認可済みの呼出元向けの内部処理として、認可を経ずに検索結果を返す", func(t *testing.T) {
-			t.Parallel()
-			ctrl := gomock.NewController(t)
-
-			page := 1
-			perPage := 100
-			p, err := paging.NewPageFrom1Based(&page, &perPage)
-			require.NoError(t, err)
-
-			userDomain := newSearchTestUser(t, prefectureID, now)
-			prefectureDomain, err := prefecture.New(prefectureID, "Tokyo", 1)
-			require.NoError(t, err)
-
-			userRepo := mock_user.NewMockRepository(ctrl)
-			userRepo.EXPECT().
-				SearchByKeyword(gomock.Any(), []string{"Grace"}, nil, p.Limit32(), p.Offset32()).
-				Return(user.Users{userDomain}, nil)
-			pftRepo := mock_prefecture.NewMockRepository(ctrl)
-			pftRepo.EXPECT().
-				FindByIDs(gomock.Any(), []uuid.UUID{prefectureID}).
-				Return(prefecture.Prefectures{prefectureDomain}, nil)
-
-			// authorizer は EXPECT を持たない。ヘルパ自身が認可を行う実装に変わると、
-			// 合成メソッドが二重に認可することになるため、ここで落とす。
-			u := &usecase{
-				tracer:     lt,
-				authorizer: mock_authz.NewMockAuthorizer(ctrl),
-				userRepo:   userRepo,
-				pftRepo:    pftRepo,
-			}
-
-			actual, err := u.listByKeyword(ctx, &SearchParams{Keyword: new("Grace")}, p)
-			require.NoError(t, err)
-			require.Len(t, actual, 1)
-			assert.Equal(t, userDomain.ID(), actual[0].ID)
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("filter が nil の場合、ErrInvalidArgument が返る", func(t *testing.T) {
-			t.Parallel()
-			ctrl := gomock.NewController(t)
-
-			page := 1
-			perPage := 100
-			p, err := paging.NewPageFrom1Based(&page, &perPage)
-			require.NoError(t, err)
-
-			u := &usecase{
-				tracer:     lt,
-				authorizer: mock_authz.NewMockAuthorizer(ctrl),
-				userRepo:   mock_user.NewMockRepository(ctrl),
-			}
-
-			actual, err := u.listByKeyword(ctx, nil, p)
-			require.Nil(t, actual)
-			require.ErrorIs(t, err, apperror.ErrInvalidArgument)
-		})
-	})
-}
-
-func Test_usecase_countByKeyword(t *testing.T) {
-	t.Parallel()
-
-	ctx := context.Background()
-	lt := observability.NewMockUsecaseLayerTracer(t)
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("認可済みの呼出元向けの内部処理として、認可を経ずに件数を返す", func(t *testing.T) {
-			t.Parallel()
-			ctrl := gomock.NewController(t)
-
-			userRepo := mock_user.NewMockRepository(ctrl)
-			userRepo.EXPECT().
-				CountByKeyword(gomock.Any(), []string{"Grace"}, nil).
-				Return(int64(3), nil)
-
-			// authorizer は EXPECT を持たない（listByKeyword と同じ理由）。
-			u := &usecase{
-				tracer:     lt,
-				authorizer: mock_authz.NewMockAuthorizer(ctrl),
-				userRepo:   userRepo,
-			}
-
-			actual, err := u.countByKeyword(ctx, &SearchParams{Keyword: new("Grace")})
-			require.NoError(t, err)
-			assert.Equal(t, int64(3), actual)
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("filter が nil の場合、ErrInvalidArgument が返る", func(t *testing.T) {
-			t.Parallel()
-			ctrl := gomock.NewController(t)
-
-			u := &usecase{
-				tracer:     lt,
-				authorizer: mock_authz.NewMockAuthorizer(ctrl),
-				userRepo:   mock_user.NewMockRepository(ctrl),
-			}
-
-			actual, err := u.countByKeyword(ctx, nil)
-			assert.Equal(t, int64(0), actual)
-			require.ErrorIs(t, err, apperror.ErrInvalidArgument)
+			require.ErrorIs(t, u.authorizeUserCollection(ctx, authn), errDenied)
 		})
 	})
 }

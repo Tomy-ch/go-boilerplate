@@ -1,12 +1,16 @@
 package dynamodb
 
 import (
+	"context"
+	"io"
 	"strconv"
 	"testing"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
+	smithymiddleware "github.com/aws/smithy-go/middleware"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -24,6 +28,19 @@ var (
 	leaseOK = realtime.InstanceLease{InstanceID: "i-1", HeartbeatAt: now, ExpiresAt: expiry}
 )
 
+type scanStep struct {
+	wantStart string
+	out       *dynamodb.ScanOutput
+	before    func()
+}
+
+// scriptedScan は、Scan の応答を送信せずに台本の順で返します。
+type scriptedScan struct {
+	t     *testing.T
+	steps []scanStep
+	calls int
+}
+
 func newStore(t *testing.T) *store {
 	t.Helper()
 
@@ -39,6 +56,68 @@ func missingStore(t *testing.T) *store {
 	t.Helper()
 
 	return &store{c: testkit.NewTestClient(t), table: "test_missing_table", tracer: observability.NewNoopTracerFactory(t).Infra()}
+}
+
+func (s *scriptedScan) handle(
+	ctx context.Context, in smithymiddleware.InitializeInput, _ smithymiddleware.InitializeHandler,
+) (smithymiddleware.InitializeOutput, smithymiddleware.Metadata, error) {
+	s.calls++
+	if s.calls > len(s.steps) {
+		s.t.Errorf("台本に無い %d 回目の Scan", s.calls)
+
+		return smithymiddleware.InitializeOutput{}, smithymiddleware.Metadata{}, io.ErrUnexpectedEOF
+	}
+
+	step := s.steps[s.calls-1]
+	if step.before != nil {
+		step.before()
+	}
+
+	if err := ctx.Err(); err != nil {
+		return smithymiddleware.InitializeOutput{}, smithymiddleware.Metadata{}, err
+	}
+
+	scan, ok := in.Parameters.(*dynamodb.ScanInput)
+	if !ok {
+		s.t.Errorf("Scan ではない要求 %T", in.Parameters)
+
+		return smithymiddleware.InitializeOutput{}, smithymiddleware.Metadata{}, io.ErrUnexpectedEOF
+	}
+
+	assert.Equal(s.t, step.wantStart, dynamodbclient.StringAttr(scan.ExclusiveStartKey, attrInstanceID))
+
+	return smithymiddleware.InitializeOutput{Result: step.out}, smithymiddleware.Metadata{}, nil
+}
+
+func scriptedStore(t *testing.T, steps ...scanStep) (*store, *scriptedScan) {
+	t.Helper()
+
+	script := &scriptedScan{t: t, steps: steps}
+	base, err := dynamodbclient.New(t.Context(), dynamodbclient.Config{
+		Endpoint: "http://dynamodb.invalid", Region: "us-east-1",
+		AccessKeyID: "dummy", SecretAccessKey: "dummy",
+	})
+	require.NoError(t, err)
+
+	c := dynamodb.New(base.Options(), func(o *dynamodb.Options) {
+		o.APIOptions = append(o.APIOptions, func(stack *smithymiddleware.Stack) error {
+			// 入力の検証と呼び出しの期限の後ろに置く。前に置くと、どちらも通らない。
+			return stack.Initialize.Add(
+				smithymiddleware.InitializeMiddlewareFunc("scripted", script.handle), smithymiddleware.After,
+			)
+		})
+	})
+
+	return &store{c: c, table: "scripted", tracer: observability.NewNoopTracerFactory(t).Infra()}, script
+}
+
+// scanPage は、id の lease を 1 件持つ Scan の応答です。last が nil なら最後のページです。
+func scanPage(id realtime.InstanceID, last map[string]types.AttributeValue) *dynamodb.ScanOutput {
+	item := key(id)
+	item[attrHeartbeatAt] = nano(now)
+	item[attrExpiresAt] = nano(expiry)
+
+	return &dynamodb.ScanOutput{Items: []map[string]types.AttributeValue{item}, LastEvaluatedKey: last}
 }
 
 // claimAt は、asOf 時点で id の回収を owner が引き受ける要求です（expiry + margin を過ぎたものだけ）。
@@ -176,10 +255,90 @@ func Test_store_ListExpired(t *testing.T) {
 			require.NoError(t, err)
 			assert.Empty(t, expired)
 		})
+
+		t.Run("続きのページを空の位置まで辿り、該当の無いページがあっても止まらない", func(t *testing.T) {
+			t.Parallel()
+
+			s, script := scriptedStore(t,
+				scanStep{out: scanPage("i-1", key("i-1"))},
+				scanStep{wantStart: "i-1", out: &dynamodb.ScanOutput{LastEvaluatedKey: key("i-2")}},
+				scanStep{wantStart: "i-2", out: scanPage("i-3", nil)},
+			)
+
+			got, err := s.ListExpired(t.Context(), now)
+			require.NoError(t, err)
+			require.Len(t, got, 2)
+			assert.Equal(t, realtime.InstanceID("i-1"), got[0].InstanceID)
+			assert.Equal(t, realtime.InstanceID("i-3"), got[1].InstanceID)
+			assert.Equal(t, 3, script.calls)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("続きの位置が同じままなら、途中までの lease を返さずに止まる", func(t *testing.T) {
+			t.Parallel()
+
+			s, script := scriptedStore(t,
+				scanStep{out: scanPage("i-1", key("i-1"))},
+				scanStep{wantStart: "i-1", out: scanPage("i-1", key("i-1"))},
+			)
+
+			got, err := s.ListExpired(t.Context(), now)
+			require.ErrorIs(t, err, errListingStalled)
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			assert.Nil(t, got)
+			assert.Equal(t, 2, script.calls)
+		})
+
+		t.Run("続きの位置が前に使った位置へ戻っても止まる", func(t *testing.T) {
+			t.Parallel()
+
+			s, script := scriptedStore(t,
+				scanStep{out: scanPage("i-1", key("i-1"))},
+				scanStep{wantStart: "i-1", out: scanPage("i-2", key("i-2"))},
+				scanStep{wantStart: "i-2", out: scanPage("i-1", key("i-1"))},
+			)
+
+			got, err := s.ListExpired(t.Context(), now)
+			require.ErrorIs(t, err, errListingStalled)
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			assert.Nil(t, got)
+			assert.Equal(t, 3, script.calls)
+		})
+
+		t.Run("続きの位置を読めなければ止まる", func(t *testing.T) {
+			t.Parallel()
+
+			s, script := scriptedStore(t,
+				scanStep{out: scanPage("i-1", map[string]types.AttributeValue{attrInstanceID: nano(now)})},
+			)
+
+			got, err := s.ListExpired(t.Context(), now)
+			require.ErrorIs(t, err, errListingStalled)
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			assert.Nil(t, got)
+			assert.Equal(t, 1, script.calls)
+		})
+
+		t.Run("続きを読む間に取り消されたら ErrCanceled で、進まない場合とは区別できる", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+
+			s, script := scriptedStore(t,
+				scanStep{out: scanPage("i-1", key("i-1"))},
+				scanStep{wantStart: "i-1", before: cancel},
+			)
+
+			got, err := s.ListExpired(ctx, now)
+			require.ErrorIs(t, err, apperror.ErrCanceled)
+			require.NotErrorIs(t, err, errListingStalled)
+			assert.Nil(t, got)
+			assert.Equal(t, 2, script.calls)
+		})
 
 		t.Run("table が無ければ ErrUnavailable", func(t *testing.T) {
 			t.Parallel()

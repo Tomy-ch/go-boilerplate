@@ -14,7 +14,7 @@ Compose services are split into two layers, so the main checkout and any number 
 |Layer|compose project|Services|
 |---|---|---|
 |**infra**|`gobp-shared` (fixed name) — **one instance for every checkout**|`database` / `observability` / `garage` (+ `garage_init`) / `elasticmq` / `dynamodb_local` (+ `dynamodb_init`) / `goaws`. The auxiliary services and tool runners default to the same project via `COMPOSE_PROJECT_NAME`|
-|**app**|`APP_PROJECT` — one per checkout (`gobp-app-<directory name>`, or `gobp-wt-N` while a DB slot is held)|`api_server` / `mock_auth_server`|
+|**app**|`APP_PROJECT` — one per checkout (`gobp-wt-N` while a DB slot is held, `gobp-app-<directory name>` in a main checkout without one)|`api_server` / `mock_auth_server`|
 
 The infra layer holds every service that can only run on a fixed host port, which is why it exists exactly once on the host.
 
@@ -72,6 +72,8 @@ The app layer host ports are the ones a DB slot shifts (`8080+N` / `2010+N` / `2
 |`go_tool_runner`|`docker/tools/Dockerfile` (target: `go_tools`)|Go code generation / linting / security / documentation tools ([list](tools/README.md#go_tools))|
 |`node_tool_runner`|`docker/tools/Dockerfile` (target: `node_tools`)|OpenAPI bundling, Markdown / commit linting, script tests ([list](tools/README.md#node_tools))|
 |`python_tool_runner`|`docker/tools/Dockerfile` (target: `python_tools`)|SQL linting ([list](tools/README.md#python_tools))|
+
+`make` names the images of the three `docker/tools` runners after their inputs, so checkouts do not replace each other's: [Image names](tools/README.md#image-names).
 
 ## server
 
@@ -144,7 +146,7 @@ Development OIDC provider. Nothing is built here — the service runs the upstre
 
 ## schemacrawler
 
-Image that renders the database schema as one HTML page. It is not a compose service: `make gen-db-schema` (local, into the untracked `docs/db-schema/`) and `make gen-db-schema-pages-ci` (GitHub Pages) build it, then run it on the network of the database they read.
+Image that renders the database schema as one HTML page. It is not a compose service: `make gen-db-schema` (local, into the committed `docs/db-schema/`) and `make gen-db-schema-pages-ci` (GitHub Pages and the drift check) build it, then run it on the network of the database they read.
 
 ## database
 
@@ -162,7 +164,6 @@ Configuration files for the SQL linter (sqlfluff). Different rules are applied p
 
 |File|Target|Notes|
 |---|---|---|
-|`.dml.sqlfluff`|`database/dml/` (sqlc queries)|`@param` placeholder support, some rules excluded|
 |`.migrations.sqlfluff`|`database/migrations/`|Max line length 150|
 |`.seed.sqlfluff`|Seed data|Max line length 500|
 

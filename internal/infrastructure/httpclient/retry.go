@@ -36,7 +36,8 @@ func isRetrySafe(req *Request) bool {
 }
 
 // RetryableOutcome は、試行結果が retry 対象かを返します。
-// 5xx / 429 / 応答未取得の transport 失敗は retry 対象、4xx / 成功 / ctx cancel は対象外です。
+// 5xx / 429 / 応答未取得の transport 失敗は retry 対象、それ以外（成功、429 を除く 4xx、3xx、応答の上限超過、
+// ctx cancel、接続先の拒否）は対象外です。
 // この判定表を持つのはこの関数だけです（公開理由は README の Design Policy を参照）。
 func RetryableOutcome(resp *Response, err error) bool {
 	if err == nil {
@@ -49,9 +50,9 @@ func RetryableOutcome(resp *Response, err error) bool {
 		return resp.StatusCode == retryableStatusTooManyRequests ||
 			resp.StatusCode >= retryableStatusServerErrorMin
 	}
-	// レスポンス上限超過は ErrUnavailable(503) だが再試行しても改善しない決定的失敗なので明示除外する
+	// レスポンス上限超過と接続先の拒否は ErrUnavailable(503) だが、同じ呼び出しの中では試し直さないので明示除外する
 	// （HTTP ステータス写像は 503 のまま保ち、retry 可否だけをここで分離する）。
-	if xerrors.Is(err, errResponseTooLarge) {
+	if xerrors.Is(err, errResponseTooLarge) || xerrors.Is(err, ErrDestinationBlocked) {
 		return false
 	}
 	// 応答未取得は transport 失敗(ErrUnavailable)のみ retry 対象。

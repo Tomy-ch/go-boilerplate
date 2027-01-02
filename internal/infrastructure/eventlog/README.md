@@ -1,7 +1,7 @@
 # infrastructure/eventlog
 
 Adapters that implement the EventLog seam (`internal/usecase/boundary/realtime.EventLogStore`) —
-the bounded replay store of Realtime Delivery ([ADR-0072](../../../docs/adr/0072-postgres-state-dynamodb-eventlog.md)).
+the bounded replay store of Realtime Delivery ([ADR-0076](../../../docs/adr/0076-postgres-state-dynamodb-eventlog.md)).
 
 ## Role
 
@@ -13,14 +13,17 @@ above speaks of streams, sequences and envelopes.
 |---|---|
 |`eventlog.go`|The single place that chooses an implementation. The DI module passes the shared `*dynamodb.Client` built by [`dynamodbclient`](../dynamodbclient/README.md)|
 |`dynamodb/table.go`|`TableSpec` — the table definition `realtime-init` and the contract tests create from|
-|`dynamodb/event_log.go`|The adapter|
+|`dynamodb/event_log.go`|The adapter: construction and `Append`, including the order that advances the watermark after the event is written|
+|`dynamodb/read.go`|`ReadAfter`, `Latest` and `Find`|
+|`dynamodb/watermark.go`|Reading and advancing the append watermark|
+|`dynamodb/item.go`|The key and the conversion between an envelope and an item|
 
 ## Port mapping
 
 | seam | DynamoDB |
 | --- | --- |
 | item | partition key `stream_id` (S), sort key `sequence` (N, decimal); `event_id`, `event_type`, `occurred_at` (RFC 3339 nano, UTC), `schema_version` (N), `payload` (B, absent when empty), `expires_at` (N, epoch seconds = `occurred_at` + `realtime.EventLogRetention`), `origin` (M, the originating command's trace carrier, absent when empty). One further item per stream carries the append watermark at sort key `0` — `appended_through` (N) and **no `expires_at`**, so it outlives the events it describes; sequences start at 1, so it never collides with one |
-| `Append` | `PutItem` with `attribute_not_exists(stream_id)`. On `ConditionalCheckFailedException` the existing item is read back with `ConsistentRead` and its `event_id` compared: equal ⇒ success (the outbox relay's retry is idempotent without a special case), different ⇒ `ErrSequenceConflict`. `event.Validate()` runs first, so nothing invalid is stored |
+| `Append` | `PutItem` with `attribute_not_exists(stream_id)`. On `ConditionalCheckFailedException` the existing item is read back with `ConsistentRead` and its `event_id` compared: equal ⇒ success after the same guarded watermark update as a first write (the outbox relay's retry is idempotent without a special case, and closes a watermark left behind), different ⇒ `ErrSequenceConflict`. `event.Validate()` runs first, so nothing invalid is stored |
 | `ReadAfter` | `Query` `stream_id = :s AND sequence > :after`, `ConsistentRead`, ascending, `Limit` (default 100, capped at 1000). `HasMore` is `LastEvaluatedKey != nil` — not `len == Limit`, because DynamoDB also stops at 1 MiB. The caller continues from the last event's sequence; no opaque cursor crosses the seam, since sequences are gap-free |
 | `Latest` | `Query` descending with `Limit: 1`, `ConsistentRead`, `sequence > 0` so the watermark item is not read back as an event |
 | `Find` | `GetItem` with `ConsistentRead` |
@@ -55,6 +58,6 @@ inherited from [`internal/infrastructure/README.md`](../README.md):
   from several checkouts share one DynamoDB Local without touching each other's data.
 - The item mapping (`toItem` / `fromItem` / attribute readers) is unit-tested without a connection,
   including the malformed-item paths.
-- DynamoDB Local does not delete expired items, so the retention test asserts that an old event is
-  returned with its `OccurredAt` intact — the expiry decision is the usecase's, and that is what makes
-  the test meaningful on both substrates.
+- The retention test stores an old event with `expires_at` moved into the future, because DynamoDB
+  Local's TTL sweep can delete an expired item before the assertion runs. It asserts that the event is
+  returned with its `OccurredAt` intact — the expiry decision is the usecase's.

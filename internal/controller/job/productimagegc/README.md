@@ -37,18 +37,20 @@ Three independent flags are accepted, in any order:
 | Input | Result |
 | --- | --- |
 | (none) | grace `0` and page size `0` → the usecase applies its own defaults, and the reclamation is real |
-| `--older-than=<duration>` | Go duration string (`48h`, `1h30m`). The usecase default is 24 hours; the `d` unit does not exist in Go durations |
+| `--older-than=<duration>` | Go duration string (`48h`, `36h30m`). The usecase default is 24 hours; the `d` unit does not exist in Go durations |
 | `--batch-size=N` (positive int32) | list `N` objects per page — the reconciliation and the delete work on that same page |
 | `--dry-run` | report the counts without deleting anything |
 | unknown flag | error (nothing is reclaimed) |
 | any flag given more than once | error |
 | `--older-than` unparsable / `<= 0` | error |
+| `--older-than` shorter than 24 hours | error from the usecase, `--dry-run` included (nothing is reclaimed) |
 | `--batch-size` non-numeric / `<= 0` | error |
 
 ## Notes
 
-- **The grace window is the heart of the method.** An object uploaded a moment ago is indistinguishable from one whose product form is still being filled in, so without an age predicate the job would delete perfectly healthy uploads.
+- **The grace window is the heart of the method.** An object uploaded a moment ago is indistinguishable from one whose product form is still being filled in, so without an age predicate the job would delete perfectly healthy uploads. The age is judged on both the store's modification time and the time carried by the UUIDv7 in the key; a key that is not in the form the upload issues (`products/{UUIDv7}.{png,jpg,webp}`) is judged on the modification time alone, and no product can newly reference it. A product can newly reference an image only within 23 hours of the key time, which is why the window cannot be made shorter than 24 hours — see the `SweepOrphans` notes in [docs/spec/usecase/product.md](../../../../docs/spec/usecase/product.md).
 - **A failed reference lookup never falls through to a delete.** Treating "the lookup failed" as "nothing references it" would delete every image in the bucket; that is the single fatal failure mode, so the error aborts the page instead.
+- **A listing that cannot be trusted stops the run.** If an object has no modification time, or the position of the next page is missing, unclear, or was already used, the job deletes nothing from that page and fails. The counts from earlier pages are still reported.
 - Only keys under the `products/` prefix are ever considered — the prefix is re-checked after listing, so a store that ignores the prefix filter still cannot cause an unrelated object to be deleted.
-- Idempotent by design: the target set is defined by an age predicate and a reference check, so re-running only reclaims what is already eligible and retries are safe. There is no exclusive locking — concurrency is the scheduler's concern ([ADR-0109 (scheduled-job-concurrency-delegated)](../../../../docs/adr/0109-scheduled-job-concurrency-delegated.md)).
+- Idempotent by design: the target set is defined by an age predicate and a reference check, so re-running only reclaims what is already eligible and retries are safe. There is no exclusive locking — concurrency is the scheduler's concern ([ADR-0116 (scheduled-job-concurrency-delegated)](../../../../docs/adr/0116-scheduled-job-concurrency-delegated.md)).
 - A DB-ledger design (a `product_images` table plus tombstones) would be exact and would not need to walk the bucket, but it requires a migration and a write on the upload path. It is the scaling answer, not the starting one.

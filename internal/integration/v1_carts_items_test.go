@@ -11,7 +11,6 @@ import (
 	"go-boilerplate/internal/observability"
 	cartuc "go-boilerplate/internal/usecase/cart"
 	mock_cartuc "go-boilerplate/internal/usecase/cart/mock"
-	"go-boilerplate/pkg/ptr"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 
 	"github.com/labstack/echo/v5"
@@ -125,12 +124,28 @@ func TestV1CartsMeItems_Integration(t *testing.T) {
 			assert.Empty(t, readBody(t, actual))
 		})
 
+		t.Run("本文の無い204もログとREDに1件ずつ残る", func(t *testing.T) {
+			t.Parallel()
+
+			e := echoWithItemsHandler(t, func(uc *mock_cartuc.MockUsecase) {
+				uc.EXPECT().RemoveItem(gomock.Any(), gomock.Any()).Return(nil)
+			})
+			assertRecorded := useCompletionRecorders(
+				t, e, http.MethodDelete, "/v1/carts/me/items/:productId", http.StatusNoContent, "2xx",
+			)
+
+			actual := StartServer(t, e).DoJSON(http.MethodDelete, meCartItemPath, nil, nil)
+
+			require.Equal(t, http.StatusNoContent, actual.StatusCode)
+			assertRecorded()
+		})
+
 		t.Run("主体を持たない呼び出しには発行されたトークンが返る", func(t *testing.T) {
 			t.Parallel()
 
 			e := echoWithItemsHandler(t, func(uc *mock_cartuc.MockUsecase) {
 				uc.EXPECT().SetItem(gomock.Any(), gomock.Any()).Return(cartuc.CartView{
-					SessionToken: ptr.To(guestSessionToken),
+					SessionToken: new(guestSessionToken),
 					Items:        []cartuc.CartItemView{},
 				}, nil)
 			})

@@ -29,8 +29,8 @@ stops here — the port above exposes only a key, bytes, and content metadata.
 | --- | --- |
 | `Put(ctx, PutObject) (Path, error)` | `PutObject`. `Key` → `Key` (under the configured `Bucket`), `Body` → body + `ContentLength`, `ContentType` → `ContentType`, `CacheControl` → `CacheControl`. An empty `CacheControl` leaves the field unset rather than sending an empty header, so "no caching directive" stays distinguishable from "an empty one" |
 | return `Path` | The key that was written, echoed back. The adapter never returns a URL — composing one is the caller's job, because the delivery origin is not a property of the store |
-| `List(ctx, ListQuery) (ListResult, error)` | `ListObjectsV2`. `Prefix` → `Prefix`, `Limit` → `MaxKeys`, `Cursor` → `ContinuationToken`; each `Contents` entry becomes `Object{Key, ModifiedAt}` from `Key` + `LastModified`. `NextCursor` carries `NextContinuationToken` **only when `IsTruncated`** — otherwise it is empty, so "there is more" stays distinguishable from "this was the last page". An unset `Prefix` / `Cursor` leaves the field off the request rather than sending an empty string |
-| `Delete(ctx, keys) error` | `DeleteObjects` with `Quiet: true`. Each key becomes an `ObjectIdentifier`; an empty `keys` short-circuits without a request. S3 reports per-key failures in the response body rather than as a call error, so a non-empty `Errors` is turned into a failure — silently treating an undeleted key as deleted would make a reclamation job stop reporting the object it failed to remove |
+| `List(ctx, ListQuery) (ListResult, error)` | `ListObjectsV2`. `Prefix` → `Prefix`, `Limit` → `MaxKeys`, `Cursor` → `ContinuationToken`; each `Contents` entry becomes `Object{Key, ModifiedAt}` from `Key` + `LastModified`. `NextCursor` carries `NextContinuationToken` **only when `IsTruncated`** — otherwise it is empty, so "there is more" stays distinguishable from "this was the last page". An unset `Prefix` / `Cursor` leaves the field off the request rather than sending an empty string. The call fails with `ErrUnavailable` and an empty result when an entry has no `LastModified`, when `IsTruncated` is true and `NextContinuationToken` is missing or empty, or when a token arrives without `IsTruncated`. An unknown time would otherwise read as very old, and an unusable position as the last page |
+| `Delete(ctx, keys) error` | `DeleteObjects` with `Quiet: true`. Each key becomes an `ObjectIdentifier`; an empty `keys` short-circuits without a request. S3 reports per-key failures in the response body rather than as a call error, so a non-empty `Errors` is turned into a failure — silently treating an undeleted key as deleted would make a reclamation job count the object it failed to remove as removed and report success |
 
 ## Error normalization
 
@@ -38,7 +38,8 @@ Every SDK failure is wrapped into `apperror.ErrUnavailable` at each call site (`
 `Delete`), so upper layers branch on the sentinel and never inspect an AWS error type. This is
 deliberately **coarser than the RDB side**: `rdb/pgerror` maps SQLSTATE to distinct sentinels
 because callers act differently on a unique-violation than on a deadlock, whereas every failure
-of this port means "the store did not accept the operation". `Delete` in particular has no
+of this port means "the operation could not be completed", which includes a listing the adapter
+cannot trust. `Delete` in particular has no
 not-found case to distinguish — S3 treats deleting an absent key as success, which is what makes
 a reclamation job safe to re-run. Splitting the mapping is worth doing when an operation is added
 whose caller must distinguish not-found from denied.
@@ -62,8 +63,8 @@ own; failures surface through the normalized error.
 
 This adapter **is** in the default DI graph, so `aws-sdk-go-v2/service/s3` and the SDK core are
 linked into the shipped binary. [`queue/sqs`](../queue/sqs/README.md) is wired only from the
-removable sample set, so `service/sqs` leaves the binary once the sample is removed
-([ADR-0053 (broker-sdk-isolation-measured-as-coupling)](../../../docs/adr/0053-broker-sdk-isolation-measured-as-coupling.md)).
+removable sample set, so nothing selects it once the sample is removed
+([ADR-0056 (broker-sdk-isolation-measured-as-coupling)](../../../docs/adr/0056-broker-sdk-isolation-measured-as-coupling.md)).
 
 The asymmetry is intentional: a worker has no broker until one is chosen, whereas the
 object-storage port is exercised out of the box and needs a working implementation
@@ -76,8 +77,8 @@ to be more than a declaration. A deployment that stores nothing can drop `object
   running. The fake is started per test and speaks enough of the S3 API to exercise the adapter
 - **The Garage container is for `make serve`**, not for tests. Anything asserted about real
   delivery (public read, cache headers) is verified by hand against that container
-- `gofakes3` does not persist every header it receives (`Cache-Control` among them), so assertions
-  about headers the adapter *sends* inspect the outgoing request rather than the stored object
+- `gofakes3` keeps only a fixed set of the headers it receives, so assertions about headers the
+  adapter *sends* inspect the outgoing request rather than the stored object
 
 ## S3 is one worked example, not the target
 
@@ -98,7 +99,7 @@ after retargeting.
 |GCP|Cloud Storage|`fsouza/fake-gcs-server`|BSD-2-Clause|fsouza (individual maintainer)|
 
 Selection follows the same rule as every other dependency here — one replaceable job per component
-([ADR-0081 (library-selection-policy)](../../../docs/adr/0081-library-selection-policy.md)) — so a single-purpose emulator is
+([ADR-0085 (library-selection-policy)](../../../docs/adr/0085-library-selection-policy.md)) — so a single-purpose emulator is
 preferred over a suite that emulates a whole cloud. Notes per choice:
 
 - **Garage** speaks the S3 API and nothing else, and stays small enough to run per checkout. Its

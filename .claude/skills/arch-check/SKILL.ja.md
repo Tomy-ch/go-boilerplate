@@ -36,7 +36,7 @@ layer 別アーキ適合性チェックの統合スキル。scope に応じて 1
 | `arch-auditor-domain` | `internal/domain/**` | entity ↔ SQL カラム soft 対応（method 形式 / VO ラップは逸脱許容、suggestion のみ） |
 | `arch-auditor-usecase` | `internal/usecase/**` | thin orchestrator + boundary 利用 + tx 境界 |
 | `arch-auditor-controller` | `internal/controller/**` | handler pure template + operationId ↔ method 一致 |
-| `arch-auditor-infra` | `internal/infrastructure/**` | Repository pure template + sqlc gen soft 対応（multi-query / switch dispatch / JOIN 許容）+ pgerror 利用 |
+| `arch-auditor-infra` | `internal/infrastructure/**` | Repository pure template + 問い合わせの有無の soft 検査（multi-query / switch dispatch / JOIN 許容）+ pgerror 利用 |
 | `arch-auditor-pkg` | `pkg/**` | `internal/` 依存禁止 + framework 非依存 |
 
 もう 1 つ、層ではなく変更内容に紐づく auditor が相乗りする:
@@ -96,7 +96,7 @@ TODO opt は domain / controller / infra の suggestion 検出にのみ適用。
 ```sh
 BASE=$(gh pr view --json baseRefName -q '.baseRefName' 2>/dev/null || make -s base-branch)
 test -n "$BASE" || { echo "ベースブランチを解決できませんでした"; exit 1; }
-git diff --name-only "origin/${BASE}...HEAD" -- '*.go' | grep -vE '\.gen\.go$|\.sql\.go$|_mock\.go$|_test\.go$' || true
+git diff --name-only "origin/${BASE}...HEAD" -- '*.go' | grep -vE '\.gen\.go$|_mock\.go$|_test\.go$' || true
 ```
 
 PR が既にあるならその `baseRefName` が正である。検査する diff は PR が見せている diff と一致していな

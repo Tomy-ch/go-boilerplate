@@ -372,7 +372,7 @@ type PurchaseSummaryResponse struct {
 }
 
 // PurchasesPostRequest 購入作成リクエスト。明細（商品IDと数量）の配列を受け取ります。
-// 明細は 1 件以上必須で、同一 productId の重複は許可しません（いずれも 422）。
+// 明細は 1 件以上 50 件以下で、同一 productId の重複は許可しません（いずれも 422）。
 // クーポンを 1 枚まで適用できます。併用はできません。
 type PurchasesPostRequest struct {
 	// CouponId 適用するクーポンのID。省略すると値引きを行いません。1 回の購入に適用できるのは高々 1 枚です。
@@ -385,8 +385,8 @@ type PurchasesPostRequest struct {
 	// Example: 0193a1c0-0001-7000-8000-000000000002
 	CouponId *openapi_types.UUID `json:"couponId,omitempty"`
 
-	// Details 購入明細の配列。1 件以上必須で、同一 productId の重複は不可です。
-	// 空配列・重複はドメインで検証し 422 を返します（スキーマでは制約せず単一の検証責務に集約）。
+	// Details 購入明細の配列。1 件以上 50 件以下で、同一 productId の重複は不可です。
+	// 空配列・上限の超過・重複はドメインで検証し 422 を返します（スキーマでは制約せず単一の検証責務に集約）。
 	Details []PurchaseDetailInput `json:"details"`
 }
 
@@ -457,6 +457,9 @@ type InternalServerError500 = ErrorResponse
 // MethodNotAllowed405 エラーレスポンスの共通スキーマ（base）。 details は返さない。details を返すエンドポイントは ErrorResponseWithDetails を参照する。
 type MethodNotAllowed405 = ErrorResponse
 
+// PayloadTooLarge413 エラーレスポンスの共通スキーマ（base）。 details は返さない。details を返すエンドポイントは ErrorResponseWithDetails を参照する。
+type PayloadTooLarge413 = ErrorResponse
+
 // ServiceUnavailable503 エラーレスポンスの共通スキーマ（base）。 details は返さない。details を返すエンドポイントは ErrorResponseWithDetails を参照する。
 type ServiceUnavailable503 = ErrorResponse
 
@@ -519,8 +522,8 @@ type PostPurchasesParams struct {
 	// このヘッダを宣言する操作は、ハンドラが必ず idempotency.Run 経由で処理する契約（完全性テストで機械検証）。
 	//
 	// キーの一意性は認証主体ごとに判定し、全操作で共通です。再送の扱いは次のとおりです。
-	// - 初回が成功していれば、同じキーと同じ本文の再送には初回の応答をそのまま返します。
-	// - 同じキーを別の操作や別の本文に使うと 422（code は IDEMPOTENCY_KEY_REUSED）です。
+	// - 初回が成功していれば、同じキーと同じ要求の再送には初回の応答をそのまま返します。同じ要求とは、メソッドと実際のパスが同じで、本文と、その操作がこの仕様で宣言するパラメータ（パス・クエリ・ヘッダー）の値がすべて同じ要求です。宣言の無いクエリやヘッダーは比べません。
+	// - 同じキーを別の要求に使うと 422（code は IDEMPOTENCY_KEY_REUSED）です。
 	// - 失敗した応答（4xx / 5xx）はキーを消費しません。本文を直して同じキーで再送すれば、新しく実行されます。
 	// - 初回の処理中に同じキーで再送すると 409（code は IDEMPOTENCY_KEY_IN_PROGRESS）です。時間をおいて再送してください。
 	// - キーは最初の要求を受け付けてから少なくとも 24 時間保持します。保持期間を過ぎて掃除された後の再送は、新しい実行として扱います。

@@ -5,8 +5,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/labstack/echo/v5"
+	"github.com/labstack/echo/v5/middleware"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
@@ -14,20 +17,17 @@ import (
 	mock_redmetrics "go-boilerplate/internal/controller/httpstack/redmetrics/mock"
 )
 
-// serveCfg は、ミドルウェア経由のリクエスト実行設定です。
 type serveCfg struct {
 	registerPath string
 	requestPath  string
 	handler      echo.HandlerFunc
 }
 
-// serve は、redmetrics ミドルウェアを適用した Echo に rec を計測先として 1 リクエスト流します。
-// 計測の検証は rec（生成 mock）に設定した EXPECT で行います。
 func serve(t *testing.T, rec Recorder, cfg serveCfg) {
 	t.Helper()
 
 	e := echo.New()
-	e.Use(Middleware(rec))
+	e.Use(middleware.Recover(), Middleware(rec))
 	if cfg.registerPath != "" {
 		e.GET(cfg.registerPath, cfg.handler)
 	}
@@ -37,7 +37,6 @@ func serve(t *testing.T, rec Recorder, cfg serveCfg) {
 	e.ServeHTTP(res, req)
 }
 
-// okHandler は、After フックを発火させるためボディ付きで応答するハンドラを返します。
 func okHandler() echo.HandlerFunc {
 	return func(c *echo.Context) error {
 		return c.String(http.StatusOK, "ok")
@@ -69,7 +68,6 @@ func TestMiddleware(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			rec := mock_redmetrics.NewMockRecorder(ctrl)
-			// query string（token=secret）は route label に混入しない。
 			rec.EXPECT().Observe(gomock.Any(), "/users/:id", gomock.Any(), gomock.Any(), gomock.Any()).Times(1)
 
 			serve(t, rec, serveCfg{
@@ -79,35 +77,33 @@ func TestMiddleware(t *testing.T) {
 			})
 		})
 
-		t.Run("複数回Writeしてもrequestは1件のみ記録される", func(t *testing.T) {
+		t.Run("複数回に分けて書いた応答は後段の終了までの時間で1件だけ記録される", func(t *testing.T) {
 			t.Parallel()
 
-			ctrl := gomock.NewController(t)
-			rec := mock_redmetrics.NewMockRecorder(ctrl)
-			// 複数回 Write しても Observe は1件のみ。
-			rec.EXPECT().Observe(gomock.Any(), gomock.Any(), http.StatusOK, gomock.Any(), gomock.Any()).Times(1)
+			synctest.Test(t, func(t *testing.T) {
+				rec := mock_redmetrics.NewMockRecorder(gomock.NewController(t))
+				rec.EXPECT().Observe(http.MethodGet, "/chunked", http.StatusOK, "2xx", 3*time.Second).Times(1)
 
-			serve(t, rec, serveCfg{
-				registerPath: "/stream",
-				requestPath:  "/stream",
-				handler: func(c *echo.Context) error {
-					c.Response().WriteHeader(http.StatusOK)
-					for range 3 {
-						if _, err := c.Response().Write([]byte("chunk")); err != nil {
-							return err
+				serve(t, rec, serveCfg{
+					registerPath: "/chunked",
+					requestPath:  "/chunked",
+					handler: func(c *echo.Context) error {
+						for range 3 {
+							_, err := c.Response().Write([]byte("chunk"))
+							require.NoError(t, err)
+							time.Sleep(time.Second)
 						}
-					}
-					return nil
-				},
+						return nil
+					},
+				})
 			})
 		})
 
-		t.Run("204応答はAfterフックが発火せず計測されない", func(t *testing.T) {
+		t.Run("本文の無い204応答も計測される", func(t *testing.T) {
 			t.Parallel()
 
-			ctrl := gomock.NewController(t)
-			rec := mock_redmetrics.NewMockRecorder(ctrl)
-			// Observe の EXPECT を設定しない＝呼び出されれば失敗（計測されないことの検証）。
+			rec := mock_redmetrics.NewMockRecorder(gomock.NewController(t))
+			rec.EXPECT().Observe(http.MethodGet, "/no-content", http.StatusNoContent, "2xx", gomock.Any()).Times(1)
 
 			serve(t, rec, serveCfg{
 				registerPath: "/no-content",
@@ -130,6 +126,18 @@ func TestMiddleware(t *testing.T) {
 			})
 		})
 
+		t.Run("標準でないメソッドはotherとして計測される", func(t *testing.T) {
+			t.Parallel()
+
+			rec := mock_redmetrics.NewMockRecorder(gomock.NewController(t))
+			rec.EXPECT().Observe(methodOther, "/users/:id", http.StatusMethodNotAllowed, "4xx", gomock.Any()).Times(1)
+			e := echo.New()
+			e.Use(Middleware(rec))
+			e.GET("/users/:id", okHandler())
+
+			e.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), "EXAMPLE", "/users/123", nil))
+		})
+
 		t.Run("運用系パスは計測対象外", func(t *testing.T) {
 			t.Parallel()
 
@@ -138,7 +146,6 @@ func TestMiddleware(t *testing.T) {
 
 				ctrl := gomock.NewController(t)
 				rec := mock_redmetrics.NewMockRecorder(ctrl)
-				// Observe の EXPECT を設定しない＝呼び出されれば失敗。
 
 				serve(t, rec, serveCfg{
 					registerPath: "/metrics",
@@ -152,7 +159,6 @@ func TestMiddleware(t *testing.T) {
 
 				ctrl := gomock.NewController(t)
 				rec := mock_redmetrics.NewMockRecorder(ctrl)
-				// Observe の EXPECT を設定しない＝呼び出されれば失敗。
 
 				serve(t, rec, serveCfg{
 					registerPath: "/health",
@@ -161,12 +167,21 @@ func TestMiddleware(t *testing.T) {
 				})
 			})
 
+			t.Run("計測しない場合も後段のエラーをそのまま返す", func(t *testing.T) {
+				t.Parallel()
+
+				rec := mock_redmetrics.NewMockRecorder(gomock.NewController(t))
+				req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/health", nil)
+				handler := Middleware(rec)(func(*echo.Context) error { return echo.ErrServiceUnavailable })
+
+				require.Same(t, echo.ErrServiceUnavailable, handler(echo.New().NewContext(req, httptest.NewRecorder())))
+			})
+
 			t.Run("SSEとして確定した接続は計測されない", func(t *testing.T) {
 				t.Parallel()
 
 				ctrl := gomock.NewController(t)
 				rec := mock_redmetrics.NewMockRecorder(ctrl)
-				// Observe の EXPECT を設定しない＝呼び出されれば失敗。
 
 				serve(t, rec, serveCfg{
 					registerPath: "/v1/streams/:destination",
@@ -203,7 +218,6 @@ func TestMiddleware(t *testing.T) {
 
 				ctrl := gomock.NewController(t)
 				rec := mock_redmetrics.NewMockRecorder(ctrl)
-				// Observe の EXPECT を設定しない＝呼び出されれば失敗。
 
 				serve(t, rec, serveCfg{
 					registerPath: "/healthz",
@@ -217,7 +231,6 @@ func TestMiddleware(t *testing.T) {
 
 				ctrl := gomock.NewController(t)
 				rec := mock_redmetrics.NewMockRecorder(ctrl)
-				// Observe の EXPECT を設定しない＝呼び出されれば失敗。
 
 				serve(t, rec, serveCfg{
 					registerPath: "/ready",
@@ -231,7 +244,6 @@ func TestMiddleware(t *testing.T) {
 
 				ctrl := gomock.NewController(t)
 				rec := mock_redmetrics.NewMockRecorder(ctrl)
-				// Observe の EXPECT を設定しない＝呼び出されれば失敗。
 
 				serve(t, rec, serveCfg{
 					registerPath: "/version",
@@ -261,12 +273,43 @@ func TestMiddleware(t *testing.T) {
 			})
 		})
 
+		t.Run("書いた後のエラーは後段の終了時に送ったステータスで1件だけ記録される", func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				rec := mock_redmetrics.NewMockRecorder(gomock.NewController(t))
+				rec.EXPECT().Observe(http.MethodGet, "/partial", http.StatusOK, "2xx", time.Second).Times(1)
+
+				serve(t, rec, serveCfg{
+					registerPath: "/partial",
+					requestPath:  "/partial",
+					handler: func(c *echo.Context) error {
+						require.NoError(t, c.String(http.StatusOK, "partial"))
+						time.Sleep(time.Second)
+						return echo.ErrInternalServerError
+					},
+				})
+			})
+		})
+
+		t.Run("書く前のpanicは復帰後の500で1件だけ記録される", func(t *testing.T) {
+			t.Parallel()
+
+			rec := mock_redmetrics.NewMockRecorder(gomock.NewController(t))
+			rec.EXPECT().Observe(http.MethodGet, "/panic", http.StatusInternalServerError, "5xx", gomock.Any()).Times(1)
+
+			serve(t, rec, serveCfg{
+				registerPath: "/panic",
+				requestPath:  "/panic",
+				handler:      func(*echo.Context) error { panic("boom") },
+			})
+		})
+
 		t.Run("レスポンスを取り出せない場合は計測せず素通しする", func(t *testing.T) {
 			t.Parallel()
 
 			ctrl := gomock.NewController(t)
 			rec := mock_redmetrics.NewMockRecorder(ctrl)
-			// Observe の EXPECT を設定しない＝呼び出されれば失敗。
 
 			e := echo.New()
 			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/boom", nil)
@@ -277,10 +320,10 @@ func TestMiddleware(t *testing.T) {
 			called := false
 			handler := Middleware(rec)(func(_ *echo.Context) error {
 				called = true
-				return nil
+				return echo.ErrServiceUnavailable
 			})
 
-			require.NoError(t, handler(c))
+			require.Same(t, echo.ErrServiceUnavailable, handler(c))
 			assert.True(t, called, "計測できなくても後続ハンドラは実行される")
 		})
 	})

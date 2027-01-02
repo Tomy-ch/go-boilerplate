@@ -1,7 +1,7 @@
 ---
 name: test-review
 description: >-
-  Independent quality review of Go test files (`*_test.go`) in this repository — structural compliance, coverage of the viewpoints the layer README's Test Strategy declares, semantic quality (weak assertions, brittle internals coupling, over-mocking), branch x meaning completeness read from the subject source, and public symbols with no test at all. Defaults to the changed test files (`git diff` HEAD-vs-working tree); branch-vs-base or specific paths are selectable at the start. Read-only — it never edits test files; the user decides what to fix and runs `scaffold-test` or hand-edits to apply. Use it after writing or changing tests, before a PR, or whenever someone asks 「テストをレビューして」「このテストで十分か」「テスト観点が足りているか」. Standalone-callable, and also the delegation target of `impl-review`, whose Step 5 chains here for the exhaustive audit while suppressing its own `test-gap` lens. Do NOT use it to review implementation code (`impl-review` / `arch-check`), to judge comment content — whether a comment is true, already guarded, or belongs there (`settle-comments`; this skill checks only that a case's intent sits in its `t.Run` name rather than a comment), or to write tests (`scaffold-test`).
+  Independent quality review of Go test files (`*_test.go`) in this repository — structural compliance, coverage of the viewpoints the layer README's Test Strategy declares, semantic quality (weak assertions, brittle internals coupling, over-mocking), branch x meaning completeness read from the subject source, and public symbols with no test at all. Defaults to the changed test files (`git diff` HEAD-vs-working tree); branch-vs-base or specific paths are selectable at the start. Read-only — it never edits test files; the user decides what to fix and runs `scaffold-test` or hand-edits to apply. Use it after writing or changing tests, before a PR, or whenever someone asks 「テストをレビューして」「このテストで十分か」「テスト観点が足りているか」. Invoke on its own or through an orchestrator after its separate review decision. Do NOT use it to review implementation code (`impl-review` / `arch-check`), to judge comment content — whether a comment is true, already guarded, or belongs there (`settle-comments`; this skill checks only that a case's intent sits in its `t.Run` name rather than a comment), or to write tests (`scaffold-test`).
 ---
 
 # Test Review
@@ -53,7 +53,7 @@ Do NOT use this skill for:
 
 - Test files (no auto-fix; that is `scaffold-test` or hand-edit territory).
 - Subject source files.
-- Generated artifacts (`*.gen.go`, `*_mock.go`, `*.sql.go`).
+- Generated artifacts (`*.gen.go`, `*_mock.go`).
 - `.codex/` files.
 
 ## First Step: Resolve Scope
@@ -110,7 +110,7 @@ Audits mechanical rule adherence — these are the hard rules surfaced by `scaff
 - Error assertions use `require.*` (testifylint `require-error`); terminal value assertions use `assert.*`. `require.NotNil` / `require.True` etc. are correct ONLY when they guard subsequent code that would panic / be meaningless otherwise (e.g. `require.NotNil(fn); fn(...)` or `require.NotNil(rec); _ = rec.Field`); when nothing uses the value afterwards the check is terminal and must be `assert.*` — flag a terminal `require.NotNil` / `require.True` / `require.Equal` as a violation.
 - A subtest that drives a generated mock asserts via the mock controller: `EXPECT()` expectations — including a deliberate *no-EXPECT* (or `.Times(0)`) to assert a method is never called — ARE the assertion. Do NOT flag such a subtest as "assertion-less" merely because it has no `assert.*` / `require.*` line.
 - **Table-driven `for`-loop tests are a violation** (`scaffold-test/SKILL.md` Rule 5) — a `for _, tc := range cases { t.Run(...) }` block over a slice of `(input, expected)` structs must be flagged, regardless of readability or `dupl` justification. The required form is sequential `t.Run` siblings, one per case (accept the repetition). This applies even to long getter / boundary lists.
-- **1:1 mapping between subject functions and `TestXxx`.** The *subject* is the paired production source — the non-test, non-generated `.go` file that the binary is built from; `*.gen.go` / `*.sql.go` / `*_mock.go` and test-only helpers are out of scope (no hand-written `TestXxx` expected). Check BOTH directions:
+- **1:1 mapping between subject functions and `TestXxx`.** The *subject* is the paired production source — the non-test, non-generated `.go` file that the binary is built from; `*.gen.go` / `*_mock.go` and test-only helpers are out of scope (no hand-written `TestXxx` expected). Check BOTH directions:
   - *forward*: each `TestXxx` covers exactly one subject function / method — a `TestXxx` bundling multiple subjects (e.g. a unified `*_Accessors` / `*_Getters`) is a 1:1 violation, with no rationale-comment exemption. Decompose into one `TestXxx` per subject. The only exemption is a subject that is **unverifiable and therefore unreachable**: it still declares its convention-named `TestXxx` and calls `t.Skip("<why it cannot be verified>")` — flag a bundle, never accept it (per `docs/testing-conventions.md` §1, enforced by `internal/architest`).
   - *reverse*: each subject function / method maps to exactly one `TestXxx`. A subject split across multiple `TestXxx` (e.g. `TestFoo` + `TestFoo_Metrics` + `TestFoo_CloseError`, or a `Test_foo` / `TestFoo_foo` naming-variant pair) is a finding → consolidate into a single `TestXxx` whose `正常系` / `異常系` groups absorb the variants (Rule 7). A public subject function with NO `TestXxx` at all is **owned by Lens 5** (subject-symbol completeness) — this lens flags only the *shape* of the `TestXxx` that already exist (naming variants, bundling, split), not the absence of one; leave "symbol has zero test" to Lens 5 so the two do not double-report.
 - Mocks come from `<package>/mock/*_mock.go` — no hand-written mocks.
@@ -170,7 +170,7 @@ Starts from the **subject source, not the test file** — the same origin as Len
 
 Procedure:
 
-1. **Build the subject symbol table.** From the paired `<subject>.go` (non-generated, non-`*_test.go`), list every symbol that the layer's convention expects a `TestXxx` for: exported funcs / methods / constructors, and unexported package-level funcs that carry branching logic the layer tests directly (the layer README's Test Strategy + `docs/testing-conventions.md` §1 define the expectation; `*.gen.go` / `*.sql.go` / `*_mock.go` and test-only helpers are out of scope). Getters / accessors / provider funcs / env-gate helpers count — they are exactly the low-visibility symbols that get skipped.
+1. **Build the subject symbol table.** From the paired `<subject>.go` (non-generated, non-`*_test.go`), list every symbol that the layer's convention expects a `TestXxx` for: exported funcs / methods / constructors, and unexported package-level funcs that carry branching logic the layer tests directly (the layer README's Test Strategy + `docs/testing-conventions.md` §1 define the expectation; `*.gen.go` / `*_mock.go` and test-only helpers are out of scope). Getters / accessors / provider funcs / env-gate helpers count — they are exactly the low-visibility symbols that get skipped.
 2. **Match each symbol to a `TestXxx`.** A symbol is *satisfied* only when a convention-named `TestXxx` actually tests it. A `TestXxx` whose body is just `t.Skip` is satisfied ONLY when the reason states why the subject is unverifiable; a skip justified by another test covering the subject is **unsatisfied** per `docs/testing-conventions.md` §1.
 3. **Flag every unsatisfied symbol** as a **シンボル未カバー** finding → severity **補完推奨** (a whole code element has no test — a structural coverage hole, distinct from Lens 4's *within-function* branch gaps). Cite the subject `symbol @ file:line` and propose the `TestXxx` name (and its `正常系` / `異常系` skeleton). Attach the same **criticality (1-10)** production-impact score as Lens 4 Axis A and order by it descending — a fully-untested auth/authz or persistence symbol outranks an untested trivial getter.
 
@@ -273,9 +273,7 @@ End the report with a single concrete suggestion:
 
 ## Chainability
 
-`impl-review` is this skill's caller: its Step 5 delegates the test viewpoint here instead of auditing it itself, which is what that skill's `test-gap` lens means when it says it defers to `/test-review`. While the delegation runs, `impl-review` suppresses `test-gap`, so the single-owner rule this skill already applies between Lens 4 and Lens 5 extends across the skill boundary — Lens 5 owns "the symbol has no test at all", Lens 4 owns branch × meaning, and no third reporter exists for either.
-
-This skill still does not chain *into* anything: the user reads the report and decides whether to invoke `scaffold-test` (regenerate) or hand-edit. It also does not call back into `impl-review` — the review flow's entry point is always the caller.
+An orchestrator can invoke this skill after the user selects the test review. This skill owns test quality review. The implementation review has its own invocation.
 
 A caller passes a context payload with:
 
@@ -304,7 +302,7 @@ Under a payload, two behaviors differ from a standalone run — everything else 
 - ✅ Final report in Japanese, grouped by lens with severity tags.
 - ✅ Surface `pkg/` as an intentional "no Test Strategy" layer, never as a documentation gap.
 - ✅ criticality (1-10) は Lens 4 Axis A（追加検討）と Lens 5（補完推奨・シンボル未カバー）の finding に付す本番影響のソート鍵で、レンズ由来 severity（修正必須 / 補完推奨 / 再考 / 追加検討）を置換しない。構造準拠（修正必須）には付けない。
-- ✅ コード起点は2レンズ体制（Lens 5=シンボル存在 / Lens 4=関数内 branch×meaning）。「テストが1つも無いシンボル」は Lens 5 が所管し、Lens 1 reverse / Lens 4 とは二重報告しない。`impl-review` から chain されている間は同スキルの `test-gap` lens が停止しているので、所管はスキル境界を跨いでも 1 つのまま。
+- ✅ コード起点は2レンズ体制（Lens 5=シンボル存在 / Lens 4=関数内 branch×meaning）。「テストが1つも無いシンボル」は Lens 5 が所管し、Lens 1 reverse / Lens 4 とは二重報告しない。
 - ✅ payload 受領時は First Step の質問を出さず、ペアテスト不在の production ファイルもスコープに残し（Lens 5 の対象）、レポートは呼び手が埋め込む前提で自分の severity 語彙のまま返す。
 
 ## Checklist

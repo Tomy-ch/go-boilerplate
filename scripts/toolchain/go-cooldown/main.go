@@ -5,7 +5,7 @@
 //	audit: go.mod 全件を棚卸しし、窓内のものを報告する。常に 0 で終了する。
 //
 // Go には解決時に窓を強制する機構が無いため、gate は検知器ではなく防御の本体にあたる。npm との
-// 対比は docs/design/security.md、窓の値は ADR-0095、挙動は scripts/toolchain/README.md の go-cooldown の
+// 対比は docs/design/security.md、窓の値は ADR-0099、挙動は scripts/toolchain/README.md の go-cooldown の
 // 行が持つ。
 //
 // バイパスは .github/go-cooldown-bypass.toml が受ける。期限は go.mod が変わらなくても訪れるので、
@@ -20,10 +20,12 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"maps"
 	"net/http"
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -31,6 +33,7 @@ import (
 	"time"
 
 	"go-boilerplate/pkg/xerrors"
+	"go-boilerplate/scripts/lib/cooldown"
 )
 
 const (
@@ -43,10 +46,8 @@ const (
 	fetchTimeout = 30 * time.Second
 	gitTimeout   = 30 * time.Second
 	fetchWorkers = 8
-	minFenceLen  = 3 // CommonMark のフェンス下限
 	hoursPerDay  = 24
-	summaryPerm  = 0o644
-	outputPerm   = 0o600
+	summaryPerm  = 0o600
 )
 
 var (
@@ -172,7 +173,7 @@ func run(args []string, now time.Time) error {
 		}
 	}
 	if out := os.Getenv("GITHUB_OUTPUT"); out != "" {
-		if writeErr := appendOutput(out, len(findings), len(targets), blocking); writeErr != nil {
+		if writeErr := cooldown.AppendOutput(out, len(findings), len(targets), blocking); writeErr != nil {
 			return xerrors.Wrap(writeErr, "❌ write GITHUB_OUTPUT")
 		}
 	}
@@ -354,25 +355,10 @@ func diffAdded(before, current []requirement) []requirement {
 	return fresh
 }
 
-// escapePath は module path を proxy のパス表記へ変換する。proxy は大文字を `!` + 小文字で
-// 受けるため、未エスケープのまま問い合わせると 404 になり「存在しないバージョン」に化ける。
-func escapePath(path string) string {
-	var b strings.Builder
-	for _, r := range path {
-		if r >= 'A' && r <= 'Z' {
-			b.WriteByte('!')
-			b.WriteRune(r + ('a' - 'A'))
-			continue
-		}
-		b.WriteRune(r)
-	}
-	return b.String()
-}
-
 // publishedAt は module proxy の .info からそのバージョンの公開時刻を取る。GOPROXY プロトコルの
 // 一部なので追加の依存を持たずに済む。
 func publishedAt(ctx context.Context, client *http.Client, r requirement) (time.Time, error) {
-	url := proxyBase + escapePath(r.module) + "/@v/" + r.version + ".info"
+	url := proxyBase + cooldown.EscapeModulePath(r.module) + "/@v/" + r.version + ".info"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return time.Time{}, xerrors.Wrap(err, "new request")
@@ -507,7 +493,7 @@ func validateBypasses(bypasses map[string]bypass, current []requirement, today t
 	invalid := map[string]struct{}{}
 	var violations []string
 
-	for _, key := range sortedKeys(bypasses) {
+	for _, key := range slices.Sorted(maps.Keys(bypasses)) {
 		b := bypasses[key]
 		switch {
 		case b.expires.Before(today):
@@ -533,15 +519,6 @@ func validateBypasses(bypasses map[string]bypass, current []requirement, today t
 		}
 	}
 	return violations, invalid
-}
-
-func sortedKeys(m map[string]bypass) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
 }
 
 // classify は finding を「バイパス済み」「gate を落とすもの」「報告に留めるもの」へ振り分ける。
@@ -654,32 +631,6 @@ func reportPass(sub string, targets, unresolved []requirement, bypasses int) {
 	}
 }
 
-// fenceFor は text を包むのに足りるフェンスを返す。長さは text 中の最長バッククォート連 + 1 で、
-// 最低 3。text 側がフェンスを閉じられないことが、この計算の目的である。
-func fenceFor(text string) string {
-	longest, run := 0, 0
-	for _, r := range text {
-		if r == '`' {
-			run++
-			if run > longest {
-				longest = run
-			}
-			continue
-		}
-		run = 0
-	}
-	return strings.Repeat("`", max(minFenceLen, longest+1))
-}
-
-// fenced は見出しと、フェンスで包んだ本体を書く。module path は go.mod 由来で、この検査が
-// 動く時点では pull request が中身を決めている。見出しは読ませたいのでテンプレート側に残し、
-// 値の側だけをフェンスへ入れる。
-func fenced(b *strings.Builder, heading string, lines []string) {
-	body := strings.Join(lines, "\n")
-	fence := fenceFor(body)
-	fmt.Fprintf(b, "## %s (%d)\n\n%stext\n%s\n%s\n\n", heading, len(lines), fence, body, fence)
-}
-
 // summary は GITHUB_STEP_SUMMARY 用の Markdown を組む。
 func summary(
 	sub string, findings []finding, unresolved []requirement,
@@ -690,7 +641,7 @@ func summary(
 	_, blocked, reported := classify(sub, findings, bypasses, invalid)
 
 	if len(policyViolations) > 0 {
-		fenced(&b, "バイパス設定の違反", policyViolations)
+		cooldown.WriteFenced(&b, "バイパス設定の違反", policyViolations)
 	}
 	if len(blocked) > 0 {
 		lines := make([]string, 0, len(blocked))
@@ -698,21 +649,21 @@ func summary(
 			lines = append(lines, fmt.Sprintf("- %s — 公開 %d 日（%s）",
 				f.req.key(), f.ageDays, f.published.Format(time.DateOnly)))
 		}
-		fenced(&b, "cooldown 未達", lines)
+		cooldown.WriteFenced(&b, "cooldown 未達", lines)
 	}
 	if len(reported) > 0 {
 		lines := make([]string, 0, len(reported))
 		for _, f := range reported {
 			lines = append(lines, fmt.Sprintf("- %s — 公開 %d 日", f.req.key(), f.ageDays))
 		}
-		fenced(&b, "参考: 窓内だがブロックしないもの", lines)
+		cooldown.WriteFenced(&b, "参考: 窓内だがブロックしないもの", lines)
 	}
 	if len(unresolved) > 0 {
 		lines := make([]string, 0, len(unresolved))
 		for _, r := range unresolved {
 			lines = append(lines, "- "+r.key())
 		}
-		fenced(&b, "公開時刻を取得できなかったもの", lines)
+		cooldown.WriteFenced(&b, "公開時刻を取得できなかったもの", lines)
 	}
 	// 件数の行は常に付くので、同じ Builder へ先に書くと節の有無を見分けられなくなる。
 	// 本文を組み終えてから前置きすることで、節が 1 つも無い場合にそう述べられる。
@@ -720,15 +671,4 @@ func summary(
 		b.WriteString("違反はありません。\n")
 	}
 	return fmt.Sprintf("対象 %d 件 / 窓 %d 日 / バイパス %d 件\n\n", len(targets), window, len(bypasses)) + b.String()
-}
-
-// appendOutput は後続ステップ用に件数を GITHUB_OUTPUT へ書く。
-func appendOutput(path string, findings, audited, blocking int) error {
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY|os.O_CREATE, outputPerm) //nolint:gosec // path は GITHUB_OUTPUT（ランナー提供）
-	if err != nil {
-		return xerrors.Wrap(err, "open GITHUB_OUTPUT")
-	}
-	defer func() { _ = f.Close() }()
-	_, err = fmt.Fprintf(f, "findings=%d\naudited=%d\nblocking=%d\n", findings, audited, blocking)
-	return err
 }

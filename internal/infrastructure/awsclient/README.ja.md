@@ -41,7 +41,7 @@ dead にしてしまいます。
 `Config` の `HTTPClient` は**サービス API の呼び出しにだけ**適用します。資格情報の解決は SDK 自身の
 transport で動きます。
 
-アプリの外向きクライアント（`observability.OutboundHTTPClient`）は link-local 宛てを無条件に拒否し、
+アプリの外向きクライアント（`otelhttpclient.OutboundHTTPClient`）は link-local 宛てを無条件に拒否し、
 クラウドメタデータへ向けた endpoint を dial の時点で止めます。しかし EC2 の IMDS
 （`169.254.169.254`）と ECS の task metadata（`169.254.170.2`）は定義からして link-local です。
 2 つの用途で 1 つのクライアントを共有すると、最も一般的なロール運用のデプロイだけが資格情報を
@@ -67,6 +67,19 @@ IMDS・STS・SSO には届いてもその経路には届きません。
 link-local を許す variant を退けた理由を含む判断の全文は
 [ADR-0025 (egress-ssrf-guard)](../../../docs/adr/0025-egress-ssrf-guard.ja.md#aws-の-credential-chain-をガードする)
 に記録しています。
+
+## エラーに残すのは決まった項目だけ
+
+`SafeError(err)` は、SDK のエラーの文を次の項目だけに替え、`errors.Is` と `errors.As` の判定は元のエラーに委ねます。
+
+- サービスと操作、HTTP の状態、エラーコード、request ID
+- 失敗した段階、上限まで試したときの回数、送信の失敗の種類
+
+エラーコードと request ID は、その形をしているときだけ出し、ほかは `invalid` にします（`SafeToken`）。応答に request ID が無ければ、項目を省きます。サービスが返した説明の文は出しません。request ID を使って、AWS の側で調べます。
+
+各アダプタは、SDK のエラーを正規化する所で `SafeError` に通します。`Resolve` を使うパッケージが、`SafeError` か契約の試験（`testkit/` の `CheckErrorText`）を使っていなければ、`internal/architest` の `TestAWSErrorsAreSanitized` が失敗します。
+
+SDK は、警告を自分で標準エラーにも書きます。`Resolve` は、警告の文の形だけを残して値を落とし、debug を書かないロガーを渡します。
 
 ## 注記
 

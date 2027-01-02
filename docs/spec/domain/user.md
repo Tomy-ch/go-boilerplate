@@ -141,6 +141,7 @@ fields:
   signature: FindByActive(ctx context.Context, active *bool, limit, offset int32) (Users, error)
   behavior: |
     アクティブ状態（active）に基づきユーザー一覧をページング付き（limit / offset）で取得する。
+    並びは作成日時の降順（同時刻は ID 降順）。
     active=nil は全件、true はアクティブのみ、false は削除済みのみを想定。
 - name: Create
   signature: Create(ctx context.Context, user *User) error
@@ -158,7 +159,7 @@ fields:
 - name: SearchByKeyword
   signature: SearchByKeyword(ctx context.Context, keywords []string, active *bool, limit, offset int32) (Users, error)
   behavior: |
-    検索テキストがいずれかのキーワードに部分一致するユーザーを、作成日時の降順でページング取得する。
+    検索テキストがいずれかのキーワードに部分一致するユーザーを、作成日時の降順（同時刻は ID 降順）でページング取得する。
     active の意味は FindByActive と同じ。keywords が空の場合は全ユーザーを対象とする。
 - name: CountByKeyword
   signature: CountByKeyword(ctx context.Context, keywords []string, active *bool) (int64, error)
@@ -183,19 +184,20 @@ fields:
   behavior: |
     cutoff より前に論理削除されたユーザーの ID を、ID の昇順で最大 limit 件返す。
     afterID=nil は先頭から、それ以外は afterID より後ろを返す keyset ページネーション。
-    削除できない候補（購入を持つユーザー）を挟んでも前進できるよう、境界を offset ではなく
+    削除できない候補（購入か問い合わせの履歴を持つユーザー）を挟んでも前進できるよう、境界を offset ではなく
     ID で受け取る。エンティティを再構築せず ID だけを返すのは、後続が物理削除のみを行うため。
-- name: PurgeByIDs
-  signature: PurgeByIDs(ctx context.Context, ids []uuid.UUID) (int64, error)
+# 悲観ロックを伴う取得（Repository とは別のインターフェース user.LockRepository のメソッド）
+- name: LockByID
+  signature: LockByID(ctx context.Context, id uuid.UUID) (*User, error)
   behavior: |
-    指定した ID のユーザーを従属データごと物理削除し、削除したユーザーの件数を返す。
-    従属データには発行済みのクーポンを含む。クーポンは利用者を参照し、かつ通常の運用で行が
-    消えないため、先に消さないと物理削除そのものが参照制約で止まり、以降のバッチが前進できなくなる。
-    ids が空の場合は何も削除せず 0 を返す。トランザクション境界は usecase が持つ
-    （1 バッチ = 1 トランザクション）。
-    論理削除されていないユーザーは従属データを含めて削除対象から外れるため、返る件数が ids の
-    件数を下回ることがある。保持期間の判定は usecase の責務だが、「生きているユーザーを不可逆に
-    消さない」ことは呼び手を問わない不変条件なので、永続化側の最終防壁として持つ。
+    未削除の単一ユーザーを排他ロックして取得する。更新と退会は、書き込む値と時刻を決める前にこのロックを取る。
+    論理削除済みと不存在は、どちらも apperror.ErrNotFound に正規化されたエラーを返す。
+- name: LockShareByID
+  signature: LockShareByID(ctx context.Context, id uuid.UUID) (*User, error)
+  behavior: |
+    単一ユーザーを共有ロックして取得する。共有ロック同士は待たず、LockByID の排他ロックとは待ち合う。
+    退会済みのユーザーもそのまま返し、在籍しているかの判定は呼び出し側が IsActive で行う。
+    不存在は apperror.ErrNotFound に正規化されたエラーを返す。
 ```
 
 ## Notes

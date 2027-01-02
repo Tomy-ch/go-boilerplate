@@ -8,7 +8,7 @@ on:
     paths:
       - "docs/**"
       - "database/migrations/**"
-      - "docker/database/sql/004-init-extensions-test-db.sql"
+      - "docker/database/sql/lib/prepare-database.sql"
       - "docker/images-pin.toml"
       - "docker/schemacrawler/**"
       - "env/.env.ci"
@@ -18,6 +18,8 @@ on:
       - ".github/egress.toml"
       - ".makefiles/database/gen.mk"
       - ".makefiles/database/migrate.mk"
+      - ".makefiles/database/pool.mk"
+      - ".makefiles/database/vars.mk"
       - "scripts/docs/portal/**"
       - "pkg/exec/**"
       - "pkg/xerrors/**"
@@ -35,7 +37,7 @@ on:
       - 'makefile'
       - '.makefiles/app/env.mk'
       - 'database/migrations/**'
-      - 'docker/database/sql/004-init-extensions-test-db.sql'
+      - 'docker/database/sql/lib/prepare-database.sql'
       - 'docker/schemacrawler/**'
       - 'docker/images-pin.toml'
       - '.github/actions/setup-postgres/**'
@@ -43,6 +45,8 @@ on:
       - '.github/workflows/deploy-docs.yaml'
       - '.makefiles/database/gen.mk'
       - '.makefiles/database/migrate.mk'
+      - '.makefiles/database/pool.mk'
+      - '.makefiles/database/vars.mk'
       - '.makefiles/docs/gen.mk'
       - 'scripts/docs/portal/**'
       - 'pkg/exec/**'
@@ -67,8 +71,6 @@ jobs:
       ENV: ci
       DB: test
       DB_HOST: 127.0.0.1
-      DB_USER: postgres
-      DB_PASSWORD: postgres-password
 
     services:
       database:
@@ -119,7 +121,6 @@ jobs:
             dl.google.com
             go.dev
             golang.org
-            downloads.sqlc.dev
             nodejs.org
             registry.npmjs.org
             get.pnpm.io
@@ -132,6 +133,7 @@ jobs:
             api.npmjs.org
             api.osv.dev
             npm.jsr.io
+            endevco.github.io
             docker.io
             index.docker.io
             registry-1.docker.io
@@ -144,11 +146,14 @@ jobs:
             ghcr.io
             pkg-containers.githubusercontent.com
             dl-cdn.alpinelinux.org
+            cdn.alpinelinux.org
             deb.debian.org
             security.debian.org
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_COMMITTER_EMAIL: ci@example.invalid
         with:
           persist-credentials: false
 
@@ -171,9 +176,9 @@ jobs:
         with:
           container_id: ${{ job.services.database.id }}
           db: ${{ env.DB }}
-          user: ${{ env.DB_USER }}
-          password: ${{ env.DB_PASSWORD }}
-          init_sql: docker/database/sql/004-init-extensions-test-db.sql
+          user: postgres
+          password: postgres-password
+          init_sql: docker/database/sql/lib/prepare-database.sql
 
       - name: Apply migrations
         run: |
@@ -266,7 +271,6 @@ jobs:
             dl.google.com
             go.dev
             golang.org
-            downloads.sqlc.dev
             nodejs.org
             registry.npmjs.org
             get.pnpm.io
@@ -279,6 +283,7 @@ jobs:
             api.npmjs.org
             api.osv.dev
             npm.jsr.io
+            endevco.github.io
             *.github.io
 
       - name: Deploy to GitHub Pages

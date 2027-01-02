@@ -68,7 +68,7 @@ a longer query string. See [ADR-0019 (search-query-parameter-shape)](../../../do
 
 The identifier a client sends for a master row is its `code` — a static alias fixed by the migration that
 inserted the row. Which UUID that row carries is decided by the migration, so application code must not
-hold it ([ADR-0031](../../../docs/adr/0031-master-data-via-migration.md)); the same reasoning applies at the
+hold it ([ADR-0032](../../../docs/adr/0032-master-data-via-migration.md)); the same reasoning applies at the
 API boundary. A client can keep `code` as a constant, whereas a UUID has to be resolved by calling the
 master endpoint first, and at 36 characters each it makes a multi-value filter expensive to express.
 
@@ -78,7 +78,7 @@ A code matching no master row yields **zero results**, not a 404 — it is a fil
 
 `type: integer` / `format: int32` / `minimum: 1` / `maximum: 32767`. OpenAPI has no int16, so the range is
 carried by the bounds and narrowed in Go through `pkg/safecast`. This matches the `SMALLINT` column, the
-sqlc-generated `int16`, and the domain's own `minCode` / `maxCode`.
+generated model's `int16`, and the domain's own `minCode` / `maxCode`.
 
 ## Usage
 
@@ -108,4 +108,5 @@ parameters:
 - `in: path` parameters must always set `required: true`
 - Include `description` and `example` on all parameters for documentation quality
 - Use `minimum`, `maximum`, `default` where appropriate for query parameters
+- Bound every parameter an operation uses: `maxLength` or `enum` for a string, `maximum` or `format: int32` / `int64` for an integer, `maxItems` plus bounded items for an array. A boolean needs no bound; other types, nested arrays, `oneOf` / `anyOf` / `allOf` and `content` are not accepted. `TestOpenAPIParameterBounds` in `internal/architest` fails otherwise
 - One parameter per file for maximum reusability

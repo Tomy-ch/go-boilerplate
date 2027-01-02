@@ -9,13 +9,12 @@ import (
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/controller/ctxhelper"
 	"go-boilerplate/internal/controller/handler/testkit/testassert"
+	"go-boilerplate/internal/controller/handler/testkit/testauth"
 	"go-boilerplate/internal/controller/handler/v1/purchases/shippable/gen"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/boundary/auth"
 	purchaseuc "go-boilerplate/internal/usecase/purchase"
 	mock_purchase "go-boilerplate/internal/usecase/purchase/mock"
-	"go-boilerplate/pkg/ptr"
-	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 
 	"github.com/labstack/echo/v5"
@@ -29,20 +28,7 @@ const targetPath = "/v1/purchases/shippable"
 func newServer(t *testing.T) (*server, *mock_purchase.MockUsecase) {
 	t.Helper()
 	mockUC := mock_purchase.NewMockUsecase(gomock.NewController(t))
-	return &server{tracer: observability.NewMockControllerLayerTracer(t), uc: mockUC}, mockUC
-}
-
-// authnContext は、内部ユーザー ID を解決済みの認証コンテキストを返すテストヘルパーです。
-func authnContext(t *testing.T, userID uuid.UUID) context.Context {
-	t.Helper()
-	ctx := ctxhelper.WithAuthn(context.Background())
-	authn, err := auth.New("subject", "issuer", nil, nil)
-	require.NoError(t, err)
-
-	resolved, err := authn.WithUserID(userID)
-	require.NoError(t, err)
-	require.True(t, ctxhelper.SetAuthn(ctx, *resolved))
-	return ctx
+	return &server{uc: mockUC}, mockUC
 }
 
 func newDispatchGroupView(t *testing.T, salt string, purchaseSalts ...string) purchaseuc.DispatchGroupView {
@@ -100,7 +86,7 @@ func Test_limitParam(t *testing.T) {
 		t.Run("指定された件数をそのまま返す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, 7, limitParam(ptr.To(7)))
+			assert.Equal(t, 7, limitParam(new(7)))
 		})
 
 		t.Run("未指定の場合、既定件数を意味する0を返す", func(t *testing.T) {
@@ -153,9 +139,9 @@ func Test_server_GetPurchasesShippable(t *testing.T) {
 				}, nil)
 
 			resp, err := s.GetPurchasesShippable(
-				authnContext(t, uuidtestkit.NewTestFromSalt(t, "h_admin")),
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "h_admin")),
 				gen.GetPurchasesShippableRequestObject{
-					Params: gen.GetPurchasesShippableParams{Limit: ptr.To(20)},
+					Params: gen.GetPurchasesShippableParams{Limit: new(20)},
 				},
 			)
 			require.NoError(t, err)
@@ -190,9 +176,9 @@ func Test_server_GetPurchasesShippable(t *testing.T) {
 			)
 
 			_, err := s.GetPurchasesShippable(
-				authnContext(t, userID),
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", userID),
 				gen.GetPurchasesShippableRequestObject{
-					Params: gen.GetPurchasesShippableParams{Limit: ptr.To(7)},
+					Params: gen.GetPurchasesShippableParams{Limit: new(7)},
 				},
 			)
 			require.NoError(t, err)
@@ -215,7 +201,7 @@ func Test_server_GetPurchasesShippable(t *testing.T) {
 			)
 
 			_, err := s.GetPurchasesShippable(
-				authnContext(t, uuidtestkit.NewTestFromSalt(t, "h_nolimit_admin")),
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "h_nolimit_admin")),
 				gen.GetPurchasesShippableRequestObject{Params: gen.GetPurchasesShippableParams{}},
 			)
 			require.NoError(t, err)
@@ -230,7 +216,7 @@ func Test_server_GetPurchasesShippable(t *testing.T) {
 				Return(purchaseuc.PurchaseShippableListView{}, nil)
 
 			resp, err := s.GetPurchasesShippable(
-				authnContext(t, uuidtestkit.NewTestFromSalt(t, "h_empty_admin")),
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "h_empty_admin")),
 				gen.GetPurchasesShippableRequestObject{},
 			)
 			require.NoError(t, err)
@@ -263,7 +249,7 @@ func Test_server_GetPurchasesShippable(t *testing.T) {
 				Return(purchaseuc.PurchaseShippableListView{}, apperror.ErrPermissionDenied)
 
 			resp, err := s.GetPurchasesShippable(
-				authnContext(t, uuidtestkit.NewTestFromSalt(t, "h_forbidden_admin")),
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "h_forbidden_admin")),
 				gen.GetPurchasesShippableRequestObject{},
 			)
 			assert.Nil(t, resp)

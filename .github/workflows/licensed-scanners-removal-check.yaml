@@ -4,73 +4,26 @@ run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', 
 # `make setup-remove-licensed-scanners` が主張どおりに動くことを検証する。
 #
 # 撤去は template の利用者側で一度きり走るもので、失敗しても壊れるのは利用者のリポジトリであり
-# こちらでは何も赤くならない。だからここで走らせる。検証するのは 4 点で、どれも撤去した側でしか
-# 現れないものである。dry run が何も書かないこと、実行が製品ごとのコミットを積むこと、撤去済みの
-# リポジトリで再実行しても何も起きないこと、そして撤去後のリポジトリで pin / egress /
-# 起動条件 / markdown の検査が緑であり、scan-issue-report が消えた workflow を指していないこと。
+# こちらでは何も赤くならない。だからここで走らせる。検証するのは 5 点で、どれも撤去した側でしか
+# 現れないものである。dry run が何も書かないこと、実行が製品ごとのコミットを積むこと、CodeQL の
+# コミットだけを戻した後にもう一度撤去できること、撤去済みのリポジトリで再実行しても何も起きないこと、
+# そして撤去後のリポジトリで pin / egress / 起動条件 / markdown の検査が緑であり、scan-issue-report が消えた workflow を指していないこと。
 #
 # 最後のひとつが本命である。`make pin-actions-check` と `make egress-check` は「どの workflow も
 # 参照しないエントリ」で落ちるので、撤去の取りこぼしは撤去した人の手元で初めて赤くなる。ここで
 # 先に踏んでおく。
 
 on:
-  push:
-    branches:
-      - 'release/*'
-      - develop
-      - staging
-      - production
-    paths:
-      - '.github/workflows/licensed-scanners-removal-check.yaml'
-      - 'scripts/setup/remove-licensed-scanners/**'
-      - 'scripts/setup/lib/**'
-      - 'scripts/lib/reporoot/**'
-      - 'pkg/xerrors/**'
-      - 'go.mod'
-      - 'go.sum'
-      - 'scripts/package.json'
-      - 'scripts/pnpm-lock.yaml'
-      - '.makefiles/**'
-      - 'makefile'
-      - '.github/workflows/README.md'
-      - '.github/workflows/README.ja.md'
-      - '.github/actions-pin.toml'
-      - '.github/egress.toml'
-      - '.github/workflows/sonarqube.yaml'
-      - '.github/workflows/code-ql.yaml'
-      - '.github/codeql/**'
-      - 'sonar-project.properties'
-      - '.gitignore'
-      - 'mise.toml'
-      - 'mise.tool.toml'
   pull_request:
     paths:
-      - '.github/actions/setup-mise/**'
+      - '.github/release/**'
       - '.github/workflows/licensed-scanners-removal-check.yaml'
-      - 'scripts/setup/remove-licensed-scanners/**'
-      - 'scripts/setup/lib/**'
-      - 'scripts/lib/reporoot/**'
-      - 'pkg/xerrors/**'
-      - 'go.mod'
-      - 'go.sum'
-      - 'scripts/package.json'
-      - 'scripts/pnpm-lock.yaml'
-      - '.makefiles/**'
-      - 'makefile'
-      - '.github/workflows/README.md'
-      - '.github/workflows/README.ja.md'
-      - '.github/actions-pin.toml'
-      - '.github/egress.toml'
-      - '.github/workflows/sonarqube.yaml'
-      - '.github/workflows/code-ql.yaml'
-      - '.github/codeql/**'
-      - 'sonar-project.properties'
-      - '.gitignore'
-      - '.github/workflows/scan-issue-report.yaml'
+      - 'scripts/setup/**'
+      - '.makefiles/github/operation/setup-repository.mk'
+      - '.makefiles/setup/tools.mk'
       - 'mise.toml'
       - 'mise.tool.toml'
-      - '.github/settings/checks.json'
-      - 'scripts/workflow/pr-checks/**'
+      - '.github/actions/setup-mise/**'
   workflow_dispatch:
 
 permissions:
@@ -86,7 +39,6 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
-      pull-requests: write
 
     steps:
       - name: Harden the runner
@@ -119,7 +71,6 @@ jobs:
             dl.google.com
             go.dev
             golang.org
-            downloads.sqlc.dev
             nodejs.org
             registry.npmjs.org
             get.pnpm.io
@@ -132,9 +83,12 @@ jobs:
             api.npmjs.org
             api.osv.dev
             npm.jsr.io
+            endevco.github.io
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_COMMITTER_EMAIL: ci@example.invalid
         with:
           persist-credentials: false
 
@@ -179,8 +133,10 @@ jobs:
         run: |
           set -euo pipefail
           BEFORE=$(git rev-parse HEAD)
+          COMMITTER=$(git config user.email)
           make setup-remove-licensed-scanners
           echo "before=${BEFORE}" >> "${GITHUB_ENV}"
+          echo "committer=${COMMITTER}" >> "${GITHUB_ENV}"
         shell: bash
 
       # 製品ごとに 1 つ + README で 1 つ。数が変わったら撤去の分割が壊れている。
@@ -194,6 +150,11 @@ jobs:
             exit 1
           fi
           git log --oneline "${before}..HEAD"
+          GOT=$(git log --format=%ce "${before}..HEAD" | sort -u)
+          if [ "${GOT}" != "${committer}" ]; then
+            echo "::error::a commit does not carry the committer email this job configured"
+            exit 1
+          fi
         shell: bash
 
       - name: The scanners are gone
@@ -282,6 +243,39 @@ jobs:
           if (problems.length > 0) process.exit(1);
           console.log(`scan report: all ${watched.length} watched workflows exist`);
           EOF
+        shell: bash
+
+      # Reverting only the CodeQL commit leaves the README rows gone, because they went in a later commit.
+      - name: CodeQL can be restored and removed again
+        run: |
+          set -euo pipefail
+          REMOVED=$(git rev-parse 'HEAD^{tree}')
+          CODEQL=$(git rev-parse 'HEAD~1')
+          if [ -z "$(git show --name-only --format= "${CODEQL}" -- .github/workflows/code-ql.yaml)" ]; then
+            echo "::error::the commit before the docs commit is not the CodeQL removal"
+            exit 1
+          fi
+          git revert --no-edit "${CODEQL}"
+          test -e .github/workflows/code-ql.yaml
+          REVERTED=$(git rev-parse HEAD)
+          make setup-remove-licensed-scanners
+          COUNT=$(git rev-list --count "${REVERTED}..HEAD")
+          if [ "${COUNT}" -ne 1 ]; then
+            echo "::error::expected 1 commit from the second removal, got ${COUNT}"
+            git log --oneline "${REVERTED}..HEAD"
+            exit 1
+          fi
+          if [ "$(git rev-parse 'HEAD^{tree}')" != "${REMOVED}" ]; then
+            echo "::error::the second removal left a different tree"
+            git diff --stat "${REMOVED}" HEAD
+            exit 1
+          fi
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "::error::the second removal left uncommitted changes"
+            git status --porcelain
+            exit 1
+          fi
+          echo "restore and remove again: same tree"
         shell: bash
 
       # 撤去はスクリプト自身と make ターゲットも道連れにするので、撤去し終えたリポジトリでは

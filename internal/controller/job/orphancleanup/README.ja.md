@@ -4,12 +4,12 @@
 
 - **ワンショットの回収エントリポイント**（Controller 層 / CLI 駆動アダプタ）。Usecase 層へのもう 1 つの入口であって、新しいアーキテクチャ層ではありません。
 - [Realtime Delivery](../../../../docs/design/realtime-delivery.ja.md) の fan-out における復旧側の半分です。serve instance は起動時に自分専用の SQS queue と SNS subscription を作り、停止時に削除します。その停止を経ずに死んだ instance は両方を残し、それらを指し示す索引は instance lease だけです。本ジョブは、その lease が名指すものを回収します。
-- 外部スケジューラ（k8s CronJob / cron）が**デーモンではなく cron として**起動します — `cmd job orphan-cleanup` の 1 回の呼び出しが掃除して終了します。アプリケーション内部からは起動されず、アプリ内の singleton 制御も置きません（[ADR-0109](../../../../docs/adr/0109-scheduled-job-concurrency-delegated.ja.md)）。引き受けを条件付き書き込みで取るため、2 つが同時に走っても安全だからです。
+- 外部スケジューラ（k8s CronJob / cron）が**デーモンではなく cron として**起動します — `cmd job orphan-cleanup` の 1 回の呼び出しが掃除して終了します。アプリケーション内部からは起動されず、アプリ内の singleton 制御も置きません（[ADR-0116](../../../../docs/adr/0116-scheduled-job-concurrency-delegated.ja.md)）。引き受けを条件付き書き込みで取るため、2 つが同時に走っても安全だからです。
 - 本ジョブが持つのは**引数の拒否・スパンの開始と終了・結果ログ**だけです。どの instance を回収してよいか、どの順序で行うかは `realtime.OrphanSweeper` に完全に委譲します。store や fan-out を直接触ることはありません。
 
 ## 公開 API
 
-- `New(logging logging.Logger, tf observability.TracerFactory, metrics *observability.RealtimeMetrics, newSweeper SweeperFactory) job.Job` — DI コンストラクタ。Controller 層のトレーサを `tf.Controller()` で取得します。`group:"jobs"` への登録は `JobModule()` ではなく `internal/di/module/realtimecleanup.go` が行うため、共有のジョブモジュールは Realtime への依存を持ちません（[`internal/di/module/README.ja.md`](../../../di/module/README.ja.md) 参照）。
+- `New(logging logging.Logger, tf observability.TracerFactory, metrics *otelmetrics.RealtimeMetrics, newSweeper SweeperFactory) job.Job` — DI コンストラクタ。Controller 層のトレーサを `tf.Controller()` で取得します。`group:"jobs"` への登録は `JobModule()` ではなく `internal/di/module/realtimecleanup.go` が行うため、共有のジョブモジュールは Realtime への依存を持ちません（[`internal/di/module/README.ja.md`](../../../di/module/README.ja.md) 参照）。
 - `SweeperFactory` — `func(ctx) (realtime.OrphanSweeper, error)`。掃除役そのものではなくファクトリを受け取るのは、fx が `Runner` を組むために登録済みジョブの constructor をすべて実行するためです。掃除役を graph に載せると、Realtime を設定していない環境で無関係なジョブ（`outbox-gc` ほか）まで起動できなくなります。ここで組み立てれば、`REALTIME_TOPIC` の欠落はこのジョブが実行されたときにこのジョブだけを失敗させます。
 - `job.Job` インターフェース（`internal/usecase/boundary/job`）を実装します:
   - `Name() string` — ジョブキー `"orphan-cleanup"` を返します。

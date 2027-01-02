@@ -24,7 +24,7 @@ stateDiagram-v2
     [*] --> pending: Emit (in business tx)
     pending --> published: relay ClaimPending (FOR UPDATE SKIP LOCKED), publish ok
     pending --> pending: transient publish failure, retried once next_attempt_at passes
-    pending --> dead: permanent publish failure (error classification, ADR-0058)
+    pending --> dead: permanent publish failure (error classification, ADR-0062)
     published --> [*]: SweepPublished (GC), entry deleted
     dead --> pending: ReplayDead
 ```
@@ -77,16 +77,22 @@ touches `dead`, and replay never touches `published`.
   cannot hold up another channel's entries.
 - `RelayBatch(ctx, batchSize) (RelayResult, error)` claims up to `batchSize`
   pending entries of that channel and publishes them, all in **one transaction** so
-  multiple relay instances never double-publish the same entry. `batchSize <= 0`
+  multiple relay instances never hold the same entry at once. Delivery is still at-least-once: an entry
+  already sent can be sent again when a later failure rolls the batch back. `batchSize <= 0`
   falls back to `DefaultBatchSize` (100). `RelayResult` reports `Claimed` and `Published`.
   - A **publish failure does not roll back the transaction**. What happens next is
-    decided by the failure's class, never by a try count ([ADR-0058](../../../docs/adr/0058-outbox-dead-on-permanent-error.md)):
+    decided by the failure's class, never by a try count ([ADR-0062](../../../docs/adr/0062-outbox-dead-on-permanent-error.md)):
     a permanent failure (`apperror.ErrPermanent`) records the reason, marks the entry
-    `dead`, counts `Metrics.IncDead` and logs a warning; anything else — including an
+    `dead`, and, once the transaction has committed, counts `Metrics.IncDead` and logs a
+    warning; anything else — including an
     error carrying no classification at all — leaves the entry `pending` with its next
     claimable time pushed out by an exponential backoff with full jitter, capped at 60 s.
-  - Only a **DB access failure** (claim / mark) returns an error that rolls the
-    transaction back.
+  - Only a **DB access failure** (claim / mark / commit) rolls the transaction back and is
+    returned as an error.
+  - A rolled-back attempt counts and logs no `dead` entry, and a batch that succeeds on an
+    automatic retry reports only the attempt that committed. `RelayBatch` must therefore open the
+    outermost transaction: inside an existing one it would report before the commit. A process
+    that stops between the commit and the report loses that count.
 - `RecordLag(ctx) error` records the age of the channel's oldest pending entry as the
   outbox lag SLI via `Metrics.SetLagSeconds`; with no pending entries it records `0`.
   Entries waiting out a backoff are still undelivered, so they are not excluded.
@@ -141,4 +147,3 @@ The sample wires both ends so the path can actually be run:
 | boundary (`Store`) | `internal/usecase/boundary/outbox/` |
 | usecase | `internal/usecase/outbox/` (this package) |
 | infrastructure | `internal/infrastructure/rdb/system_cqrs/outbox/` |
-| sqlc DML | `database/dml/system_cqrs/outbox/` |

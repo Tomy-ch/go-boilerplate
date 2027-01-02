@@ -11,6 +11,7 @@ post:
     受給者は退会していない利用者に限ります。存在しない、または退会済みの `userId` は 404 を返します。
     適用範囲に `category` / `product` を指定した場合も、その対象が存在しなければ 404 を返します。
     存在しない対象を範囲にしたクーポンは誰にも使えないため、発行してから気づくことを避けます。
+    usableFrom / expiresAt はマイクロ秒未満を切り捨ててから検証・保存し、応答も切り捨てた値を返します。
     発行されたクーポンは未使用の状態で作られ、GET /v1/users/me/coupons に並びます。
     他の発行経路のクーポンと区別されません。
     **発行は取り消せません。** 使用済み・失効済みのいずれもクーポンの行は残り、無効化する経路も
@@ -49,6 +50,8 @@ post:
       $ref: '../../components/schemas/errors/MethodNotAllowed405.yaml'
     '409':
       $ref: '../../components/schemas/errors/Conflict409.yaml'
+    '413':
+      $ref: '../../components/schemas/errors/PayloadTooLarge413.yaml'
     '422':
       $ref: '../../components/schemas/errors/UnprocessableEntity422.yaml'
     '500':

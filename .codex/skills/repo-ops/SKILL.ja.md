@@ -14,7 +14,7 @@
 
 | | |
 | --- | --- |
-| **所管** | 既知の運用症状から是正手順への索引（§1–21）と、問いに対する正本の所在（§0） |
+| **所管** | 既知の運用症状から是正手順への索引（§1–22）と、問いに対する正本の所在（§0） |
 | **しないこと** | 索引に無い手順を発明する / 「未定義」を宣告する / 設計判断 / 実行承認の代行 |
 | **開始条件** | 症状・失敗したゲート・想定外の挙動が提示されたとき |
 | **停止条件** | 症状が索引に無い（`how-to` / `repo-truth` へ渡す）、資料が矛盾する、要求が許可範囲を超える |
@@ -24,7 +24,7 @@
 | 症状 | 修正がある場所 |
 | --- | --- |
 | `docker compose ps` が空 / "port 5432 already allocated" / サービスが見つからない | §1 |
-| `schema.gen.sql` や sqlc 出力がドリフトし `gen-db-artifacts-check` が落ちる | §2 |
+| `schema.gen.sql` や DAO がドリフトし `gen-db-artifacts-check` が落ちる | §2 |
 | `make gen-query` が DB に届かない / 複数 checkout が互いを壊す | §3 |
 | `git add` / `restore` が生成ディレクトリで permission denied | §4 |
 | `make slot-acquire` 後にテスト・マイグレーションが別 DB を見る | §5 |
@@ -50,6 +50,7 @@
 | どのドキュメントが答えを決めるのか分からない / `grep` が対訳・生成物に埋もれる | §0 → `repo-truth` |
 | ベース取り込み後に衝突した / 生成物・pin lockfile にマーカーが出た | §21 → `resolve-merge` |
 | マージ後、ブランチが触っていないファイルで `gen-*-artifacts-check` が落ちる | §21 → `resolve-merge` |
+| GitHub の確認や設定で Chrome が開く | §22 |
 
 **スキルが修正を所管する場合、索引はその名前を示し、節は境界で止まる。** 節には症状の意味、
 ゲートが鳴った理由、何が破壊的かという診断を残し、手順は複製せず所管スキルへ渡す。再掲した
@@ -67,7 +68,7 @@
 
 ## 0. 正本の見つけ方
 
-このツリーの Markdown の大半は、読んではいけない日本語ミラーか、コードに遅れて追随する生成物のどちらかである。そのためリポジトリ全体を素朴に検索すると、実際に答えを決めている唯一のファイルが埋もれる。追跡されている `*.md` はおよそ 1,000 件あり、その **4 割超が `*.ja.md` 対訳**、**72 件が README を写した生成物 `docs/portal/guides/**`**。さらに `docs/godoc/**` が約 1,800 件、`docs/db-schema/**` が約 400 件ある。
+このツリーの Markdown の多くは、読んではいけない日本語ミラーであり、`docs/` 配下に生成される文書はコードに遅れて追随する。そのためリポジトリ全体を素朴に検索すると、実際に答えを決めている唯一のファイルが埋もれる。
 
 ### 正本の所在
 
@@ -96,7 +97,7 @@ rg "<pattern>" \
   -g '!docs/godoc/**' -g '!docs/db-schema/**' -g '!docs/openapi/**' -g '!docs/coverage/**'
 ```
 
-典型的な効果: ヒット数は半分以下に減る（例: `gen-query`、`NormalizeError`）。`rg` は `.gitignore` を尊重するため `vendor/` と `node_modules/` は既に除外されるが、生成された `docs/` 配下は*追跡されている*ので明示的な glob が要る。`*.ja.md` にヒットすること自体は**所在の手がかり**として有用（その話題が文書化されている証拠）だが、`AGENTS.md` の「`*.ja.md` を読まない」規則どおり、隣の英語正本を読むこと。
+`rg` は `.gitignore` を尊重するため `vendor/` と `node_modules/` は既に除外されるが、生成された `docs/` 配下は無視の対象ではなく、手元で生成すると検索に当たるので明示的な glob が要る。`*.ja.md` にヒットすること自体は**所在の手がかり**として有用（その話題が文書化されている証拠）だが、`AGENTS.md` の「`*.ja.md` を読まない」規則どおり、隣の英語正本を読むこと。
 
 ### 情報源が食い違うとき
 
@@ -116,32 +117,32 @@ docker compose -p gobp-shared ps   # ← 実際の共有インフラ
 対処: インフラは `make` 経由で操作する。素の compose が避けられないならプロジェクトを明示する。
 
 ```bash
-make infra-up                                    # database / observability / garage（+ garage_init）を起動
-make serve                                       # infra-up + この checkout の app 層
+make infra-start                                 # database / observability / garage（+ garage_init）を起動
+make dev-up                                      # infra-start + この checkout の app 層
 make serve-stop                                  # この checkout の app だけ停止
 COMPOSE_PROJECT_NAME=gobp-shared docker compose exec -T database psql -U postgres -l
 ```
 
-`make infra-down` は**全** checkout / worktree のインフラを止める。実行前に確認すること。
+`make infra-down` は**全** checkout / worktree のインフラを止め、`make serve*` / `infra-up` / `tools` / `all` は作り直すことがある。これらは人間用なので、人間に実行を頼むこと。
 
 ## 2. DB 生成物のドリフト → `gen-db-artifacts-check` が落ちる
 
-`database/gen/schema.gen.sql` と sqlc 出力（`internal/infrastructure/rdb/sqlc/gen/*.gen.sql.go`・`database/gen/*.gen.sql`）は `make gen-query` が生成する。`database/migrations/**`・`database/dml/**`・`docker/database/**` に触れば内容が変わるため、ソースだけコミットすると CI チェック（再生成 → `git diff`）が落ちる。
+`database/gen/schema.gen.sql` と DAO（`internal/infrastructure/rdb/dao/gen/**`）は `make gen-query` が生成する。`database/migrations/**`・`docker/database/**` に触れば内容が変わりうるため、ソースだけコミットすると CI チェック（再生成 → `git diff`）が落ちる。
 
 ```bash
-make infra-up
-make gen-query                     # dump-schema → merge-dml → sqlc generate → fmt
-git add database/gen internal/infrastructure/rdb/sqlc/gen
+make infra-start
+make gen-query                     # dump-schema → gen-db-schema → gen-dao → fmt
+git add database/gen docs/db-schema internal/infrastructure/rdb/dao/gen
 ```
 
-原則: **スキーマ / DML に影響する変更と、その再生成物は同じ変更に含める。** PR が SQL ソースに触っていないのに CI がドリフトを報告する場合は generator 側のドリフト（sqlc バージョン差・base の生成物が古い）＝ローカルで再生成するか、base を最新化してマージする。
+原則: **スキーマに影響する変更と、その再生成物は同じ変更に含める。** PR が SQL ソースに触っていないのに CI がドリフトを報告する場合は generator 側のドリフト（GORM Gen のバージョン差・base の生成物が古い）＝ローカルで再生成するか、base を最新化してマージする。
 
-## 3. `make gen-query` — インフラ起動が前提、かつ `gen_schema` は共有
+## 3. `make gen-query` — インフラ起動と、この checkout が所有する DB が前提
 
-`dump-schema` はもう自分の `local` データベースをダンプしない。専用の **`gen_schema`** データベース（`.makefiles/database/gen.mk` の `SCHEMA_GEN_DB`）を用意してテーブルを削除し、*このブランチの* migration で migrate-up してからダンプする。よって作業用 DB の残骸テーブルが生成コードへ漏れることは無くなったが、次の2点は残る:
+`dump-schema` はもう自分の `local` データベースをダンプしない。専用の使い捨てデータベース（`gen_schema`。スロットを持つ間は `gen_schema_wt<N>`）を削除し、*このブランチの* migration から作り直してダンプする。よって作業用 DB の残骸テーブルが生成コードへ漏れることは無くなったが、次の2点は残る:
 
 - 実体は `docker compose exec database` 経由で共有 Postgres を叩くので、インフラ起動は依然必須（§1）。落ちていれば接続エラーで死ぬ。
-- **`gen_schema` は唯一の共有インスタンス上の単一データベース名**。複数 checkout が同時に `make gen-query` を走らせると同じデータベースを作り直し、互いの出力を壊す。スキーマ生成は 1 checkout ずつ行うこと。（この制約は現在 `gen.mk` のコメントにしか無く、`docs/` には載っていない。）
+- **スロットを持たない worktree はデータベースを所有しないので、そこではこのターゲットが失敗する。** 先に `make slot-acquire` を実行する。使い捨てのデータベースは所有者ごとに別なので、2 つの checkout が互いのデータベースを作り直すことはない（`docs/maintenance/db-worktree-pool.md`）。
 
 ## 4. `git` が生成ディレクトリを拒否する — root 所有になっている
 
@@ -150,27 +151,20 @@ git add database/gen internal/infrastructure/rdb/sqlc/gen
 対処: コンテナ経由で所有権を返す（ホストの `sudo` より優先）:
 
 ```bash
-docker compose run --rm --user root node_tool_runner chown -R $(id -u):$(id -g) /app/docs/portal
-docker compose run --rm --user root go_tool_runner   chown -R $(id -u):$(id -g) /app/pkg/fs/mock /app/pkg/exec/mock
+COMPOSE_PROJECT_NAME=gobp-shared docker compose run --rm --user root node_tool_runner chown -R $(id -u):$(id -g) /app/docs/portal
+COMPOSE_PROJECT_NAME=gobp-shared docker compose run --rm --user root go_tool_runner   chown -R $(id -u):$(id -g) /app/pkg/fs/mock /app/pkg/exec/mock
 ```
 
 罠: root 所有を掃除するための `git restore docs/portal` は、`docs/portal` 配下に**手で入れた編集も巻き戻す**。chown 後に別コミットで再適用すること。
 
 ## 5. スロット取得後・ブランチ切り替え後に別 DB を見てしまう
 
-`make slot-acquire` は `.gobp-db-slot` を書き出し、make がそこから `DB_NAME_LOCAL` / `DB_NAME_TEST`（`wt<N>_local` / `wt<N>_test`）を伝播する。ここに2つの罠がある:
+`make slot-acquire` は `.gobp-db-slot` を書き出し、make がそこから `DB_NAME_LOCAL` / `DB_NAME_TEST`（`wt<N>_local` / `wt<N>_test`）を伝播する。ここに2つの注意がある:
 
-- **`db-init` / `db-local-reinit` / `db-test-reinit` は `DB=local` / `DB=test` を直書きしている。** スロット取得後にこれらを叩くと自分のではなく*共有*データベースを作り直す＝それを使っている相手に対して破壊的。自分の DB は明示して指定する:
-
-  ```bash
-  set -a; . ./.gobp-db-slot; set +a
-  make db-reinit DB="$DB_NAME_LOCAL"      # drop tables → migrate-up → seed
-  make db-reinit DB="$DB_NAME_TEST"
-  ```
-
+- **`db-init` / `db-local-reinit` / `db-test-reinit` は、この checkout が持つデータベースを作り直す。** スロットを持つ間はスロットの物、主 checkout では `local` / `test`。入っていたデータは消える。スロットの無い worktree では失敗するので、先に `make slot-acquire` を実行する。
 - **素の `go test ./...` には `DB_NAME_TEST` が渡らない** — export しているのは make であってシェルではない — ため、黙って共有 `test` データベースへ繋ぐ。そこは別ブランチの migration が当たっているかもしれない。`make go-test` を使う（あるいは自分で export する）。
 
-統合テスト（`internal/integration`・`internal/infrastructure/rdb/**`）は自分でマイグレーションしない。migrate + seed 済みのデータベースを前提にする。migration の異なるブランチへ切り替えたら先に作り直すこと。スロットの DB は `make slot-acquire` が、共有 `test` は `make db-test-reinit` が担当する。`db-init` より `db-reinit` を優先すること: `db-init` は先に `migrate-down` を走らせるため、`.down.sql` が失われたダーティスキーマからは復帰できない。
+統合テスト（`internal/integration`・`internal/infrastructure/rdb/**`）は自分でマイグレーションしない。migrate + seed 済みのデータベースを前提にする。migration の異なるブランチへ切り替えたら先に作り直すこと。スロットの DB は `make slot-acquire` が、共有 `test` は `make db-test-reinit` が担当する。`db-init` より `db-local-reinit` / `db-test-reinit` を優先すること: `db-init` は先に `migrate-down` を走らせるため、`.down.sql` が失われたダーティスキーマからは復帰できない。
 
 ## 6. pre-push の `secret-scan` が自分の追加していない秘密を検出する
 
@@ -221,7 +215,7 @@ make tool-runners-build           # go / node / python ランナーを再ビル�
 make tool-runners-build-clean     # --no-cache --pull。キャッシュ層が原因のとき
 ```
 
-**コンテナ側の失敗の原因が特定できていないうちは、何かを結論づける前にクリーンビルドすること。** 「自分の変更と無関係」も「base ブランチに元からある失敗」も結論であり、古いイメージはそのどちらの証拠も作り出す。だから先に再ビルドを払う——`make tool-runners-build-clean` を回し、既に起動しているものは（落ちたランナーだけでなく `make serve` とツールスタックも）再起動し、そのうえでゲートを回し直す。数分で済み、他のあらゆる説明を模倣してしまう唯一の説明を消すには最も安い。原因不明のまま `--no-verify` に手を伸ばすのは、この確認を通過することではなく飛ばすこと。
+**コンテナ側の失敗の原因が特定できていないうちは、何かを結論づける前にクリーンビルドすること。** 「自分の変更と無関係」も「base ブランチに元からある失敗」も結論であり、古いイメージはそのどちらの証拠も作り出す。だから先に再ビルドを払う——`make tool-runners-build-clean` を回し、既に起動しているものは（落ちたランナーだけでなく）再起動し（app は `make dev-up`、ツールスタックは人間に `make tools` を頼む）、そのうえでゲートを回し直す。数分で済み、他のあらゆる説明を模倣してしまう唯一の説明を消すには最も安い。原因を特定してから再試行すること。
 
 node ランナーは `/app/scripts/node_modules` を匿名ボリュームとして持つ（バインドマウントによる shadow を防ぐため）。補助スクリプトはここからバイナリを解決するので、イメージが古いとこれらが壊れる。
 
@@ -238,11 +232,11 @@ commit-msg フックは `node_tool_runner` 経由で `make commitlint COMMIT_MSG
 | フック | glob → コマンド（抜粋） |
 | --- | --- |
 | commit-msg | `make commitlint COMMIT_MSG_FILE={1}` |
-| pre-push | `make secret-scan`／`.github/workflows/**`・`.github/actions/**`・`.github/actions-pin.toml` → `make pin-actions-check`／`.github/workflows/**`・`.github/egress.toml`・egress のツール → `make egress-check` |
+| pre-push | `make secret-scan`、`make secret-scan-push`／`.github/workflows/**`・`.github/actions/**`・`.github/actions-pin.toml` → `make pin-actions-check`／`.github/workflows/**`・`.github/egress.toml`・egress のツール → `make egress-check` |
 
-ほかの検査はすべて CI で走る（ADR-0089 (local-hooks-irreversible-only)）。
+フックは公開後に取り消せない問題を止める。生成物の検査は CI で実行する（ADR-0093 (local-hooks-irreversible-only)）。
 
-pre-push の `gen-go-check` は Docker で再生成して差分があれば落ちる。対処は再実行ではなく、再生成物をコミットすること（§2・§4）。自分の変更と無関係な理由で赤いとき（base ブランチに元からある失敗・環境要因）は `--no-verify` で push し、原因は別途つぶす。変更のほうを歪めない。ただし「元からある失敗」と断ずる前に、ツールランナーのイメージが古い線（§9）を消しておくこと。失敗メッセージだけでは両者を区別できない。
+pre-push フックは有効にしておく。フックの失敗原因を解消してから push を再試行する。変更と無関係に見える場合は、まず古いツールランナーのイメージ（§9）と今回の変更に含まれないローカルファイル（§6）を確認する。
 
 ## 11. `pin-images-check` / `pin-actions-check` — fail-closed な lockfile
 
@@ -256,10 +250,10 @@ pre-push の `gen-go-check` は Docker で再生成して差分があれば落�
 
 ## 13. ローカルの S3 呼び出しが 503 を返す
 
-`garage` のバケット・レイアウト・アクセスキーは one-shot の **`garage_init`** コンテナがプロビジョニングする。プロジェクトを跨ぐため compose の `depends_on` では表現できず、`make infra-up` が起動して終了まで待つ。プロビジョニング完了前に上げた app は S3 エンドポイントから 503 を受ける。
+`garage` のバケット・レイアウト・アクセスキーは one-shot の **`garage_init`** コンテナがプロビジョニングする。プロジェクトを跨ぐため compose の `depends_on` では表現できず、`make infra-start` が起動して終了まで待つ。プロビジョニング完了前に上げた app は S3 エンドポイントから 503 を受ける。
 
 ```bash
-make infra-up                     # 冪等。garage_init の終了まで待つ
+make infra-start                  # 冪等。garage_init の終了まで待つ
 ```
 
 バケットは全 checkout で共有される（データベースと違いスキーマを持たないため、ブランチ間で壊れない）。ブランチ毎に隔離したい場合は `OBJECT_STORAGE_BUCKET` を分ける。Go のテストは garage を使わず in-process の gofakes3 を使う。
@@ -298,7 +292,7 @@ make gen-go-code
 
 setup / teardown 系ターゲットは `$(if $(DRY_RUN),--dry-run,)` と `[ -n "$(DRY_RUN)" ]` で dry-run を判定するため、**空でない値はすべて真**＝`DRY_RUN=0 make <target>` でも dry-run になる。実際に実行するときは変数自体を付けない。プレビューは `DRY_RUN=1 make <target>`。`setup-repo` はプレビュー不可能なため `DRY_RUN` 自体を拒否する。
 
-## 18. 新しい worktree の `go: inconsistent vendoring` — `make serve` は成功と出るが API が応答しない
+## 18. 新しい worktree の `go: inconsistent vendoring` — `make dev-up` が失敗し API が応答しない
 
 `vendor/` は追跡外（`.gitignore`）である——サプライチェーン上の理由は `docs/design/security.md` に記録されている——ため、新しい worktree / clone には最初から存在しない。vendor モードを強制するビルド経路はちょうど 2 つで、air のホットリロードビルド（`.air.toml` の `go build --mod=vendor`）と runtime イメージビルド（`docker/server/Dockerfile` の `go build -mod=vendor`。`GOPROXY=off` 下なので取得へフォールバックできない）。それ以外——`make go-test`・`make go-lint`・ホストの `go run`——はモジュールキャッシュから解決して緑のままなので、アプリ本体がビルドされるまで何も警告してくれない:
 
@@ -307,11 +301,11 @@ go: inconsistent vendoring in /app:
         github.com/…: is explicitly required in go.mod, but not marked as explicit in vendor/modules.txt
 ```
 
-`go.mod` と `vendor/modules.txt` の不一致が延々と並ぶ出力を、マージ事故や依存更新の失敗と読まないこと。通常の原因は単に `vendor/` がまだ無いだけである。なお `make serve` は成功行を出力する——`docker compose up -d` を `--wait` なしで実行するため、air のコンパイル前に戻ってくる。失敗は「API が応答しない」という形で現れ、エラーは `api_server` のログに居る。エディタの LSP も無関係なファイルにまで同じエラーを出す。
+`go.mod` と `vendor/modules.txt` の不一致が延々と並ぶ出力を、マージ事故や依存更新の失敗と読まないこと。通常の原因は単に `vendor/` がまだ無いだけである。`make dev-up` は `api_server` の healthcheck を待つので、待ち時間が尽きると失敗し、`api_server` のログの末尾を出す。エラーはそこに居る。エディタの LSP も無関係なファイルにまで同じエラーを出す。
 
 ```bash
 go mod vendor       # 対処はこれだけ
-make serve
+make dev-up
 ```
 
 この手順は `make tidy-lib` が所管するが、先に `go mod tidy` を走らせるため `go.mod` を書き換えうる。欠けている `vendor/` を用意するだけなら素の `go mod vendor` を選ぶ。この状態を守る仕組みは無い: フックも CI チェックも `vendor/` を検査せず（`tidy-check.yaml` に明記がある）、イメージをビルドするワークフローは先に作り直すため落ちない。依存が変わるベース取り込みの後は、自分でコマンドを再実行する。同じ罠は手動のイメージビルド（§14）にも当たる——vendor モードの `Dockerfile` を直接叩くためである。
@@ -345,7 +339,7 @@ make go-test GOBP_LOAD=full      # 帯を無視する（単一窓のマシン向
 
 **窓が多いときに、CI の lint 失敗を再現するため `make go-lint` をローカルで回さないこと。** CI のログを読み、そこに名指しされた formatter / linter だけを当てる（config の選択は §8）。フルのローカル実行は、CI が既に出力した内容を再発見するために飽和したホストを数分間占有するだけである。
 
-自分の変更と無関係な理由で既に赤いフックについては、§10 が `--no-verify` の例外を扱う。
+pre-push フックが失敗した場合は、§10 に従って原因を解消してから再試行する。
 
 ## 20. 宣言したばかりの版を cooldown ゲートが弾いた
 
@@ -365,7 +359,7 @@ backend ごとに決めており、影響範囲からではありません。定
 `scripts/toolchain/tool-cooldown/main.go`（`aqua:` / `ubi:` / `github:` 用の `releaseWindowDays` と、`go:` /
 `npm:` / `pypi:` / `pipx:` 用の `registryWindowDays`）と `scripts/toolchain/go-cooldown/main.go` の
 `defaultWindowDays` が持ち、根拠は
-[ADR-0094](../../../docs/adr/0095-malicious-package-detection-via-cooldown.ja.md) と
+[ADR-0098](../../../docs/adr/0099-malicious-package-detection-via-cooldown.ja.md) と
 `docs/design/security.md` の Dependencies 節にあります。どこかに引用された数字（ここを含む）を
 信じず、定数を読んでください。言語ランタイムは同じ ADR によりすべての窓の対象外です。
 
@@ -404,22 +398,36 @@ backend ごとに決めており、影響範囲からではありません。定
 
 見た目には clean なマージでも完了とは限らない理由が 2 つあり、是正手順は `resolve-merge` が所管する。
 
-**マーカーの大半は編集してはいけないファイルに現れる。** `*.gen.go`、`*.sql.go`、`*_mock.go`、
-`openapi.gen.yaml`、`database/gen/*.gen.sql`、生成された `docs/` ツリー、pin lockfile には、それぞれ
+**マーカーの大半は編集してはいけないファイルに現れる。** `*.gen.go`、`*_mock.go`、
+`openapi.gen.yaml`、`database/gen/schema.gen.sql`、生成された `docs/` ツリー、pin lockfile には、それぞれ
 generator または resolver がある。片側を選ぶとマーカーは消えてレビューも通るが、元から再現できない
 生成物が残り、後の `gen-*-artifacts-check` が他人の PR で落ちる。
 
-**マーカーが無いマージも finished とは限らない。** `database/gen/*.gen.sql` は DML ファイルの連結物
-なので、2 ブランチが別々の入力を足した場合、テキスト衝突が 0 件でも派生出力は古くなりうる。
+**マーカーが無いマージも finished とは限らない。** スキーマのダンプと DAO は migration の全体から
+作るので、2 ブランチが別々の migration を足した場合、テキスト衝突が 0 件でも両方が古くなりうる。
 処理は `resolve-merge` へ渡す。ベースには PR の `baseRefName` を使い、rebase ではなく merge し、
 hotfix 中はベースを明示的に渡す。
+
+## 22. GitHub の確認や設定で Chrome が開く
+
+1. まずターミナルを使う。対象リポジトリを明示し、`gh pr view` や `gh run view` など、
+   `gh` の専用サブコマンドがあれば使う。許可された Actions 変数の変更には `gh variable set` を使う。
+2. 専用の読み取りコマンドがなければ、許可された REST GET には
+   `sh .codex/scripts/gh-read.sh api-get <path>`、許可された読み取り専用 GraphQL クエリには
+   `sh .codex/scripts/gh-read.sh graphql-query <query>` を使う。認証の確認が必要なら
+   `sh .codex/scripts/gh-read.sh auth-status` を使う。
+3. 設定変更では、現在の状態を読み取り、その操作に許可されたコマンドで変更してから結果を読み戻す。
+   API 経由の書き込みに対応する許可済みコマンドがなければ、メソッド、エンドポイント、変更内容を示し、
+   操作を限定して承認を求める。API の許可範囲は `.codex/rules/github.rules` に従う。
+4. Chrome を使うのは UI でしか完了できない手順が必要なときに限る。CLI の認証や権限のエラーは
+   ターミナルで調べ、解消できずに残った理由を伝える。
 
 <!-- sample-api:begin -->
 ## 99. `sample-removal-check` が CI で落ちる
 
 `scripts/setup/remove-sample-api/manifest.go` は、テンプレート利用者がサンプル API を剥がすときに `make setup-remove-sample-api` が削除する全パスを宣言している。サンプルドメイン（user / product / purchase / …）配下でファイルを追加・移動・改名したのに登録しないと、削除後に参照が宙に浮く。CI はこれを、実際に削除を実行してから build / lint / test することで検出する。ローカルでは何も落ちない＝自分で走らせない限り CI 専用で見つかる。 <!-- skill-lint-ignore -->
 
-サンプルドメインにファイルを足したら（handler / usecase / domain / repository / DML / migration / seed / spec / 統合テスト / サンプル専用の生成物）、該当ドメインのエントリにパスを追記する。共有ファイルに混ざった行はパスではなく `sample-api` マーカーコメントで囲って扱う。削除せずに影響だけ見るには:
+サンプルドメインにファイルを足したら（handler / usecase / domain / repository / migration / seed / spec / 統合テスト / サンプル専用の生成物）、該当ドメインのエントリにパスを追記する。共有ファイルに混ざった行はパスではなく `sample-api` マーカーコメントで囲って扱う。削除せずに影響だけ見るには:
 
 ```bash
 DRY_RUN=1 make setup-remove-sample-api
@@ -429,8 +437,8 @@ DRY_RUN=1 make setup-remove-sample-api
 ## 制約
 
 - ✅ 知識提供（read-only）: 正確なコマンドを提示し、実行はユーザーに依頼されたときだけ行う。
-- ✅ 破壊的な操作の前に伝える: DB の作り直し（§5）・`chown -R`（§4）・`make infra-down` など全 checkout に影響する共有インフラ操作（§1）。
+- ✅ 破壊的な操作の前に伝える: DB の作り直し（§5）・`chown -R`（§4）。`make infra-down` など全 checkout に影響する共有インフラ操作は、人間に任せる（§1）。
 - ✅ 素の `docker compose` より `make` を優先する。素の compose が避けられないときは `COMPOSE_PROJECT_NAME=gobp-shared` / `-p gobp-shared` を明示する（§1）。
 - ✅ ホストの `sudo` より docker の `--user root … chown` による復旧を優先する。
-- ❌ 生成物（`*.gen.go`・`*.sql.go`・`*_mock.go`・`openapi.gen.yaml`・`schema.gen.sql`・`docs/portal/guides/**`・固定済み digest / SHA）を手編集しない＝再生成するか、所管スキルを使う。
-- ❌ スキーマ / DML に影響する変更を再生成物なしにコミットしない（§2）。材料化された `env/.env` をコミットしない（§7）。
+- ❌ 生成物（`*.gen.go`・`*_mock.go`・`openapi.gen.yaml`・`schema.gen.sql`・`docs/portal/guides/**`・固定済み digest / SHA）を手編集しない＝再生成するか、所管スキルを使う。
+- ❌ スキーマに影響する変更を再生成物なしにコミットしない（§2）。材料化された `env/.env` をコミットしない（§7）。

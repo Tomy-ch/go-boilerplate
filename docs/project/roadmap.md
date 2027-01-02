@@ -31,19 +31,19 @@ The v1 line took a working API server and made it something a team could adopt: 
 as rules rather than implied by the code, the contracts generated rather than hand-kept, and the
 setup and release operations owned by the repository itself.
 
-- **[v1.0.0](https://github.com/Tomy-ch/go-boilerplate/releases/tag/v1.0.0)** established the base —
+- **[v1.0.0](https://github.com/CompBaseline/go-boilerplate/releases/tag/v1.0.0)** established the base —
   the canonical documents (`architecture` / `rules` / `development-flow`), the agent contract, the
   move to `pgx/v5`, the documentation portal, the setup helpers, and release-centric branching.
-- **[v1.1.0](https://github.com/Tomy-ch/go-boilerplate/releases/tag/v1.1.0)** answered the first
+- **[v1.1.0](https://github.com/CompBaseline/go-boilerplate/releases/tag/v1.1.0)** answered the first
   round of adoption feedback: hardened setup scripts, and the English / Japanese README pairing that
   the repository has kept since.
-- **[v1.2.0](https://github.com/Tomy-ch/go-boilerplate/releases/tag/v1.2.0)** ran one feature through
+- **[v1.2.0](https://github.com/CompBaseline/go-boilerplate/releases/tag/v1.2.0)** ran one feature through
   every layer at once (the user detail / update / soft-delete operations), pinned the toolchain to a
   single source of truth, and added the first security and generated-artifact-drift gates.
-- **[v1.3.0](https://github.com/Tomy-ch/go-boilerplate/releases/tag/v1.3.0)** deliberately added
+- **[v1.3.0](https://github.com/CompBaseline/go-boilerplate/releases/tag/v1.3.0)** deliberately added
   almost nothing: a repository-wide quality review, with the findings applied back into the
   implementation, the comments, and the error classification.
-- **[v1.4.0](https://github.com/Tomy-ch/go-boilerplate/releases/tag/v1.4.0)** closed the line by
+- **[v1.4.0](https://github.com/CompBaseline/go-boilerplate/releases/tag/v1.4.0)** closed the line by
   making it learnable and removable — a tutorial that builds one feature from nothing, a
   multi-level documentation portal, a supply-chain layer in CI, and the tool that deletes the
   sample API.
@@ -55,11 +55,11 @@ work that happens after the response, state that survives a retry, and the abili
 happened. Its second theme is **self-containment** — the stack a developer starts should be the
 whole system, not the parts that happen to run without a cloud account.
 
-- **[v2.0.0](https://github.com/Tomy-ch/go-boilerplate/releases/tag/v2.0.0)** added the
+- **[v2.0.0](https://github.com/CompBaseline/go-boilerplate/releases/tag/v2.0.0)** added the
   quasi-distributed foundation: the worker scaffold, the transactional outbox, idempotent request
   handling, authorization, resilient outbound HTTP, and OpenTelemetry with a local collector stack
   to receive it.
-- **[v2.1.0](https://github.com/Tomy-ch/go-boilerplate/releases/tag/v2.1.0)** hardened exactly those
+- **[v2.1.0](https://github.com/CompBaseline/go-boilerplate/releases/tag/v2.1.0)** hardened exactly those
   subsystems rather than extending them, and raised the quality of the API contract itself — error
   metadata with opt-in detail exposure, domain inputs as value objects with collect-all validation,
   and SSRF / idempotency / relay hardening.

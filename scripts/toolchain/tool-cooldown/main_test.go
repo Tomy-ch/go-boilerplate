@@ -775,25 +775,6 @@ func Test_windowFor(t *testing.T) {
 	})
 }
 
-func Test_escapeModulePath(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		// 未エスケープの大文字は proxy が 404 を返し「存在しないバージョン」に化ける。
-		t.Run("大文字を ! + 小文字へ変換する", func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, "github.com/!burnt!sushi/toml", escapeModulePath("github.com/BurntSushi/toml"))
-		})
-
-		t.Run("小文字だけのパスは変えない", func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, "go.uber.org/mock", escapeModulePath("go.uber.org/mock"))
-		})
-	})
-}
-
 func TestExtrasStripping(t *testing.T) {
 	t.Parallel()
 
@@ -953,6 +934,29 @@ func Test_validateBypasses(t *testing.T) {
 			require.Len(t, violations, 1)
 			assert.Contains(t, violations[0].msg, "を越えています")
 			assert.Contains(t, invalid, "aqua:owner/repo@1.2.3")
+		})
+
+		t.Run("複数の違反はキーの辞書順に並べる", func(t *testing.T) {
+			t.Parallel()
+			violations, _ := validateBypasses(map[string]bypass{
+				"aqua:owner/d@1.0.0": {expires: day("2026-08-05"), issue: 1, reason: "r", line: 3},
+				"aqua:owner/b@1.0.0": {expires: day("2026-08-05"), issue: 1, reason: "r", line: 3},
+				"aqua:owner/e@1.0.0": {expires: day("2026-08-05"), issue: 1, reason: "r", line: 3},
+				"aqua:owner/a@1.0.0": {expires: day("2026-08-05"), issue: 1, reason: "r", line: 3},
+				"aqua:owner/c@1.0.0": {expires: day("2026-08-05"), issue: 1, reason: "r", line: 3},
+			}, declared, today)
+
+			want := []string{
+				"aqua:owner/a@1.0.0",
+				"aqua:owner/b@1.0.0",
+				"aqua:owner/c@1.0.0",
+				"aqua:owner/d@1.0.0",
+				"aqua:owner/e@1.0.0",
+			}
+			require.Len(t, violations, len(want))
+			for i, key := range want {
+				assert.Contains(t, violations[i].msg, " "+key+" ")
+			}
 		})
 
 		t.Run("宣言に無いエントリは違反にする", func(t *testing.T) {
@@ -1180,45 +1184,6 @@ func Test_summary(t *testing.T) {
 			t.Parallel()
 			got := summary("audit", nil, nil, nil, []violation{{file: bypassFile, msg: "``` を含む理由"}}, nil, nil, nil)
 			assert.Contains(t, got, "````text")
-		})
-	})
-}
-
-func Test_appendOutput(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("件数を key=value で追記する", func(t *testing.T) {
-			t.Parallel()
-			path := filepath.Join(t.TempDir(), "out")
-			require.NoError(t, appendOutput(path, 2, 33, 1))
-
-			body, err := os.ReadFile(path) //nolint:gosec // path は t.TempDir 配下
-			require.NoError(t, err)
-			assert.Equal(t, "findings=2\naudited=33\nblocking=1\n", string(body))
-		})
-
-		t.Run("既存の内容を消さずに追記する", func(t *testing.T) {
-			t.Parallel()
-			path := filepath.Join(t.TempDir(), "out")
-			require.NoError(t, os.WriteFile(path, []byte("prior=1\n"), 0o600))
-			require.NoError(t, appendOutput(path, 0, 1, 0))
-
-			body, err := os.ReadFile(path) //nolint:gosec // path は t.TempDir 配下
-			require.NoError(t, err)
-			assert.Equal(t, "prior=1\nfindings=0\naudited=1\nblocking=0\n", string(body))
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		// 書けなかったことを黙って飲むと、後続ステップは前回の値を見て判断し続ける。
-		t.Run("存在しないディレクトリ配下へは追記できずエラーを返す", func(t *testing.T) {
-			t.Parallel()
-			require.Error(t, appendOutput(filepath.Join(t.TempDir(), "absent", "out"), 1, 1, 0))
 		})
 	})
 }
@@ -1964,73 +1929,6 @@ func Test_hasBypass(t *testing.T) {
 		t.Run("無効化されたキーは登録があっても無効と判定する", func(t *testing.T) {
 			t.Parallel()
 			assert.False(t, hasBypass(bypasses, map[string]struct{}{"aqua:owner/repo@1.2.3": {}}, target))
-		})
-	})
-}
-
-func Test_sortedKeys(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		// map の反復順のままだと、同じ入力でも違反の報告順が実行ごとに変わる。
-		t.Run("キーを辞書順に並べる", func(t *testing.T) {
-			t.Parallel()
-			got := sortedKeys(map[string]bypass{"c@1": {line: 3}, "a@1": {line: 1}, "b@1": {line: 2}})
-			assert.Equal(t, []string{"a@1", "b@1", "c@1"}, got)
-		})
-
-		t.Run("空のマップでは空を返す", func(t *testing.T) {
-			t.Parallel()
-			assert.Empty(t, sortedKeys(map[string]bypass{}))
-		})
-	})
-}
-
-func Test_fenceFor(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("バッククォートを含まない本体は 3 連で足りる", func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, "```", fenceFor("- ふつうの行"))
-		})
-
-		// 本体と同じ長さのフェンスだと、本体側がフェンスを閉じて外の Markdown へ抜けられる。
-		t.Run("本体の最長連より 1 つ長い連を返す", func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, "`````", fenceFor("`` と ```` と `"))
-		})
-
-		t.Run("3 連を含む本体は 4 連で包む", func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, "````", fenceFor("``` を含む理由"))
-		})
-	})
-}
-
-func Test_fenced(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("見出しに件数を添えて本体を text フェンスで包む", func(t *testing.T) {
-			t.Parallel()
-			var b strings.Builder
-			fenced(&b, "cooldown 未達", []string{"- a", "- b"})
-			assert.Equal(t, "## cooldown 未達 (2)\n\n```text\n- a\n- b\n```\n\n", b.String())
-		})
-
-		// 値は mise.toml 由来で pull request が中身を決めるため、フェンス長は値の側から取る。
-		t.Run("本体がフェンスを閉じられない長さで包む", func(t *testing.T) {
-			t.Parallel()
-			var b strings.Builder
-			fenced(&b, "見出し", []string{"``` を含む理由"})
-			assert.Equal(t, "## 見出し (1)\n\n````text\n``` を含む理由\n````\n\n", b.String())
 		})
 	})
 }

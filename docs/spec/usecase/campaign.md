@@ -94,8 +94,10 @@ methods:
 ```yaml
 - campaign.Repository  # Create / FindList / CountAll / LockByCode / LockByID / CountClaims / RecordClaim / UpdateSuspended
 - coupon.Repository    # Create（受け取りが生むクーポン 1 枚）
+- product.Repository   # FindByID（適用範囲の対象確認）
+- category.Repository  # FindByID（適用範囲の対象確認）
 - clock.Clock          # 定義・受け取り・停止の日時、および配布期間の判定
-- tx.Manager           # 受け取りと停止のトランザクション境界
+- tx.Manager           # 定義・受け取り・停止のトランザクション境界
 - authz.Authorizer     # ActionCampaignDefine / ActionCampaignList / ActionCampaignSuspend
 ```
 
@@ -103,13 +105,15 @@ methods:
 
 ```yaml
 - name: DefineCampaign
-  tx_required: false
+  tx_required: true
   calls:
     - authz.Authorizer.Authorize   # ActionCampaignDefine（admin のみ）
     - campaign.NewCode
     - campaign.NewTemplate
     - resolveTemplate              # 私有関数。定義時にテンプレートを解決してみる
     - campaign.New
+    - category.Repository.FindByID   # 適用範囲がカテゴリのときだけ
+    - product.Repository.FindByID    # 適用範囲が商品のときだけ
     - campaign.Repository.Create
   behavior: |
     admin がコード配布を 1 件定義し、定義したキャンペーンを返す。定義直後は 1 枚も配っておらず、
@@ -117,10 +121,16 @@ methods:
 
     **テンプレートが実際にクーポンへ解決できるかを定義時に確かめる。** ここで確かめないと、
     定義は通ったのに誰も受け取れないキャンペーンが作れてしまう。解決には受け取りと同じ
-    ドメインサービスを使う。
+    私有関数を使う。
 
-    コードは正規化して保存する（前後の空白を落とし大文字へ揃える）。書くのは campaigns の 1 行だけで、
-    トランザクションを開かない。
+    適用範囲がカテゴリ・商品を指す場合はその存在を確認する。存在しない対象を範囲にすると、
+    受け取れても誰にも使えないクーポンを配ることになるため。
+
+    受け取った日時はマイクロ秒未満を切り捨ててから検証する。保存できる精度がマイクロ秒で、
+    切り捨てずに検証すると、作成は通ったのに読み戻せないキャンペーンが作れてしまうため。
+
+    コードは正規化して保存する（前後の空白を落とし大文字へ揃える）。対象の存在確認と書き込みは、
+    同じトランザクションで行う（クーポンの発行と同じ）。
   invariants:
     - 配るクーポンの有効期限は配布期間の終了より後（campaign.New が課す）
     - 1 人あたり上限は総枚数上限以下（同上）
@@ -128,7 +138,8 @@ methods:
   errors:
     - 未認証: 401
     - 非 admin: 403
-    - コードの形式が不正 / 期間や上限が不正 / 種別が既知でない: 422
+    - 適用範囲が指すカテゴリ・商品が存在しない: 404
+    - コードの形式が不正 / 期間や上限が不正 / 種別が既知でない / 値引きの値が範囲外: 422
     - コードが既に使われている: 409
 
 - name: ListCampaigns
@@ -140,6 +151,8 @@ methods:
   behavior: |
     キャンペーンを配布期間の開始が新しい順で返す。停止済みと配布期間を過ぎたものも含む。
     残枚数は totalLimit と issuedCount の差から読める。
+    総件数は目安で、一覧との一致を保証しない。一覧と総件数は別々の文で読むため、間に定義された
+    キャンペーンは総件数にだけ数えられることがある。食い違いは補正もエラーもしない。
   errors:
     - 未認証: 401
     - 非 admin: 403
@@ -185,11 +198,16 @@ methods:
     **認可を呼ばない。** 自分のためにクーポンを受け取る操作であり、admin の操作ではない。
 
     **ロックは条件の評価より前に取る。** 総枚数上限も 1 人あたり上限も「読んで判断して書く」形であり、
-    判定のあとにロックを取っても直列化されない（ADR-0036 の決定 2）。1 人あたり上限の判定に要る枚数は
+    判定のあとにロックを取っても直列化されない（ADR-0039 の決定 2）。1 人あたり上限の判定に要る枚数は
     ロックを取ったあとで数えるため、先行する受け取りが挿入した記録が見える。
 
     **在籍の確認に利用者行はロックしない。** 発行済みクーポンは害を生まないため、IssueCoupon と同じ扱い
-    （ADR-0034 の分岐 1）。したがって受け取りが押さえるのは campaigns の 1 行だけである。
+    （ADR-0036 の分岐 1）。したがって受け取りが押さえるのは campaigns の 1 行だけである。
+
+    **配布期間は、ロックを待つ前に取った時刻で判定する。** 終了の直前に始めた受け取りは、待つ間に終了を
+    過ぎても成立し、開始の直前に始めた受け取りは、待つ間に開始を迎えても成立しない。受け取り日時と
+    クーポンの発行日時も同じ時刻になる。冪等キーの最外 tx が再試行されると、ClaimCoupon が
+    呼び直されるので、時刻も取り直す。
   invariants:
     - 総枚数上限と 1 人あたり上限は、同一コードへの並行受け取りの下でも超えない。
       証明は internal/infrastructure/rdb/repository/campaign の実 DB レーステスト 2 本
@@ -220,7 +238,7 @@ methods:
 
 **応答時間は秘匿の対象に含めない。** 定数時間化の先例がリポジトリに無く、この op だけに入れると
 他の op との一貫性を欠く。総当たり自体の抑止はエッジへ委譲している
-（[ADR-0108](../../adr/0108-no-in-app-rate-limiter.md)）。
+（[ADR-0115](../../adr/0115-no-in-app-rate-limiter.md)）。
 
 ## Command Service
 

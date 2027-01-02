@@ -4,6 +4,7 @@ import (
 	"reflect" //nolint:depguard // テスト専用。構造体の全フィールドを列挙せずに調べるのに reflect が必須で、手で列挙すると後から足されたフィールドの写し忘れを見落とす（本番コードは reflect を使わない）。
 	"testing"
 
+	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/di/lifecycle"
 
 	"github.com/stretchr/testify/require"
@@ -14,7 +15,7 @@ import (
 func commonDeps() []fx.Option {
 	return []fx.Option{
 		lifecycle.Module(),
-		ConfigModule(),
+		ConfigModule(config.Config{}),
 		LoggingModule(),
 		ObservabilityModule(),
 		SystemModule(),

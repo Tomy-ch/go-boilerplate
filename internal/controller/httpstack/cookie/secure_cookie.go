@@ -44,7 +44,7 @@ type SecurityCookie struct {
 
 // NewSecurityCookie は、設定から SecurityCookie を構築します。
 func NewSecurityCookie(
-	p *config.SecureCookieConfig,
+	p config.SecureCookieConfig,
 ) *SecurityCookie {
 	cfg := &SecurityCookie{
 		// デフォルト（boilerplate 推奨値）

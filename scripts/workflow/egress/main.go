@@ -2,6 +2,7 @@
 //
 //	apply: .github/egress.toml を元に各 workflow の bullfrog ステップの with ブロックを書き換える。
 //	check: apply と同じ判定を書き換えなしで行い、ドリフトがあれば非ゼロ終了する（CI / hook 用）。
+//	       actions/checkout のステップに committer のメールが無いときも失敗する。apply は書き足さない。
 //
 // 詳細は .github/workflows/README.md の Runner Hardening 節を参照。
 package main
@@ -22,7 +23,7 @@ import (
 
 const (
 	ssotFile = ".github/egress.toml"
-	filePerm = 0o644
+	filePerm = 0o600
 	// policyAudit は許可リストを持たない唯一の egress-policy。
 	policyAudit = "audit"
 	policyBlock = "block"
@@ -169,7 +170,10 @@ func run(args []string, wd func() (string, error)) error {
 	case "apply":
 		return applyOrCheck(root, false)
 	case "check":
-		return applyOrCheck(root, true)
+		if err := applyOrCheck(root, true); err != nil {
+			return err
+		}
+		return checkCheckouts(root)
 	default:
 		return errUsage
 	}
@@ -208,7 +212,8 @@ func parseSSOT(data string) (*ssot, error) {
 			return nil, xerrors.Wrap(err, fmt.Sprintf("%d 行目", i+1))
 		}
 	}
-	return s, s.validate()
+	err := s.validate()
+	return s, err
 }
 
 // enterSection は見出しのセクションを登録し、続く代入の宛先を返す。

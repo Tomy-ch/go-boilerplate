@@ -1,7 +1,7 @@
 ---
 name: verify-spec
 description: >-
-  Integrator skill for spec validation. Confirms the target package path (or receives it from `scaffold-endpoint`), then validates whichever of `docs/spec/domain/<pkgpath>.md` / `docs/spec/usecase/<pkgpath>.md` exist — format, internal consistency, entity-to-SQL correspondence for domain, cross-spec references and naming convention for usecase — and reports in Japanese. It does NOT check OpenAPI operationId coverage: that would violate dependency direction, and `scaffold-controller` verifies the mapping at scaffold time. Read-only. Use it before implementing from a spec, or after editing one. Do NOT use it to write a spec (`new-spec`) or to audit implementation code (`arch-check`).
+  Read-only spec validation for domain and usecase specs. A standalone run checks the specs found for one package path. A `scaffold-endpoint` call checks the two explicitly supplied layer paths and requires both validations before scaffolding. Use before implementing from a spec or after editing one. Reports in Japanese. `scaffold-controller` owns OpenAPI operationId coverage, `new-spec` writes specs, and `arch-check` audits implementation code.
 ---
 
 # Verify Spec
@@ -33,7 +33,7 @@ Validation is delegated to two **read-only worker subagents** under `.codex/agen
 | `spec-validator-domain` | `docs/spec/domain/<pkgpath>.md` | format + path ↔ `package:` + entity ↔ SQL soft + internal consistency |
 | `spec-validator-usecase` | `docs/spec/usecase/<pkgpath>.md` | format + path ↔ `package:` + cross-spec to the domain specs it depends on + 命名規約 + Workflow consistency |
 
-lean A 構成では controller / infra の spec ツリーが存在しないため spec 検証は不要（controller / infra は実装時に OpenAPI + sqlc gen から導出され、verify は `arch-check`（controller / infra 監査）が implementation 側で実施）。
+lean A 構成では controller / infra の spec ツリーが存在しないため spec 検証は不要（controller / infra は実装時に OpenAPI + 生成した DAO から導出され、verify は `arch-check`（controller / infra 監査）が implementation 側で実施）。
 
 The validators are the per-spec validation workers and are **strictly read-only** (no auto-fix, no writes). The two validators read independently — `spec-validator-usecase` opens the domain specs it needs itself, resolving them from its own `## Dependencies` — so there is **no write dependency** between them and they can run in parallel.
 
@@ -41,39 +41,43 @@ The validators are the per-spec validation workers and are **strictly read-only*
 
 Spec identity is the **package path**, not a feature directory: `docs/spec/<layer>/<rest>.md` corresponds to `internal/<layer>/<rest>`.
 
-This skill **MUST call `ask the user explicitly` immediately after invocation** (unless invoked from `scaffold-endpoint` with the package path already in context):
+In standalone mode, call `ask the user explicitly` immediately after invocation:
 
 - 質問: 「検証対象のパッケージパスを選んでください」
 - 選択肢: `docs/spec/domain/**/*.md` と `docs/spec/usecase/**/*.md` を列挙し、`docs/spec/<layer>/` 接頭辞と `.md` を落としたパッケージパスの和集合 + 規約外パス用のフリーテキスト
 
 `glossary.md` sits directly under `docs/spec/` and belongs to neither tree, so this enumeration excludes it without a special case.
 
-If neither tree holds a spec for the confirmed path, abort with a clear message.
+When called by `scaffold-endpoint`, require `domainPkg` and `usecasePkg` in the caller context. If either is absent, report the missing input to the caller and stop without asking a second scope question.
 
 ## Step 1. Detect Existing Spec Files
 
-For the confirmed package path, check existence of:
+In standalone mode, check existence for the confirmed package path:
 
 - `docs/spec/domain/<pkgpath>.md`
 - `docs/spec/usecase/<pkgpath>.md`
 
 If neither exists → abort with message. If only one exists → fan out only the matching validator. **A usecase spec with no domain spec at the same path is normal**, not a finding: a usecase that owns no aggregate has none, and `spec-validator-usecase` resolves the domain specs it actually references from its own `## Dependencies`.
 
+When called by `scaffold-endpoint`, check exactly `docs/spec/domain/<domainPkg>.md` and `docs/spec/usecase/<usecasePkg>.md`. If either is missing, report the missing file to the caller and stop the chain.
+
 ## Step 2. Fan Out Validator Subagents IN PARALLEL
 
 For the existing spec files, spawn the matching validators with the **Codex delegation**, all in **a single message with multiple tool calls** so they run concurrently. Pass each validator:
 
-- `pkgpath` — the confirmed package path
+- `pkgpath` — the target package path for that validator's own layer
 - `specPath` — the spec file path (`docs/spec/domain/<pkgpath>.md` or `docs/spec/usecase/<pkgpath>.md`)
 
 Each validator's final message **is** its findings (Japanese), ending in a machine-readable `SUMMARY violations=<v> suggestions=<s>` line. Collect them with their spec label and parse the SUMMARY counts.
+
+Record the actual spec path for each completed validation. A missing or unparseable summary leaves that spec unverified.
 
 > If the `spec-validator-*` subagents cannot be spawned in the current environment, follow each `spec-validator-<layer>.md` procedure inline instead (domain first, since usecase references it).
 
 ## Step 3. Aggregate Report (Japanese)
 
 ```text
-verify-spec 統合結果（package: <pkgpath>）
+verify-spec 統合結果（対象 spec: <spec list>）
 
 [domain] violations: N, suggestions: K
   - <findings from spec-validator-domain>
@@ -87,14 +91,14 @@ verify-spec 統合結果（package: <pkgpath>）
 All clean:
 
 ```text
-verify-spec 統合結果（package: <pkgpath>）
+verify-spec 統合結果（対象 spec: <spec list>）
 全 spec で違反は検出されませんでした（チェック済み: <spec list>）。
 ```
 
 ## Step 4. Closing
 
 - **Standalone invocation**: print the report and exit. Even with violations, exit status is 0 (informational).
-- **Chained from `scaffold-endpoint`**: when aggregated `violations > 0`, signal the parent to abort the downstream chain with a clear "scaffold can not safely proceed" message. (Suggestions do not abort.)
+- **Chained from `scaffold-endpoint`**: report whether both requested specs were validated. Signal the parent to abort if either validation is incomplete or aggregated `violations > 0`. Suggestions alone allow the chain to continue.
 
 ## AI Modification Scope
 
@@ -110,14 +114,14 @@ Strictly read-only. The integrator and all validator subagents touch no spec or 
 - ✅ Japanese aggregated report
 - ✅ Fan out only existing spec files
 - ✅ Per-spec validator / skill が独立 standalone 動作可能であることを維持
-- ✅ Run all per-spec checks in one pass (no fail-fast); abort downstream only when chained from `scaffold-endpoint` with violations
+- ✅ Run all selected per-spec checks in one pass when the requested inputs are available
 
 ## Checklist
 
-- [ ] Target package path confirmed via `ask the user explicitly` (or supplied by `scaffold-endpoint`)
+- [ ] Standalone path confirmed by the user or both layer paths supplied by `scaffold-endpoint`
 - [ ] Existing spec files detected (domain / usecase tree)
 - [ ] Matching `spec-validator-*` を **1メッセージ内で並列起動**（pkgpath / specPath を渡す）
 - [ ] 各 validator の SUMMARY を集約
 - [ ] Aggregated Japanese report emitted
-- [ ] scaffold-endpoint から chain 時のみ violations>0 で downstream abort
+- [ ] `scaffold-endpoint` への続行通知は指定 spec が両方検証済みで違反ゼロの場合のみ
 - [ ] No file modifications

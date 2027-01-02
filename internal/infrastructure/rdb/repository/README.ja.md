@@ -12,12 +12,12 @@ flowchart TB
     end
     subgraph "Infrastructure 層（外側）"
         RepoImpl["Repository 実装"]
-        Sqlc["sqlc"]
+        DAO["生成した DAO"]
         DB["PostgreSQL"]
     end
 
     RepoImpl -. implements .-> RepoIF
-    RepoImpl --> Sqlc --> DB
+    RepoImpl --> DAO --> DB
     RepoImpl --> Entity
 ```
 
@@ -38,11 +38,16 @@ Repository は **Aggregate の永続化（CRUD）** を担います。検索・�
 |---|---|---|
 |目的|Aggregate の永続化|ユースケース固有の検索|
 |interface 配置|Domain 層|Usecase 層|
-|返却型|Domain Entity|DTO（表示用の射影）|
-|不変条件|Domain constructor で保証|関与しない|
+|典型的な返却型|Domain エンティティまたは Domain の参照値|DTO（表示用の射影）|
+|不変条件|集約の再構築時に Domain のコンストラクタで保証|関与しない|
 |トランザクション|Usecase が制御（`tx.Manager`）|原則 読み取り専用|
 
 この分離により、Repository は Aggregate の整合性に集中でき、検索パフォーマンスの最適化は QS に委ねることができます。
+
+呼び出し元が候補を特定する、または集約を取得するか判断するだけの場合、Repository は担当集約の Domain の参照値を返せます。
+参照値に持たせるのは、その判断に必要な識別子と状態だけです。型と振る舞いは集約の Domain パッケージに置き、
+生成モデルは Infrastructure 内で使います。集約の振る舞いを実行したり状態を変えたりする場合は、
+必要なトランザクションとロックのもとで集約全体を取得します。
 
 > **参照マスタの例外（返却型 / JOIN）。** Repository の読み取りは、*固定の参照マスタ*（独立した書き込み
 > ライフサイクルを持たない enum 相当の参照データで、必須かつ一意に定まる FK からたどれるもの）を JOIN し、
@@ -64,7 +69,7 @@ Repository は **Domain の永続化抽象（Repository Interface）を Infrastr
 
 この層の責務は次の 3 つに限定されます。
 
-1. sqlc を利用したクエリ実行
+1. 生成した DAO を利用したクエリ実行
 2. DB Row → Domain エンティティ変換
 3. DB エラーの正規化
 
@@ -74,12 +79,12 @@ Repository は **ビジネスロジックを持ちません**。
 flowchart TB
     Usecase["Usecase"]
     Repo["Repository (Infra)"]
-    Sqlc["sqlc"]
+    DAO["生成した DAO"]
     DB["Database"]
 
     Usecase --> Repo
-    Repo --> Sqlc
-    Sqlc --> DB
+    Repo --> DAO
+    DAO --> DB
 ```
 
 Repository は Domain が定義する Repository Interface を **実装するだけ**の層です。
@@ -111,13 +116,13 @@ Repository メソッドは次の処理だけを行います。
 ```mermaid
 flowchart TB
     Query["Query"]
-    Sqlc["sqlc"]
+    DAO["生成した DAO"]
     Row["Row"]
     Domain["Domain Entity"]
     Ret["return"]
 
-    Query --> Sqlc
-    Sqlc --> Row
+    Query --> DAO
+    DAO --> Row
     Row --> Domain
     Domain --> Ret
 ```
@@ -131,60 +136,60 @@ Repository は次を行いません。
 
 これらは **Usecase / Domain の責務**です。
 
-## sqlc の利用
+## 生成した DAO の利用
 
-Repository は **sqlc が生成したクエリコード**を利用します。
+Repository は、**マイグレーション後のスキーマから生成した DAO** を使ってクエリを Go で書きます。
 
 ```go
-rows, err := db.List<Entities>(ctx, &gen.List<Entities>Params{...})
+q := query.Use(driver.Gorm(ctx, r.db))
+rows, err := q.<Entity>.WithContext(driver.WithQueryName(ctx, "<aggregate>.find_by_<attribute>")).
+    Where(q.<Entity>.<Attribute>.Eq(value)).
+    Order(q.<Entity>.ID).
+    Find()
 ```
 
-sqlc により
+`make gen-query` の後は、名前の変わった列も、Go の型が違う値も、コンパイルに失敗します。クエリに使える書き方と、
+代わりに固定の SQL を書いてよい場合は、[`../README.ja.md`](../README.ja.md) § dao にあります。
 
-- 型安全な SQL 実行
-- コンパイル時検証
+生成コードは次の場所にあります。
 
-が可能になります。
-
-sqlc の生成コードは次の場所にあります。
-
-`internal/infrastructure/rdb/sqlc/gen`
+`internal/infrastructure/rdb/dao/gen`
 
 ## Row → Domain 変換
 
-sqlc が返す Row 構造体は **Infrastructure 専用型**です。
+DAO が返すモデルは **Infrastructure 専用型**です。
 
-ただし、本プロジェクトでは sqlc の override を利用して、生成時に次のような型変換を適用しています。
+生成器は、次の型変換を適用します。
 
 - nullable → pointer 型
 - UUID → `pkg/uuid` 型
+- NUMERIC → `pkg/decimal` 型
 
 そのため Repository では、追加の変換処理をほとんど行わず、生成済みの型をそのまま Domain constructor に渡せます。
 
 ```go
 entity, err := <aggregate>.New(
-    row.<Entity>.ID,
-    row.<Entity>.Field1,
-    row.<Entity>.Field2,
+    row.ID,
+    row.Field1,
+    row.Field2,
     ...
 )
 ```
 
 重要ルール
 
-- `sqlc` 型をそのまま上位層へ返さない
+- 生成したモデルをそのまま上位層へ返さない
 - Domain constructor を利用する
-- Repository は Row / Model を Domain エンティティへ詰め替えて返す
+- 行を Repository の契約で定めた Domain エンティティまたは Domain の参照値に変換する
 - 変換がコンストラクタの直呼び以上になる場合、または複数のメソッドで再利用する場合は、非公開ヘルパーへ
   切り出し `rowToXxx`（単体）/ `rowsToXxx`（スライス）と命名する。名前を固定しておくことで、周囲にある
   取得系ヘルパーと変換処理を読み分けられる。
 
 ## keyset ページング
 
-keyset ページングは、オプショナルな述語を持つ 1 本のクエリではなく、**並び順ごとに 2 本の固定 sqlc
-クエリ**として表現する。カーソル述語を持たない先頭ページ用と、順序キーの組を受け取るカーソル以降用の
-2 本である。カーソルの有無で Go 側が分岐し、対応するクエリを呼ぶ。1 本に畳むと、実行計画が入力に
-依存する単一のステートメントになる。
+**並び順ごとに操作を 1 つ**書き、順序キーの組に対するカーソル述語は、カーソルがあるときだけ足す。GORM は、
+先頭ページとカーソル以降とで別のステートメントを送る。空のカーソルで述語が無効になる 1 本のステートメントは
+書かない。実行計画が入力に依存するためである。
 
 ## 従属コレクションを持つ集約の再構築
 
@@ -195,61 +200,59 @@ keyset ページングは、オプショナルな述語を持つ 1 本のクエ�
 
 ## Domain constructor error
 
-Domain エンティティ生成に失敗した場合、
-そのエラーは **そのまま返却します。**
+保存された行から Domain エンティティを再構築できなかった場合、そのエラーは
+`pgerror.NormalizeReconstructError` で正規化し、`apperror.ErrInternal` にします。
 
 ```go
 entity, err := <aggregate>.New(...)
 if err != nil {
-    return nil, err
+    return nil, pgerror.NormalizeReconstructError(err)
 }
 ```
 
 理由
 
-- Domain invariant violation
-- DBデータ不整合
-- migrationミス
+- 保存されたデータが、不整合やマイグレーションのミスによって Domain の不変条件を破っている
+- これはサーバー側の失敗なので、検証エラーとしてクライアントへ届けてはならない
 
-これらは **Domainレイヤーの責務として扱う**ためです。
+[`../pgerror/README.ja.md`](../pgerror/README.ja.md) を参照してください。
 
 ## UUID について
 
-本プロジェクトでは sqlc override により、DB 上の UUID と Domain で利用する `pkg/uuid` を同一の扱いに寄せています。
+本プロジェクトでは、DAO の生成器が `uuid` の列を Domain で利用する `pkg/uuid` の型に対応させています。
 
 そのため Repository での明示的な UUID 変換は基本的に不要です。
 
 ```go
-row.<Entity>.ID // そのまま Domain constructor に渡せる
+row.ID // そのまま Domain constructor に渡せる
 ```
 
 UUID の生成・比較・補助処理は `pkg/uuid` のラッパーを利用します。
 
-## sqlc helper
+## LIKE helper
 
 LIKE検索などの補助処理は
 
-`internal/infrastructure/rdb/sqlc`
+`internal/infrastructure/rdb/like`
 
 の helper を使用します。
 
 例
 
 ```go
-escaped := sqlc.EscapeForLike(keyword, sqlc.DefaultLikeEscapeChar)
-pattern := sqlc.WrapContainsLikePattern(escaped)
+escaped := like.EscapeForLike(keyword, like.DefaultLikeEscapeChar)
+pattern := like.WrapContainsLikePattern(escaped)
 ```
 
-削除状態の制御は SQL 内で行わず、Go 側で分岐して専用クエリを呼び分けます。
+削除状態は Go 側で決めます。求められた状態の条件だけを足し、操作は 1 つに保ちます。
 
 ```go
-switch {
-case active == nil:
-    // 全件
-case *active:
-    // active
-case !*active:
-    // deleted
+if active != nil {
+    if *active {
+        out = append(out, q.<Entity>.DeletedAt.IsNull())
+    } else {
+        out = append(out, q.<Entity>.DeletedAt.IsNotNull())
+    }
 }
 ```
 
@@ -261,7 +264,7 @@ LIKE 検索は Repository で実装して問題ありません。
 
 - 単一フィールドの単純検索であること
 - ドメインロジックを含まないこと
-- sqlc helper を利用すること
+- LIKE helper を利用すること
 - 集約の永続化責務の範囲に収まること
 
 次のようなケースは QueryService に分離します。
@@ -277,10 +280,10 @@ LIKE 検索は Repository で実装して問題ありません。
 Repository は `driver.DatabaseDriver` を通じて DB にアクセスします。
 
 ```go
-db := gen.New(driver.New(ctx, r.db))
+q := query.Use(driver.Gorm(ctx, r.db))
 ```
 
-`driver.New(ctx, db)` は次を提供します。
+`driver.Gorm(ctx, db)` は次を提供します。
 
 - DB / Tx の透過切り替え（context に tx があればそれを採用）
 - Context ベース接続取得
@@ -304,7 +307,7 @@ return pgerror.NormalizeError(err)
 
 ```mermaid
 flowchart TB
-    NoRows["pgx.ErrNoRows"] --> NotFound["ErrNotFound"]
+    NoRows["gorm.ErrRecordNotFound"] --> NotFound["ErrNotFound"]
     Unique["unique violation"] --> Conflict["ErrConflict"]
     Conn["connection error"] --> Unavail["ErrUnavailable"]
     Others["others"] --> Internal["ErrInternal"]
@@ -314,25 +317,13 @@ flowchart TB
 
 トランザクション境界は **Usecase** の責務です。
 
-トランザクション管理は **Usecase** の責務です。
-
-クエリ実行は
+Repository は、DAO のクエリも固定の SQL も、すべて次から始めます。
 
 ```go
-gen.New(driver.New(ctx, r.db))
+driver.Gorm(ctx, r.db)
 ```
 
-を利用して行います。
-
-これにより
-
-Repository は
-
-```go
-gen.New(driver.New(ctx, r.db))
-```
-
-を使用して `Tx / DB` を透過的に利用します。
+`ctx` にトランザクションがあればそれを使い、無ければプールを使います。
 
 ## Observability（Tracing）
 
@@ -459,6 +450,7 @@ type service struct {
 
 - Repository の constructor は必ず `New` で定義すること
 - 戻り値は interface（Domain定義）にすること
+- 例外: `useridentity` は、Usecase の Boundary（`internal/usecase/boundary/auth`）にある認証の interface を実装する。そのクエリがデータアクセスの分類では `repository` に入り、DAO を使えるのが `rdb/` の下だけのため <!-- sample-api:line -->
 - Repository 内で依存を new しないこと
 - DI登録は `internal/di/module/persistence.go`（`persistenceModule`）に追加すること
 
@@ -508,12 +500,12 @@ Repository は SQL 実行の正しさも責務に含むため、
 ```mermaid
 flowchart TB
     Repo["Repository"]
-    Sqlc["sqlc"]
+    DAO["生成した DAO"]
     Driver["driver"]
     PG["PostgreSQL"]
 
-    Repo --> Sqlc
-    Sqlc --> Driver
+    Repo --> DAO
+    DAO --> Driver
     Driver --> PG
 ```
 
@@ -525,7 +517,7 @@ Repository テストでは次を検証します。
 
 - SQL クエリが正しく実行される
 - Row → Domain 変換が正しい
-- Domain constructor エラーが正しく伝搬される
+- 保存された行の再構築で起きた Domain constructor のエラーが `apperror.ErrInternal` になる
 - PostgreSQL エラーが `pgerror.NormalizeError` により正規化される
 - Pagination（limit / offset）が正しく機能する
 
@@ -572,6 +564,24 @@ flowchart TB
 - DB 状態が汚れない
 - テストの独立性が保たれる
 
+### テストに必要な行
+
+テストが前提にする行は、SQL の文字列ではなく、生成した DAO で作ります。2 つ以上のパッケージのテストが同じ表の行を作る場合は、
+関数を `repository/<aggregate>/<aggregate>fixture` に置きます。
+
+```go
+id := <aggregate>fixture.Insert<Aggregate>(ctx, t, testDB, <aggregate>fixture.<Aggregate>{Name: "the value this test is about"})
+```
+
+- 渡すのは、そのテストが確かめたい項目だけです。残りの項目は、関数が制約を満たす値で埋めます。`created_at` と `updated_at` には、
+  トランザクションの時刻を入れます。
+- 金額のように 0 も正しい値の項目は、0 のまま入れます。
+- 関数ごとに、すべての列に違う値を渡し、できた行を決まった値と比べるテストを置きます。Repository も同じ生成モデルを使うので、
+  このテストが無いと、関数が 2 つの列を取り違えても気づけません。
+- わざと不正にした行は、そのテストの主題です。そのテストの中で、DAO を使って作ります。
+
+設定の変更やセーブポイントのように DAO で書けないものは、[testkit](../testkit/README.md) を使います。
+
 ### 並列実行
 
 Repository テストでは `t.Parallel()` を使用してテスト自体は並列実行できます。
@@ -612,12 +622,13 @@ Repository は Domain constructor を利用して
 Row → Domain 変換を行います。
 
 そのため DB 内に **不正データが存在する場合**、
-Domain エラーが発生します。
+constructor が失敗し、`pgerror.NormalizeReconstructError` がそのエラーを `ErrInternal` にします。
 
 テストではこれも検証します。
 
 ```go
-require.ErrorIs(t, err, <aggregate>.ErrInvalid<Field>)
+require.ErrorIs(t, err, apperror.ErrInternal)
+require.NotErrorIs(t, err, <aggregate>.ErrInvalid<Field>)
 ```
 
 これは次のケースを検証します。
@@ -637,7 +648,7 @@ DB エラーは `pgerror.NormalizeError` により `apperror` に変換されま
 
 ```mermaid
 flowchart TB
-    NoRows["pgx.ErrNoRows"] --> NotFound["ErrNotFound"]
+    NoRows["gorm.ErrRecordNotFound"] --> NotFound["ErrNotFound"]
     Unique["unique violation"] --> Conflict["ErrConflict"]
     Conn["connection error"] --> Unavail["ErrUnavailable"]
     Others["others"] --> Internal["ErrInternal"]
@@ -694,11 +705,11 @@ NG例
 
 ```go
 return <Aggregate>DTO{
-    Name: row.<Entity>.Name,
+    Name: row.Name,
 }
 ```
 
-Repository は **Domain エンティティのみ返却**します。
+Repository は、集約の読み取りでは Domain エンティティを、候補確認では Domain の参照値を返します。
 
 ```go
 return <aggregate>.New(...)
@@ -706,9 +717,9 @@ return <aggregate>.New(...)
 
 DTO 変換は **Usecase / Presenter 層の責務**です。
 
-### 3. sqlc Row をそのまま返す
+### 3. 生成したモデルをそのまま返す
 
-sqlc の Row 型は **Infrastructure 専用型**です。
+生成したモデルは **Infrastructure 専用型**です。
 
 NG例
 
@@ -722,7 +733,7 @@ return rows
 entity, err := <aggregate>.New(...)
 ```
 
-理由：**sqlc 型を上位層に漏らさない**
+理由：**生成したモデルを上位層に漏らさない**
 
 ### 4. QueryService を書く
 
@@ -763,13 +774,13 @@ tx, _ := db.Begin()
 
 トランザクション管理は **Usecase** の責務です。
 
-Repository は
+Repository は、DAO のクエリも固定の SQL も、すべて次から始めます。
 
 ```go
-gen.New(driver.New(ctx, r.db))
+driver.Gorm(ctx, r.db)
 ```
 
-を使用して `Tx / DB` を透過的に利用します。
+`ctx` にトランザクションがあれば、それを使います。
 
 ### 6. Controller 型を参照する
 
@@ -805,16 +816,16 @@ Infra は **Domain Interface の実装のみ**を行います。
 
 ### Do
 
-- sqlc 生成コードを使用
+- 生成した DAO を使用
 - Row → Domain 変換
-- nullable → pointer 変換は sqlc override に任せる
+- nullable → pointer 変換は生成したモデルに任せる
 - pgerror.NormalizeError を利用（INSERT/UPDATE の影響行数 0 → NotFound は NormalizeExecResult）
 - LIKE helper を利用
 
 ### Don't
 
 - Domain interface を Infra に定義
-- sqlc 型を上位に返す
+- 生成したモデルを上位に返す
 - ビジネスロジックを書く
 - Controller 型を参照
 - QueryService を書く
@@ -842,59 +853,65 @@ func New(
 }
 
 // FindByActive は、アクティブ状態に基づいてエンティティを取得します。
-// 削除状態は Go 側で分岐し、SQL は専用クエリを呼び分けます。
+// 条件は Go で組み立てるので、1 つの操作ですべての状態を扱えます。
 func (r *repository) FindByActive(ctx context.Context, active *bool, limit, offset int32) (<aggregate>.<Aggregate>s, error) {
     ctx, endSpan := r.tracer.Start(ctx)
     defer endSpan()
 
-    db := gen.New(driver.New(ctx, r.db))
-
-    switch {
-    case active == nil:
-        return fetchList(ctx, db, &gen.List<Entities>Params{
-            OffsetParam: offset,
-            LimitParam:  limit,
-        })
-    case *active:
-        return fetchListByActive(ctx, db, &gen.ListActive<Entities>Params{
-            OffsetParam: offset,
-            LimitParam:  limit,
-        })
-    case !*active:
-        return fetchListByDeleted(ctx, db, &gen.ListDeleted<Entities>Params{
-            OffsetParam: offset,
-            LimitParam:  limit,
-        })
-    default:
-        panic("unreachable: invalid active")
+    // GORM は負の値だと LIMIT / OFFSET を付けないので、先に弾く。
+    if err := checkPage(ctx, limit, offset); err != nil {
+        return nil, err
     }
-}
 
-// fetchList は、全エンティティ取得処理を行います。
-// Repository からロジックを分離し、責務を明確にします。
-func fetchList(
-    ctx context.Context,
-    db *gen.Queries,
-    params *gen.List<Entities>Params,
-) (<aggregate>.<Aggregate>s, error) {
-    rows, err := db.List<Entities>(ctx, params)
+    q := query.Use(driver.Gorm(ctx, r.db))
+    rows, err := q.<Entity>.WithContext(driver.WithQueryName(ctx, "<aggregate>.find_by_active")).
+        Where(activeConditions(q, active)...).
+        Order(q.<Entity>.CreatedAt.Desc(), q.<Entity>.ID.Desc()).
+        Limit(int(limit)).
+        Offset(int(offset)).
+        Find()
     if err != nil {
         return nil, pgerror.NormalizeError(err)
     }
 
+    return rowsTo<Aggregate>s(rows)
+}
+
+// activeConditions は、active が nil のとき条件を返しません。
+func activeConditions(q *query.Query, active *bool) []gen.Condition {
+    var out []gen.Condition
+    if active != nil {
+        if *active {
+            out = append(out, q.<Entity>.DeletedAt.IsNull())
+        } else {
+            out = append(out, q.<Entity>.DeletedAt.IsNotNull())
+        }
+    }
+    return out
+}
+
+// rowTo<Aggregate> は、Domain エンティティを 1 つ再構築します。行を読むメソッドはすべてこれを使います。
+// nullable → pointer と UUID → pkg/uuid の変換は、生成したモデルで済んでいます。
+func rowTo<Aggregate>(row *model.<Entity>) (*<aggregate>.<Aggregate>, error) {
+    entity, err := <aggregate>.New(
+        row.ID,
+        row.Field1,
+        // ...
+    )
+    if err != nil {
+        return nil, pgerror.NormalizeReconstructError(err)
+    }
+    return entity, nil
+}
+
+func rowsTo<Aggregate>s(rows []*model.<Entity>) (<aggregate>.<Aggregate>s, error) {
     entities := make(<aggregate>.<Aggregate>s, len(rows))
     for i, row := range rows {
-        // sqlc override により nullable → pointer / UUID → pkg/uuid は変換済みのため、
-        // 各カラムをそのまま Domain constructor へ渡します。
-        e, err := <aggregate>.New(
-            row.<Entity>.ID,
-            row.<Entity>.Field1,
-            // ...
-        )
+        entity, err := rowTo<Aggregate>(row)
         if err != nil {
             return nil, err
         }
-        entities[i] = e
+        entities[i] = entity
     }
     return entities, nil
 }

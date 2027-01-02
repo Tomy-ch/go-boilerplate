@@ -84,6 +84,99 @@ example — which `WithinTx` (one transaction, always rolled back) cannot expres
 whole test, including the rows it seeds: protecting only part of it leaves a window where a seeded
 row is truncated away before the contention under test begins.
 
+Acquiring the serialization has a deadline, here and in `WithinTx`. It covers beginning the
+transaction and waiting for the lock, not the test body. When it passes, the test fails with an error
+that names the serialization, and later acquisitions in the same process fail at once, so a database
+that stops answering is reported instead of ending in the `go test` timeout.
+
+### SendBackendPID / WaitUntilBlocked
+
+```go
+func SendBackendPID(ctx context.Context, db driver.DatabaseDriver, pid chan<- int) error
+func WaitUntilBlocked(ctx context.Context, db driver.DatabaseDriver, waiterPID <-chan int, waiterEnd <-chan struct{}) error
+```
+
+Confirm that one transaction really waits on another's lock, in a test that keeps two alive under
+`HoldSuiteSerialization`. The waiting side sends its connection's PID before the statement that should
+block; the holding side calls `WaitUntilBlocked` and commits only after it returns. It asks PostgreSQL
+(`pg_blocking_pids`), so the result does not depend on how long the test slept.
+
+It returns an error when the waiter finishes without blocking, or does not start waiting in time.
+Close `waiterEnd` when the waiting side ends, on failure too, so that the holder does not wait for the
+full deadline.
+
+### SetLocal / TruncateCascade / Savepoint / TransactionTime / ColumnNames / TryKeyShareLock
+
+```go
+func SetLocal(ctx context.Context, db driver.DatabaseDriver, s LocalSetting) error
+func TruncateCascade(ctx context.Context, db driver.DatabaseDriver, table string) error
+func Savepoint(ctx context.Context, db driver.DatabaseDriver) (func() error, error)
+func TransactionTime(ctx context.Context, db driver.DatabaseDriver) (time.Time, error)
+func ColumnNames(ctx context.Context, db driver.DatabaseDriver, table string) ([]string, error)
+func TryKeyShareLock(ctx context.Context, db driver.DatabaseDriver, table string, id uuid.UUID) error
+```
+
+Operations that a test needs and the generated DAO cannot express. None of them accepts SQL: read and write rows through the
+DAO. `SetLocal`, `TruncateCascade` and `Savepoint` need a transaction in `ctx` and return an error without one, so a
+`ctx` without a transaction cannot empty a shared table for good. `TransactionTime` and `ColumnNames` use the transaction if there is one.
+
+- `SetLocal` changes a PostgreSQL setting, such as `lock_timeout` or `TimeZone`, until the transaction ends.
+- `TruncateCascade` empties a table and the tables that reference it. Call it in `WithinTxE` and return its error.
+- `Savepoint` returns a function that goes back to the point where it was called, so a test can read rows after a statement failed.
+- `TransactionTime` returns the time that a `now()` default writes in the same transaction.
+- `ColumnNames` returns the columns of a table in the order of their definition. It takes a name without a
+  schema and resolves it through `search_path`, so a temporary table hides a table of the same name. It returns an error when
+  no table is found.
+- `TryKeyShareLock` tries to lock one row `FOR KEY SHARE` without waiting, to check that another transaction holds it
+  `FOR UPDATE`. That is the only lock it conflicts with, so it notices when the lock becomes `FOR NO KEY UPDATE`, which `FOR SHARE` would
+  not. Pass a `ctx` outside that transaction; a `ctx` with a transaction is an error. In that transaction, do nothing else to the
+  row: a `DELETE` or a change of its key takes the same lock. Only the row lock is not waited for: a table lock, such as that of a
+  `TRUNCATE`, is, and its `lock_timeout` returns the same `55P03`. Success does not mean that the row is unlocked; to check
+  that, lock it `FOR UPDATE NOWAIT` through the DAO, also with a `ctx` outside that transaction.
+
+Add an operation here when tests of two or more packages need it. Keep one that a single test needs next to that test, as a
+constant with a comment that says why the DAO cannot express it.
+
+### NewObservedTestDB
+
+```go
+func NewObservedTestDB(t *testing.T, observe func(ObservedQuery), edits ...func(*config.Loader)) driver.DatabaseDriver
+```
+
+Creates a `DatabaseDriver` with its own connections that calls `observe` for every statement except
+`BEGIN`, `COMMIT` and `ROLLBACK`, in the order they finish. `ObservedQuery` holds the name, the status and the error class that the query
+metrics record. A statement without a `query_name` is named `unknown`, and that
+includes the ones the test itself sends. Use it to check which statements a method sends, and that one is not sent after another fails.
+
+`observe` runs before the method gets the statement's result, so a test can cancel the context between two statements.
+`edits` changes the configuration, for example to limit the pool to one connection. `WithinTx` uses the shared
+connections, so begin transactions with `driver.NewTransactionManager` on the returned driver. When statements run at the
+same time, `observe` is called from several goroutines: synchronize it, and do not rely on the order.
+
+### NewIsolatedSchema
+
+```go
+func NewIsolatedSchema(t *testing.T, tables ...string) IsolatedSchema
+func (s IsolatedSchema) Name() string
+func (s IsolatedSchema) Open(t *testing.T, logger logging.Logger, observe func(StatementRecord), edits ...func(*config.Loader)) driver.DatabaseDriver
+```
+
+For a test that must commit. `NewIsolatedSchema` creates a schema with empty copies of the listed `public` tables and drops
+it when the test ends, so committed rows never reach the shared tables. `Open` returns a `DatabaseDriver` with its own
+connections that see only that schema; call it again for a separate connection that checks the committed rows. `Name` returns
+the schema's name, for a test that adds its own table or builds its connection with `driver.NewMeasuredDB`.
+
+- Constraints keep their names. Foreign keys are copied only between the listed tables, so a reference to a table outside the
+  list is not checked. Triggers are not copied.
+- Only the search path keeps statements in the schema. SQL that names `public` still
+  reaches the shared tables. A copied `serial` default advances the sequence of the original table; an `IDENTITY` column gets its
+  own sequence.
+- It takes the lock of `HoldSuiteSerialization` both to create and to drop the schema. Call it before `HoldSuiteSerialization`
+  and outside `WithinTx`, and do not hold that lock in a parent test. Otherwise it waits for that lock until its deadline.
+- `observe` gets the statements, `BEGIN`, `COMMIT` and `ROLLBACK` included, with the PID of the connection that ran it. Use the
+  PID to check that a statement did not leave its transaction. The rules for `observe` and `edits` in `NewObservedTestDB` apply.
+- Begin transactions with `driver.NewTransactionManager` on the returned driver. Use `WithinTx` whenever a rollback is enough.
+
 ## Transaction Execution
 
 ### TransactionRunner
@@ -146,7 +239,7 @@ a transaction running outside the suite serialization:
 
 ```go
 txm.WithinTxE(func(ctx context.Context) error {
-    if _, err := driver.New(ctx, testDB).Exec(ctx, "TRUNCATE some_table CASCADE"); err != nil {
+    if err := testkit.TruncateCascade(ctx, testDB, "some_table"); err != nil {
         return err // 40P01 here is retried, not a red test
     }
 
@@ -202,8 +295,10 @@ txLock sync.Mutex
 ```
 
 ```go
-txLock.Lock()
-defer txLock.Unlock()
+if err := t.suite.lock(); err != nil {
+    return err
+}
+defer t.suite.txLock.Unlock()
 ```
 
 This ensures:

@@ -16,15 +16,12 @@ reason = "一部の hosted runner（westus2）では egress proxy の試験が r
 [ip."172.18.0.0/16"]
 reason = "hosted runner のサービスコンテナ用 Docker bridge。公開ポートへの localhost 接続が bullfrog に遮断されたため、その bridge を使うジョブだけに許す。外す条件はサービスへの接続がこの許可なしで通ること"
 jobs = [
-  "app-di-startup-check.yaml:app-boot-check",
   "deploy-docs.yaml:build",
+  "entrypoint-boot-check.yaml:entrypoint-boot-check",
   "gen-db-artifacts-check.yaml:generate-db-check",
   "go-test.yaml:go-test",
-  "job-boot-check.yaml:job-boot-check",
-  "outbox-relay-boot-check.yaml:outbox-relay-boot-check",
   "sample-removal-check.yaml:sample-removal-check", # sample-api:line
   "withdrawal-archive-journey.yaml:journey", # sample-api:line
-  "worker-boot-check.yaml:worker-boot-check",
   "zap-api-scan.yaml:dast",
 ]
 
@@ -58,7 +55,6 @@ hosts = [
   "dl.google.com",
   "go.dev",
   "golang.org",
-  "downloads.sqlc.dev",
   "nodejs.org",
   "registry.npmjs.org",
   "get.pnpm.io",
@@ -72,6 +68,11 @@ hosts = [
   "api.npmjs.org",
   "api.osv.dev",
   "npm.jsr.io",
+  # aube が、悪意あるパッケージの一覧（OSV）を絞り込むフィルタを取る先（osv-bloom の GitHub Pages）。
+  # 外す条件は、aube が別の宛先から取るようになること。aube の本体は別の組織へ移っており、この宛先も変わり得る。
+  # 新しい宛先が許可に無いと、npm の道具の導入が時間切れまで待つことがある。job の要約の止めた通信で確かめる。
+  # 許可はホスト単位で、npm の道具を入れない job や、secret と write 権限を持つ job にも届く
+  "endevco.github.io",
 ]
 
 [class.image]
@@ -90,8 +91,19 @@ hosts = [
   "ghcr.io",
   "pkg-containers.githubusercontent.com",
   "dl-cdn.alpinelinux.org",
+  "cdn.alpinelinux.org",
   "deb.debian.org",
   "security.debian.org",
+]
+
+[class.uv]
+hosts = [
+  # mise が uv の配布物の GitHub の証明を確かめるときに読む、信頼の元。読めないと、ほかの証明が通った場合にこの証明を確かめないまま進む。
+  # 外す条件は、mise で uv を入れる job が無くなること
+  "tuf-repo.github.com",
+  # uv が Python の本体を取る既定の配布元。引けないと、待った後で GitHub から取る。
+  # 外す条件は、uv で Python を入れる job が無くなること
+  "releases.astral.sh",
 ]
 
 [class.claude]
@@ -102,9 +114,6 @@ hosts = [
 ]
 
 [job."actions-lint.yaml:actions-lint"]
-classes = ["mise"]
-
-[job."app-di-startup-check.yaml:app-boot-check"]
 classes = ["mise"]
 
 [job."auto-generate-docs.yaml:generate-docs"]
@@ -132,6 +141,12 @@ extra = [
 [job."closed-loop-weekly.yaml:weekly"]
 classes = ["mise"]
 
+[job."closed-loop-weekly.yaml:propose"]
+classes = ["mise", "claude"]
+
+[job."closed-loop-weekly.yaml:publish"]
+classes = ["mise"]
+
 [job."checkov.yaml:checkov"]
 classes = ["mise"]
 
@@ -140,9 +155,6 @@ classes = ["mise"]
 extra = [
   "uploads.github.com",
 ]
-
-[job."commitlint.yaml:commitlint"]
-classes = ["mise"]
 
 [job."dependency-review.yaml:dependency-review"]
 classes = []
@@ -184,6 +196,10 @@ classes = []
 extra = [
   "api.nuget.org",
   "globalcdn.nuget.org",
+  # NuGet がパッケージの署名を確かめるとき、証明書の失効を問い合わせる認証局の宛先。
+  # 外す条件は、DevSkim の導入が NuGet を使わなくなること
+  "crl3.digicert.com",
+  "ocsp.digicert.com",
 ]
 
 [job."compose-lint.yaml:compose-lint"]
@@ -195,7 +211,7 @@ classes = ["mise"]
 [job."docker-lint.yaml:docker-lint"]
 classes = ["mise"]
 
-[job."egress-check.yaml:egress-check"]
+[job."entrypoint-boot-check.yaml:entrypoint-boot-check"]
 classes = ["mise"]
 
 [job."eslint.yaml:eslint"]
@@ -205,7 +221,7 @@ classes = ["mise"]
 classes = ["mise"]
 
 [job."gen-db-artifacts-check.yaml:generate-db-check"]
-classes = ["mise"]
+classes = ["image"]
 
 [job."gen-go-artifacts-check.yaml:generate-go-check"]
 classes = ["mise"]
@@ -223,19 +239,22 @@ classes = ["mise"]
 classes = ["mise"]
 
 [job."go-test.yaml:go-test"]
-classes = ["image"]
+classes = ["mise"]
+
+[job."go-test-cache-warm.yaml:go-test-cache-warm"]
+classes = ["mise"]
 
 [job."graphify-check.yaml:graphify-check"]
 classes = ["mise"]
 
 [job."graphify-extract.yaml:graphify-extract"]
-classes = ["mise", "claude"]
+classes = ["mise", "uv", "claude"]
 
 [job."graphify-smoke.yaml:graphify-smoke"]
 classes = ["mise", "claude"]
 
 [job."graphify-sync.yaml:graphify-sync"]
-classes = ["mise"]
+classes = ["mise", "uv"]
 
 [job."grype.yaml:grype"]
 classes = ["mise"]
@@ -246,9 +265,6 @@ extra = [
 [job."image-scan.yaml:build"]
 classes = ["image"]
 sudo = "docker/setup-buildx-action の docker-container driver が buildkit を特権コンテナで起動する"
-
-[job."job-boot-check.yaml:job-boot-check"]
-classes = ["mise"]
 
 [job."doc-language-removal-check.yaml:doc-language-removal-check"]
 classes = ["mise"]
@@ -277,9 +293,6 @@ extra = [
 ]
 
 [job."oapi-lint.yaml:oapi-lint"]
-classes = ["mise"]
-
-[job."oapi-lint.yaml:openapi-client"]
 classes = ["mise"]
 
 [job."openapi-security.yaml:openapi-security"]
@@ -315,12 +328,6 @@ extra = [
   "api.deps.dev",
   "osv-vulnerabilities.storage.googleapis.com",
 ]
-
-[job."outbox-relay-boot-check.yaml:outbox-relay-boot-check"]
-classes = ["mise"]
-
-[job."pin-actions-check.yaml:pin-actions-check"]
-classes = ["mise"]
 
 [job."pin-images-check.yaml:pin-images-check"]
 classes = ["mise"]
@@ -369,9 +376,6 @@ classes = ["mise"]
 [job."secret-scan.yaml:secret-scan"]
 classes = ["mise"]
 
-[job."secret-scan.yaml:trivy-secret"]
-classes = ["mise"]
-
 [job."setup-scripts-check.yaml:setup-scripts-check"]
 classes = ["mise"]
 
@@ -401,7 +405,7 @@ extra = [
 ]
 
 [job."sql-lint.yaml:sql-lint"]
-classes = ["mise"]
+classes = ["mise", "uv"]
 
 [job."sync-versions-check.yaml:sync-versions-check"]
 classes = ["mise"]
@@ -431,9 +435,6 @@ extra = [
   "pkg-containers.githubusercontent.com",
 ]
 
-[job."trivy-fs.yaml:trivy-license"]
-classes = ["mise"]
-
 [job."trivy-release-gate.yaml:trivy-fs-release"]
 classes = ["mise"]
 extra = [
@@ -453,7 +454,7 @@ extra = [
   "vuln.go.dev",
 ]
 
-[job."worker-boot-check.yaml:worker-boot-check"]
+[job."workflow-ssot-check.yaml:workflow-ssot-check"]
 classes = ["mise"]
 
 [job."zap-api-scan.yaml:dast"]

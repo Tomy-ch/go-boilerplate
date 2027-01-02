@@ -97,7 +97,7 @@ func Test_runWeekly(t *testing.T) {
 
 			require.NoError(t, runWeekly(t.Context(), weeklyOptions{}, env, &out))
 			assert.Contains(t, out.String(), "Feedback Issue 1 件\n")
-			assert.Equal(t, []string{"origin", "repo", "feedback", "integrations"}, answers.calls)
+			assert.Equal(t, []string{"origin", "repo", "feedback", "integrations", "worker-sink"}, answers.calls)
 		})
 
 		t.Run("gitに、起動元のGIT_の環境変数を渡さない", func(t *testing.T) {
@@ -132,7 +132,9 @@ func Test_runWeekly(t *testing.T) {
 			var out bytes.Buffer
 
 			require.NoError(t, runWeekly(t.Context(), weeklyOptions{consolidate: true}, env, &out))
-			assert.Equal(t, []string{"origin", "repo", "common-dir", "feedback", "integrations", "create", "view", "comment", "close"}, answers.calls)
+			assert.Equal(t, []string{
+				"origin", "repo", "common-dir", "feedback", "integrations", "integrations", "create", "view", "comment", "close",
+			}, answers.calls)
 			assert.Equal(t, "\n  統合先 1: 作成済み #900 手順 (元 Issue #1)\n  元 Issue #1: クローズ済み\n", out.String())
 		})
 
@@ -191,7 +193,7 @@ func Test_runWeekly(t *testing.T) {
 			require.ErrorContains(t, err, "関心 1 (元 Issue #1) 説明: 秘密に見える")
 			require.ErrorContains(t, err, "元 Issue の節を直してください")
 			assert.NotContains(t, err.Error()+out.String(), "hunter2secret")
-			assert.Equal(t, []string{"origin", "repo", "common-dir", "feedback"}, answers.calls)
+			assert.Equal(t, []string{"origin", "repo", "common-dir", "feedback", "integrations"}, answers.calls)
 			assert.NoFileExists(t, filepath.Join(env.root, ".git", "gbp-closed-loop", "consolidation-v1.json"))
 		})
 
@@ -415,6 +417,25 @@ func Test_summarize(t *testing.T) {
 
 			require.NoError(t, summarize(t.Context(), weeklyOptions{}, env, connect(t, env), &out))
 			assert.Contains(t, out.String(), "Feedback Issue 201 件\n")
+		})
+
+		t.Run("専用Issueの観測を終了日の週に集計する", func(t *testing.T) {
+			t.Parallel()
+			env, answers := weeklyEnvironment(t)
+			observation := issue.Observation{
+				WindowID: "w1", Client: "claude", Kind: "cluster-worker", ToolCalls: new(3),
+				ClosedAt: new(time.Date(2026, time.September, 2, 0, 0, 0, 0, time.UTC).Unix()),
+			}
+			comment := map[string]string{"body": issue.WorkerCommentPrefix + observation.Block(), "author_association": "OWNER"}
+			raw, err := json.Marshal([][]map[string]string{{comment}, {comment}})
+			require.NoError(t, err)
+			answers.out["worker-sink"] = `[[{"number":41,"body":"<!-- closed-loop-worker-sink:v1 -->\n集計"}]]`
+			answers.out["worker-comments"] = string(raw)
+
+			var out bytes.Buffer
+			require.NoError(t, summarize(t.Context(), weeklyOptions{}, env, connect(t, env), &out))
+			assert.Contains(t, out.String(), "Feedback Issue 1 件\n")
+			assert.Contains(t, out.String(), "worker の観測 1 件（ツール計測あり 1 件） ツール呼び出し 3 件")
 		})
 	})
 
@@ -669,6 +690,7 @@ func weeklyEnvironment(t *testing.T) (environment, *answers) {
 		"repo":         `{"url":"https://github.com/example/feedback"}`,
 		"common-dir":   filepath.Join(env.root, ".git"),
 		"integrations": "[[]]",
+		"worker-sink":  "[[]]",
 		"create":       "https://github.com/example/feedback/issues/900",
 		"view":         `{"state":"OPEN","comments":[]}`,
 		"feedback": `[[{"number":1,"title":"t","state":"open","state_reason":null,"closed_at":null,` +
@@ -739,6 +761,10 @@ func callKind(name string, args []string) string {
 		return "pulls"
 	case contains("labels=feedback-integration"):
 		return "integrations"
+	case contains("labels=" + issue.WorkerSinkLabel):
+		return "worker-sink"
+	case contains("/comments?"):
+		return "worker-comments"
 	default:
 		return "feedback"
 	}

@@ -12,6 +12,7 @@ import (
 	workerengine "go-boilerplate/internal/controller/worker"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
+	otelmetrics "go-boilerplate/internal/observability/metrics"
 	workerboundary "go-boilerplate/internal/usecase/boundary/worker"
 	mock_worker "go-boilerplate/internal/usecase/boundary/worker/mock"
 )
@@ -25,7 +26,7 @@ func newEngineIn(t *testing.T, workers []workerboundary.Worker) EngineIn {
 		Workers: workers,
 		Config:  config.NewWorkerConfig(cfg),
 		TF:      observability.NewNoopTracerFactory(t),
-		Metrics: observability.NewNoopWorkerMetrics(t),
+		Metrics: otelmetrics.NewNoopWorkerMetrics(t),
 		Logger:  logging.NewTestLogger(t),
 	}
 }
@@ -46,7 +47,13 @@ func Test_validateShutdownGrace(t *testing.T) {
 		t.Run("drainがgrace未満なら成功する", func(t *testing.T) {
 			t.Parallel()
 
-			require.NoError(t, validateShutdownGrace(30*time.Second, 45*time.Second))
+			require.NoError(t, validateShutdownGrace(45*time.Second-time.Nanosecond, 45*time.Second))
+		})
+
+		t.Run("drainが正の最小値でも成功する", func(t *testing.T) {
+			t.Parallel()
+
+			require.NoError(t, validateShutdownGrace(time.Nanosecond, 45*time.Second))
 		})
 	})
 
@@ -59,6 +66,21 @@ func Test_validateShutdownGrace(t *testing.T) {
 			err := validateShutdownGrace(60*time.Second, 45*time.Second)
 			require.ErrorIs(t, err, ErrInvalidShutdownGrace)
 			require.ErrorContains(t, err, "WORKER_DRAIN_TIMEOUT")
+		})
+
+		t.Run("drainが0だとErrInvalidShutdownGraceを返す", func(t *testing.T) {
+			t.Parallel()
+
+			err := validateShutdownGrace(0, 45*time.Second)
+			require.ErrorIs(t, err, ErrInvalidShutdownGrace)
+			require.ErrorContains(t, err, "WORKER_DRAIN_TIMEOUT")
+		})
+
+		t.Run("drainが負値だとErrInvalidShutdownGraceを返す", func(t *testing.T) {
+			t.Parallel()
+
+			err := validateShutdownGrace(-time.Nanosecond, 45*time.Second)
+			require.ErrorIs(t, err, ErrInvalidShutdownGrace)
 		})
 
 		t.Run("drainとgraceが等しいとErrInvalidShutdownGraceを返す", func(t *testing.T) {
@@ -98,6 +120,17 @@ func TestValidateShutdownGrace(t *testing.T) {
 			require.NoError(t, err)
 
 			err = ValidateShutdownGrace(config.NewApplicationConfig(cfg), config.NewWorkerConfig(cfg))
+			require.ErrorIs(t, err, ErrInvalidShutdownGrace)
+		})
+
+		t.Run("drainが0の設定だとErrInvalidShutdownGraceを返す", func(t *testing.T) {
+			t.Parallel()
+
+			cfg := config.MockConfigForTest(t, func(in *config.Loader) {
+				in.Worker.DrainTimeout = 0
+			})
+
+			err := ValidateShutdownGrace(config.NewApplicationConfig(cfg), config.NewWorkerConfig(cfg))
 			require.ErrorIs(t, err, ErrInvalidShutdownGrace)
 		})
 	})

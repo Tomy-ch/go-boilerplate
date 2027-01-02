@@ -8,22 +8,24 @@ worker シーム（`internal/usecase/boundary/worker`）に対する AWS SQS の
 これは、シームが（in-memory の fake 以外の）2 つ目の実装でも成立することを示す**参照実装**であり、
 この抽象が fake 都合の形になっていない（fake-shaped でない）ことを証明します。
 
-## 配線と依存隔離（E3）
+## 配線と依存隔離
+
+具体的なブローカーの知識を、このパッケージと配線に閉じ込めるための決まりです（worker の守りごと [E3](../../../../docs/design/worker.ja.md#5-worker-の守りごと)）。
 
 このパッケージを配線すると `aws-sdk-go-v2/service/sqs` がバイナリにリンクされます。`serve` /
 `worker` / `outbox-relay` は**単一**バイナリのサブコマンドであり、キューを消費する役割だけに
 リンクを限定することはできません。そのため隔離は**結合**で定義します。すなわち SQS を名指すのは
 このパッケージと、それを選ぶ配線だけです。サンプル群からの配線は、いずれも `sample-api` マーカーを
 伴います。
-[ADR-0053 (broker-sdk-isolation-measured-as-coupling)](../../../../docs/adr/0053-broker-sdk-isolation-measured-as-coupling.ja.md) を参照。
+[ADR-0056 (broker-sdk-isolation-measured-as-coupling)](../../../../docs/adr/0056-broker-sdk-isolation-measured-as-coupling.ja.md) を参照。
 
 本番で利用するには、integrator が `NewConsumer` / `NewDeadLetter` を `WorkerModule` に登録した
 `worker.Worker` に配線し、outbox の publish 先として `NewPublisher` を選びます。
 
-隔離はリンクグラフに現れます。`github.com/aws/aws-sdk-go-v2/service/sqs` が
-`go list -deps ./cmd/` に現れるのは、このパッケージを選ぶ配線があるときだけです。SDK コアと
-`service/s3` は object storage adapter 経由で常にリンクされます。
-本リポジトリがボイラープレートとして頒布されている間、この条件はサンプル削除を実行して結果を突き合わせる形で検査されます。詳細は [`docs/get-started/boilerplate-only-conventions.md`](../../../../docs/get-started/boilerplate-only-conventions.ja.md) に記録しています。 <!-- boilerplate-only:line -->
+このうち import は、`internal/architest` の `TestBrokerSDKIsConfined` が検査します。`cmd`・`internal`・`pkg` の
+本番の Go コードでこのパッケージを import してよいのは、`internal/infrastructure/publisher` と
+`internal/di/module` だけです。
+`internal/infrastructure/realtime/aws` も `service/sqs` を使うため、リンクグラフでは確かめられません。
 
 ## 送出側
 
@@ -43,9 +45,11 @@ SQS 自身の `MessageId` は broker が採番し再 publish のたびに変わ�
 
 SQS のメッセージ属性は最大 10 件で、うち 2 件は予約属性が占めます。超過するメッセージは
 切り詰めずに、送信前に `ErrTooManyAttributes` で弾きます。切り詰めるとどのヘッダが残るかが Go の
-map の反復順に従うため、`traceparent` を失っても再現せず気付けないためです。relay がエラーを
-outbox 行へ記録し、試行回数を使い切った時点で dead になります。どのキューも受け取らない
-ペイロードの終わり方として、これが正しい。この上限は SQS 固有なのでここに留め、
+map の反復順に従うため、`traceparent` を失っても再現せず気付けないためです。イベント種別の無い
+メッセージも、送信前に `ErrMissingEventType` で弾きます。どちらになるかは保存済みの行だけで決まり、
+送り直しても結果は変わりません。そのため両方のエラーが `apperror.ErrPermanent` を持ち、relay は
+最初の失敗で理由を記録して行を `dead` にします
+（[ADR-0062](../../../../docs/adr/0062-outbox-dead-on-permanent-error.md)）。この上限は SQS 固有なのでここに留め、
 `publisher.Message` は属性数を持ちません。
 
 クライアントの生成は `NewClient` が担い、endpoint と資格情報の差し替えだけで ElasticMQ・LocalStack・
@@ -75,7 +79,7 @@ SSRF ガード付き transport を渡すため、link-local（クラウドメタ
 | `Nack` | `ChangeMessageVisibility(0)`（即時再配信、遅延なし） |
 | `NackWithBackoff(ctx, m, d)` | `ChangeMessageVisibility(d)`（最低 `d` だけ遅延させてから再配信。サブ秒の `d` は `visibilitySeconds` で切り上げ + 1 秒下限のため、正の `d` が即時再配信へ潰れない。`d<=0` は `Nack` と等価） |
 | `Extend` | `ChangeMessageVisibility(d)`（同じ `visibilitySeconds` 丸め） |
-| `FailureHandler.Fail` | `failure_reason="permanent"` 属性を付けて DLQ へ `SendMessage`。`cause` の詳細は意図的に**含めない**（PII / 内部詳細の漏洩ガード）。代わりに engine 側でログ出力する。 |
+| `FailureHandler.Fail` | `failure_reason="permanent"` 属性と引き継ぐ属性（*Dead-letter / redrive* を参照）を付けて DLQ へ `SendMessage`。`cause` の詳細は意図的に**含めない**（PII / 内部詳細の漏洩ガード）。代わりに engine 側でログ出力する。 |
 | `QueueStatsProvider.QueueStats` | source キュー（および `DLQURL` 設定時は DLQ）に対する `GetQueueAttributes`。`ApproximateNumberOfMessages` → `Visible`、`ApproximateNumberOfMessagesNotVisible` → `InFlight`、`ApproximateNumberOfMessagesDelayed` → `Delayed`。属性の欠落 / parse 不能は `0` 扱い。 |
 
 ## Queue depth / DLQ（任意 capability）
@@ -95,10 +99,22 @@ message id を metric label に入れません。
 アプリレベルの dead-letter 経路は `worker.FailureHandler`（ここでの `NewDeadLetter` ハンドラ。DLQ へ
 `SendMessage` する）です。あるいは、**IaC** で設定した SQS の **redrive policy**
 （`maxReceiveCount` → DLQ）に委ねることもできます。そのモードでは `NewDeadLetter` を配線せず、
-アプリは `ReceiveCount` の監視のみを行います（worker invariant A7 参照）。redrive policy は
+アプリは `ReceiveCount` を監視し、閾値以上なら警告するだけです（worker の守りごと [A7](../../../../docs/design/worker.ja.md#5-worker-の守りごと)）。redrive policy は
 アプリケーションコードではなくインフラ設定です。
 
 受信元キューに redrive policy がなければ、永久失敗のメッセージは繰り返し再配送され得ます。
+`NewDeadLetter` を配線する場合も、redrive policy を設定してください。本文・引き継ぐ属性・足した
+`failure_reason` の合計が、メッセージのサイズ上限に数えられます。上限を超えると DLQ への送信を拒まれて
+ack されず、redrive policy が移すまで再配送され続けます。
+
+`NewDeadLetter` は `event_type`・`message_id`・`traceparent` を、受信した値のまま引き継ぎます。受信した
+メッセージに無い属性や空の属性は、付けないままにします。broker 自身のメッセージ ID を `message_id` の
+代わりに使うことはありません。それ以外の受信属性は引き継ぎません。
+
+メッセージを元のキューへ戻すときは、これらの属性も一緒に送ってください。consumer は `event_type` で
+自分の扱うメッセージを選ぶため、これを付けずに戻したメッセージは、処理されないまま ack されることが
+あります。DLQ のメッセージに `event_type` が無い場合は、元のイベント種別を確かめてから付けてください。
+DLQ には複数の種別のイベントが入り得ます。
 
 ## Config
 
@@ -109,3 +125,11 @@ message id を metric label に入れません。
 poison message は broker の redrive policy に委ねます。避けるべき組み合わせは 1 つだけで、
 URL が空のまま `NewDeadLetter` を配線することです。送出が必ず失敗し、engine は退避に失敗した
 メッセージを Ack しないため、再配送のたびに戻ってきます。
+
+`Config.Validate` は SQS が扱えない値を弾く。配線がクライアントを作る前に呼ぶので、誤った値では起動が
+失敗する。`WaitTimeSeconds` は 0〜20、`VisibilityTimeout` は 0〜43200。`0` は要求から省かれ、キュー側の
+設定に委ねる。正の延長の周期は、`VisibilityTimeout` が 0 でなければそれより短く、周期とそれが要求する延長の合計が 12 時間
+未満でなければならない。SQS はこの上限を受信から数えるためである。
+
+検査するのは最初の延長に必要な条件だけで、処理の開始待ちと通信の遅れは含まない。`VisibilityTimeout` が
+`0` のときはキュー側の値がここでは分からないので、デプロイのときに延長の周期と見比べる。

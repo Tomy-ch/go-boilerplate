@@ -147,21 +147,6 @@ func (mr *MockRepositoryMockRecorder) FindFeed(ctx, after, limit any) *gomock.Ca
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindFeed", reflect.TypeOf((*MockRepository)(nil).FindFeed), ctx, after, limit)
 }
 
-// PurgeByIDs mocks base method.
-func (m *MockRepository) PurgeByIDs(ctx context.Context, ids []uuid.UUID) (int64, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "PurgeByIDs", ctx, ids)
-	ret0, _ := ret[0].(int64)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// PurgeByIDs indicates an expected call of PurgeByIDs.
-func (mr *MockRepositoryMockRecorder) PurgeByIDs(ctx, ids any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PurgeByIDs", reflect.TypeOf((*MockRepository)(nil).PurgeByIDs), ctx, ids)
-}
-
 // SearchByKeyword mocks base method.
 func (m *MockRepository) SearchByKeyword(ctx context.Context, keywords []string, active *bool, limit, offset int32) (user.Users, error) {
 	m.ctrl.T.Helper()

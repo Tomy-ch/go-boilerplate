@@ -80,7 +80,7 @@ change without the code changing.** Everything else is noise on a timer.
 ### Why reporting and gating are split
 
 An ordinary PR reports; a promotion PR gates. The reasoning is in
-[ADR-0093 (multi-layer-security-scanning)](../adr/0093-multi-layer-security-scanning.md), and reduces to this: a vulnerability
+[ADR-0097 (multi-layer-security-scanning)](../adr/0097-multi-layer-security-scanning.md), and reduces to this: a vulnerability
 inherited from the existing dependency tree is not something the current PR introduced, and
 not something its author can fix. Blocking there turns every unrelated change red until an
 upstream fix lands elsewhere. The predictable outcome is that the check gets disabled or
@@ -98,7 +98,7 @@ images run with the job's credentials before any of our code does, so they are p
 **A version reference is not an identity.** A tag can be re-pointed and a mutable image tag can
 be rebuilt, so the version stays in the source as human-readable intent while an immutable
 digest lives in a lockfile that is the single source of truth —
-`.github/actions-pin.toml` ([ADR-0094 (sha-pinned-actions)](../adr/0094-sha-pinned-actions.md)) and
+`.github/actions-pin.toml` ([ADR-0098 (sha-pinned-actions)](../adr/0098-sha-pinned-actions.md)) and
 `docker/images-pin.toml`. Both checks are fail-closed, and unpinned versus unregistered are
 distinct errors so neither degrades into the other.
 
@@ -274,7 +274,7 @@ supply-chain one: pinning a PyPI tool's version pins almost nothing, because its
 resolved at install time, so the same pin installs a different tree on different days. Each tool
 therefore declares its version in `python/<tool>.in` and carries the resolved tree — every
 transitive package, with sha256 hashes — in `python/<tool>.txt`
-([ADR-0084 (mise-ssot-drift-gate)](../adr/0084-mise-ssot-drift-gate.md); `python/README.md` has the mechanics). Installs
+([ADR-0088 (mise-ssot-drift-gate)](../adr/0088-mise-ssot-drift-gate.md); `python/README.md` has the mechanics). Installs
 are `uv pip install --require-hashes -r <tool>.txt`, which refuses any requirement lacking a version
 or a hash, so integrity verification is part of installing rather than a step that can be skipped.
 
@@ -355,13 +355,15 @@ does with a request. Three patterns repeat, and they are the part worth carrying
 than rediscovering.
 
 **Deny by default, at every boundary.** The outbound dial guard
-(`internal/observability/http_client_transport.go`, [ADR-0025 (egress-ssrf-guard)](../adr/0025-egress-ssrf-guard.md))
-refuses link-local, multicast, unspecified, and bogon destinations unconditionally, and refuses
+(`internal/observability/httpclient/egress_guard.go`, [ADR-0025 (egress-ssrf-guard)](../adr/0025-egress-ssrf-guard.md))
+refuses link-local (unicast and multicast), unspecified, and bogon destinations unconditionally, and refuses
 loopback / private / CGNAT unless the caller opted in through the context — with the unset case
 resolving to the safe `false`. Error-detail exposure
 (`internal/controller/httpstack/errorhandler/detail_exposure.go`) is the same shape: route
 mismatch, unresolved operation, empty `operationId`, and not-opted-in all evaluate to *deny*.
 Neither control has a state where forgetting something opens it.
+
+**The application cannot change its own schema.** It connects as a database role that cannot alter, drop or truncate the tables that the migrations created. Migrations run as a different role, which owns the tables ([ADR-0033 (separate-database-roles)](../adr/0033-separate-database-roles.md)).
 
 **The spec is the authority for the request boundary.** Request validation and authentication are
 enforced at runtime from the OpenAPI document ([ADR-0016 (spec-driven-request-validation)](../adr/0016-spec-driven-request-validation.md)),
@@ -373,7 +375,7 @@ Business-validity rules are deliberately *not* here: the domain layer is their s
 
 **A credential in a URL is a logging problem, not only a transport one.** Realtime Delivery
 authenticates its SSE stream with a ticket carried as a **query parameter**, because `EventSource`
-cannot send an `Authorization` header ([ADR-0074 (query-ticket-stream-authentication)](../adr/0074-query-ticket-stream-authentication.md)).
+cannot send an `Authorization` header ([ADR-0078 (query-ticket-stream-authentication)](../adr/0078-query-ticket-stream-authentication.md)).
 That choice moves a credential into the one part of a request that infrastructure copies by default.
 The in-process answer is to excise it from logs and span attributes, but that reaches only what this
 process writes: the load balancer, the proxy and the CDN each log the query string on their own, so
@@ -391,11 +393,17 @@ seam you can search for and enumerate. None of them is a general-purpose flag, b
 flag becomes the thing everyone sets.
 
 Two absences are deliberate rather than pending: there is no in-application rate limiter
-([ADR-0108 (no-in-app-rate-limiter)](../adr/0108-no-in-app-rate-limiter.md)), and responses are not validated against the
+([ADR-0115 (no-in-app-rate-limiter)](../adr/0115-no-in-app-rate-limiter.md)), and responses are not validated against the
 spec ([ADR-0016 (spec-driven-request-validation)](../adr/0016-spec-driven-request-validation.md)). SQL injection is handled
-structurally instead of by review — queries are generated by sqlc and therefore parameterised
-([ADR-0027 (sqlc-type-safe-sql)](../adr/0027-sqlc-type-safe-sql.md)) — and `gosec` runs in the authoritative
-golangci gate ([ADR-0088 (layered-golangci-config)](../adr/0088-layered-golangci-config.md)).
+structurally instead of by review — application queries send values that are known only at run time as bind
+parameters, through the generated DAO or fixed SQL constants. A condition that must match a partial
+index may hold a value in its SQL, but only a constant: one written in a fixed SQL constant or in the SQL
+of a `daoexpr` function, or one passed to `daoexpr.EqConst` or `daoexpr.NotEqConst`, which accept only
+lowercase letters and `_`, for a column the checker lists.
+`make go-dao-typecheck-ci` rejects other forms where the DAO is used, and `depguard` keeps GORM
+inside `internal/infrastructure/rdb/` ([ADR-0027 (gorm-gen-dao)](../adr/0027-gorm-gen-dao.md)).
+`gosec` runs in the authoritative
+golangci gate ([ADR-0092 (layered-golangci-config)](../adr/0092-layered-golangci-config.md)).
 
 A detail worth copying rather than rediscovering: Go's `netip.Addr.IsPrivate` covers RFC1918 and
 ULA but **not** CGNAT (`100.64.0.0/10`), so the guard carries its own prefix check. Reimplementing
@@ -425,7 +433,7 @@ MCP, and filters candidates and output sections for secret patterns. Organizatio
 may still apply. Before publication, URLs other than plain GitHub ones and the locations of local files are omitted, and a section is
 dropped when it repeats 40 consecutive characters of an excerpt, or the whole of a shorter one of at
 least 10. File paths, GitHub URLs, and short excerpts that are only a command do not count as
-quotation. Shorter quotations and paraphrases pass, and the pattern filter recognises credential shapes, not confidential meaning. An option that carries a user name and password is refused whenever its value cannot be read plainly, even when it holds no secret. A local location is recognised by its form, so an unusual one can remain, and prose that follows it directly can be omitted with it. Links to GitHub
+quotation. Shorter quotations and paraphrases pass, and the pattern filter recognises credential shapes, not confidential meaning. An option that carries a user name and password is refused whenever its value cannot be read plainly, even when it holds no secret. A value given to an option or assigned to a name that reads as a key, such as `--token` or `password`, is refused when it has the shape of one, symbols included, so a sentence that explains the name or shows a placeholder can be refused too. These checks go by shape, so a credential in an unusual shape can remain. A local location is recognised by its form, so an unusual one can remain, and prose that follows it directly can be omitted with it. Links to GitHub
 threads are rewritten through `redirect.github.com`, and mentions are written so they notify nobody. An explicit preview displays the same reading
 locally without publishing. It also accepts a verified Codex session, whose excerpts then go to
 the same external model through the Claude CLI; default delivery never sends Codex excerpts. Update old checkouts to stop their old sender.
@@ -496,8 +504,8 @@ Worth stating so nobody builds on a stronger assumption than the controls suppor
 
 ## Related
 
-- [ADR-0093 (multi-layer-security-scanning)](../adr/0093-multi-layer-security-scanning.md) — layered scanning, reporting/gating split, runner hardening
-- [ADR-0094 (sha-pinned-actions)](../adr/0094-sha-pinned-actions.md) — SHA-pinned Actions and the supply-chain quarantine
-- [ADR-0105 (release-image-supply-chain)](../adr/0105-release-image-supply-chain.md) — release-image integrity (signing, provenance, SBOM)
-- [ADR-0088 (layered-golangci-config)](../adr/0088-layered-golangci-config.md) — `gosec` as an in-process check during static analysis
+- [ADR-0097 (multi-layer-security-scanning)](../adr/0097-multi-layer-security-scanning.md) — layered scanning, reporting/gating split, runner hardening
+- [ADR-0098 (sha-pinned-actions)](../adr/0098-sha-pinned-actions.md) — SHA-pinned Actions and the supply-chain quarantine
+- [ADR-0111 (release-image-supply-chain)](../adr/0111-release-image-supply-chain.md) — release-image integrity (signing, provenance, SBOM)
+- [ADR-0092 (layered-golangci-config)](../adr/0092-layered-golangci-config.md) — `gosec` as an in-process check during static analysis
 - [`.github/workflows/README.md`](../../.github/workflows/README.md) — the workflow inventory and full trigger matrix

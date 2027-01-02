@@ -17,7 +17,6 @@ OS シグナル / golang-migrate）を結線する composition root は `cmd/`�
 |`job`|`job/`|`cmd/job.go`|登録済みジョブを実行（`job <job-name> [args...]`）|
 |`fix-collation`|`fixcollation/`|`cmd/fix_collation.go`|PostgreSQL の照合順序バージョン不一致を修正|
 |`dump-schema`|`dumpschema/`|`cmd/dump_schema.go`|DB スキーマをダンプして整形|
-|`merge-dml`|`mergedml/`|`cmd/merge_dml.go`|DML ディレクトリの SQL ファイルを種別ごとにマージ|
 |`worker`|`worker/`|`cmd/worker.go`|登録済み worker を起動（`worker <worker-name>`）|
 |`outbox-relay`|`outbox/`|`cmd/outbox_relay.go`|outbox relay を起動。`replay` サブコマンドは dead 行を pending へ戻す|
 |`realtime-init`|`realtimeinit/`|`cmd/realtime_init.go`|Realtime Delivery の table（EventLog / StreamTicket / InstanceLease）を DynamoDB 互換 store に、fan-out の topic を SNS 互換 broker に作る。冪等な one-shot で、application の起動時には走らない|
@@ -28,6 +27,8 @@ OS シグナル / golang-migrate）を結線する composition root は `cmd/`�
 サブコマンドごとに 1 つのディレクトリを置き、その名前を付ける。配線する `cmd/<name>.go` と対になる。
 この対応こそが要点である。`cmd/` は Cobra の殻と合成ルートに留めてカバレッジ対象から外し、テスト可能な
 中身はこちらに置いて他のパッケージと同様に計測する。
+
+例外は [`stopgrace/`](stopgrace/README.ja.md) である。コマンドではなく、`serve`、`worker`、`outbox-relay`、`job` が使う停止の猶予を置く。
 
 `cmd/commands.go` の `registerCommands` で全サブコマンドを Cobra のルートコマンドに登録します。
 
@@ -51,7 +52,7 @@ OS シグナル / golang-migrate）を結線する composition root は `cmd/`�
 それが見える対が `realtime-init` と `scripts/app/realtime-reset` で、この分割は意図的である。`realtime-init`
 は Realtime Delivery の table と topic を、local / CI と、IaC がそれらを用意しない環境のために作る。IaC が
 用意する環境では IaC が持ち主で、このコマンドは実行しない。サブコマンドである理由は runtime イメージに
-同梱されること（ADR-0101）で、IaC を持たない環境が `migrate-up` と同じく one-shot として実行できる。
+同梱されること（ADR-0107）で、IaC を持たない環境が `migrate-up` と同じく one-shot として実行できる。
 削除することはどの環境の操作でもなく、このバイナリの外に居ることが、実 AWS が拒む資格情報で署名できる理由になっている —— endpoint の
 検査とは独立に効く防御である。取り込めば app の `REALTIME_*` 資格情報が渡り、2 つの防御が 1 つになる。
 非対称を「揃える」目的で動かさないこと。
@@ -70,10 +71,10 @@ OS シグナル / golang-migrate）を結線する composition root は `cmd/`�
   よって実物に対してテストしてよい。これを行うパッケージは自身の README でその切り分けを宣言する
   —— [`dbslot/`](dbslot/README.ja.md) を参照。
 - **薄い `cmd/` 殻はカバレッジゲートから除外**（`gen|cmd|mock|apperror|scripts`）。その実行時の正しさは
-  CI boot チェックで担保: `app-di-startup-check`（serve → `/ready`）、`job-boot-check`（job dispatch）、
-  `worker-boot-check`（worker dispatch）、`outbox-relay-boot-check`（relay の起動と drain）、
-  `migration-check`（up/down 往復）、`gen-*-artifacts-check`
-  （codegen の dogfooding）——いずれも実 Postgres。
+  CI boot チェックで担保: `entrypoint-boot-check`（serve → `/ready`、job dispatch、worker dispatch、
+  relay の起動と drain）と `gen-db-artifacts-check`（codegen の dogfooding。全マイグレーションを適用し、
+  PR が足した分（少なくとも最新の 1 つ）を戻して適用し直す）は、実 Postgres に対して走る。ほかの `gen-*-artifacts-check`
+  （codegen の dogfooding）と `migration-check`（番号の重複と欠番）は DB を使わない。
   DB アクセス挙動は実 Postgres に当てた repository テスト（`internal/infrastructure/rdb/testkit`）で担保。
 
 ### コマンドを追加するとき

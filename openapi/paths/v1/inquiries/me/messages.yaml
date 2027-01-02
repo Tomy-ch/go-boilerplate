@@ -6,10 +6,10 @@ get:
   description: |
     呼び出し主体自身の問い合わせについて、メッセージを位置の昇順で 1 ページ取得します。
     パスに他者の識別子を持たないため、他人の問い合わせは取得できません。
-    **応答の streamCursor を購読の開始位置に渡してください**。このページを読んだ時点の stream の
+    **応答の streamCursor を購読の開始位置に渡してください**。メッセージを読む前の stream の
     現在位置を返し、messages はその位置以下だけを含むため、履歴の取得と購読の開始の間に追加された
     メッセージを取りこぼしません。
-    まだ問い合わせを持たない主体には、空の messages と streamCursor = 0 を 200 で返します
+    まだ問い合わせを持たない主体には、空の messages と streamCursor = "0" を 200 で返します
     （問い合わせが無いことは誤りではありません）。
     本 op 自体は DB の SELECT のみで外部依存を持ちませんが、認証段（外部 IdP の JWKS 参照）の
     一時障害で応答不能となり得るため、認証を伴う op の先例に倣い 503 を宣言します。
@@ -75,6 +75,8 @@ post:
       $ref: '../../../../components/schemas/errors/MethodNotAllowed405.yaml'
     '409':
       $ref: '../../../../components/schemas/errors/Conflict409.yaml'
+    '413':
+      $ref: '../../../../components/schemas/errors/PayloadTooLarge413.yaml'
     '422':
       $ref: '../../../../components/schemas/errors/UnprocessableEntity422.yaml'
     '500':

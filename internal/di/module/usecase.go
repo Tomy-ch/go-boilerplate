@@ -2,16 +2,20 @@ package module
 
 import (
 	"go-boilerplate/internal/config"                                 // sample-api:line
+	domaincampaign "go-boilerplate/internal/domain/campaign"         // sample-api:line
 	domaincart "go-boilerplate/internal/domain/cart"                 // sample-api:line
 	domaincoupon "go-boilerplate/internal/domain/coupon"             // sample-api:line
 	domaininquiry "go-boilerplate/internal/domain/inquiry"           // sample-api:line
+	domainprefecture "go-boilerplate/internal/domain/prefecture"     // sample-api:line
 	domainproduct "go-boilerplate/internal/domain/product"           // sample-api:line
 	domaincategory "go-boilerplate/internal/domain/product/category" // sample-api:line
 	domainstatus "go-boilerplate/internal/domain/product/status"     // sample-api:line
 	domainpurchase "go-boilerplate/internal/domain/purchase"         // sample-api:line
 	domainuser "go-boilerplate/internal/domain/user"                 // sample-api:line
-	"go-boilerplate/internal/observability"
+	"go-boilerplate/internal/observability"                          // sample-api:line
+	otelmetrics "go-boilerplate/internal/observability/metrics"
 	addressuc "go-boilerplate/internal/usecase/address"                      // sample-api:line
+	authbd "go-boilerplate/internal/usecase/boundary/auth"                   // sample-api:line
 	authzbd "go-boilerplate/internal/usecase/boundary/authz"                 // sample-api:line
 	clockbd "go-boilerplate/internal/usecase/boundary/clock"                 // sample-api:line
 	objectstoragebd "go-boilerplate/internal/usecase/boundary/objectstorage" // sample-api:line
@@ -36,6 +40,7 @@ import (
 	rankinguc "go-boilerplate/internal/usecase/product/ranking"            // sample-api:line
 	statusuc "go-boilerplate/internal/usecase/product/status"              // sample-api:line
 	purchaseuc "go-boilerplate/internal/usecase/purchase"                  // sample-api:line
+	purchasequery "go-boilerplate/internal/usecase/purchase/query"         // sample-api:line
 	purchasestatusuc "go-boilerplate/internal/usecase/purchase/status"     // sample-api:line
 	purchasesummaryuc "go-boilerplate/internal/usecase/purchase/summary"   // sample-api:line
 	ucrealtime "go-boilerplate/internal/usecase/realtime"                  // sample-api:line
@@ -43,6 +48,7 @@ import (
 	userregistrationuc "go-boilerplate/internal/usecase/user/registration" // sample-api:line
 	userroleuc "go-boilerplate/internal/usecase/user/role"                 // sample-api:line
 	"go-boilerplate/internal/usecase/user/search"                          // sample-api:line
+	withdrawaluc "go-boilerplate/internal/usecase/withdrawal"              // sample-api:line
 
 	"go.uber.org/fx"
 )
@@ -52,6 +58,68 @@ import (
 const readinessProbeGroup = "readiness.probes"
 
 // sample-api:begin
+type productUsecaseIn struct {
+	fx.In
+
+	Txm                    txbd.Manager
+	Repo                   domainproduct.Repository
+	CategoryRepo           domaincategory.Repository
+	StatusRepo             domainstatus.Repository
+	Storage                objectstoragebd.Storage
+	Authorizer             authzbd.Authorizer
+	Clock                  clockbd.Clock
+	ObjectStorage          config.ObjectStorageConfig
+	PurchaseRepo           domainpurchase.Repository
+	DiscontinueCmd         productcommand.CommandService
+	DiscontinueImpactQuery productquery.DiscontinueImpactQueryService
+	Tracer                 observability.TracerFactory
+}
+
+type purchaseUsecaseIn struct {
+	fx.In
+
+	Txm         txbd.Manager
+	Repo        domainpurchase.Repository
+	ProductRepo domainproduct.Repository
+	CouponRepo  domaincoupon.Repository
+	UserLock    domainuser.LockRepository
+	DetailQS    purchasequery.PurchaseDetailQueryService
+	FeedQS      purchasequery.PurchaseFeedQueryService
+	Emit        outbox.EmitUsecase
+	Clock       clockbd.Clock
+	Authorizer  authzbd.Authorizer
+	Tracer      observability.TracerFactory
+}
+
+type userUsecaseIn struct {
+	fx.In
+
+	Txm            txbd.Manager
+	Clock          clockbd.Clock
+	Authorizer     authzbd.Authorizer
+	UserRepo       domainuser.Repository
+	UserLock       domainuser.LockRepository
+	PrefectureRepo domainprefecture.Repository
+	PurchaseRepo   domainpurchase.Repository
+	CouponRepo     domaincoupon.Repository
+	Identities     authbd.IdentityRegistrar
+	Emit           outbox.EmitUsecase
+	Tracer         observability.TracerFactory
+}
+
+type campaignUsecaseIn struct {
+	fx.In
+
+	CampaignRepo domaincampaign.Repository
+	CouponRepo   domaincoupon.Repository
+	ProductRepo  domainproduct.Repository
+	CategoryRepo domaincategory.Repository
+	Clock        clockbd.Clock
+	Txm          txbd.Manager
+	Authorizer   authzbd.Authorizer
+	Tracer       observability.TracerFactory
+}
+
 type couponUsecaseIn struct {
 	fx.In
 
@@ -73,6 +141,7 @@ type inquiryUsecaseIn struct {
 	Txm        txbd.Manager
 	Clock      clockbd.Clock
 	Repo       domaininquiry.Repository
+	UserRepo   domainuser.Repository
 	Sequences  rtbd.SequenceAllocator
 	Emit       outbox.EmitUsecase
 	Tickets    ucrealtime.TicketIssuer
@@ -91,7 +160,7 @@ func UsecaseModule() fx.Option {
 				fx.ParamTags(``, ``, ``, `group:"`+readinessProbeGroup+`"`),
 			),
 			fx.Annotate(
-				observability.NewIdempotencyMetrics,
+				otelmetrics.NewIdempotencyMetrics,
 				fx.As(new(idempotency.Metrics)),
 				fx.As(new(idempotency.GCMetrics)),
 			),
@@ -101,7 +170,7 @@ func UsecaseModule() fx.Option {
 			outbox.NewGC,
 			outbox.NewReplay,
 			// sample-api:begin
-			user.New,
+			provideUserUsecase,
 			user.NewPurge,
 			user.NewArchive,
 			userregistrationuc.New,
@@ -115,12 +184,14 @@ func UsecaseModule() fx.Option {
 			rankinguc.New,
 			provideProductUsecase,
 			productuc.NewImageGC,
-			purchaseuc.New,
+			providePurchaseUsecase,
 			purchasestatusuc.New,
-			campaignuc.New,       // sample-api:line
-			provideCouponUsecase, // sample-api:line
+			provideCampaignUsecase, // sample-api:line
+			provideCouponUsecase,   // sample-api:line
 			cartuc.New,
 			provideInquiryUsecase, // sample-api:line
+			inquiryuc.NewRevocation,
+			withdrawaluc.New,
 			checkoutuc.New,
 			purchasesummaryuc.New,
 			dashboarduc.New,
@@ -130,27 +201,66 @@ func UsecaseModule() fx.Option {
 }
 
 // sample-api:begin
-// provideProductUsecase は、商品ユースケースを tx / マスタ Repository / object storage / authz /
-// アップロード上限（config 由来）/ 購入 Repository / 廃番の CommandService・QueryService とともに
-// 構築します。
-func provideProductUsecase(
-	txm txbd.Manager,
-	repo domainproduct.Repository,
-	categoryRepo domaincategory.Repository,
-	statusRepo domainstatus.Repository,
-	storage objectstoragebd.Storage,
-	authorizer authzbd.Authorizer,
-	clk clockbd.Clock,
-	cfg *config.ObjectStorageConfig,
-	purchaseRepo domainpurchase.Repository,
-	discontinueCmd productcommand.CommandService,
-	discontinueImpactQuery productquery.DiscontinueImpactQueryService,
-	tf observability.TracerFactory,
-) productuc.Usecase {
-	return productuc.New(
-		txm, repo, categoryRepo, statusRepo, storage, authorizer, clk, cfg.MaxUploadBytes(),
-		purchaseRepo, discontinueCmd, discontinueImpactQuery, tf,
-	)
+func provideProductUsecase(in productUsecaseIn) productuc.Usecase {
+	return productuc.New(productuc.Deps{
+		Txm:                    in.Txm,
+		Repo:                   in.Repo,
+		CategoryRepo:           in.CategoryRepo,
+		StatusRepo:             in.StatusRepo,
+		Storage:                in.Storage,
+		Authorizer:             in.Authorizer,
+		Clock:                  in.Clock,
+		MaxUploadBytes:         in.ObjectStorage.MaxUploadBytes(),
+		PurchaseRepo:           in.PurchaseRepo,
+		DiscontinueCmd:         in.DiscontinueCmd,
+		DiscontinueImpactQuery: in.DiscontinueImpactQuery,
+		Tracer:                 in.Tracer,
+	})
+}
+
+func providePurchaseUsecase(in purchaseUsecaseIn) purchaseuc.Usecase {
+	return purchaseuc.New(purchaseuc.Deps{
+		Txm:         in.Txm,
+		Repo:        in.Repo,
+		ProductRepo: in.ProductRepo,
+		CouponRepo:  in.CouponRepo,
+		UserLock:    in.UserLock,
+		DetailQS:    in.DetailQS,
+		FeedQS:      in.FeedQS,
+		Emit:        in.Emit,
+		Clock:       in.Clock,
+		Authorizer:  in.Authorizer,
+		Tracer:      in.Tracer,
+	})
+}
+
+func provideUserUsecase(in userUsecaseIn) user.Usecase {
+	return user.New(user.Deps{
+		Txm:            in.Txm,
+		Clock:          in.Clock,
+		Authorizer:     in.Authorizer,
+		UserRepo:       in.UserRepo,
+		UserLock:       in.UserLock,
+		PrefectureRepo: in.PrefectureRepo,
+		PurchaseRepo:   in.PurchaseRepo,
+		CouponRepo:     in.CouponRepo,
+		Identities:     in.Identities,
+		Emit:           in.Emit,
+		Tracer:         in.Tracer,
+	})
+}
+
+func provideCampaignUsecase(in campaignUsecaseIn) campaignuc.Usecase {
+	return campaignuc.New(campaignuc.Deps{
+		CampaignRepo: in.CampaignRepo,
+		CouponRepo:   in.CouponRepo,
+		ProductRepo:  in.ProductRepo,
+		CategoryRepo: in.CategoryRepo,
+		Clock:        in.Clock,
+		Txm:          in.Txm,
+		Authorizer:   in.Authorizer,
+		Tracer:       in.Tracer,
+	})
 }
 
 func provideCouponUsecase(in couponUsecaseIn) couponuc.Usecase {
@@ -173,6 +283,7 @@ func provideInquiryUsecase(in inquiryUsecaseIn) inquiryuc.Usecase {
 		Txm:        in.Txm,
 		Clock:      in.Clock,
 		Repo:       in.Repo,
+		UserRepo:   in.UserRepo,
 		Sequences:  in.Sequences,
 		Emit:       in.Emit,
 		Tickets:    in.Tickets,

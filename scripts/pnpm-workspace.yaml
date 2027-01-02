@@ -42,22 +42,20 @@ trustPolicyIgnoreAfter: 259200
 # ----- 依存の差し替え -----
 # pnpm は親子の直接辺しか指せないため、親ではなく「解決結果がこの版域に落ちたら」で書く。
 overrides:
-  # glob の除外判定不備（GHSA-c6wh-w8c3-cv3g）。修正版が 14 系のみのため、
-  # Spectral が使う CommonJS プラグインの依存辺だけを差し替える。
-  "@rollup/plugin-commonjs@22.0.2>glob": "14.0.6"
+  "@rollup/plugin-commonjs@22.0.2>glob": "15.0.14"
   # Windows でのコマンド注入（GHSA-w3gc-668g-rf8f）。orval と eslint が引く。
   "cross-spawn@<7.1.1": ">=7.1.1 <8"
   # size が 0 のとき custom generator が無限ループする（GHSA-2v37-7h3g-55p8）。postcss が引く。
   "nanoid@3": ">=3.3.18 <4"
   # 解析器を 1 実装へ揃える。複数版が同居すると Lint 結果が呼び出し経路で変わる。
-  js-yaml: 4.3.2
+  js-yaml: 4.3.3
   # spectral が引く巨大な spec 束を 1 版へ寄せ、重複展開を避ける。
   "@asyncapi/specs": 6.11.1
   # v1 系の DoS 修正版を下限にする。1.1.17 は中間配列の膨張（CVE-2026-69152）、1.1.18 は
   # parseCommaParts の無制限再帰（GHSA-6j4f-fj2g-mc7p）が残る。
   "brace-expansion@1": ">=1.1.19 <2"
   # parseCommaParts の無制限再帰による DoS（GHSA-6j4f-fj2g-mc7p）。minimatch が引く。
-  "brace-expansion@5": ">=5.0.10 <6"
+  "brace-expansion@5": ">=5.1.6 <6"
   # 複数行の link reference definition 1 つで描画が二乗時間になる DoS（GHSA-gfr2-rv44-r23c）。typedoc が引く。
   "markdown-it@<14.3.3": ">=14.3.3 <15"
   # 制約付きコレクションの検証で巨大な入力がメモリを使い切る（GHSA-mrhx-c7xc-m3w5）。@scalar/types が引く。
@@ -68,9 +66,8 @@ overrides:
   "css-what@8.0.0": ">=8.1.0 <9"
   # semver の DoS（GHSA-rfgr-cjwv-66j6）。@typescript-eslint/typescript-estree が引く。
   "semver@>=7.0.0 <7.8.6": ">=7.8.6 <8"
-  # キャッシュキーの衝突によるマッチ結果の変化（GHSA-3924-r96c-gp9w）。eslint と typedoc が引く。
-  "minimatch@10": ">=11.0.10 <12"
-  "minimatch@>=11.0.6 <11.0.10": ">=11.0.10 <12"
+  "minimatch@10": ">=11.0.26 <12"
+  "minimatch@>=11 <11.0.26": ">=11.0.26 <12"
   # _.unset / _.omit の prototype pollution（GHSA-f23m-r3pf-42rh）。@stoplight/spectral-cli が引く。
   "lodash@<4.18.1": ">=4.18.1 <5"
   # domain host の禁止文字の見逃しと相対参照の正規化不備による URI の取り違え（GHSA-w74x-v6f9-j3xg /

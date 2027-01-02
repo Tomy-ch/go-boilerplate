@@ -7,11 +7,10 @@ import (
 	"time"
 
 	"go-boilerplate/internal/apperror"
-	"go-boilerplate/internal/controller/ctxhelper"
 	"go-boilerplate/internal/controller/handler/testkit/testassert"
+	"go-boilerplate/internal/controller/handler/testkit/testauth"
 	"go-boilerplate/internal/controller/handler/v1/campaigns/detail/suspend/gen"
 	"go-boilerplate/internal/observability"
-	"go-boilerplate/internal/usecase/boundary/auth"
 	campaignuc "go-boilerplate/internal/usecase/campaign"
 	mock_campaignuc "go-boilerplate/internal/usecase/campaign/mock"
 	"go-boilerplate/internal/usecase/idempotency"
@@ -32,28 +31,13 @@ var (
 	testSuspendedAt     = time.Date(2026, time.October, 10, 0, 0, 0, 0, time.UTC)
 )
 
-// authnContext は、内部ユーザー ID を解決済みの認証コンテキストを返すテストヘルパーです。
-func authnContext(t *testing.T) context.Context {
-	t.Helper()
-	ctx := ctxhelper.WithAuthn(context.Background())
-	authn, err := auth.New("subject", "issuer", nil, nil)
-	require.NoError(t, err)
-
-	resolved, err := authn.WithUserID(uuidtestkit.NewTestFromSalt(t, "campaign_admin"))
-	require.NoError(t, err)
-	require.True(t, ctxhelper.SetAuthn(ctx, *resolved))
-
-	return ctx
-}
-
 func newServer(t *testing.T) (*server, *mock_campaignuc.MockUsecase) {
 	t.Helper()
 	uc := mock_campaignuc.NewMockUsecase(gomock.NewController(t))
 
 	return &server{
-		tracer: observability.NewMockControllerLayerTracer(t),
-		uc:     uc,
-		idem:   idempotency.Deps{},
+		uc:   uc,
+		idem: idempotency.Deps{},
 	}, uc
 }
 
@@ -96,9 +80,12 @@ func Test_server_PostCampaignsSuspend(t *testing.T) {
 				SuspendCampaign(gomock.Any(), gomock.Any(), id).
 				Return(newSuspendedView(t, id), nil)
 
-			got, err := s.PostCampaignsSuspend(authnContext(t), gen.PostCampaignsSuspendRequestObject{
-				CampaignId: id.ToPrimitive(),
-			})
+			got, err := s.PostCampaignsSuspend(
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "campaign_admin")),
+				gen.PostCampaignsSuspendRequestObject{
+					CampaignId: id.ToPrimitive(),
+				},
+			)
 
 			require.NoError(t, err)
 			res, ok := got.(gen.PostCampaignsSuspend200JSONResponse)
@@ -121,9 +108,12 @@ func Test_server_PostCampaignsSuspend(t *testing.T) {
 				SuspendCampaign(gomock.Any(), gomock.Any(), id).
 				Return(campaignuc.CampaignView{}, apperror.ErrConflict)
 
-			_, err := s.PostCampaignsSuspend(authnContext(t), gen.PostCampaignsSuspendRequestObject{
-				CampaignId: id.ToPrimitive(),
-			})
+			_, err := s.PostCampaignsSuspend(
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "campaign_admin")),
+				gen.PostCampaignsSuspendRequestObject{
+					CampaignId: id.ToPrimitive(),
+				},
+			)
 
 			require.ErrorIs(t, err, apperror.ErrConflict)
 		})
@@ -137,9 +127,12 @@ func Test_server_PostCampaignsSuspend(t *testing.T) {
 				SuspendCampaign(gomock.Any(), gomock.Any(), id).
 				Return(campaignuc.CampaignView{}, apperror.ErrNotFound)
 
-			_, err := s.PostCampaignsSuspend(authnContext(t), gen.PostCampaignsSuspendRequestObject{
-				CampaignId: id.ToPrimitive(),
-			})
+			_, err := s.PostCampaignsSuspend(
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "campaign_admin")),
+				gen.PostCampaignsSuspendRequestObject{
+					CampaignId: id.ToPrimitive(),
+				},
+			)
 
 			require.ErrorIs(t, err, apperror.ErrNotFound)
 		})
@@ -164,9 +157,25 @@ func Test_toCampaignResponse(t *testing.T) {
 			assert.Equal(t, "WELCOME-2026", got.Code)
 			assert.Equal(t, gen.Rate, got.Discount.Kind)
 			assert.Equal(t, gen.All, got.Scope.Kind)
+			assert.Nil(t, got.Scope.TargetId)
 			assert.Equal(t, int32(42), got.IssuedCount)
 			require.NotNil(t, got.SuspendedAt)
 			assert.Equal(t, testSuspendedAt, *got.SuspendedAt)
+		})
+
+		t.Run("適用範囲の対象があれば対象IDも写す", func(t *testing.T) {
+			t.Parallel()
+
+			targetID := uuidtestkit.NewTestFromSalt(t, "suspend_scope_target")
+			view := newSuspendedView(t, uuidtestkit.NewTestFromSalt(t, "campaign"))
+			view.ScopeKind = "category"
+			view.ScopeTargetID = &targetID
+
+			got, err := toCampaignResponse(view)
+
+			require.NoError(t, err)
+			require.NotNil(t, got.Scope.TargetId)
+			assert.Equal(t, targetID.ToPrimitive(), *got.Scope.TargetId)
 		})
 	})
 }
@@ -182,29 +191,4 @@ func TestBindHandler(t *testing.T) {
 
 	testassert.AssertEchoRouterPath(t, "/v1/campaigns/:campaignId/suspend", e.Router().Routes())
 	testassert.AssertEchoRouterMethods(t, []string{http.MethodPost}, e.Router().Routes())
-}
-
-func Test_toPrimitivePtr(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("nil はそのまま nil を返す", func(t *testing.T) {
-			t.Parallel()
-
-			assert.Nil(t, toPrimitivePtr(nil))
-		})
-
-		t.Run("値を持つ場合は OpenAPI 生成型の UUID へ写す", func(t *testing.T) {
-			t.Parallel()
-
-			id := uuidtestkit.NewTestFromSalt(t, "suspend_to_primitive_ptr")
-
-			got := toPrimitivePtr(&id)
-
-			require.NotNil(t, got)
-			assert.Equal(t, id.ToPrimitive(), *got)
-		})
-	})
 }

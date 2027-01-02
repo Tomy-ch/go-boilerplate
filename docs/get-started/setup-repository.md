@@ -71,9 +71,11 @@ Removing it later costs the same as removing it now, so adopting the standard co
 Start the application locally and confirm it works without issues.
 
 ```sh
+make vendor-sync
+make infra-up
+make db-init
 make serve
 make tools
-make db-init
 ```
 
 <!-- boilerplate-only:begin -->
@@ -159,7 +161,6 @@ make setup-replace-app-metadata APP_NAME=$APP_NAME OPENAPI_TITLE="$OPENAPI_TITLE
 make setup-replace-license-copyright COPYRIGHT_HOLDER="$COPYRIGHT_HOLDER" COPYRIGHT_YEAR=$COPYRIGHT_YEAR
 make setup-replace-codeowners OWNERS="$CODE_OWNERS"
 make gen-api
-make gen-sqlc
 make tidy-lib
 
 # Verify the replacements landed, then remove the localization tooling.
@@ -169,11 +170,11 @@ make setup-verify
 ```
 
 `setup-verify` checks that every file `replace-module` claims to cover is free of the
-boilerplate name, and that LICENSE, CODEOWNERS, README and the OpenAPI spec carry the values you
-passed. Only once it passes does it delete `scripts/setup/replace-*` and itself — re-applying
-them to an already-localized repository is wrong, since `replace-codeowners` rewrites *every*
-rule's owner to a single value. `scripts/setup/lib` goes with the last setup tool
-that uses it.
+boilerplate name, and that LICENSE, CODEOWNERS, README, the OpenAPI spec, the env files and the
+Copilot instructions carry the values you passed. Only once it passes does it delete
+`scripts/setup/replace-*` and itself — re-applying them to an already-localized repository is
+wrong, since `replace-codeowners` rewrites *every* rule's owner to a single value.
+`scripts/setup/lib` goes with the last setup tool that uses it.
 
 Then install Graphify, unless you declined the AI-assist layer in Phase 3:
 
@@ -225,7 +226,7 @@ Phase 5 already set `AUTH_AUDIENCE` in `env/.env` and `env/.env.dast` to match t
 
 A few subsystems **clamp** out-of-range values to safe defaults instead of failing startup — a resilience choice so a misconfigured process still runs. A clamp only triggers when you explicitly set `0` / a negative / an invalid value (the shipped env vars carry sane `envDefault`s), but because the correction is applied silently at runtime, review these when you tune the corresponding `WORKER_*` / `OUTBOX_*` / `SECURE_COOKIE_*` values:
 
-- **Worker engine** (`WORKER_*`) — `Settings.normalize()`; see [internal/controller/worker/README.md](../../internal/controller/worker/README.md) (Config clamping).
+- **Worker engine** (`WORKER_*`) — `Settings.normalize()`; see [internal/controller/worker/README.md](../../internal/controller/worker/README.md) (Config clamping). `WORKER_DRAIN_TIMEOUT` is not clamped: `0` or a negative value fails startup.
 - **Outbox relay** (`OUTBOX_*`) — `provideRelaySettings`; see [internal/controller/outbox/README.md](../../internal/controller/outbox/README.md) (Settings → Clamping).
 - **Secure cookie** (`SECURE_COOKIE_SAME_SITE`) — `normalizeSameSite` clamps any non-`Lax`/`Strict`/`None` value to "do not override"; see [internal/controller/httpstack/cookie/README.md](../../internal/controller/httpstack/cookie/README.md).
 
@@ -237,19 +238,27 @@ After completing the above steps, initialize the repository after the first push
 checks to an existing repository, confirm that each declared context has reported successfully on
 a pull request; otherwise GitHub can block merges while waiting for a context it has never seen.
 
+Confirm also that `ci-gate` waits for the other checks: on that pull request, its summary must list
+them. The template ships a gate that passes without reading any result, and `make setup-verify`
+turns it into one that waits. If `.github/workflows/ci-gate.yaml` still contains `READ_RESULTS`,
+that step has not run, and the required check would protect nothing.
+
 ### Register the auto-PR app before you require any status check
 
 [`auto-generate-docs.yaml`](../../.github/workflows/auto-generate-docs.yaml) opens a pull request of its
 own. [`pinned-dependency-updates.yaml`](../../.github/workflows/pinned-dependency-updates.yaml) does
-too, but through a separate app that this step does not cover. GitHub does not start a workflow run
-for an event a workflow raised with its own `GITHUB_TOKEN`, which is what stops a workflow from
-triggering itself. A pull request opened with that token therefore reports no check at
-all, and a required context that never reports is the case the warning above describes: the merge
-waits with nothing to wait for, and re-running fixes nothing. An app token is a separate identity, so
-the events it raises are ordinary ones.
+too, but through a separate app that this step does not cover. When a workflow opens or updates a
+pull request with its own `GITHUB_TOKEN`, GitHub creates the workflow runs but
+[holds them until someone with write access approves them](https://docs.github.com/en/actions/concepts/security/github_token).
+Until then the required checks do not report and the merge waits. An app token is a separate
+identity, so the runs start on their own.
 
-Skip this whole step if you require no status checks. Otherwise do it **before** `make setup-repo`
-applies the ruleset, so the first auto-PR is mergeable rather than the first one to get stuck.
+On GitHub Enterprise Server, check that page for your version: where it does not list `pull_request`
+as an exception, no run is created, and the app is the way to get checks on these pull requests.
+
+Skip this whole step if you require no status checks, or if approving each update by hand is
+acceptable. Otherwise do it **before** `make setup-repo` applies the ruleset, so the first auto-PR
+needs no approval.
 
 #### Create the app (by hand)
 
@@ -294,11 +303,12 @@ in a directory nothing protects.
 gh secret list   # AUTO_PR_APP_ID / AUTO_PR_APP_PRIVATE_KEY are listed
 ```
 
-Nothing breaks while the app is missing. The workflow warns and falls back to `GITHUB_TOKEN`, so the
-pull request still opens — it just carries no checks, which means it cannot be merged while any check
-is required. A pull request already opened that way cannot be rescued by registering the app
-afterwards: an event is raised for a head commit, and none was. Close it and let the workflow open a
-fresh one.
+Nothing breaks while the app is missing. The workflow warns and falls back to `GITHUB_TOKEN`. The
+fallback needs **Settings → Actions → General → Allow GitHub Actions to create and approve pull
+requests**, which is off by default in a new personal repository. With it on, the pull request still
+opens, and its checks wait for approval. To run them, review the changes, then select **Approve workflows to
+run** in the merge box of the pull request. Each later update by the workflow needs approval again.
+Registering the app does not start runs that are already waiting: approve those once.
 
 ### Decide whether documents may be sent to the model provider
 
@@ -462,7 +472,7 @@ The immutable, supersede-by-new-ADR model (do not edit; add a superseding ADR) a
 
 ## Phase 14: Decide the dependency-license policy
 
-The dependency-license scan (`make trivy-license`, and the `trivy-license` job in [.github/workflows/trivy-fs.yaml](../../.github/workflows/trivy-fs.yaml)) is **report-only, permanently**. It enumerates every dependency's license into the job summary and a PR comment, and never fails the build.
+The dependency-license scan (`make trivy-license`, and the license scan in the `trivy-fs` job of [.github/workflows/trivy-fs.yaml](../../.github/workflows/trivy-fs.yaml)) is **report-only, permanently**. It stores every dependency's license in the `trivy-license` artifact and lists the ones that need review in the job summary and a PR comment. No license it finds fails the build.
 
 That is a deliberate non-choice, not an unfinished gate. Which licenses are acceptable is a legal question owned by the organization adopting this template: copyleft that is disqualifying for a distributed binary can be entirely acceptable for a service whose binary never leaves your infrastructure, and the answer varies by company, product, and distribution model. Picking a threshold here would bake one company's legal posture into every project built on it, so the template ships the inventory and leaves the judgement to the adopter.
 
@@ -470,8 +480,8 @@ If your organization has (or needs) a prohibited-license policy, gate it yoursel
 
 1. Decide the acceptable set in terms of Trivy's own classification (`notice` / `unencumbered` / `permissive` / `reciprocal` / `restricted` / `forbidden` / `unknown`), and decide whether shipped artifacts and build-only tooling get the same bar. They may not: the classifications outside `notice` / `unencumbered` in this repository come from `docker/tools/`, which is build-only and never shipped.
 2. Treat Trivy's classification as a starting point, not an authority. `BlueOak-1.0.0` lands in `unknown` even though it is OSI-approved and permissive, so decide such cases explicitly instead of letting the bucket decide for you.
-3. Add the threshold to `trivy-license-ci` in [.makefiles/security/trivy.mk](../../.makefiles/security/trivy.mk) and a failing step to the `trivy-license` job, recording per-package exceptions in [.trivyignore.yaml](../../.trivyignore.yaml).
-4. Update the trigger matrix in [.github/workflows/README.md](../../.github/workflows/README.md) and the license row of [ADR-0093 (multi-layer-security-scanning)](../adr/0093-multi-layer-security-scanning.md), which both currently state that no policy exists.
+3. Add the threshold to `trivy-license-ci` in [.makefiles/security/trivy.mk](../../.makefiles/security/trivy.mk) and have the license verdict of the `trivy-fs` job (its `trivy-license` output and its last step) fail when the threshold is exceeded, recording per-package exceptions in [.trivyignore.yaml](../../.trivyignore.yaml).
+4. Update the trigger matrix in [.github/workflows/README.md](../../.github/workflows/README.md) and the license row of [ADR-0097 (multi-layer-security-scanning)](../adr/0097-multi-layer-security-scanning.md), which both currently state that no policy exists.
 
 ## Phase 15: Remove Sample APIs
 
@@ -481,7 +491,7 @@ If you use AI-driven development, keeping sample APIs helps AI understand code s
 
 ### Removal Procedure
 
-Use the automated command. It deletes the sample API (`user` / `product` / `order`) declared in `scripts/setup/remove-sample-api/manifest.go` — named rather than linked, because the removal takes that file with it and a link would break the moment the procedure succeeds — strips the `sample-api` marker blocks from the shared files (4 DI modules + `openapi.yaml`), and then regenerates / formats / lints.
+Use the automated command. It deletes the samples registered in `scripts/setup/remove-sample-api/manifest.go` — named rather than linked, because the removal takes that file with it and a link would break the moment the procedure succeeds — strips the `sample-api` marker blocks from the shared files (4 DI modules + `openapi.yaml`), and then regenerates / formats / lints.
 
 > **The DB container must be running** before you run this — the command rebuilds DBs and dumps a schema with `pg_dump`, so it fails while the DB is stopped.
 >
@@ -489,7 +499,7 @@ Use the automated command. It deletes the sample API (`user` / `product` / `orde
 
 ```bash
 # 0. Start the DB container
-docker compose up -d database
+make infra-start
 
 # Preview what will be removed (no changes are made)
 DRY_RUN=1 make setup-remove-sample-api
@@ -501,9 +511,9 @@ make setup-remove-sample-api
 
 Notes:
 
-- The core tables `idempotency_keys` (migration `000001`) and `outbox` (migrations `000002` and `000020`) are **kept**; every other migration goes with the sample it belongs to, `prefecture` included.
-- `gen-query` builds a DB used only for generation from the remaining migrations and dumps that one, so the removed tables do not come back in `models.gen.go`.
-- Shared generated files (`*.gen.go`, `openapi.gen.yaml`, etc.) are refreshed by regeneration. The Pages build generates the DB report and portal from its own checkout. The code graph (`graphify-out/**`) is not refreshed by sample removal.
+- The migrations of the core tables, `idempotency_keys`, `outbox` and `realtime_stream_sequences`, are **kept**; every other migration goes with the sample it belongs to, `prefecture` included. The kept ones are renumbered from `000001` without gaps, because `migration-check` rejects a gap. A database that already ran the old numbers has to be rebuilt; the command rebuilds the local and test ones.
+- `gen-query` builds a DB used only for generation from the remaining migrations and reads that one, so the removed tables do not come back in the models and the DAO (`internal/infrastructure/rdb/dao/gen/`) or in the schema page (`docs/db-schema/index.html`).
+- Shared generated files (`*.gen.go`, `openapi.gen.yaml`, etc.) are refreshed by regeneration. The Pages build generates the published DB report and portal from its own checkout. The code graph (`graphify-out/**`) is not refreshed by sample removal.
 - The sample spans several full-stack domains, each declared as its own block in `manifest.go`. When you extend one, append its new paths to the matching block, and wrap any sample lines interleaved in a shared file with `// sample-api:begin` … `// sample-api:end` (or a trailing `// sample-api:line`; `%%` inside a mermaid fence, `<!-- -->` in Markdown prose). They are then covered by the same command automatically.
 
 ### Rules keep their examples only until you remove the sample
@@ -528,33 +538,6 @@ comments exist so that decision is made once, by you, with the original intent s
 The business vocabulary has its own home. The term table in
 [`docs/spec/glossary.md`](../spec/glossary.md) is emptied by the same removal, and the rules for
 filling it back in stay on the page.
-
-<details>
-<summary>Manual procedure (reference — no longer required)</summary>
-
-1. Remove sample API definitions from [openapi.yaml](../../openapi/openapi.yaml)
-    - Remove Path definitions under `サンプルAPI用のパス` and delete the referenced YAML files.
-    - Remove Parameter definitions under `サンプルAPI用のパラメーター定義` and delete the referenced YAML files.
-    - Remove Schema definitions under `サンプルAPI用の型定義` and recursively delete the referenced YAML files.
-2. Remove sample API Controller and Usecase
-    1. Run `make gen-api` to regenerate code and remove sample API Controller code.
-    2. Delete Usecase files referenced by the sample API and their test files.
-        - Also delete mock files.
-    3. If there are files causing errors in [internal/integration](../../internal/integration/), delete those files as well.
-    4. Delete handler files and test files affected by the absence of generated sample API code.
-    5. If reference errors occur in the Infra layer (QueryService or CommandService interface errors), remove files used by the sample API and their test code from those interfaces.
-3. Remove sample API Infra code
-    1. Run `make db-test-migrate-down` and `make db-local-migrate-down` to reset the DB to a clean state.
-    2. Delete execution SQL in `dml`.
-        - Delete directories under [database/dml/repository](../../database/dml/repository).
-        - Delete directories under [database/dml/query_service](../../database/dml/query_service).
-        - Delete directories under [database/dml/command_service](../../database/dml/command_service).
-    3. Run `make gen-query` to regenerate SQLC code and remove sample SQLC code.
-    4. Remove sample Infra code and its test code that now cause errors.
-4. Remove sample API domain code
-    - Delete code used by the sample API and its test code under [internal/domain/](../../internal/domain/). Since directories under this path contain only sample domain code, you may delete entire directories.
-
-</details>
 
 ## Phase 16: Decide your own ADR regime
 
@@ -620,8 +603,7 @@ needs the real authenticator against a mocked provider.
 ## Phase 18: Decide whether to keep the credential-bearing scanners
 
 Two scanners here need something this repository cannot supply on its own. One wants a token for
-a vendor's service — [`sonarqube.yaml`](../../.github/workflows/sonarqube.yaml) —
-and [`code-ql.yaml`](../../.github/workflows/code-ql.yaml) needs GitHub Advanced Security, which is
+a vendor's service — `sonarqube.yaml` — and `code-ql.yaml` needs GitHub Advanced Security, which is
 free for a public repository and billed for a private one. Both are free here because this
 repository is public. Yours may be neither public nor willing to pay.
 
@@ -664,6 +646,10 @@ edit would make every revert but the last one conflict — so a restored scanner
 documented. And a lockfile entry shared between scanners is deleted by whichever commit removed its
 last user, so a revert can leave `make pin-actions-check` red on an unregistered reference;
 `make pin-actions-resolve` puts it back and the check names the entry.
+
+To remove a restored scanner again, `git revert` that revert. Do not count on the `make` target for
+this: the script and its target went with the CodeQL commit, so they are absent when only SonarQube
+Cloud was restored.
 
 Removing the workflows does not remove the secret. Delete `SONAR_TOKEN` from the repository
 settings yourself — a token nothing uses is still a token someone can steal.

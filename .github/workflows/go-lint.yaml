@@ -14,6 +14,9 @@ on:
       - '.golangci-min.yaml'
       - 'makefile'
       - '.makefiles/go/golangci-lint.mk'
+      - '.makefiles/go/dao-typecheck.mk'
+      - 'database/gen/schema.gen.sql'
+      - '**/fixed_sql.yaml'
       - '.makefiles/load.mk'
       - 'mise.toml'
       - 'mise.tool.toml'
@@ -29,8 +32,8 @@ concurrency:
 jobs:
   go-lint:
     runs-on: ubuntu-latest
-    # The only cutoff for this job: golangci-lint itself runs with its timeout disabled.
-    # Measured setup ~2-4m + lint ~2.5m, so 30m leaves room for the repository to grow.
+    # The only cutoff for this job: golangci-lint itself runs with its timeout disabled. The value:
+    # README.md § Job Cut-off.
     timeout-minutes: 30
     permissions:
       contents: read
@@ -66,7 +69,6 @@ jobs:
             dl.google.com
             go.dev
             golang.org
-            downloads.sqlc.dev
             nodejs.org
             registry.npmjs.org
             get.pnpm.io
@@ -79,9 +81,12 @@ jobs:
             api.npmjs.org
             api.osv.dev
             npm.jsr.io
+            endevco.github.io
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_COMMITTER_EMAIL: ci@example.invalid
         with:
           persist-credentials: false
 
@@ -148,12 +153,18 @@ jobs:
           EXIT_CODE: ${{ steps.golangci.outputs.exit_code }}
         run: |
           code="${EXIT_CODE-}"
-          # Empty means the run never reached its own exit: the job was cut off.
+          # Empty means the run never reached its own exit: the job was cut off, or a step before
+          # it failed outright.
           if [ -z "$code" ]; then
-            echo "golangci-lint did not finish; the job was cut off (see timeout-minutes)"
+            echo "golangci-lint produced no exit code: the job was cut off (see timeout-minutes) or an earlier step failed; see the steps above"
             exit 1
           fi
           if [ "$code" != "0" ]; then
             echo "golangci-lint failed with exit code $code"
             exit 1
           fi
+
+      # After the lint result is posted, so that a failure here does not hide it.
+      - name: Verify how the DAO is used
+        if: ${{ !cancelled() }}
+        run: make go-dao-typecheck-ci

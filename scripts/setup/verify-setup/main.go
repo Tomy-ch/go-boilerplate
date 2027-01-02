@@ -12,10 +12,12 @@ import (
 	"strings"
 
 	"go-boilerplate/pkg/xerrors"
+	"go-boilerplate/scripts/setup/lib/appmetadata"
 	"go-boilerplate/scripts/setup/lib/cliargs"
 	"go-boilerplate/scripts/setup/lib/files"
 	"go-boilerplate/scripts/setup/lib/markerbaseline"
 	"go-boilerplate/scripts/setup/lib/markers"
+	"go-boilerplate/scripts/setup/lib/textline"
 	"go-boilerplate/scripts/setup/lib/workflowdecl"
 	"go-boilerplate/scripts/setup/replace-module/moduletarget"
 )
@@ -26,6 +28,8 @@ const (
 	selfDir            = "verify-setup"
 	localizationMarker = "setup-localize"
 	unreadable         = " を読めません"
+	gateFile           = ".github/workflows/ci-gate.yaml"
+	gateSwitch         = "READ_RESULTS"
 )
 
 var (
@@ -41,6 +45,8 @@ var (
 	// 道具を呼ぶ make ターゲットと CI の段、その説明、道具の実行ファイルの無視を持つファイル。
 	declarationFiles = []string{
 		".github/workflows/sample-removal-check.yaml",
+		gateFile,
+		".github/workflows/md-lint.yaml",
 		".makefiles/github/operation/setup-repository.mk",
 		".makefiles/setup/tools.mk",
 		".makefiles/README.md",
@@ -56,6 +62,7 @@ var (
 
 	errIncomplete = xerrors.New("初期化の検証に失敗しました")
 	errNoEnv      = xerrors.New("環境変数が必要です")
+	errGateSwitch = xerrors.New("検査の結果を読まない設定が、印の無い行に残っています")
 )
 
 func main() {
@@ -86,16 +93,32 @@ func newTool(getenv func(name string) string) cliargs.Tool {
 }
 
 func expectedIdentity(getenv func(name string) string) (identity, error) {
-	want := identity{
-		module:     getenv("MODULE"),
-		repository: getenv("REPOSITORY"),
-		holder:     getenv("COPYRIGHT_HOLDER"),
-		year:       getenv("COPYRIGHT_YEAR"),
-		owners:     getenv("CODE_OWNERS"),
+	var missing []string
+
+	lookup := func(name string) string {
+		value := getenv(name)
+		if value == "" {
+			missing = append(missing, name)
+		}
+
+		return value
 	}
 
-	if slices.Contains([]string{want.module, want.repository, want.holder, want.year, want.owners}, "") {
-		return identity{}, xerrors.Wrap(errNoEnv, "MODULE、REPOSITORY、COPYRIGHT_HOLDER、COPYRIGHT_YEAR、CODE_OWNERS")
+	want := identity{
+		module:     lookup("MODULE"),
+		repository: lookup("REPOSITORY"),
+		metadata: appmetadata.Values{
+			AppName:      lookup("APP_NAME"),
+			OpenAPITitle: lookup("OPENAPI_TITLE"),
+			CopilotTitle: lookup("COPILOT_TITLE"),
+		},
+		holder: lookup("COPYRIGHT_HOLDER"),
+		year:   lookup("COPYRIGHT_YEAR"),
+		owners: lookup("CODE_OWNERS"),
+	}
+
+	if len(missing) > 0 {
+		return identity{}, xerrors.Wrap(errNoEnv, strings.Join(missing, "、"))
 	}
 
 	return want, nil
@@ -103,6 +126,11 @@ func expectedIdentity(getenv func(name string) string) (identity, error) {
 
 func verify(root string, want identity, dryRun bool) (string, error) {
 	got, err := readTree(root)
+	if err != nil {
+		return "", err
+	}
+
+	got.metadata, err = readMetadata(root, want.metadata)
 	if err != nil {
 		return "", err
 	}
@@ -153,6 +181,27 @@ func readTree(root string) (tree, error) {
 	}
 
 	return got, nil
+}
+
+func readMetadata(root string, want appmetadata.Values) ([]metadataLine, error) {
+	fields, err := appmetadata.Fields(root, want)
+	if err != nil {
+		return nil, err
+	}
+
+	lines := make([]metadataLine, 0, len(fields))
+
+	for _, field := range fields {
+		content, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(field.File))) //nolint:gosec // 走査ルート配下のファイル
+		if err != nil && !xerrors.Is(err, fs.ErrNotExist) {
+			return nil, xerrors.Wrap(err, field.File+unreadable)
+		}
+
+		got, found := textline.First(string(content), field.Line.Prefix)
+		lines = append(lines, metadataLine{field: field, got: got, found: found})
+	}
+
+	return lines, nil
 }
 
 // retire は、宣言の行を落としてから道具を消す。make は起動のときに全部の makefile を読み込むので、
@@ -206,6 +255,10 @@ func checkRetirable(root string) (bool, error) {
 		return false, err
 	}
 
+	if err := checkGate(root); err != nil {
+		return false, err
+	}
+
 	if _, err := workflowdecl.Drop(root, workflows, true); err != nil {
 		return false, err
 	}
@@ -228,6 +281,30 @@ func checkRetirable(root string) (bool, error) {
 	_, err = markerbaseline.Scan(root)
 
 	return err == nil, err
+}
+
+// checkGate は、印を外した後の ci-gate に切り替えの行が残っていないことを確かめる。
+// 印だけが消えて切り替えの行が残ると、何も読まずに成功する検査を必須にしてしまう。
+func checkGate(root string) error {
+	content, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(gateFile))) //nolint:gosec // 走査ルート配下の固定パス
+	if xerrors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+
+	if err != nil {
+		return xerrors.Wrap(err, gateFile+unreadable)
+	}
+
+	result, err := markers.Strip(string(content), localizationMarker)
+	if err != nil {
+		return err
+	}
+
+	if strings.Contains(result.Content, gateSwitch) {
+		return xerrors.Wrap(errGateSwitch, gateFile)
+	}
+
+	return nil
 }
 
 func stripDeclarations(root string, report *strings.Builder, dryRun bool) error {

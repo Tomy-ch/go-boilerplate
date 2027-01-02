@@ -23,7 +23,7 @@ feature を「今いる地点」— ラフなアイデアでも、書き上げ�
 | モード | トリガ | 上流フェーズ (Phase 1–4) | コア (Phase 5–7) |
 | --- | --- | --- | --- |
 | **A. idea-first** | アイデア / 要件から開始。domain spec または usecase spec がそれぞれのツリーに無い | **実行** — 明確化 → 探索 → 設計 → 入力ドラフト | 実行 |
-| **B. specs-ready** | `docs/spec/domain/<domainPkg>.md` + `docs/spec/usecase/<usecasePkg>.md` + OpenAPI gen + sqlc gen が既に存在 | **スキップ**（fast path） | 実行 |
+| **B. specs-ready** | `docs/spec/domain/<domainPkg>.md` + `docs/spec/usecase/<usecasePkg>.md` + OpenAPI gen + 生成した DAO が既に存在 | **スキップ**（fast path） | 実行 |
 
 有効な入力を既に持つユーザーに上流フェーズを強制しない — 検出してスキップする。逆に、spec がまだ無いのに `verify-spec` へ直行してはいけない — そこが上流フェーズの埋める穴。
 
@@ -32,14 +32,14 @@ feature を「今いる地点」— ラフなアイデアでも、書き上げ�
 **読み込み（常時）**:
 
 - `docs/spec/domain/<domainPkg>.md` + `docs/spec/usecase/<usecasePkg>.md`（child skill 経由、lean A: 2 spec のみ）。
-- OpenAPI gen + sqlc gen + domain Repository IF — controller / infra の導出元（spec なし）。
+- OpenAPI gen + 生成した DAO + domain Repository IF — controller / infra の導出元（spec なし）。
 - `.claude/scaffold-spec/lifecycle.md` — canonical workflow / scaffold execution order。
 - layer `README.md` + `docs/` を実行時に参照（上流フェーズは既存パターンの真の出所として読む。drift する設計ルールをハードコードしない）。
 
 **書き込み**:
 
 - **モード B**: 直接はなし。全書き込みは child skill 内、各自のスコープ内で発生。
-- **モード A（上流フェーズ、Phase 4 のみ）**: ユーザーレビュー用の*ドラフト*入力アーティファクト — `openapi/**`（OpenAPI YAML）、`database/migrations/**`（新規ファイルのみ）+ `database/dml/**`（SQL）、`docs/spec/domain/<domainPkg>.md` + `docs/spec/usecase/<usecasePkg>.md`（`new-spec` 経由 → 記入）。いずれも `CLAUDE.md` の AI 修正スコープ内。上流フェーズは Go ソースを書かない — それはコアの child skill の担当。
+- **モード A（上流フェーズ、Phase 4 のみ）**: ユーザーレビュー用の*ドラフト*入力アーティファクト — `openapi/**`（OpenAPI YAML）、`database/migrations/**`（新規ファイルのみ）、`docs/spec/domain/<domainPkg>.md` + `docs/spec/usecase/<usecasePkg>.md`（`new-spec` 経由 → 記入）。いずれも `CLAUDE.md` の AI 修正スコープ内。上流フェーズは Go ソースを書かない — それはコアの child skill の担当。
 
 ## コア（Phase 5+）の前提条件
 
@@ -50,13 +50,13 @@ feature を「今いる地点」— ラフなアイデアでも、書き上げ�
 | 1 | domain spec と usecase spec がそれぞれのツリーに存在（lean A: 2 spec のみ） | verify-spec |
 | 2 | spec format 有効 + cross-spec 参照整合 + 命名規約充足 | verify-spec |
 | 3 | OpenAPI YAML 書き込み済み + `make gen-api` で `internal/controller/handler/<path>/gen/` 生成済み | scaffold-controller 前提 |
-| 4 | `database/dml/...` 配下に SQL 書き込み済み + `make gen-query` で sqlc gen 生成済み | scaffold-infra-db 前提 |
-| 5 | DB 起動中 + migrate + seed 済み（DB スキーマが新 SQL と一致） | 手動: `make serve` → `make db-init` |
+| 4 | migration 書き込み済み + `make gen-query` でその表の DAO 生成済み | scaffold-infra-db 前提 |
+| 5 | 共有インフラが起動中で、worktree では DB スロットを持っている | 手動: `make infra-start`。スロットの無い worktree では、続けて `make slot-acquire` |
 | 6 | usecase spec が依存する boundary interface が `internal/usecase/boundary/` 配下に存在 | scaffold-usecase 前提 |
 
 コア開始時に前提未充足なら、該当 child skill が surface し本 skill が chain 中断。
 
-> **環境に関する注記（前提 3〜5）:** `make gen-query` は `pg_dump` で稼働中の DB スキーマをダンプするため、**DB が起動している必要がある**（未起動だと `make gen-query` / `make go-test` が `could not translate host name "database"` で失敗する）。環境は**生 `docker compose` ではなく専用 make ターゲット**で起動すること: `make serve`（development プロファイル、`database` サービス含む）→ **`make db-init`**（local/test 両 DB を migrate **かつ seed**。テストは seed 前提のため、`db-*-migrate-up` 単体では不十分）→ その後に `make gen-query` / `make gen-api`。
+> **環境に関する注記（前提 4〜5）:** `make gen-query` は、local も test も読まない。このブランチの migration から使い捨てのデータベースを作り直し、そこから生成する。要るのは、共有の PostgreSQL が動いていることと、worktree では DB スロットを持っていることだけ。準備は**生 `docker compose` ではなく専用 make ターゲット**で行う: `make infra-start`。スロットの無い worktree では、続けて `make slot-acquire`。`make db-init` は生成の前提では**ない**。DB を使うテストとランタイム確認には、migrate と seed の済んだデータベースが要る。準備のしかたは Phase 7 に書いてある。
 >
 > **ツールチェーンに関する注記（手元でターゲットを走らせる場合）:** `make go-fix` や `make go-lint` が**ツールのバージョン不整合**（例: `golangci-lint` の "you are using a configuration file for golangci-lint v2 with golangci-lint v1"）で失敗した場合は回避策を取らず、`make install-tools` でローカルのツールを `mise.toml` 固定バージョンに揃えてから再実行する（`mise.toml` 自体を変更した場合は先に `make sync-versions`）。`PATH` の手動書き換えやバージョン指定バイナリの直叩きで代替しないこと。
 
@@ -103,7 +103,7 @@ feature を「今いる地点」— ラフなアイデアでも、書き上げ�
 
 - 「`<feature>` に最も近い endpoint を特定し controller→usecase→domain→infra の全フローをトレース。重要 5〜10 ファイルを返す。」
 - 「`<feature>` に関わる domain + usecase 規約（entity/VO/Repository IF 形、boundary interface、DTO マッピング）を把握。重要ファイルを返す。」
-- 「`<feature>` のような endpoint が触る OpenAPI + sqlc + DI 配線（spec 配置、migration/dml 配置、`internal/di/module/*`）を特定。重要ファイルを返す。」
+- 「`<feature>` のような endpoint が触る OpenAPI + DAO + DI 配線（spec 配置、migration 配置、`internal/di/module/*`）を特定。重要ファイルを返す。」
 
 エージェント返却後、surface された**重要ファイルを実際に読み**一次情報を作る。設計前に、見つかったパターンを `file:line` 参照付きで簡潔にまとめて提示。
 
@@ -114,8 +114,8 @@ feature を「今いる地点」— ラフなアイデアでも、書き上げ�
 **`Plan`** エージェント（1〜3 観点。例: 最小変更 / クリーン境界 / 実利バランス）で候補案を出す。**全案を固定アーキテクチャに拘束する** — 設計空間はレールの*内側*であり、外側は不可:
 
 - オニオン層: `controller → usecase → domain`; infrastructure が domain interface を実装; 層迂回なし（depguard で強制）。
-- lean A 憲法: spec 駆動は domain 層と usecase 層のみ; controller は OpenAPI gen、infra は sqlc gen から導出。
-- HTTP 契約は OpenAPI-first; クエリは sqlc; 新フレームワーク・新アーキパターンなし（`CLAUDE.md` 準拠）。
+- lean A 憲法: spec 駆動は domain 層と usecase 層のみ; controller は OpenAPI gen から、infra は問い合わせが決まる範囲で生成した DAO から導出。
+- HTTP 契約は OpenAPI-first; クエリは生成した DAO; 新フレームワーク・新アーキパターンなし（`CLAUDE.md` 準拠）。
 
 したがって各案は*リポジトリ内で合法な*軸で差が出る — 計算値の置き場（domain メソッド vs VO）、読みパスの repository vs query-service、同期 write vs outbox、ページング方式、不変条件の強制方法など — フレームワークレベルの選択ではない。各案の trade-off と推奨を提示し、**`AskUserQuestion` でどの案を採るか**尋ねる。
 
@@ -126,11 +126,11 @@ feature を「今いる地点」— ラフなアイデアでも、書き上げ�
 選択した案に沿って:
 
 1. `new-spec` を連鎖して domain + usecase の spec テンプレートを起こし、設計内容を**記入する**（entity/不変条件/behavior/VO/Repository メソッド; usecase interface/DTO/依存/workflow）。`new-spec` は identity レベルのテンプレートしか作らない — 設計内容は Phase 1–3 由来。
-2. **OpenAPI YAML** を `openapi/**`（OpenAPI-first）、**SQL** を `database/dml/**` + **新規** migration を `database/migrations/**`（新規ファイルのみ — 既存 migration は編集しない）にドラフト。
+2. **OpenAPI YAML** を `openapi/**`（OpenAPI-first）、**新規** migration を `database/migrations/**`（新規ファイルのみ — 既存 migration は編集しない）にドラフト。
 3. **ドラフトをユーザーレビューに出す**（`AskUserQuestion`: 「このドラフトで生成に進みますか？」 / 修正指摘 / キャンセル）。これはドラフト — ユーザーが author-of-record であり、生成前に承認が要る。
-4. 承認後、`make gen-api` + `make gen-query` を実行（DB 起動必須 — 環境注記参照）し、コア向けに生成 `gen/` + sqlc ファイルを揃える。
+4. 承認後、`make gen-api` + `make gen-query` を実行（DB 起動必須 — 環境注記参照）し、コア向けに生成 `gen/` + DAO を揃える。
 
-生成ファイル（`*.gen.go`, `*.sql.go`, `*_mock.go`, `openapi.gen.yaml`）は**手書き・編集しない**。ユーザーにしか決められない判断でドラフトが完成しない場合は、業務内容を発明せず停止して尋ねる。
+生成ファイル（`*.gen.go`, `*_mock.go`, `openapi.gen.yaml`）は**手書き・編集しない**。ユーザーにしか決められない判断でドラフトが完成しない場合は、業務内容を発明せず停止して尋ねる。
 
 Phase 4 完了時に Phase 5+ の前提が成立し、（無改変の）コアへ続く。
 
@@ -154,7 +154,7 @@ warning のみなら継続（warning は block しない）。
 各 child skill を順に起動、その層のパッケージパスを context として渡し各 child がそこから spec パスを解決できるように（feature 名は spec パスを決めない）:
 
 1. **`scaffold-domain`** — entity + Repository IF + VOs + constants + errors + tests（+ mock 用 `make gen-api`）。
-2. **`scaffold-infra-db`** — sqlc gen ラップの Repository 実装（事前 `make gen-query` 実行済みを内部検証）。
+2. **`scaffold-infra-db`** — 生成した DAO を使う Repository 実装。独自の問い合わせを持つメソッドは TODO stub のままで、書き終えるまで endpoint は完成しない（事前 `make gen-query` 実行済みを内部検証）。
 3. **`scaffold-usecase`** — Application Service + DTOs + tests（+ Usecase mock 用 `make gen-api`）。
 4. **`scaffold-controller`** — `ServerInterface` 実装 handler + tests。
 
@@ -182,8 +182,8 @@ layer ごとにユーザー確認を挟むので、判断を要する箇所で h
 
 前提:
 
-- `make serve` 稼働中で `api_server` ログが `[Fx] RUNNING` 到達（`scaffold-controller` の DI 起動確認）。
-- `make db-init` 実行済み（local + test を seed する正準セットアップ）。
+- `make dev-up` で起動中で `api_server` ログが `[Fx] RUNNING` 到達（`scaffold-controller` の DI 起動確認）。
+- この checkout の 2 つのデータベースに、この変更の migration **と seed** が入っている。`make slot-acquire` は、実行した時点の migration までをこの状態にする。その後に migration を足したときと、主 checkout では、アプリを起動する前（`scaffold-controller` の起動確認も含む）に `make db-init` を実行する（`db-*-migrate-up` だけでは seed が入らない）。2 つのデータベースを作り直すので、入っていたデータは消える。
 
 手順:
 
@@ -245,15 +245,15 @@ commit しない。push しない。
 ## AI 修正スコープ
 
 - **モード B**: 本 skill 自体はファイルを書かない。全スコープは child skill に委譲（各 SKILL.md の constraint 参照）。
-- **モード A**: 加えて上流フェーズが Phase 4 で入力アーティファクトをドラフトする — `openapi/**`、`database/dml/**`、`database/migrations/**`（新規ファイルのみ）、`docs/spec/domain/**` / `docs/spec/usecase/**`（いずれも `CLAUDE.md` の AI 修正スコープ内）に限る。Go ソースは書かず、生成ファイルにも触れない。
+- **モード A**: 加えて上流フェーズが Phase 4 で入力アーティファクトをドラフトする — `openapi/**`、`database/migrations/**`（新規ファイルのみ）、`docs/spec/domain/**` / `docs/spec/usecase/**`（いずれも `CLAUDE.md` の AI 修正スコープ内）に限る。Go ソースは書かず、生成ファイルにも触れない。
 
 ## 制約事項
 
 - ❌ モード B の入力が既に存在するのに上流フェーズ（Phase 1–4）を強制 — 検出してスキップ。
 - ❌ spec がまだ無いのに `verify-spec` へ直行 — 上流フェーズが先に生成すべき（モード A）。
-- ❌ アーキテクチャ案（Phase 3）を onion / lean A / OpenAPI-first / sqlc のレール外へ出す — 設計空間はレール内。
+- ❌ アーキテクチャ案（Phase 3）を onion / lean A / OpenAPI-first / 生成した DAO のレール外へ出す — 設計空間はレール内。
 - ❌ Phase 4 で業務内容を発明 — 確定設計からドラフトし、本当の欠落は停止して尋ねる。
-- ❌ 生成ファイル（`*.gen.go`, `*.sql.go`, `*_mock.go`, `openapi.gen.yaml`）や既存 migration を編集。
+- ❌ 生成ファイル（`*.gen.go`, `*_mock.go`, `openapi.gen.yaml`）や既存 migration を編集。
 - ❌ Go ソースを直接変更（child skill に委譲）。
 - ❌ `verify-spec`（Phase 5）をスキップ — spec 整合性の safety net。
 - ❌ 失敗した child skill を素通り — 停止して FB surface。

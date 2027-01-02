@@ -45,6 +45,8 @@ jobs:
       # step below hands the checkout to a third-party binary.
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_COMMITTER_EMAIL: ci@example.invalid
         with:
           persist-credentials: false
 
@@ -74,3 +76,13 @@ jobs:
           artifact-name: trustabl
           severity-threshold: none
           risk-score-threshold: '0'
+
+  # See README.md § Notification triggers (why only scheduled runs notify, and why cancelled counts).
+  notify-failure:
+    needs: trustabl
+    if: ${{ always() && github.event_name == 'schedule' && contains(fromJSON('["failure", "cancelled"]'), needs.trustabl.result) }}
+    uses: ./.github/workflows/notify.yaml
+    with:
+      failed-job: trustabl
+    secrets:
+      slack-webhook-url: ${{ secrets.SLACK_WEBHOOK_URL }}

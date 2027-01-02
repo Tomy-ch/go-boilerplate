@@ -11,8 +11,6 @@ import (
 type AppendMessageParams struct {
 	// UserID は、認証済みの内部ユーザー ID です。
 	UserID uuid.UUID
-	// Subject は、Realtime Delivery へ渡す feature 非依存の principal 識別子です。
-	Subject string
 	// Body は、本文です。
 	Body string
 }
@@ -31,14 +29,12 @@ type HistoryParams struct {
 type IssueStreamTicketParams struct {
 	// UserID は、認証済みの内部ユーザー ID です。
 	UserID uuid.UUID
-	// Subject は、Realtime Delivery へ渡す principal 識別子です。
-	Subject string
 }
 
 // ListInquiriesParams は、運営の一覧取得の入力 DTO です。
 type ListInquiriesParams struct {
-	// Cursor は、取得位置と件数です。keyset の境界は不透明キー列として運ばれます
-	// （購入フィードと同じ機構: internal/usecase/tools/paging）。
+	// Cursor は、取得位置と件数です。keyset の境界は不透明キー列として運ばれます。
+	// nil は不正な入力として扱います。
 	Cursor *paging.Cursor
 }
 
@@ -56,8 +52,6 @@ type OperatorHistoryParams struct {
 type ReplyParams struct {
 	// InquiryID は、対象の問い合わせです。
 	InquiryID uuid.UUID
-	// OperatorID は、回答者の内部ユーザー ID です。
-	OperatorID uuid.UUID
 	// Body は、本文です。
 	Body string
 }
@@ -108,4 +102,6 @@ type InquiryListView struct {
 	Items []InquirySummaryView
 	// NextCursor は、次ページ取得用の不透明カーソルです。次ページが無ければ nil です。
 	NextCursor *string
+	// StreamCursor は、Items を読む前の feed stream の現在位置です。Items はこれより後の更新を含み得ます。
+	StreamCursor int64
 }

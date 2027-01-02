@@ -38,6 +38,7 @@ var (
 	errRunList  = xerrors.New("❌ 実行の一覧がそろいません")
 	errTooMany  = xerrors.New("❌ 開いている pull request が多すぎて、全部を読めません")
 	errNoTotal  = xerrors.New("❌ 順番待ちの件数を読めません")
+	errJobList  = xerrors.New("❌ 実行の job を読めません")
 	errNotOpen  = xerrors.New("❌ 開いている pull request ではありません")
 	errFork     = xerrors.New("❌ fork からの pull request は、実行を見分けられないので扱いません")
 	errMoved    = xerrors.New("❌ 途中で pull request が変わりました。済んだ操作は make ci-queue で確かめてください")
@@ -76,6 +77,15 @@ type linkedPullRequest struct {
 type runPage struct {
 	Total *int          `json:"total_count"`   //nolint:tagliatelle // GitHub API の項目名
 	Runs  []workflowRun `json:"workflow_runs"` //nolint:tagliatelle // GitHub API の項目名
+}
+
+type jobPage struct {
+	Total *int          `json:"total_count"` //nolint:tagliatelle // GitHub API の項目名
+	Jobs  []workflowJob `json:"jobs"`
+}
+
+type workflowJob struct {
+	Conclusion string `json:"conclusion"`
 }
 
 type github struct {
@@ -261,6 +271,40 @@ func (g github) waiting(ctx context.Context) (int, error) {
 	}
 
 	return sum, nil
+}
+
+// interrupted は、runs のうち、今の回に取り消された job が在る実行を返す。
+func (g github) interrupted(ctx context.Context, runs []workflowRun) ([]workflowRun, error) {
+	hit := make([]bool, len(runs))
+	group, ctx := errgroup.WithContext(ctx)
+	group.SetLimit(parallel)
+	for i, run := range runs {
+		group.Go(func() error {
+			out, err := g.call(ctx, "api", fmt.Sprintf("%s/%d/attempts/%d/jobs?per_page=100", runsEndpoint, run.ID, run.Attempt))
+			if err != nil {
+				return err
+			}
+			var page jobPage
+			if err := json.Unmarshal(out, &page); err != nil || page.Total == nil || len(page.Jobs) != *page.Total {
+				return xerrors.Wrap(errJobList, run.name())
+			}
+			hit[i] = slices.Contains(page.Jobs, workflowJob{Conclusion: conclusionCancelled})
+
+			return nil
+		})
+	}
+	if err := group.Wait(); err != nil {
+		return nil, err
+	}
+
+	var found []workflowRun
+	for i, run := range runs {
+		if hit[i] {
+			found = append(found, run)
+		}
+	}
+
+	return found, nil
 }
 
 func (g github) post(ctx context.Context, runs []workflowRun, action string) map[int64]bool {

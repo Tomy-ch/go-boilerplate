@@ -15,7 +15,8 @@ What `/cluster-worker` leaves to this repository. `local.md` is `.claude/skills/
 
 It does not go through `/impl-issue`, so what *AI Modification Scope* of `AGENTS.md` permits by default is its whole surface
 unless the owner approved more. The order is: a written plan if the first instruction asks for one, implementation,
-`/settle-comments`, `/commit`, the reviews, `/submit-pr`, runtime verification when an HTTP path changed, then `merge 可`.
+`/settle-comments`, `/commit`, the reviews, `/submit-pr`, runtime verification when an HTTP path changed, then `merge 可`. Clean up temporary
+databases and files as `/impl-issue` Step 9 says.
 
 ## 3. A second assignment in the same worktree
 
@@ -38,7 +39,7 @@ load*):
 
 - **Do not wait for a free place before you open the draft or push.** The limit is on the PRs of this cluster that run CI at the same time, not on how
   many PRs are open. The lead stops what exceeds it.
-- The lead may stop the checks of your PR and resume them later. Stopped checks show as cancelled, and `ci-gate` does not turn green. That is
+- The lead may stop the checks of your PR and resume them later. Stopped checks show as cancelled, and `make ci-verdict` does not pass while a check it counts is cancelled. That is
   not a failure: do not run them again yourself, and do not push only to start them.
 - Put the fixes you have into one push. When you know that you will push again, tell the lead, who can stop the current run.
 

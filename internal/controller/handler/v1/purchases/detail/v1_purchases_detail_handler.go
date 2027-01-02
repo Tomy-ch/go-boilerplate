@@ -9,26 +9,28 @@ import (
 
 	"go-boilerplate/internal/controller/ctxhelper"
 	"go-boilerplate/internal/controller/handler/v1/purchases/detail/gen"
+	observabilitymw "go-boilerplate/internal/controller/httpstack/observability"
 	"go-boilerplate/internal/observability"
 	purchaseuc "go-boilerplate/internal/usecase/purchase"
+	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/safecast"
+	"go-boilerplate/pkg/uuid"
 	"go-boilerplate/pkg/xerrors"
 
 	"github.com/labstack/echo/v5"
-	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
 type server struct {
-	tracer observability.LayerTracer
-	uc     purchaseuc.Usecase
+	uc purchaseuc.Usecase
 }
 
 // BindHandler は、購入詳細のハンドラを Echo に登録します。
 func BindHandler(e *echo.Echo, tf observability.TracerFactory, uc purchaseuc.Usecase) {
 	gen.RegisterHandlers(e, gen.NewStrictHandler(&server{
-		tracer: tf.Controller(),
-		uc:     uc,
-	}, nil))
+		uc: uc,
+	}, []gen.StrictMiddlewareFunc{
+		observabilitymw.StrictMiddleware[gen.StrictHandlerFunc](tf.Controller()),
+	}))
 }
 
 // toAppliedCouponResponse は、適用したクーポンを応答の語彙へ写します。未適用の場合は nil です。
@@ -37,21 +39,16 @@ func toAppliedCouponResponse(v *purchaseuc.AppliedCouponView) *gen.AppliedCoupon
 		return nil
 	}
 
-	var targetID *openapi_types.UUID
-	if v.ScopeTargetID != nil {
-		p := v.ScopeTargetID.ToPrimitive()
-		targetID = &p
-	}
-
 	return &gen.AppliedCouponResponse{
 		Id: v.ID.ToPrimitive(),
 		Discount: gen.CouponDiscount{
-			Kind:  gen.CouponDiscountKind(v.DiscountKind),
-			Value: v.DiscountValue.String(),
+			Kind:      gen.CouponDiscountKind(v.DiscountKind),
+			Value:     v.DiscountValue.String(),
+			MaxAmount: v.DiscountMaxAmount,
 		},
 		Scope: gen.CouponScope{
 			Kind:     gen.CouponScopeKind(v.ScopeKind),
-			TargetId: targetID,
+			TargetId: ptr.Map(v.ScopeTargetID, uuid.UUID.ToPrimitive),
 		},
 	}
 }
@@ -62,9 +59,6 @@ func (s *server) GetPurchasesDetail(
 	ctx context.Context,
 	request gen.GetPurchasesDetailRequestObject,
 ) (gen.GetPurchasesDetailResponseObject, error) {
-	ctx, endSpan := s.tracer.Start(ctx)
-	defer endSpan()
-
 	authn, err := ctxhelper.RequireAuthn(ctx)
 	if err != nil {
 		return nil, err

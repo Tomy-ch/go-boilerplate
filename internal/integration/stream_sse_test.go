@@ -23,6 +23,7 @@ import (
 	"go-boilerplate/internal/di/server/extension/instrumentation"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
+	otelmetrics "go-boilerplate/internal/observability/metrics"
 	mock_auth "go-boilerplate/internal/usecase/boundary/auth/mock"
 	clocktestkit "go-boilerplate/internal/usecase/boundary/clock/testkit"
 	rt "go-boilerplate/internal/usecase/boundary/realtime"
@@ -147,7 +148,7 @@ func newSSEServer(t *testing.T, set stream.Settings) *sseFixture {
 
 	cursors := ucrealtime.NewCursorValidator(cursorLog, clocktestkit.NewMockClock(t, sseNow), tf)
 	registry := stream.NewRegistry(ucrealtime.NewReplayer(replayLog, tf), sleeper, logger, tf,
-		observability.NewNoopRealtimeMetrics(t), ucrealtime.NewHealth(replayLog), set)
+		otelmetrics.NewNoopRealtimeMetrics(t), ucrealtime.NewHealth(replayLog), set)
 
 	e := echo.New()
 	UseAppErrorHandlerWithLogger(t, e, logger,
@@ -205,6 +206,21 @@ func TestStreamSSE_Integration(t *testing.T) {
 
 			require.Equal(t, http.StatusOK, res.StatusCode)
 			assert.Equal(t, "4", byHeader.next().id)
+		})
+
+		t.Run("一覧の位置をafterに渡せば発券までの更新から届き、省くと発券の後からになる", func(t *testing.T) {
+			t.Parallel()
+
+			f := newSSEServer(t, stream.Settings{})
+			f.seed(int(streamTestInitialCursor) + 1)
+
+			listed, res := connectSSE(t, f.srv, streamPath(streamTestInitialCursor-1))
+			require.Equal(t, http.StatusOK, res.StatusCode)
+			assert.Equal(t, streamTestInitialCursor.String(), listed.next().id)
+
+			omitted, res := connectSSE(t, f.srv, "/v1/streams/"+string(streamTestDestination)+"?ticket="+streamTestTicket)
+			require.Equal(t, http.StatusOK, res.StatusCode)
+			assert.Equal(t, (streamTestInitialCursor + 1).String(), omitted.next().id)
 		})
 
 		t.Run("wakeupが届かなくても周期catch-upで配信される", func(t *testing.T) {
@@ -293,10 +309,38 @@ func TestStreamSSE_Integration(t *testing.T) {
 
 			require.Equal(t, http.StatusGone, res.StatusCode)
 		})
+
+		t.Run("初回replayの枠が1本でも、読み終えた接続を開いたまま次の接続を受けられる", func(t *testing.T) {
+			t.Parallel()
+
+			f := newSSEServer(t, stream.Settings{ReplayConcurrency: 1})
+			f.seed(1)
+
+			for range 2 {
+				c, res := connectSSE(t, f.srv, streamPath(0))
+				require.Equal(t, http.StatusOK, res.StatusCode)
+				assert.Equal(t, "1", c.next().id)
+			}
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("ページの途中が欠けていれば欠番の先を配らずRESYNCで閉じ、新しい位置からは続きが届く", func(t *testing.T) {
+			t.Parallel()
+
+			f := newSSEServer(t, stream.Settings{})
+			f.add(sseEvent(1), sseEvent(3))
+
+			assertResyncBeforeGap(t, f)
+			assertResyncBeforeGap(t, f)
+
+			f.add(sseEvent(4))
+			c, res := connectSSE(t, f.srv, streamPath(3))
+			require.Equal(t, http.StatusOK, res.StatusCode)
+			assert.Equal(t, "4", c.next().id)
+		})
 
 		t.Run("接続数の上限を超えると503とRetry-Afterで断られ、閉じれば戻る", func(t *testing.T) {
 			t.Parallel()
@@ -345,6 +389,28 @@ func TestStreamSSE_Integration(t *testing.T) {
 			assert.Equal(t, "5", refused.Header.Get("Retry-After"))
 		})
 	})
+}
+
+// assertResyncBeforeGap は、2 が欠けた stream に先頭から繋ぎ、3 が届かずに RESYNC を受けることを確かめます。
+// 1 が届くかどうかは問いません。指示は、送出を待つ event より先に出ることがあるためです。
+func assertResyncBeforeGap(t *testing.T, f *sseFixture) {
+	t.Helper()
+
+	c, res := connectSSE(t, f.srv, streamPath(0))
+	require.Equal(t, http.StatusOK, res.StatusCode)
+
+	frame := c.next()
+	if frame.event != "control" {
+		require.Equal(t, "1", frame.id)
+		frame = c.next()
+	}
+
+	require.Equal(t, "control", frame.event)
+	assert.Empty(t, frame.id)
+	require.NotNil(t, c.lastControl)
+	assert.Equal(t, "RESYNC", string(c.lastControl.Action))
+	assert.Equal(t, "CURSOR_TOO_OLD", string(c.lastControl.Reason))
+	assert.True(t, c.closedBySelf)
 }
 
 // parseSequence は、client が保持している Last-Event-ID を cursor に直します。

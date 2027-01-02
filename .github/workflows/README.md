@@ -9,10 +9,14 @@ This directory contains GitHub Actions workflow definitions for CI/CD. Workflows
 | CI Checks | each workflow declares its PR trigger | CI Gate waits for the checks the declaration requires, and for any other that started |
 | Security | per-tool matrix (see below) | Surface vulnerabilities in code, dependencies, images, workflow definitions, and committed secrets |
 | Deployment | push to `production` / `staging` / `develop` | Build artifacts, run migration, deploy app or docs portal |
-| Documentation | push to `release/*` | Regenerate OpenAPI / ER / portal docs and open an auto-sync PR |
+| Documentation | push to `release/*` | Regenerate OpenAPI docs and open an auto-sync PR |
 | Assistant | `@claude` mentioned on a pull request | Answer or investigate on demand, restricted to accounts with write access |
 
 The `gen-*-artifacts-check` workflows protect the invariant "the committed generated output is reproducible from the generator". That invariant breaks in two directions — the generator inputs change without the output being regenerated, and the output is edited directly — so each workflow's `pull_request.paths` must list **both the inputs and the generated output**. Watching only the inputs makes the check structurally blind to a PR that touches the output alone, which lets the broken artifact reach the base branch and turns the next unrelated PR red instead.
+
+A file that no generator writes any more breaks the invariant too, and regenerating over it leaves no difference. `gen-go-artifacts-check.yaml` and `gen-db-artifacts-check.yaml` therefore delete the generated Go files before they generate, so such a file shows up as a deletion. A generator must therefore not read a Go file that another generator writes. The local `make gen-go-code` does not delete anything.
+
+The list of differences alone decides the verdict. `scripts/workflow/gen-diff-report` then names the likely cause from what the PR changed since its branch was cut, and writes the comment. The same text goes to the job summary, so a manual run shows it too. If it fails, the verdict stays the same, and the comment says that no result was produced.
 
 Because these workflows pin their generators through `mise.toml`, that file is an input to most of them. A `paths` filter matches whole files, so a bump to any unrelated tool in that shared lockfile also triggers them — including the Postgres-backed `gen-db` job. That over-triggering is accepted deliberately: a generator version bump is exactly the change that should be re-verified, and splitting `mise.toml` to narrow the trigger would cost more than the occasional extra run.
 
@@ -52,6 +56,7 @@ Every workflow with a `pull_request` trigger has one entry in `checks`, except `
 | `name` | The name in the CI Gate summary. Required, and unique |
 | `workflow` | The file name of the workflow. Required, and unique |
 | `paths` | Start when a changed file matches. The syntax is that of GitHub's `paths` filter, without `!` |
+| `pathsReason` | Why the check may be skipped when no changed file matches `paths`. Optional, written for the heavy checks that a wider list would start more often. It needs `paths` |
 | `absentPaths` | The entries of `paths` that do not exist in the repository, each with the reason |
 | `branches` | Start only for these base branches. Can be combined with `paths` |
 | `always` | Start on every pull request. The value is the reason, and it excludes `paths` and `branches` |
@@ -63,15 +68,16 @@ To add a check, write the workflow with an empty `pull_request:` key, add its en
 
 `make pr-checks-check` also rejects:
 
-- a `paths` list that does not match the workflow's own file, or that misses the mise configuration when the workflow uses `setup-mise`
+- a `paths` list that does not match the workflow's own file, or that misses the mise configuration when the workflow, or one it calls, uses `setup-mise`
 - an entry of `paths` that does not exist, unless `absentPaths` gives the reason. A path without a wildcard must name a file, and a pattern must start in an existing directory
 - a job that a pull request can skip, unless `skippableJobs` gives the reason. A job is also skipped when one it waits for through `needs` is, and the jobs of a called workflow are checked too, under the name of the job that calls it
 - a job that runs only on other events, unless it waits for another job, as a notification does. No reason excuses it
 - a call to a workflow in another repository, whose jobs the check cannot read. No reason excuses it
 - a job with `continue-on-error`, because its failure leaves the run successful.
 - a `jobs` block in a form the check cannot read, such as an `if:` over several lines
+- an `on` block in a form the check cannot read, such as `? pull_request` or a quoted event name
 - any other key under `pull_request`, such as `types` or `paths-ignore`
-- a workflow whose `concurrency` does not cancel the superseded run of the same pull request
+- a workflow whose `concurrency` does not cancel the superseded run of the same pull request. `group` must contain `${{ github.ref }}` or `${{ format('…{0}…', github.ref) }}`. The latter may follow `github.event_name == 'push' && '…' ||`
 - a workflow without `workflow_dispatch`, unless its entry has `skipUnfilteredRun`
 - an unknown or repeated key, an empty list, and an empty reason
 - an entry of `absentPaths` that is not in `paths`, and an entry of `skippableJobs` that a pull request cannot skip
@@ -159,15 +165,21 @@ A job can stop without reaching a verdict — a timeout, a cancellation, a runne
 | --- | --- | --- |
 | `auto-generate-docs.yaml` `generate-docs` | 25 | measured ~7m |
 | `go-test.yaml` `go-test` | 20 | measured ~5m |
+| `go-test-cache-warm.yaml` `go-test-cache-warm` | 30 | set at creation, before a run existed to measure; the first run compiles everything from an empty cache |
 | `image-scan.yaml` `build`, `deploy-app.yaml` `build` | 15 | image build with a cold layer cache varies well beyond its measured run |
 | `deploy-app.yaml` `deploy` | 30 | a placeholder today; a real deployment wired in downstream must not meet a 10-minute cap |
 | `fuzz.yaml`, `scorecard.yaml`, `notify.yaml`, `osv-release-gate.yaml`, `checkov.yaml`, `closed-loop-weekly.yaml`, `scan-issue-report.yaml` | 15 | no recent completed run to measure |
 | `zap-api-scan.yaml` `dast` | 30 | no completed run to measure, and the job builds and boots the application before a scan whose length is set by the size of the OpenAPI definition |
 | `code-ql.yaml` `codeql` | 30 | the limit covers whichever matrix leg is slowest, and no leg but `go` has a completed run to measure; `security-extended` is also a larger suite than the one the previous value was measured against |
-| `secret-scan.yaml`, `trufflehog.yaml` | 15 | measured on pull requests only, where they scan a diff; the weekly run walks the full history and has never completed one to measure |
+| `secret-scan.yaml` | 30 | just above the sum of its step limits. gitleaks keeps 15: a full-history walk started by hand took 38 seconds, and the history only grows; the steps before it have limits of their own, so a stuck Trivy leaves gitleaks its time. A step that runs out of time still leaves the other scan's result and the verdict; the whole job running out does not |
+| `trivy-fs.yaml` | 30 | above the sum of its step limits, so that one scan running out of time leaves room for the other |
+| `workflow-ssot-check.yaml` | 25 | its step limits add up to 18 minutes, so one check running out of time leaves room for the others; the rest covers the runner hardening, which has no limit of its own, and the cleanup |
+| `md-lint.yaml` `md-lint` | 25 | its step limits add up to 22 minutes, so commitlint running out of time leaves room for the document checks; the rest is as above |
+| `trufflehog.yaml` | 15 | measured on pull requests only, where it scans a diff; the weekly run walks the full history and has never completed one to measure |
 | `bearer.yaml` `bearer` | 20 | no completed run to measure, and the scan builds a data-flow model of the whole first-party tree before it reports anything |
 | `sonarqube.yaml` `sonarqube` | 15 | vendor-side analysis can queue for up to 10 minutes; test and coverage gates run in their owning workflows |
-| `app-di-startup-check.yaml`, `gen-go-artifacts-check.yaml` | 15 | predate the formula; left as they are, since lowering a working limit only adds risk |
+| `gen-go-artifacts-check.yaml` | 15 | predates the formula; left as it is, since lowering a working limit only adds risk |
+| `entrypoint-boot-check.yaml` `entrypoint-boot-check` | 25 | must outlast the sum of its checks' own limits (20 minutes) plus the setup, or one hang would cut off the checks after it |
 | `claude.yaml`, `go-lint.yaml`, `sample-removal-check.yaml` | 30 | as above; `go-lint` additionally runs golangci-lint with its own timeout disabled, so this is that job's only cutoff |
 | `graphify-extract.yaml` `graphify-extract` | 60 | runs an assistant over however many documents changed, and carries no `--max-turns` for the reason given below, so this is the job's only bound |
 | `setup-scripts-check.yaml`, `doc-language-removal-check.yaml` | 20 | set at creation, before a run existed to measure; each performs a removal end to end and then re-verifies the resulting repository |
@@ -184,28 +196,24 @@ All three rules live in one check rather than three, because they are not three 
 
 |Workflow|File|Description|
 |---|---|---|
-|Go Lint|`go-lint.yaml`|Run golangci-lint on Go code|
+|Go Lint|`go-lint.yaml`|Run golangci-lint on Go code, and check that the generated DAO is used only in the allowed forms|
 |Go Test|`go-test.yaml`|Run Go tests with coverage reporting. The `scripts/` tool tests run in Scripts Check|
 |Module Tidy Check|`tidy-check.yaml`|Verify go.mod / go.sum are tidied|
-|SQL Lint|`sql-lint.yaml`|Run sqlfluff on migration / DML / seed SQL files|
+|SQL Lint|`sql-lint.yaml`|Run sqlfluff on migration / seed SQL files|
 |Actions Lint|`actions-lint.yaml`|Run actionlint on workflow definitions, shellcheck the `run:` scripts of composite actions, and run the bundled workflow checks for PR comments, job cut-off behavior, the setup-mise pin, and the declared pull request triggers (see [Pull Request Triggers](#pull-request-triggers))|
 |Migration Check|`migration-check.yaml`|Validate migration files (duplicates, gaps, up/down pairing)|
 |Sync Versions Check|`sync-versions-check.yaml`|Verify mise.toml versions are propagated to go.mod / Dockerfiles / READMEs|
 |Generated Go Artifacts Check|`gen-go-artifacts-check.yaml`|Verify generated Go code matches committed artifacts|
-|Generated Database Artifacts Check|`gen-db-artifacts-check.yaml`|Verify generated sqlc code matches committed artifacts|
+|Generated Database Artifacts Check|`gen-db-artifacts-check.yaml`|Verify that the generated DAO, the schema dump and the DB schema page match the committed artifacts|
 |Generated OpenAPI Artifacts Check|`gen-oapi-artifacts-check.yaml`|Verify OpenAPI bundle and docs match committed artifacts|
-|Scripts Check|`scripts-check.yaml`|Type-check the repository's TypeScript helper scripts (`scripts/**/*.ts`), run their unit tests, generate the static documentation index, then run the Go tools' unit tests and their coverage gate|
-|OpenAPI Lint|`oapi-lint.yaml`|Two jobs with separate verdicts: `redocly lint` over the OpenAPI definition, and the frontend generator contract check — a consumer's generator (orval) must be able to turn the SSE contract components into types, which neither redocly nor Spectral can answer because both judge the spec as a document (see the `openapi-client-check/` row in [`scripts/codegen/README.md`](../../scripts/codegen/README.md)).|
-|App Boot Check|`app-di-startup-check.yaml`|Verify the application server starts successfully with DB|
-|Job Boot Check|`job-boot-check.yaml`|Verify the job entrypoint boots and rejects an unknown job|
-|Worker Boot Check|`worker-boot-check.yaml`|Verify the worker entrypoint boots (DI / DB) and rejects an unknown worker|
-|Outbox Relay Boot Check|`outbox-relay-boot-check.yaml`|Verify the outbox relay boots (DI / DB) on each channel (`realtime` / `http`) and shuts down cleanly|
+|Scripts Check|`scripts-check.yaml`|Type-check the repository's TypeScript helper scripts (`scripts/**/*.ts`), run their unit tests, generate the static documentation index, then run the Go tools' unit tests and their coverage gate. It also runs the two timezone tests that read every workflow, because Go Test does not start when only other workflows change|
+|OpenAPI Lint|`oapi-lint.yaml`|Two checks in one job, each with its own verdict: `redocly lint` over the OpenAPI definition, and the frontend generator contract check — a consumer's generator (orval) must be able to turn the SSE contract components into types, which neither redocly nor Spectral can answer because both judge the spec as a document (see the `openapi-client-check/` row in [`scripts/codegen/README.md`](../../scripts/codegen/README.md)).|
+|Entrypoint Boot Check|`entrypoint-boot-check.yaml`|Boot the server, the job, the worker, and the outbox relay on each channel in one job, and run the `cmd` unit tests and the `make worker` argument check. A failed check does not stop the next one; the job summary lists the result of each|
 |Dockerfile Lint|`docker-lint.yaml`|Run hadolint on Dockerfiles (via go_tool_runner)|
-|Markdown and Document References|`doc-references.yaml`, `md-lint.yaml`|Run reference and skill checks on every PR. On Markdown or formatting-tool changes, use the same job for markdownlint and Mermaid validation.|
-|Commitlint|`commitlint.yaml`|Lint every commit message the PR adds to the base branch — the route that skips the `commit-msg` hook|
-|Pin Actions Check|`pin-actions-check.yaml`|Verify GitHub Actions are pinned to a SHA (supply-chain hardening)|
+|Markdown and Document References|`doc-references.yaml`, `md-lint.yaml`|Run reference and skill checks on every PR. On Markdown or formatting-tool changes, use the same job for markdownlint and Mermaid validation. The job also runs commitlint over the commits the PR adds to the base branch, because a message can skip the `commit-msg` hook. Its summary lists the result of each check.|
+|Removal Marker Baseline|`doc-references.yaml`, `md-lint.yaml`|Compare the removal markers in the repository, outside the directories that `scripts/setup/lib/markerbaseline` excludes, with `scripts/lint/marker-baseline/baseline.json` on every PR, in a step of the job above. A difference is reported in the log of that step, not in a PR comment<!-- boilerplate-only:line -->|
 |Pin Images Check|`pin-images-check.yaml`|Verify Docker base images are pinned to a digest per the lockfile (supply-chain hardening)|
-|Egress Check|`egress-check.yaml`|Verify every job's bullfrog step matches the SSOT (see [Runner Hardening](#runner-hardening))|
+|Workflow SSOT Check|`workflow-ssot-check.yaml`|Three checks in one job, each with its own verdict: every external action is pinned to the SHA in the lockfile, every job's bullfrog step matches the SSOT (see [Runner Hardening](#runner-hardening)), and `make pin-images-check` passes (its scope is in [`.makefiles/README.md`](../../.makefiles/README.md)). The last one is what Pin Images Check runs, repeated here because that workflow does not start when only another workflow or a composite action changes. The job summary lists every result, and `no result` for a check that did not finish|
 |Graphify Check|`graphify-check.yaml`|Reject Git-tracked files under the Graphify output directory|
 |Setup Scripts Check|`setup-scripts-check.yaml`|Run the documented localization sequence for real, then verify the result: a dry run writes nothing, a second run changes nothing, the tools and their `make` targets self-destruct together, the modules the sample remover still needs survive, and the sample remover runs after the identity removal<!-- boilerplate-only:line -->|
 |Sample Removal Check|`sample-removal-check.yaml`|Localize the template, remove the sample API from the same checkout, and regenerate from the reduced spec. Verify that the result builds, lints, tests, migrates, has no dangling references, and serves `GET /ready`. On an already localized project the localization step is removed, while the sample removal check remains.<!-- sample-api:line -->|
@@ -216,11 +224,15 @@ All three rules live in one check rather than three, because they are not three 
 The setup and removal checks at the end of that table stand apart from the rest: they exercise the
 one-shot tooling a repository created from this template runs, and none of them protects this
 repository. The code they cover runs once, in someone else's checkout, and a failure there turns
-nothing red here — running them as ordinary checks is what puts that failure in front of the person
-who can still fix it. Each performs the removal for real and then re-verifies the resulting
-repository, because what breaks is the checks written against the artefacts the removal took away.
-Each also goes with the tooling it exercises, so a created repository loses them one at a time as it
-takes the corresponding decision.
+nothing red here — running them here is what puts that failure in front of someone who can still fix
+it. They start when a pull request changes the setup tooling, the check itself, the mise setup, or a
+release note, so a promotion that carries a new release note runs all four. A promotion that changes
+none of these does not start them. Before every promotion, follow
+[Unfiltered Run Before a Promotion](#unfiltered-run-before-a-promotion), which includes them. To
+check a fix, start the workflow by hand on that branch. Each performs the removal for real and then
+re-verifies the resulting repository, because what breaks is the checks written against the
+artefacts the removal took away. Each also goes with the tooling it exercises, so a created
+repository loses them one at a time as it takes the corresponding decision.
 <!-- boilerplate-only:end -->
 
 ### Security
@@ -228,14 +240,14 @@ takes the corresponding decision.
 |Workflow|File|Description|
 |---|---|---|
 |CodeQL Scan|`code-ql.yaml`|CodeQL analysis on the `security-extended` suite, one matrix leg per language: `go`, `javascript-typescript` (scripts) and `actions` (the workflow definitions themselves)|
-|Dependency Scan|`trivy-fs.yaml`|Trivy filesystem scan for library vulnerabilities (developer-facing)|
+|Dependency Scan|`trivy-fs.yaml`|Two report-only scans in one job, each with its own verdict: the Trivy filesystem scan for library vulnerabilities (developer-facing), and the inventory of dependency licences|
 |Release Dependency Scan|`trivy-release-gate.yaml`|Trivy filesystem scan on PRs into develop/staging/production|
 |Grype Scan|`grype.yaml`|Anchore Grype filesystem scan of the same dependency manifests Trivy reads, against a different vulnerability database and a different matcher|
 |Image Scan|`image-scan.yaml`|Build image, generate the SBOM in both SPDX-JSON and CycloneDX-JSON, run Trivy scan, check the built image against Dockle's practice rules, and re-check the CycloneDX SBOM with `trivy sbom`|
 |Vulnerability Scan|`vulnerability-check.yaml`|govulncheck for actionable Go vulnerabilities|
 |OSV Scan|`osv-scanner.yaml`|OSV database scan across the Go module graph and the npm lockfiles|
 |Release OSV Scan|`osv-release-gate.yaml`|OSV scan on PRs into develop/staging/production, failing on HIGH or above|
-|Secret Scan|`secret-scan.yaml`|Two independent scans of the working tree for committed secrets: gitleaks (wide regex / entropy net) and Trivy (curated rules, far fewer false positives), as separate jobs with separate verdicts|
+|Secret Scan|`secret-scan.yaml`|Two independent scans of the working tree for committed secrets: gitleaks (wide regex / entropy net) and Trivy (curated rules, far fewer false positives), in one job, each with its own verdict|
 |Secret Scan (TruffleHog)|`trufflehog.yaml`|TruffleHog scan for *verified* secrets — credentials that are actually live|
 |Actions Static Analysis|`zizmor.yaml`|zizmor audit of the workflow / composite-action definitions themselves|
 |Dependency Review|`dependency-review.yaml`|Block a PR that introduces a newly vulnerable dependency|
@@ -259,7 +271,7 @@ takes the corresponding decision.
 |Capability Diff|`capability-diff.yaml`|capslock report of capability changes in the Go dependency graph (report-only)|
 |Agent Config Scan|`trustabl.yaml`|trustabl scan of the AI-agent configuration — subagent and skill declarations under `.claude/`, and MCP server declarations (report-only; see [Agent Config Scan](#agent-config-scan))|
 |Notify|`notify.yaml`|Reusable `workflow_call` target that pushes a scheduled failure, or a finding from a non-blocking scanner, to a human|
-|Scan Issue Report|`scan-issue-report.yaml`|Collect a completed scanner's report into one `Code Scan Report: <tool>` issue per tool, and close that issue when the count reaches zero — the standing record a scheduled run has, where a pull request has its comment (see [Notification triggers](#notification-triggers))|
+|Scan Issue Report|`scan-issue-report.yaml`|Collect a completed scanner's report into one `Code Scan Report: <tool>` issue per tool, and close that issue when the count reaches zero — the standing record a scheduled run has, where a pull request has its comment (see [Notification triggers](#notification-triggers) and [Scan reports](#scan-reports))|
 
 Every scanner writes SARIF to GitHub code scanning where it can, and reports a finding on the PR through the shared `upsert-pr-comment` action (see [Result Comments](#result-comments) for when a comment is written at all).
 
@@ -292,7 +304,7 @@ Each tool runs where its findings can actually change: a PR surfaces the risk th
 | DevSkim | all PRs | `develop` / `staging` / `production` / `release/*` | weekly |
 | Bearer | Go / TypeScript-change PRs | same as above | weekly |
 | ESLint (security) | TypeScript-workspace-change PRs | same as above | weekly |
-| SonarQube Cloud | Go / JavaScript / TypeScript, scanner config, or workflow changes | — | — (see below) |
+| SonarQube Cloud | Go / JavaScript / TypeScript, Dockerfile, scanner config, or workflow changes | — | — (see below) |
 | lockfile-lint | lockfile-change PRs | — | — |
 | Spectral (OpenAPI) | spec-change PRs | `release/*` / deploy branches | — |
 | capslock | `go.mod`-change PRs | — | — |
@@ -300,9 +312,9 @@ Each tool runs where its findings can actually change: a PR surfaces the risk th
 | OWASP ZAP (DAST) | when `zap-api-scan.yaml` or `.github/zap/**` changes | `develop` / `staging` / `production` / `release/*` | weekly |
 | trustabl (agent config) | — | — | weekly |
 
-Weekly runs are staggered across Monday morning UTC in **15-minute steps**, one workflow per slot, so a single moment does not queue every scanner at once: `00:00` Trivy FS, `00:15` govulncheck, `00:30` TruffleHog, `00:45` OSV-Scanner, `01:00` Scorecard, `01:15` CodeQL, `01:30` Image Scan, `01:45` gitleaks (full-history), `02:00` zizmor (online audits), `02:15` Go cooldown, `02:30` Opengrep, `02:45` fuzz, `03:00` ZAP (DAST), `03:15` Grype, `03:30` DevSkim, `03:45` ESLint, `04:00` Bearer, `04:15` Checkov, `04:30` trustabl, `04:45` tool cooldown, `05:00` pnpm cooldown, `05:15` Closed Loop Weekly, `05:30` Pinned Dependency Updates.
+Weekly runs are staggered across Monday morning UTC in **15-minute steps**, one workflow per slot, so a single moment does not queue every scanner at once: `00:00` Trivy FS, `00:15` govulncheck, `00:30` TruffleHog, `00:45` OSV-Scanner, `01:00` Scorecard, `01:15` CodeQL, `01:30` Image Scan, `01:45` gitleaks (full-history), `02:00` zizmor (online audits), `02:15` Go cooldown (every day, not only Monday), `02:30` Opengrep, `02:45` fuzz, `03:00` ZAP (DAST), `03:15` Grype, `03:30` DevSkim, `03:45` ESLint, `04:00` Bearer, `04:15` Checkov, `04:30` trustabl, `04:45` tool cooldown, `05:00` pnpm cooldown, `05:15` Closed Loop Weekly, `05:30` Pinned Dependency Updates, `05:45` Tool Version Report.
 
-The step is 15 minutes rather than an hour because the set has grown to 21: at hourly spacing the last one would not start until the following evening, which puts a scanner's findings a day away from the ones it should be read beside. A new scheduled workflow takes the next free slot; two sharing one is a defect, not a preference. The order encodes intent, so a new entry goes where it belongs rather than at the end.
+The step is 15 minutes rather than an hour because the set has grown to 24: at hourly spacing the last one would not start until 23:00 UTC, which puts a scanner's findings most of a day away from the ones it should be read beside. A new scheduled workflow takes the next free slot; two sharing one is a defect, not a preference. The order encodes intent, so a new entry goes where it belongs rather than at the end.
 
 GitHub does not honour a scheduled time exactly — a run can start well after its slot under load — so the stagger reduces the pile-up rather than eliminating it. Spacing that no scheduler guarantees is not something to tune finely.
 
@@ -312,7 +324,7 @@ SonarQube Cloud runs only for pull requests and fetches findings for the PR bein
 
 #### Notification triggers
 
-Every scanner with a weekly schedule calls `notify.yaml` when its job ends in `failure` or `cancelled`. A PR failure is already visible to its author; a scheduled failure is visible to nobody, which is the case the notification exists for. `cancelled` is included because a job killed by a timeout or a runner fault reports that rather than `failure`.
+Every workflow with a schedule calls `notify.yaml` when a scheduled job ends in `failure` or `cancelled`. A PR failure is already visible to its author; a scheduled failure is visible to nobody, which is the case the notification exists for. `cancelled` is included because a job killed by a timeout or a runner fault reports that rather than `failure`.
 
 Failure is not the only thing worth pushing. A report-only scanner leaves its job green on a finding, so failure mode can never fire for one; those call `notify.yaml` in detection mode instead, which names the actor, ref, commit and the findings themselves. Both modes skip delivery and leave the run green when no webhook secret is configured, so a created repository is never failed by a notification it cannot send.
 
@@ -329,6 +341,16 @@ Which trigger a detection notification fires on follows from who the right recip
 The other scheduled scanners need no detection notification: gitleaks, Trivy secret, TruffleHog, Opengrep, zizmor (at high), the image-scan gate and fuzzing all fail their job on a finding, so failure mode already delivers it. Four are deliberately left unconnected: the Trivy licence inventory reports licences nobody has yet agreed are problems (the same reason it writes no SARIF), while CodeQL and Scorecard publish to the code-scanning dashboard and expose no finding count to the workflow — a Scorecard "score dropped" notification would additionally need the previous score kept somewhere, which nothing here does. Checkov joins them on the same terms: its baseline over this repository is twenty findings, most of them one rule reported once per workflow file. Dockle and `trivy sbom` need no wiring of their own: they run inside `image-scan.yaml`, whose scheduled failure already reaches a human.
 
 ESLint, Bearer and trustabl are left unconnected for a different reason: their baselines are non-zero — over a hundred warnings for ESLint, fourteen findings for Bearer, and for trustabl one high finding per read-only subagent under `.claude/agents/` — so a detection notification keyed on "any finding" would fire every week regardless of what changed, which is the shape of a notification people learn to ignore. SonarQube Cloud is unconnected for a plainer one: it has no scheduled run to notify from.
+
+#### Scan reports
+
+`scan-issue-report.yaml` reads a count from the artifact of the completed run: a SARIF log, or a `scan-result.json` that holds only `{"count": N}`. It never reads the Markdown summary, whose wording is for people. The targets that have neither file are listed apart, in `codeScanningTargets`: they are counted from open code-scanning alerts, and Fuzz from the conclusion of its run. A new scanner uploads one of the two files and is registered in both the `workflow_run` list and `targets`.
+
+- **An issue is closed only on a confirmed zero.** The run succeeded, and every file could be read. A missing or unreadable result, or a zero from a run that did not succeed, opens an issue that says so, or leaves a comment on the open one.
+- **A report is recognized by its title, its marker at the head of the body, and its author `github-actions[bot]`.** The same holds for `tool-outdated-report.yaml`. When two open issues match, the job fails and changes neither; close one by hand. A repository that files issues under another account has to change the author in both.
+- **Only runs on the default branch are reported,** and each report reads the latest completed run, even when an earlier one triggered it.
+- **[Accepted findings](../../scripts/workflow/scan-report/filter/accepted.json) are [matched](../../scripts/workflow/scan-report/filter/main.go) in the issue report.** For this repository, the accepted Scorecard findings are limited to the recorded branches and policy warnings, the single-maintainer review score, and the missing badge. The accepted Bearer finding is identified by its rule, file, and line fingerprint. New findings remain reportable. The original SARIF is still available for audit. See [#2344](https://github.com/CompBaseline/go-boilerplate/issues/2344) and [#2376](https://github.com/CompBaseline/go-boilerplate/issues/2376).
+- **`scan-result.json` carries no finding.** A finding of a secret scanner must not reach an issue, not even its location.
 
 #### Overlapping surfaces
 
@@ -493,8 +515,21 @@ When the gate is red for a reason other than a failed check:
 - **The PR changes more than 3,000 files.** GitHub may not have started some checks. See
   [the procedure](../../docs/get-started/setup-repository.md#when-a-pull-request-changes-more-than-3000-files).
 
+`make ci-verdict PR=<number>` selects the checks and judges their runs by the same rules, once and without
+waiting, from a local checkout, and prints the head SHA when it passes. It is stricter in three ways: it
+selects on a merge with the current tip of the base, requires the declaration on both sides, and
+counts only runs created after the PR was last reopened and its head was last force-pushed. A run created in
+the same second does not count: close and reopen the PR, or push to it, if a check is reported as not started.
+
+<!-- boilerplate-only:begin -->
+In the upstream boilerplate the job passes at once and reads nothing, so a green `ci-gate` says
+nothing about the other checks. The steps above for a red gate do not apply, and rerunning it changes nothing. The comparison of the declarations with
+the workflows runs in the `doc-references` job instead. Run `make ci-verdict` before every merge and promotion. The reason is in
+[boilerplate-only conventions](../../docs/get-started/boilerplate-only-conventions.md#ci-gate-passes-without-reading-the-results).
+
+<!-- boilerplate-only:end -->
 What the gate does not catch, and why it works this way:
-[ADR-0116 (declared-ci-gate)](../../docs/adr/0116-declared-ci-gate.md).
+[ADR-0102 (declared-ci-gate)](../../docs/adr/0102-declared-ci-gate.md).
 
 `make required-check-lint` checks that every ruleset-required context is reported by
 exactly one job in a workflow whose `pull_request` trigger is unfiltered and lists `opened`,
@@ -537,7 +572,7 @@ The window is **7 days**, and the number comes from this repository rather than 
 
 Urgent overrides live in [`go-cooldown-bypass.toml`](../go-cooldown-bypass.toml), and every entry carries a deadline. An expired deadline, one reaching further than three months out, or an entry matching nothing in `go.mod` fails the check — and an invalid entry also stops working, so a lapsed bypass cannot quietly keep letting its module through. A deadline arrives without `go.mod` changing, which is why the schedule exists: the pull-request trigger alone would never see one expire.
 
-The scheduled run is the other half: it audits every requirement, never fails on the window, and exists to collect the bypass deadlines the pull-request trigger would never see arrive.
+The scheduled run is the other half: it audits every requirement, never fails on the window, and exists to collect the bypass deadlines the pull-request trigger would never see arrive. It runs daily because it also leaves the cache entry described in [Cache safety](#cache-safety).
 
 All three packages resolve with pnpm, whose `minimumReleaseAge` refuses a too-new version at resolution time instead of recording it and warning later (`minimumReleaseAgeStrict` makes that a hard failure rather than a silently widened window). There is no audit tool for it because there is nothing to audit after the fact — which puts the whole weight on review of `pnpm-workspace.yaml` itself, hence its [`CODEOWNERS`](../CODEOWNERS) entry.
 
@@ -565,36 +600,39 @@ SARIF upload and the sticky PR comment are both switched off. Each costs a write
 
 #### Runner Hardening
 
-Every job in this directory that has steps starts with `bullfrogsec/bullfrog`. All except `trufflehog` use `egress-policy: block`, with their own allowed domains and name resolution limited to them (`dns-policy: allowed-domains-only`). Those jobs refuse unlisted outbound connections from the runner host. The decision record and the vendor's accepted limits are in [ADR-0093](../../docs/adr/0093-multi-layer-security-scanning.md) `3; the measured Docker bridge limit is below.
+Every job in this directory that has steps starts with `bullfrogsec/bullfrog`. All except `trufflehog` use `egress-policy: block`, with their own allowed domains and name resolution limited to them (`dns-policy: allowed-domains-only`). Those jobs refuse unlisted outbound connections from the runner host. The decision record and the vendor's accepted limits are in [ADR-0097](../../docs/adr/0097-multi-layer-security-scanning.md) `3; the measured Docker bridge limit is below.
 
 The step stays **inline in every job**, and that is a constraint rather than a preference. A local composite action (`uses: ./.github/actions/*`) resolves only once the repository is checked out, and bullfrog has to run *before* the checkout — the checkout is itself an outbound call, and guarding it is the point. Factoring the step out would open the window it exists to close. Expect this proposal to recur; the answer is that it is not available, not that it was weighed and declined.
 
-**What is not fixed is where the list comes from.** [`.github/egress.toml`](../egress.toml) is the source of truth. `make egress-apply` writes it into the `with:` block of every job's bullfrog step, and `make egress-check` fails when a step has drifted from it, when a job with steps has no bullfrog step first, or when a declaration matches no job — on the pre-push hook and in `egress-check.yaml`. Destinations are domain names without ports; `*.example.com` matches subdomains only, never the apex.
+**What is not fixed is where the list comes from.** [`.github/egress.toml`](../egress.toml) is the source of truth. `make egress-apply` writes it into the `with:` block of every job's bullfrog step, and `make egress-check` fails when a step has drifted from it, when a job with steps has no bullfrog step first, or when a declaration matches no job — on the pre-push hook and in `workflow-ssot-check.yaml`. Destinations are domain names without ports; `*.example.com` matches subdomains only, never the apex.
 
 **A job declares its capability class, not its hosts.** What a job reaches follows from what it *does* — install tooling or build an image — and not from the job's own identity: execution descends from `make` into docker into `mise` inside the container, so the endpoints a job needs are not visible in its YAML. A job names the classes that apply:
 
 | Class | Endpoints | Applies to |
 | --- | --- | --- |
 | `base` | the GitHub API / web / codeload hosts, `objects` / `raw` / `release-assets.githubusercontent.com`, `*.actions.githubusercontent.com`, `*.blob.core.windows.net` | **every job, implicitly** — checkout, action download, artifact upload. It is never written in `classes` |
-| `mise` | mise's own distribution, plus every backend `mise.toml` resolves through: aqua / GitHub releases, the Go toolchain and module proxy, `downloads.sqlc.dev`, the npm registry and `get.pnpm.io`, `astral.sh` and PyPI — and Sigstore, because mise verifies each tool's GitHub artifact attestation through it | any job that installs tooling. A job that only runs `setup-go` names this class too: the module proxy lives here, and a narrower Go-only class would be one more classification to get wrong |
+| `mise` | mise's own distribution, plus every backend `mise.toml` resolves through: aqua / GitHub releases, the Go toolchain and module proxy, the npm registry and `get.pnpm.io`, the advisory sources mise's npm installer checks, `astral.sh` and PyPI — and Sigstore, because mise verifies each tool's GitHub artifact attestation through it | any job that installs tooling. A job that only runs `setup-go` names this class too: the module proxy lives here, and a narrower Go-only class would be one more classification to get wrong |
+| `uv` | GitHub's TUF trust root (`tuf-repo.github.com`), which mise reads to verify uv's attestation, and `releases.astral.sh`, where uv fetches Python by default | jobs that install `uv` through mise and create an environment with it. They name `mise` as well |
 | `image` | the Docker Hub hosts, both CDNs and the S3 host that serve its images, `mirror.gcr.io`, `ghcr.io`, `pkg-containers.githubusercontent.com`, and the Alpine / Debian package mirrors. Inherits `mise`, because the image build runs `mise install` inside the container | jobs that pull or build images after the hardening step, including `make` targets that run Docker |
 | `claude` | Anthropic API and service hosts, Statsig, and Sentry | jobs that run the Claude Code Action |
 
 Anything genuinely particular to one job goes in that job's `extra`: a scanner's data source (`semgrep.dev`, `api.osv.dev`, `vuln.go.dev`), a deploy target, `hooks.slack.com` for the notifier, `zaproxy.org` for the DAST job (ZAP resolves its add-on manifest at startup). A host that turns up in a second job's `extra` belongs in a class instead.
 
-**The classes are deliberately coarse.** Splitting them finer buys a tighter allowlist and costs more classification decisions, and a job in the wrong class is the failure this arrangement exists to remove. A class that is slightly wider than one job needs still refuses everything outside it; a job in the wrong class fails the build.
+**The classes are deliberately coarse.** Splitting them finer buys a tighter allowlist and costs more classification decisions, and a job in the wrong class is the failure this arrangement exists to remove. A class that is slightly wider than one job needs still refuses everything outside it; a job missing a class fails when a tool needs the host, and otherwise only shows it in the blocked list of the job summary.
+
+**Every checkout step names a committer email.** Git records who moved a ref, and without a configured email it looks up the runner's own host name. On some runners the filter refuses that name, and each lookup was measured at about 20 seconds. The `env:` of every `actions/checkout` step therefore sets `GIT_COMMITTER_EMAIL`, and `make egress-check` fails when one lacks it. The variable stays inside that step, so a later commit keeps the identity its job configures. A later step that moves a ref waits the same way; set the variable on that git command alone.
 
 To add an endpoint: edit `.github/egress.toml` — into the class when the need follows from a capability, into the job's `extra` when it does not — then run `make egress-apply` and commit the generated blocks. Never hand-edit a generated block; `make egress-check` rejects it.
 
-A blocked connection appears in the run's job summary, where bullfrog's post step lists every connection with its verdict. That is the thing to read when a job fails for no reason visible in its own logs. To see every name the job resolved, re-run it with debug logging: the agent's log reaches the job log only as debug output. The fix is to widen the class or the `extra`, never to drop the job back to `audit`. Measure on a run that misses the cache and pulls its images, not only on a warm one.
+A blocked connection appears in the run's job summary, where bullfrog's post step lists every connection with its verdict. That is the thing to read when a job fails for no reason visible in its own logs, or goes silent for tens of seconds: a refused name lookup gets no answer, so the client waits for its own timeout — about 20 seconds per name in the runs measured on 2026-12-28 — and a tool that treats the host as optional then carries on without an error. Check for hosts that an allowed one redirects to in the same list. When the host only receives telemetry, turn the telemetry off instead of allowing it. To see every name the job resolved, re-run it with debug logging: the agent's log reaches the job log only as debug output. The fix is to widen the class or the `extra`, never to drop the job back to `audit`. Measure on a run that misses the cache and pulls its images, not only on a warm one.
 
 **Every job also allows the runner-local IP `127.0.0.100`**, declared in an `[ip."…"]` section with its reason and removal condition. `172.18.0.0/16` names only jobs with service containers in its `jobs` list; `172.17.0.0/16` applies only to DAST's mock OIDC container on the default `docker0` bridge. A section without `jobs` applies to every job. The former global `172.16.0.0/12` allowance is gone. Hosted-runner CI verifies service connectivity with the scoped ranges. bullfrog accepts IPv4 only in `allowed-ips`, so a connection to `localhost` that resolves to `::1` shows up as blocked in the job summary; that line is expected, and it is harmless only for a client that falls back to `127.0.0.1`. `setup-postgres` uses a client inside the service container.
 
-**A custom Docker bridge bypassed the host filter in the [2026-12-06 hosted-runner probe](https://github.com/Tomy-ch/go-boilerplate/actions/runs/47613461010).** The runner used `10.1.0.0/20`, its default `docker0` route used `172.17.0.0/16`, and a newly created bridge used `172.18.0.0/16`. With bullfrog active, a host connection to `1.1.1.1:443` was refused, while the same connection from a container on that custom bridge succeeded. The container's published port on `127.0.0.1` also worked. Thus the domain and IP allowlists cannot be treated as a boundary for processes inside containers on custom bridges. This observation does not establish how every Docker network or future bullfrog agent behaves.
+**A custom Docker bridge bypassed the host filter in the [2026-12-06 hosted-runner probe](https://github.com/CompBaseline/go-boilerplate/actions/runs/47613461010).** The runner used `10.1.0.0/20`, its default `docker0` route used `172.17.0.0/16`, and a newly created bridge used `172.18.0.0/16`. With bullfrog active, a host connection to `1.1.1.1:443` was refused, while the same connection from a container on that custom bridge succeeded. The container's published port on `127.0.0.1` also worked. Thus the domain and IP allowlists cannot be treated as a boundary for processes inside containers on custom bridges. This observation does not establish how every Docker network or future bullfrog agent behaves.
 
 **sudo is removed by default (`enable-sudo: false`).** With sudo a step can lift the filter, and without it bullfrog also refuses privileged containers, host-path mounts and host namespaces through the Docker API. A job that cannot run without one of those keeps sudo through a `sudo = "<reason>"` line in its own section, so removing the job removes the exception with it. Such a job gets no long-lived secret; that is why `auto-generate-docs.yaml` opens its pull request from a separate `open-pr` job, which takes only the paths of the generated outputs from the patch it is handed.
 
-**Two behaviours of bullfrog shape the jobs.** A refused IPv6 connection is dropped without a reset, so a client that tries `::1` before `127.0.0.1` hangs until its own connect timeout; `zap-api-scan.yaml` disables IPv6 on the loopback right after the filter for that reason, since ZAP's driver connects to `localhost` on every call. And the generator writes `collect-process-info: false` into every step: the per-verdict process lookup queries the Docker API for each packet from a build container, slow enough to stall a job, so the job summary lists connections without the process that made them.
+**Three behaviours of bullfrog shape the jobs.** A refused IPv6 connection is dropped without a reset, so a client that tries `::1` before `127.0.0.1` hangs until its own connect timeout; `zap-api-scan.yaml` disables IPv6 on the loopback right after the filter for that reason, since ZAP's driver connects to `localhost` on every call. The same workflow also writes the runner's own name into `/etc/hosts`: on runners hosted in AWS that name is a DNS name the filter refuses, and each lookup waits about 20 seconds. And the generator writes `collect-process-info: false` into every step: the per-verdict process lookup queries the Docker API for each packet from a build container, slow enough to stall a job, so the job summary lists connections without the process that made them.
 
 **One job's failure mode is inverted and is called out where it lives.** `trufflehog.yaml` verifies a candidate credential by calling the service that issued it, and that set of services is open-ended. A missing endpoint there does not turn the job red; it turns a real leak into an unverified result the workflow does not report. Treat a disappearing TruffleHog finding as a possible allowlist gap. It is the only job on `egress-policy: audit`, declared as such in the SSOT so that its step carries no allowed domains at all — and `make egress-check` fails if the two ever disagree.
 
@@ -606,6 +644,12 @@ The build and sign jobs in `deploy-app.yaml` share the registry host and image r
 |---|---|---|---|
 |Deploy App|`deploy-app.yaml`|push to production/staging/develop|Build and push Docker images (image signing via cosign + provenance / SBOM attestation), run migration and deploy|
 |Deploy Docs|`deploy-docs.yaml`|push to production changing documentation, migrations, or their build inputs; pull requests affecting the build; manual preview|Build the static index and SchemaCrawler report. Publish to GitHub Pages only on a production push.|
+
+### Cache (Push)
+
+|Workflow|File|Trigger|Description|
+|---|---|---|---|
+|Go Test Cache Warm|`go-test-cache-warm.yaml`|push to `release/*` or `epic/*` branches|Compile what Go Test compiles, without running a test, and save it for Go Test to restore. See [Cache safety](#cache-safety)|
 
 ### Documentation (Push)
 
@@ -630,7 +674,7 @@ failure.
 
 |Workflow|File|Trigger|Description|
 |---|---|---|---|
-|Closed Loop Weekly|`closed-loop-weekly.yaml`|weekly, or manual dispatch with a period|Collect the period's Feedback Issues, cluster them by their classification labels and score each cluster, into the run summary. Calls no model and reads no session transcript — numbers come from the observation blocks, labels and close reasons the issues already carry, and the merge wait from the pull requests' creation and merge times, which is why the job also reads pull requests. If those cannot be read, the report says so instead of showing a wait. The labels and the improvement proposals it prints may have been written by a model, when the window was sent or when issues were consolidated|
+|Closed Loop Weekly|`closed-loop-weekly.yaml`|weekly, or manual dispatch with a period|Create a deterministic retrospective report. On a schedule or with `create_drafts`, a read-only model job groups eligible Feedback Issues and a separate job verifies and publishes the integration proposals. The original issues remain open. A missing `CLAUDE_CODE_TOKEN` skips proposals and leaves the report available.|
 
 It is scheduled rather than left to `make closed-loop-weekly` because the re-measurement is the
 step [ADR-0008](../../docs/adr/0008-agent-environment-alignment.md) makes the loop conditional on,
@@ -658,8 +702,9 @@ Reusable composite actions live under [`.github/actions/`](../actions/):
   development history, no restatement, and keep a non-obvious Why.
 - `auto-generate-docs.yaml` opens an auto-PR whose branch is named `auto/docs-update/<base>` (one branch per release base, reused across runs with `delete-branch: true`); the workflow skips itself on that branch to avoid recursion.
 - **A job that boots the application, or the Realtime Delivery contract tests, adds two service containers.** `dynamodb_local` is the Realtime Delivery store and `goaws` the SNS / SQS emulator its fan-out publishes to, each pinned to the same version as the matching service in `docker-compose.yaml` so CI and local development do not drift apart. Both run on their image defaults, because a service container accepts neither a command nor a config file: `dynamodb_local` therefore runs `-inMemory` rather than the persisted volume compose gives it, and `goaws` answers under the account id baked into its image, `100010001000`, not the `000000000000` compose configures. A topic ARN copied from `env/.env` into a CI job will not resolve for that reason.
+- **`goaws` can crash in the middle of a job.** It reads some of its topic and queue maps without a lock, so calls that arrive together can stop the process with `fatal error: concurrent map ...`. Later SNS / SQS calls then fail, and tests can end with `context deadline exceeded` whatever the change was. When a job that uses `goaws` fails, its `Check whether goaws crashed` step looks for that line and reports one of three results: found, not found, or unknown because the log could not be read. On a `goaws crashed` error, first check that nothing failed for another reason, then re-run the failed jobs with `gh run rerun <run-id> --failed`, or with *Re-run failed jobs* on the run page. In a repository created from the template, rerun CI Gate after they pass if it had already failed (see [Required checks report on every pull request](#required-checks-report-on-every-pull-request)). The step never prints the log and does not change the result of the job. It does not run in a cancelled job, which includes one that reached its time limit.
 - **A job that boots the real server with Realtime Delivery wired runs `go run ./cmd/ realtime-init` first.** The one-shot creates the tables and topic the startup probe expects. When verifying that the server boots without the wiring, leave those resources uninitialized so they cannot mask a leftover dependency.
-- **The docs auto-PR uses a GitHub App token.** GitHub suppresses workflow runs for pull requests opened with its own workflow token. The docs updater mints an installation token limited to pushing its update branch and opening the pull request.
+- **The docs auto-PR uses a GitHub App token.** When a workflow opens or updates a pull request with `GITHUB_TOKEN`, GitHub [holds its workflow runs until someone with write access approves them](https://docs.github.com/en/actions/concepts/security/github_token). With an app token they start on their own. The docs updater mints an installation token limited to pushing its update branch and opening the pull request.
 - Graphify Extract runs manually because it invokes a model. The job timeout bounds extraction without cutting it off after a fixed number of model turns.
 - Graphify Extract Smoke runs separately from full extraction. It checks one Claude subagent extraction, the reading check described below, and cache reload with the locked Graphify version. The job requires `CLAUDE_CODE_TOKEN` and emits counts without publishing graph artifacts or an execution transcript.
 - Graphify Sync and Extract serialize updates on the same branch. Each successful publishing
@@ -695,19 +740,19 @@ Reusable composite actions live under [`.github/actions/`](../actions/):
 - `trufflehog.yaml` reports only *verified* secrets and never writes a raw secret value into the job log, the PR comment, or an artifact; gitleaks covers the regex-based side with `--redact`.
 - **A job that comments on a PR is passed no secret.** Secret masking only covers the path where the runner captures job output for the log; bytes a step wrote to a file with `tee` never pass through it, and `upsert-pr-comment` reads its body from exactly such a file. A value that looks masked in the log therefore lands raw in a public comment. No inspection step currently receives a secret, and `make actions-comment-secret-lint` keeps it that way by failing when a job using the action is passed anything other than `GITHUB_TOKEN`. Needing a secret in an inspection step means splitting it into a job that does not comment. The check reads direct `secrets` references only, so routing one through `needs.<job>.outputs` would evade it — the rule, not the linter, is what holds.
 - **`upsert-pr-comment` matches its own comment on a bot author and a leading marker.** Anyone can post a comment carrying the marker on a public repository, and every workflow here comments under the same bot, so neither the marker nor the author identifies a comment on its own: a pull-request author who gets one workflow to echo another's marker into its log would otherwise steer that other workflow onto the wrong comment. A body the action wrote always opens with the marker, which a planted one never does. `github-token` must consequently be a token that posts as a bot — `GITHUB_TOKEN` or a GitHub App token; a PAT posts as a user, whose comment the action would never find, leaving a new comment on every run.
-- Exceptions to zizmor's audits live in `.github/zizmor.yml`. `ignore` there is file-scoped on purpose, so a new workflow hitting the same audit still fails; entries are removed as the underlying finding is fixed rather than kept as a permanent allowlist. One audit, `self-repository`, is disabled as a whole; its entry says why and when to remove it.
+- Exceptions to zizmor's audits live in `.github/zizmor.yml`. `ignore` there is file-scoped on purpose, so a new workflow hitting the same audit is still reported. Only a `high` finding fails the gate (`ZIZMOR_GATE_SEVERITY` in `.makefiles/security/zizmor.mk`); a lower one is in the SARIF uploaded to code scanning. Entries are removed as the underlying finding is fixed rather than kept as a permanent allowlist. One audit, `self-repository`, is disabled as a whole; its entry says why and when to remove it.
 - **An expression interpolated into a `run:` body is code, and only zizmor sees that.** `${{ }}` is substituted before the shell parses anything, so an unquoted `github.event.*` value ends the command and starts the attacker's. The shellcheck-based gates are structurally blind to this — see the `actions-shellcheck/` row in [`scripts/workflow/README.md`](../../scripts/workflow/README.md) for why. zizmor's `template-injection` audit judges the interpolation site instead and grades it by whether the expression's origin is attacker-controllable, which is why `make actions-zizmor` is a target of its own rather than part of `make actions-lint`. Bind the expression to an `env:` entry and read `"$VAR"` in the shell, where the value arrives as data.
 - GitHub disables scheduled workflows automatically after 60 days without a commit, and it does so silently. Keeping them alive is out of scope for this template — no keepalive job is provided — so a repository that goes quiet should expect to re-enable them from the Actions tab.
 - A repository created from a template starts with every workflow in `disabled_fork` state, where nothing runs at all. `make enable-workflows` enumerates and enables them; it is idempotent and safe to re-run.
 - **`claude.yaml` authorization.** Who may invoke Claude is decided by the action's own write-permission check, not by an allowlist in the workflow. Both alternatives break under forking: a hardcoded list of accounts locks a fork owner out of their own repository, and a repository variable holding that list is never inherited by a fork, so it resolves empty and nobody can invoke anything. A permission check resolves against whichever repository the workflow runs in and therefore needs no configuration to be correct anywhere. Two inputs would undo this and are deliberately left unset: `allowed_non_write_users` bypasses the check outright, and `allowed_bots` admits Apps that need neither installation nor write access. The workflow's own `if:` reads only the `github` context, so no comment starts a runner; it grants no authority. Restricting *who* cannot address prompt injection carried in a fork pull request — the invoker is trusted, the diff Claude reads is not — which is why `contents` stays read-only.
-- `.spectral.yaml` and `.trivyignore.yaml` follow the same policy as `.github/zizmor.yml`: nothing is disabled in bulk, every entry carries the ADR or implementation that justifies it, and suppressions are scoped to a path (or a JSON pointer) so a new file hitting the same rule still fails.
+- `.spectral.yaml` suppresses in two ways, and every entry carries the ADR or implementation that justifies it. A rule that does not fit this API is `off` as a whole, so nothing it would find is reported. A single accepted finding is scoped to its JSON pointer, so the rule keeps its own severity everywhere else. `.trivyignore.yaml` has only the second kind: each entry names its paths, so a new file hitting the same check is not covered by it. What fails a check stays with each gate: an `error` for Spectral, and the severity each Trivy gate sets.
 - `fuzz.yaml` is scheduled rather than run per PR: a fuzz run explores a random corpus, so gating a merge on it would make the verdict depend on a coin flip. Crash reproducers are committed under `testdata/fuzz/` and replay as ordinary regression tests.
 
 ### PR comment fencing
 
 **A fence around attacker-controlled text is sized from that text, never fixed.** `upsert-pr-comment` computes its fence as one backtick longer than the longest run in the body, but only on the `details-summary` path; without that input the body is passed through untouched, because several callers write Markdown — headings, tables, their own `<details>` — that is meant to render. A caller on that path which fences part of its body itself therefore owns the fence, and a fixed three-backtick one is closable by any body that reproduces source lines: a linter quoting a file the pull-request author wrote lands three backticks inside the block, and everything after renders as live Markdown under the bot's name. `sql-lint.yaml` builds its fences this way and sizes each from its own log; `capability-diff.yaml` leaves fencing to the action and wraps only its step summary. Callers must also keep each body under the action's `max-length`, which is applied *before* fencing — a body trimmed there loses its closing fence. `make actions-comment-fence-lint` covers the three parts that are mechanically decidable — no literal fence is emitted from a `run:` block, the duplicated `fence_for` helpers stay identical, and no pass-through workflow interpolates a value into an inline code span — but whether a body is attacker-controlled is not, so the rule is what holds.
 
-**The same rule covers inline code spans, which are just fences of length one.** A single backtick in the interpolated value closes the span, and the rest of the line reverts to live Markdown. A path is the case that bites: the only bytes it cannot hold are NUL and `/`, so backticks, `@`, and link syntax are all available, and a filename lifted straight out of `git diff --name-only` reaches the comment unaltered — `core.quotePath` escapes non-ASCII and control characters, not these. A pass-through caller therefore puts no repository-derived path in a span and none in bare Markdown either; it fences the whole list at a length taken from the list, exactly as above. The four `gen-*-artifacts-check.yaml` workflows and `sync-versions-check.yaml` emit their file lists that way. Where a body must keep rendering, fencing all of it is not available: `image-scan.yaml` opens its SBOM summary with a heading and a bold label, because that body is an inventory a reviewer reads rather than a log. There the template stays literal Markdown and every value is sized from itself instead — a scalar goes into a span one backtick longer than its own longest run, padded with the space CommonMark strips back off so that a value may begin or end with a backtick; a list is fenced from the list exactly as above; and a digest is matched against `^[0-9a-f]{64}$` and dropped to `unknown` when it does not fit. An SBOM string, unlike a path, is bounded by nothing, so a long run is elided and each value capped before the fence is sized — and the cap is what the whole scheme rests on, because the `max-length` trim that costs a fence its closing line costs a span its closing delimiter just the same, and an unclosed span hands the rest of the body back to live Markdown. Every contributor to that body is therefore bounded so their sum stays inside the cap. The linter keeps a file-scoped exclusion mechanism for a body not yet on one of these paths, on the same terms as `.github/zizmor.yml` — an entry names the issue tracking it and goes away when that finding is fixed, never a permanent allowlist. The check cannot see a span built through a variable or assembled by `jq`, so here too the rule outruns the linter. It reads the `details-summary` *value*, not just the key, because the action falls back to passing the body through when that input is empty — so `details-summary` must be a static non-empty string; an expression that could evaluate to empty is treated as pass-through and gets checked.
+**The same rule covers inline code spans, which are just fences of length one.** A single backtick in the interpolated value closes the span, and the rest of the line reverts to live Markdown. A path is the case that bites: the only bytes it cannot hold are NUL and `/`, so backticks, `@`, and link syntax are all available, and a filename lifted straight out of `git diff --name-only` reaches the comment unaltered — `core.quotePath` escapes non-ASCII and control characters, not these. A pass-through caller therefore puts no repository-derived path in a span and none in bare Markdown either; it fences the whole list at a length taken from the list, exactly as above. `sync-versions-check.yaml` emits its file list that way, and so does `scripts/workflow/gen-diff-report`, which writes the comment of the three `gen-*-artifacts-check.yaml` workflows. Where a body must keep rendering, fencing all of it is not available: `image-scan.yaml` opens its SBOM summary with a heading and a bold label, because that body is an inventory a reviewer reads rather than a log. There the template stays literal Markdown and every value is sized from itself instead — a scalar goes into a span one backtick longer than its own longest run, padded with the space CommonMark strips back off so that a value may begin or end with a backtick; a list is fenced from the list exactly as above; and a digest is matched against `^[0-9a-f]{64}$` and dropped to `unknown` when it does not fit. An SBOM string, unlike a path, is bounded by nothing, so a long run is elided and each value capped before the fence is sized — and the cap is what the whole scheme rests on, because the `max-length` trim that costs a fence its closing line costs a span its closing delimiter just the same, and an unclosed span hands the rest of the body back to live Markdown. Every contributor to that body is therefore bounded so their sum stays inside the cap. The linter keeps a file-scoped exclusion mechanism for a body not yet on one of these paths, on the same terms as `.github/zizmor.yml` — an entry names the issue tracking it and goes away when that finding is fixed, never a permanent allowlist. The check cannot see a span built through a variable or assembled by `jq`, so here too the rule outruns the linter. It reads the `details-summary` *value*, not just the key, because the action falls back to passing the body through when that input is empty — so `details-summary` must be a static non-empty string; an expression that could evaluate to empty is treated as pass-through and gets checked.
 
 ### Mise setup
 
@@ -717,4 +762,18 @@ The action installs the caller's optional `tools` input after the binary passes 
 
 ### Cache safety
 
-**Cache safety.** Caches are branch-scoped — a run restores only its own ref's cache plus the default branch's — so a pull-request run cannot write a cache that a later `release/*` push restores. Caching stays enabled on ordinary CI workflows. The `generate-docs`, `deploy-app` build, `graphify-sync`, and `govulncheck` jobs produce published output or hold a token that can write PR comments, so they disable `setup-go` caching. `graphify-sync` and `govulncheck` also pass `cache-enabled: false` to `setup-mise`; the other two jobs do not call it. The `deploy-app` build disables Buildx binary caching and omits BuildKit's GitHub Actions cache inputs. Their dependencies and build layers are fetched or rebuilt on each run. Poisoning becomes possible when untrusted PR code executes in a trusted scope while a cache is saved: `pull_request_target` and `workflow_run` run in the base ref's scope, so a workflow that checks out the PR head there would leave its cache exactly where privileged runs read it. Never combine those two; a workflow that must handle untrusted code keeps caching off. Where mise caching stays enabled, the binary is verified against its pinned SHA256 before it executes, so a lower-privileged workflow cannot turn a restored binary into executable input for a job that holds `security-events: write`.
+**Cache safety.** Caches are branch-scoped — a run restores only its own ref's cache, the default branch's and, for a pull request, its base branch's — so a pull-request run cannot write a cache that a later `release/*` push restores. Caching stays enabled on ordinary CI workflows. The `generate-docs`, `deploy-app` build, `graphify-sync`, and `govulncheck` jobs produce published output or hold a token that can write PR comments, so they disable `setup-go` caching. `graphify-sync` and `govulncheck` also pass `cache-enabled: false` to `setup-mise`; the other two jobs do not call it. The `deploy-app` build disables Buildx binary caching and omits BuildKit's GitHub Actions cache inputs. Their dependencies and build layers are fetched or rebuilt on each run. Poisoning becomes possible when untrusted PR code executes in a trusted scope while a cache is saved: `pull_request_target` and `workflow_run` run in the base ref's scope, so a workflow that checks out the PR head there would leave its cache exactly where privileged runs read it. Never combine those two; a workflow that must handle untrusted code keeps caching off. Where mise caching stays enabled, the binary is verified against its pinned SHA256 before it executes, so a lower-privileged workflow cannot turn a restored binary into executable input for a job that holds `security-events: write`.
+
+**The Go Test cache is saved on the base branch only.** `go-test-cache-warm.yaml` runs on a push to `release/*` or `epic/*` and saves the compiled packages. `go-test.yaml` restores that entry and never saves one. The entry has its own key, apart from the one `setup-go` uses: jobs with `setup-go` caching on share one key as long as their dependencies are the same, so whichever ends first decides its contents, and that is usually a job that compiles little.
+
+- **When it saves.** The key holds the branch, the hash of `go.mod` and `go.sum`, and the UTC date of the run. A run saves only when that key does not exist yet, so a branch saves about once a day and again when its dependencies change.
+- **What Go Test restores.** An entry of the pull request's base branch, or else one of the default branch. On either branch, an entry with the same dependencies comes first, then the newest one.
+- **What makes an entry usable.** Go reuses a compiled package only when the arguments are the same. Both targets, `make go-test-cover-ci` and `make go-test-warm-ci`, therefore take their command from one variable in `.makefiles/go/test.mk`.
+- **When there is no entry.** Go Test compiles from scratch, and it does the same when a restore fails or takes more than three minutes: files left half way are discarded first. The verdict does not change; the run only takes longer. A failed warm run blocks no pull request.
+
+**The daily Go Cooldown run leaves the entry that `setup-go` shares.** The key follows `go.mod` and the runner image, and a successful job with `setup-go` caching on tries to save when it could restore no entry for its key. Without one on the base or the default branch, every pull request saves its own, and those can fill the repository's cache limit, which evicts entries that are still in use. The scheduled run saves that one entry on the default branch.
+
+- **When there is none.** From a change of `go.mod` until the next successful scheduled run, pull requests save their own. A run that fails, on an expired bypass for example, saves nothing. After the fix, start Go Cooldown by hand on the default branch.
+- **A base branch with another `go.mod`.** The schedule runs on the default branch only. Start Go Cooldown by hand on that base after its `go.mod` changes.
+- **What it costs.** The entry holds only what that job downloads and compiles. Other jobs download the missing modules, and a later run of the same pull request compiles again what its own entry would have held.
+- **Manual runs of Sample Removal Check neither restore nor save a `setup-go` cache.** Theirs would be about 800 MB, and one on a working branch would serve hardly any run but the later ones on that branch. <!-- sample-api:line -->

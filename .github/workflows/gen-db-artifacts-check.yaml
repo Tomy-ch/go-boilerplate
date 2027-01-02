@@ -4,21 +4,27 @@ run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', 
 on:
   pull_request:
     paths:
-      - '.github/actions/setup-mise/**'
       - 'makefile'
       - '.github/workflows/gen-db-artifacts-check.yaml'
       - '.github/actions/setup-postgres/**'
       - 'database/**.sql'
       - 'docker/database/**.sql'
       - '.makefiles/**.mk'
-      - 'sqlc.yaml'
-      - 'mise.toml'
-      - 'mise.tool.toml'
       - 'internal/cli/dumpschema/**'
-      - 'internal/cli/mergedml/**'
       - 'cmd/dump_schema.go'
-      - 'cmd/merge_dml.go'
-      - 'internal/infrastructure/rdb/sqlc/gen/**'
+      - 'cmd/migrate.go'
+      - 'go.mod'
+      - 'go.sum'
+      - 'internal/cli/migrate/**'
+      - 'embed.go'
+      - 'docker/schemacrawler/**'
+      - 'docs/db-schema/**'
+      - 'internal/infrastructure/rdb/dao/**'
+      - 'internal/infrastructure/rdb/driver/**'
+      - 'scripts/app/dao-gen/**'
+      - 'scripts/workflow/gen-diff-report/**'
+      - 'pkg/exec/**'
+      - 'pkg/xerrors/**'
       - 'env/.env'
       - 'env/.env.ci'
   workflow_dispatch:
@@ -33,22 +39,20 @@ concurrency:
 jobs:
   generate-db-check:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: read
       pull-requests: write
     env:
       ENV: ci
       DB: test
-      DB_USER: postgres
-      DB_PASSWORD: postgres-password
 
     services:
       database:
         image: postgres:18.4-trixie@sha256:a02db8cac496f15b094798a38254f14d6e00741f709360e5e00bb6668ea31636
         env:
-          POSTGRES_USER: ${{ env.DB_USER }}
-          POSTGRES_PASSWORD: ${{ env.DB_PASSWORD }}
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres-password
           POSTGRES_DB: ${{ env.DB }}
           POSTGRES_INITDB_ARGS: "--encoding=UTF8"
           TZ: Asia/Tokyo
@@ -94,7 +98,6 @@ jobs:
             dl.google.com
             go.dev
             golang.org
-            downloads.sqlc.dev
             nodejs.org
             registry.npmjs.org
             get.pnpm.io
@@ -107,12 +110,30 @@ jobs:
             api.npmjs.org
             api.osv.dev
             npm.jsr.io
+            endevco.github.io
+            docker.io
+            index.docker.io
+            registry-1.docker.io
+            auth.docker.io
+            *.docker.io
+            production.cloudflare.docker.com
+            production.cloudfront.docker.com
+            docker-images-prod.s3.dualstack.us-east-1.amazonaws.com
+            mirror.gcr.io
+            ghcr.io
+            pkg-containers.githubusercontent.com
+            dl-cdn.alpinelinux.org
+            cdn.alpinelinux.org
+            deb.debian.org
+            security.debian.org
 
       # fetch-depth: 0 so the PR's base and head commits are present locally. The default
       # shallow checkout fetches only the merge commit, so the `git diff` that classifies the
       # cause below cannot resolve either parent.
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_COMMITTER_EMAIL: ci@example.invalid
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -123,23 +144,46 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Setup mise and required tools
-        uses: ./.github/actions/setup-mise
-        with:
-          tools: sqlc
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-
       - name: Setup DB
         id: setup_db
         uses: ./.github/actions/setup-postgres
         with:
           container_id: ${{ job.services.database.id }}
           db: ${{ env.DB }}
-          user: ${{ env.DB_USER }}
-          password: ${{ env.DB_PASSWORD }}
-          init_sql: docker/database/sql/004-init-extensions-test-db.sql
+          user: postgres
+          password: postgres-password
+          init_sql: docker/database/sql/lib/prepare-database.sql
       - name: Materialize ci env for embedding
         run: make materialize-env
+      # Keeps the schema before each migration this pull request adds (at least the newest one),
+      # which its down file must restore.
+      - name: Dump the schema before each new migration
+        id: before_new
+        env:
+          PG_BIN_DIR: ${{ steps.setup_db.outputs.bin_dir }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          export PATH="${PG_BIN_DIR}:${PATH}"
+          files=(database/migrations/*.up.sql)
+          total=${#files[@]}
+          new=1
+          if [ -n "$BASE_SHA" ]; then
+            added="$(git diff --no-renames --diff-filter=A --name-only "${BASE_SHA}...${HEAD_SHA}" -- 'database/migrations/*.up.sql')"
+            count="$(grep -c . <<< "$added" || true)"
+            if [ "$count" -gt 1 ]; then new="$count"; fi
+          fi
+          first=$(( total - new ))
+          echo "first=$first" >> "$GITHUB_OUTPUT"
+          echo "total=$total" >> "$GITHUB_OUTPUT"
+          if [ "$first" -gt 0 ]; then make "db-migrate-ci-up-$first" DB="$DB"; fi
+          for (( applied = first; applied < total; applied++ )); do
+            if [ "$applied" -gt 0 ]; then
+              make dump-schema-ci work-dir="."
+              cp database/gen/schema.gen.sql "$RUNNER_TEMP/schema-$applied.sql"
+            fi
+            make db-migrate-ci-up-1 DB="$DB"
+          done
       - name: Initialize Database Table
         run: make db-migrate-ci-up DB="$DB"
       - name: Dump schema
@@ -148,12 +192,14 @@ jobs:
         run: |
           export PATH="${PG_BIN_DIR}:${PATH}"
           make dump-schema-ci work-dir="."
-      - name: Merge DML
-        run: make merge-dml-ci work-dir="."
-      - name: Remove generated SQLC code
-        run: make remove-generated-sqlc-ci
-      - name: Generate SQLC code
-        run: make sqlc-generate-ci
+      - name: Remove generated DAO
+        run: find internal/infrastructure/rdb/dao/gen -name '*.gen.go' -delete
+      - name: Generate DAO
+        run: make gen-dao-ci
+      - name: Generate the schema page
+        env:
+          SCHEMA_DOCS_NETWORK: ${{ job.services.database.network }}
+        run: SCHEMA_DOCS_DIR="$GITHUB_WORKSPACE/docs/db-schema" make gen-db-schema-pages-ci
       - name: Format generated code
         run: make fmt
       # The materialized env/.env is not generated output, so exclude it from the drift check.
@@ -168,100 +214,26 @@ jobs:
           files="$(git diff --cached --name-only)"
           if [ -n "$files" ]; then
             echo "has_diff=true" >> "$GITHUB_OUTPUT"
-            printf "%s\n" "$files" > /tmp/changed_files.txt
           else
             echo "has_diff=false" >> "$GITHUB_OUTPUT"
-            : > /tmp/changed_files.txt
           fi
-      # Classify the PR so the report can name the actual cause:
-      #   - source_modified:   the SQL source changed, so a forgotten `make gen-query` is likely
-      #   - artifact_modified: the generated output was edited directly, which is a rule violation
-      #   - neither:           generator-side (sqlc) drift is the likely cause
-      # `database/gen/**` is generated output, so it is excluded from the source set even though it
-      # is SQL under `database/`.
-      - name: Detect source modifications in this PR
-        id: source_mod
-        if: github.event_name == 'pull_request' && steps.gen_diff.outputs.has_diff == 'true'
-        shell: bash
+      # Keep this step non-blocking. The staged file list alone decides the verdict.
+      - name: Build PR comment body
+        id: comment
+        continue-on-error: true
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          LABEL: DB generated output
+          SOURCE_NAME: the SQL source
+          COMMAND: make gen-query
+          NOTE: If only `docs/db-schema/` is listed below, `make gen-db-schema` is enough.
+          SOURCE: '^(database|docker/database)/.*\.sql$'
+          GENERATED: '^(database/gen/|docs/db-schema/|internal/infrastructure/rdb/dao/gen/)'
+          GENERATOR: '^(docker/schemacrawler/|\.github/actions/setup-postgres/|\.github/workflows/gen-db-artifacts-check\.yaml$|env/\.env(\.ci)?$|\.makefiles/.*\.mk$|makefile$|go\.(mod|sum)$|embed\.go$|cmd/(dump_schema|migrate)\.go$|internal/cli/(dumpschema|migrate)/|internal/infrastructure/rdb/(dao/generator|driver)/|scripts/app/dao-gen/)'
         run: |
-          set -euo pipefail
-          base_sha="${BASE_SHA-}"
-          head_sha="${HEAD_SHA-}"
-          # Surface a diff failure rather than degrading to an empty file list, which would
-          # silently misreport every cause below as generator-side drift.
-          if ! changed="$(git diff --name-only "$base_sha" "$head_sha")"; then
-            echo "::warning::failed to diff ${base_sha}..${head_sha}; cause classification skipped"
-            changed=""
-          fi
-          if grep -E '^(database|docker/database)/.*\.sql$' <<< "$changed" | grep -vE '^database/gen/' > /dev/null; then
-            echo "source_modified=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "source_modified=false" >> "$GITHUB_OUTPUT"
-          fi
-          if grep -qE '^(database/gen/|internal/infrastructure/rdb/sqlc/gen/)' <<< "$changed"; then
-            echo "artifact_modified=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "artifact_modified=false" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Build PR comment body
-        id: comment
-        if: github.event_name == 'pull_request'
-        shell: bash
-        env:
-          HAS_DIFF: ${{ steps.gen_diff.outputs.has_diff }}
-          SOURCE_MODIFIED: ${{ steps.source_mod.outputs.source_modified }}
-          ARTIFACT_MODIFIED: ${{ steps.source_mod.outputs.artifact_modified }}
-        run: |
-          set -euo pipefail
-          out=/tmp/gen-db-comment.md
-          if [ "${HAS_DIFF-}" != "true" ]; then
-            echo "title=## ✅ No differences in database output were detected" >> "$GITHUB_OUTPUT"
-            echo "No differences in database output were found." > "$out"
-            exit 0
-          fi
-          # Disable SC2016: `make ...` in the notification message is shown literally (must not expand)
-          # shellcheck disable=SC2016
-          if [ "${SOURCE_MODIFIED-}" = "true" ]; then
-            echo "title=## 🧾 Differences in database output have been detected" >> "$GITHUB_OUTPUT"
-            printf '%s\n' "Run the database generation command (e.g. \`make gen\` / \`make gen-query\`) locally and commit the changes." > "$out"
-          elif [ "${ARTIFACT_MODIFIED-}" = "true" ]; then
-            echo "title=## ✋ DB generated output was edited directly" >> "$GITHUB_OUTPUT"
-            printf '%s\n' "This PR changes the DB generated output without changing any SQL source. Generated files must not be hand-edited (see \`AGENTS.md\`). Discard the edit, run \`make gen-query\` so the output comes from the generator, and commit that instead." > "$out"
-          else
-            echo "title=## ⚠️ Drift in DB generated output detected (SQL source unchanged)" >> "$GITHUB_OUTPUT"
-            printf '%s\n' "This PR does not modify any SQL source, so this may be generator-side drift (a change to \`sqlc.yaml\` / \`mise.toml\` / the DB setup action, sqlc version differences, stale generated artifacts on the base, etc.). Run \`make gen-query\` locally and commit, or update the base via \`auto-generate-docs\` and then rebase / merge." > "$out"
-          fi
-          # fence_for mirrors upsert-pr-comment's fenceFor: this call passes the body through untouched, so it sizes its own fence. See README.md § PR comment fencing.
-          # `-a`: without it a single NUL byte makes grep report a binary match and print nothing,
-          # collapsing the fence back to three backticks.
-          fence_for() {
-            local longest len
-            longest="$({ grep -a -o '`\{1,\}' "$1" || true; } | awk '{ if (length($0) > n) n = length($0) } END { print n + 0 }')"
-            len=$(( longest + 1 ))
-            if [ "$len" -lt 3 ]; then len=3; fi
-            printf '%*s' "$len" '' | tr ' ' '\140'
-          }
-
-          # The list is fenced, never put in an inline span: a path may carry a backtick. See README.md § PR comment fencing.
-          list=/tmp/gen-db-filelist.txt
-          # Trimmed before the fence is sized, so the action's length cap cannot cut an already-fenced
-          # body (README.md § PR comment fencing). A backtick run never spans a `/`, so a path bounds
-          # the fence at 256 and it cannot crowd out the 45000 default.
-          list_limit=40000
-          head -c "$list_limit" /tmp/changed_files.txt > "$list"
-          if [ "$(wc -c < /tmp/changed_files.txt)" -gt "$list_limit" ]; then
-            printf '\n... (file list truncated)\n' >> "$list"
-          fi
-          fence="$(fence_for "$list")"
-          {
-            echo ""
-            echo "${fence}text"
-            cat "$list"
-            echo "${fence}"
-          } >> "$out"
+          go run ./scripts/workflow/gen-diff-report -out /tmp/gen-db-comment.md
+          cat /tmp/gen-db-comment.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Comment generated artifacts result on PR
         if: always() && github.event_name == 'pull_request'
@@ -276,3 +248,32 @@ jobs:
       - name: Fail if diff exists
         if: steps.gen_diff.outputs.has_diff == 'true'
         run: exit 1
+      # The index holds the schema staged by "Detect generated changes", before the rollback.
+      # A down file that adds a dropped column back puts it last, so the comparison after each
+      # rollback ignores the order of lines and the commas that depend on it. Each line carries the
+      # first line of its statement, so a column restored to the wrong table still shows.
+      - name: Roll back the new migrations and apply them again
+        env:
+          PG_BIN_DIR: ${{ steps.setup_db.outputs.bin_dir }}
+          FIRST: ${{ steps.before_new.outputs.first }}
+          TOTAL: ${{ steps.before_new.outputs.total }}
+        run: |
+          export PATH="${PG_BIN_DIR}:${PATH}"
+          set -o pipefail
+          normalize() {
+            local dump="$1"
+            awk '/^--/ { next } head == "" { head = $0 } { end = /;$/; sub(/,$/, ""); print head "\t" $0; if (end) head = "" }' "$dump" | LC_ALL=C sort
+          }
+          make materialize-env
+          for (( applied = TOTAL - 1; applied >= FIRST; applied-- )); do
+            make db-migrate-ci-down-1 DB="$DB"
+            if [ "$applied" -gt 0 ]; then
+              make dump-schema-ci work-dir="."
+              normalize "$RUNNER_TEMP/schema-$applied.sql" > "$RUNNER_TEMP/want.txt"
+              normalize database/gen/schema.gen.sql > "$RUNNER_TEMP/got.txt"
+              diff -u "$RUNNER_TEMP/want.txt" "$RUNNER_TEMP/got.txt"
+            fi
+          done
+          make db-migrate-ci-up DB="$DB"
+          make dump-schema-ci work-dir="."
+          git diff --exit-code -- database/gen/schema.gen.sql

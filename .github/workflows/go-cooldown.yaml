@@ -23,11 +23,13 @@ on:
     paths:
       - 'go.mod'
       - 'go.sum'
+      - 'scripts/lib/cooldown/**'
       - 'scripts/toolchain/go-cooldown/**'
       - '.github/go-cooldown-bypass.toml'
       - '.github/workflows/go-cooldown.yaml'
   schedule:
-    - cron: '15 2 * * 1'
+    # Daily, because this run also leaves the setup-go cache entry. README.md, Cache safety.
+    - cron: '15 2 * * *'
   workflow_dispatch:
 
 permissions:
@@ -75,7 +77,6 @@ jobs:
             dl.google.com
             go.dev
             golang.org
-            downloads.sqlc.dev
             nodejs.org
             registry.npmjs.org
             get.pnpm.io
@@ -88,9 +89,12 @@ jobs:
             api.npmjs.org
             api.osv.dev
             npm.jsr.io
+            endevco.github.io
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_COMMITTER_EMAIL: ci@example.invalid
         with:
           persist-credentials: false
 
@@ -116,7 +120,7 @@ jobs:
             exit 0
           fi
 
-          git fetch --no-tags --depth=200 origin "${BASE_REF}"
+          GIT_COMMITTER_EMAIL=ci@example.invalid git fetch --no-tags --depth=200 origin "${BASE_REF}"
           echo "base=origin/${BASE_REF}" >> "$GITHUB_OUTPUT"
 
       # The summary body is written by the tool, which fences every value it did not author
@@ -141,3 +145,13 @@ jobs:
 
           cat go-cooldown-summary.md >> "${GITHUB_STEP_SUMMARY}"
           exit "${status}"
+
+  # See README.md § Notification triggers (why only scheduled runs notify, and why cancelled counts).
+  notify-failure:
+    needs: go-cooldown
+    if: ${{ always() && github.event_name == 'schedule' && contains(fromJSON('["failure", "cancelled"]'), needs.go-cooldown.result) }}
+    uses: ./.github/workflows/notify.yaml
+    with:
+      failed-job: go-cooldown
+    secrets:
+      slack-webhook-url: ${{ secrets.SLACK_WEBHOOK_URL }}

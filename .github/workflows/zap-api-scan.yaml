@@ -46,8 +46,6 @@ jobs:
       security-events: write
     env:
       DB: test
-      DB_USER: postgres
-      DB_PASSWORD: postgres-password
       PORT: 8080
       # The `dast` profile wires the real JWKS-backed authenticator (docs/design/auth.md), so
       # the scan drives signature verification, `typ` checking and `kid` resolution the way a
@@ -141,7 +139,6 @@ jobs:
             dl.google.com
             go.dev
             golang.org
-            downloads.sqlc.dev
             nodejs.org
             registry.npmjs.org
             get.pnpm.io
@@ -154,6 +151,7 @@ jobs:
             api.npmjs.org
             api.osv.dev
             npm.jsr.io
+            endevco.github.io
             docker.io
             index.docker.io
             registry-1.docker.io
@@ -166,6 +164,7 @@ jobs:
             ghcr.io
             pkg-containers.githubusercontent.com
             dl-cdn.alpinelinux.org
+            cdn.alpinelinux.org
             deb.debian.org
             security.debian.org
             zaproxy.org
@@ -176,8 +175,24 @@ jobs:
       - name: Disable IPv6 on the loopback
         run: sudo sysctl -w net.ipv6.conf.lo.disable_ipv6=1
 
+      # On some runners the filter refuses the DNS name of the runner itself, and ZAP waits for each lookup.
+      - name: Resolve the runner's own name locally
+        run: |
+          set +e -uo pipefail
+
+          name="$(hostname)"
+          if [ -z "${name}" ] || ! echo "127.0.1.1 ${name}" | sudo tee -a /etc/hosts > /dev/null; then
+            echo "::warning::the runner's own name was not added to /etc/hosts; ZAP may start slowly"
+            exit 0
+          fi
+          SECONDS=0
+          timeout 30 getent ahostsv4 "${name}" > /dev/null
+          echo "own name lookup: exit $?, ${SECONDS} s"
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_COMMITTER_EMAIL: ci@example.invalid
         with:
           persist-credentials: false
 
@@ -197,10 +212,10 @@ jobs:
         uses: ./.github/actions/setup-postgres
         with:
           db: ${{ env.DB }}
-          user: ${{ env.DB_USER }}
-          password: ${{ env.DB_PASSWORD }}
+          user: postgres
+          password: postgres-password
           install_psql: "false"
-          init_sql: docker/database/sql/004-init-extensions-test-db.sql
+          init_sql: docker/database/sql/lib/prepare-database.sql
 
       - name: Materialize the dast env for embedding
         run: make materialize-env
@@ -273,8 +288,8 @@ jobs:
       # every read endpoint, so the seed is what gives the scan something to find.
       - name: Migrate & seed
         run: |
-          go run ./cmd/ migrate-up --database "${DB}"
-          go run ./cmd/ db-seed --database "${DB}"
+          make db-migrate-ci-up DB="${DB}"
+          make db-seed-ci DB="${DB}"
 
       - name: Build server
         run: go build -o ./bin/server ./cmd/
@@ -439,6 +454,62 @@ jobs:
           allow_issue_writing: false
           artifact_name: zap-dast-report
 
+      # Never print the raw ZAP log or JVM crash report: either can hold the scan credential.
+      - name: Report why ZAP stopped
+        if: always() && steps.zap.outcome != 'skipped' && (steps.zap.outcome == 'failure' || hashFiles('report_json.json') == '')
+        run: |
+          set +e -uo pipefail
+          work="$(mktemp -d)" || { echo "no temporary directory"; exit 0; }
+
+          fragments() {
+            local file="$1" pattern="$2"
+
+            grep -oE "${pattern}" "${file}" > "${work}/found"
+            case $? in
+              0) sort "${work}/found" | uniq -c | sed -n '1,30p' ;;
+              1) echo "none found" ;;
+              *) echo "not readable" ;;
+            esac
+          }
+
+          echo "== machine"
+          free -m
+          lscpu | grep -E '^(Model name|CPU\(s\)|Hypervisor vendor):'
+
+          echo "== kernel"
+          if sudo dmesg | tee "${work}/kernel.log" > /dev/null; then
+            fragments "${work}/kernel.log" \
+              'oom-kill:|Out of memory|Killed process [0-9]+ \([A-Za-z0-9_. -]+\)|[A-Za-z0-9_.-]+\[[0-9]+\]: segfault|traps: [A-Za-z0-9_.-]+\[[0-9]+\] (general protection|trap [a-z]+)'
+          else
+            echo "not readable"
+          fi
+
+          container="$(docker ps -aq --filter ancestor=ghcr.io/zaproxy/zaproxy:stable | head -n 1)"
+          if [ -z "${container}" ]; then
+            echo "no ZAP container is left"
+            exit 0
+          fi
+
+          echo "== JVM crash report"
+          if ! docker diff "${container}" > "${work}/changed"; then
+            echo "not readable"
+          elif ! crash="$(grep -oE -m 1 '/([A-Za-z0-9_.-]+/)*hs_err_pid[0-9]+\.log$' "${work}/changed")"; then
+            echo "none found"
+          elif docker cp "${container}:${crash}" "${work}/crash.log" > /dev/null; then
+            fragments "${work}/crash.log" \
+              '^# +SIG[A-Z]+|^# +Internal Error|^# There is insufficient memory|^# [CJVjv] +[][A-Za-z0-9_.$:()<>/;~+ -]{1,160}'
+          else
+            echo "not readable"
+          fi
+
+          echo "== Java throwables named in the ZAP log"
+          if docker cp "${container}:/home/zap/.ZAP/zap.log" "${work}/zap.log" > /dev/null; then
+            fragments "${work}/zap.log" \
+              '\bjava\.lang\.(OutOfMemory|StackOverflow|NoClassDefFound|UnsatisfiedLink|Internal|Linkage)Error\b|\bjava\.net\.(UnknownHost|Connect|Bind|Socket|SocketTimeout)Exception\b|\borg\.hsqldb\.HsqlException\b'
+          else
+            echo "not readable"
+          fi
+
       # ZAP writes no SARIF of its own, so the JSON report is mapped here. Every retained alert
       # instance becomes one result, and all of them are anchored to the OpenAPI bundle:
       # a DAST finding is about the HTTP surface that file describes, and pointing at a
@@ -590,6 +661,24 @@ jobs:
         run: |
           cat server.log || true
           docker logs mock-auth-server || true
+
+      - name: Check whether goaws crashed
+        if: failure()
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GOAWS_CONTAINER: ${{ job.services.goaws.id }}
+        run: |
+          set +e
+          timeout -k 5 30 docker logs "${GOAWS_CONTAINER}" 2>&1 | grep -a '^fatal error: concurrent map' | cat > /dev/null
+          codes=("${PIPESTATUS[@]}")
+          if [ "${codes[1]}" -eq 0 ]; then
+            echo "::error title=goaws crashed::The SNS / SQS emulator stopped on its own data race, which can fail this job whatever the change was. See .github/workflows/README.md, Notes."
+          elif [ "${codes[0]}" -ne 0 ] || [ "${codes[1]}" -ne 1 ]; then
+            echo "The goaws log could not be read, so whether goaws crashed is unknown."
+          else
+            echo "The goaws log shows no data race crash."
+          fi
 
   # See README.md § Notification triggers (why only scheduled runs notify, and why cancelled counts).
   notify-failure:

@@ -39,10 +39,6 @@ Do NOT use for:
 
 - `internal/integration/<feature>_test.go` — one top-level `Test<Feature>_Integration` func with one subtest per operationId
 
-**Triggers (via `make`)**:
-
-- `make go-fix` + `make go-test` — final verification
-
 **Never touches**:
 
 - Handler / usecase / domain / infra code
@@ -124,12 +120,13 @@ Write `internal/integration/<feature>_test.go`:
 
 ## Step 6. Verify
 
-```sh
-make go-fix
-make go-test
+Build the packages you changed once. Leave formatting to /commit and CI, and leave lint, tests and coverage to CI. Fix a failed build within this skill's scope or report the failure and preserve the edits.
+
+```bash
+go build ./path/to/pkg/...
 ```
 
-> **Environment note:** `make go-test` requires the dev environment to be running for the DB-backed suites in the same run; bring it up with the dedicated make targets (`make serve` → **`make db-init`**, which migrates **and seeds** both local & test DBs — seed data is assumed by the suite), **not raw `docker compose`** and not a bare `db-*-migrate-up`. If `make go-fix` / `make go-test` fails on a tool version mismatch (e.g. `golangci-lint` v1/v2 config error), realign with `make install-tools` (`make sync-versions` first if `mise.toml` changed) rather than hand-editing `PATH`.
+> **Environment note:** If DB-backed tests are explicitly requested, use the repository's dedicated DB preparation targets. Follow the worktree slot and seed procedure in `AGENTS.md` before running them.
 
 On failure: surface the failing test output + leave a `// TODO:` at the problem case + FB summary. No auto-rollback.
 
@@ -137,7 +134,8 @@ On failure: surface the failing test output + leave a `// TODO:` at the problem 
 
 ```text
 <Feature> の HTTP 境界 integration テストを internal/integration/<feature>_test.go に生成しました。
-<N> 件の subtest、make go-test OK。
+<N> 件の subtest。
+コンパイルは確認しました。lint・テスト・カバレッジは CI で確認します。
 ```
 
 Do NOT commit.
@@ -176,6 +174,6 @@ Remains protected:
 - [ ] Test-perspective subagent invoked; viewpoints captured before any write
 - [ ] Plan displayed and confirmed via `ask the user explicitly`
 - [ ] `internal/integration/<feature>_test.go` written using existing helpers, Japanese subtest names, `t.Parallel()`
-- [ ] `make go-fix` + `make go-test` run (or failure surfaced with TODO + FB)
+- [ ] Reported the build result and which checks are left to CI.
 - [ ] No commits / pushes
 - [ ] Final summary in Japanese

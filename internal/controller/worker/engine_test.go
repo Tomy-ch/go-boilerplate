@@ -15,6 +15,7 @@ import (
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
+	otelmetrics "go-boilerplate/internal/observability/metrics"
 	bw "go-boilerplate/internal/usecase/boundary/worker"
 	mock_worker "go-boilerplate/internal/usecase/boundary/worker/mock"
 	"go-boilerplate/internal/usecase/boundary/worker/testkit"
@@ -54,7 +55,7 @@ func baseSettings() Settings {
 // startEngine は、worker を別 goroutine で起動し、cancel と完了 channel を返します。
 func startEngine(t *testing.T, set Settings, log logging.Logger, w bw.Worker) (context.CancelFunc, <-chan error) {
 	t.Helper()
-	eng, err := New([]bw.Worker{w}, set, observability.NewNoopTracerFactory(t), observability.NewNoopWorkerMetrics(t), log)
+	eng, err := New([]bw.Worker{w}, set, observability.NewNoopTracerFactory(t), otelmetrics.NewNoopWorkerMetrics(t), log)
 	require.NoError(t, err)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -81,7 +82,7 @@ func TestNew(t *testing.T) {
 				[]bw.Worker{w1, w2},
 				baseSettings(),
 				observability.NewNoopTracerFactory(t),
-				observability.NewNoopWorkerMetrics(t),
+				otelmetrics.NewNoopWorkerMetrics(t),
 				logging.NewTestLogger(t),
 			)
 
@@ -102,7 +103,7 @@ func TestNew(t *testing.T) {
 				[]bw.Worker{w, w},
 				baseSettings(),
 				observability.NewNoopTracerFactory(t),
-				observability.NewNoopWorkerMetrics(t),
+				otelmetrics.NewNoopWorkerMetrics(t),
 				logging.NewTestLogger(t),
 			)
 
@@ -121,7 +122,6 @@ func TestEngine_Run(t *testing.T) {
 		t.Run("ctx が cancel されると nil を返して終了する", engineRunCtxCancelReturnsNil)
 		t.Run("成功時に Ack され Nack されない", engineRunAcksOnSuccess)
 		t.Run("長時間処理中に Extend が周期的に呼ばれる", engineRunExtendCalledPeriodically)
-		t.Run("ExtendInterval が 0 以下の場合は Extend が呼ばれない", engineRunNoExtendWhenIntervalNonPositive)
 		t.Run("同一 ID の重複配送がそのまま Handler に届く", engineRunDuplicateDeliveryReachesHandler)
 		t.Run("Permanent は FailureHandler へ退避してから Ack される", engineRunPermanentGoesToFailureHandler)
 		t.Run("Fatal は cancel 無しでも engine を停止させる", engineRunFatalStopsEngine)
@@ -131,6 +131,7 @@ func TestEngine_Run(t *testing.T) {
 		t.Run("in-flight が MaxInFlight を超えない", engineRunMaxInFlightBounded)
 		t.Run("同一 PartitionKey のメッセージは投入順に直列処理される", engineRunPartitionKeySerialized)
 		t.Run("連続失敗で Open し intake が止まり、回復後 Half-open で再開する", engineRunCircuitOpenAndRecover)
+		t.Run("Open の前に受信したものが終わっても受信は増えず、試行の完了で通常の受信に戻る", engineRunProbeDecidesRecovery)
 		t.Run("失敗ログに message id と receive count が構造化フィールドで残る", engineRunFailureLogStructuredFields)
 	})
 
@@ -140,6 +141,7 @@ func TestEngine_Run(t *testing.T) {
 		t.Run("未登録の worker 名が指定された場合はエラー", engineRunUnknownWorkerError)
 		t.Run("Receive が一時的に失敗しても poll を継続し後続メッセージを処理する", engineRunReceiveFailureContinuesPoll)
 		t.Run("Retryable 失敗時は Nack され Ack されない", engineRunRetryableNacked)
+		t.Run("確定したか分からないエラーは、退避も Ack もせず再配送する", engineRunOutcomeUnknownNacked)
 		t.Run("Ack が失敗した場合はエラーログを出力する", engineRunAckErrorLogged)
 		t.Run("Nack が失敗した場合はエラーログを出力する", engineRunNackErrorLogged)
 		t.Run("Extend が失敗してもハートビートは継続し処理は完了する", engineRunExtendErrorHeartbeatContinues)
@@ -198,21 +200,6 @@ func engineRunExtendCalledPeriodically(t *testing.T) {
 	defer func() { close(release); cancel(); assert.NoError(t, <-done) }()
 
 	require.Eventually(t, func() bool { return f.ExtendCount("a") >= 2 }, eventually, tick)
-}
-
-func engineRunNoExtendWhenIntervalNonPositive(t *testing.T) {
-	t.Parallel()
-
-	f := testkit.NewFake()
-	w := testWorker{name: "w", cons: f, handler: handlerFunc(func(context.Context, bw.Message) error { return nil })}
-	set := baseSettings()
-	set.ExtendInterval = 0
-
-	r := newRun(newTestEngine(t, set, w), w)
-	stop := r.startHeartbeat(context.Background(), bw.Message{ID: "a"})
-	stop()
-
-	assert.Equal(t, 0, f.ExtendCount("a"))
 }
 
 func engineRunDuplicateDeliveryReachesHandler(t *testing.T) {
@@ -296,7 +283,6 @@ func engineRunPanicIsolated(t *testing.T) {
 
 	require.Eventually(t, func() bool { return slices.Contains(f.AckedIDs(), "good") }, eventually, tick)
 	require.Eventually(t, func() bool { return slices.Contains(f.NackedIDs(), "bad") }, eventually, tick)
-	// panic は Retryable に変換され、per-message backoff つきで再配送される。
 	assert.True(t, f.NackBackoffApplied("bad"), "NackWithBackoff で再配送されること")
 }
 
@@ -497,7 +483,7 @@ func engineRunUnknownWorkerError(t *testing.T) {
 		[]bw.Worker{w},
 		baseSettings(),
 		observability.NewNoopTracerFactory(t),
-		observability.NewNoopWorkerMetrics(t),
+		otelmetrics.NewNoopWorkerMetrics(t),
 		logging.NewTestLogger(t),
 	)
 	require.NoError(t, err)
@@ -510,7 +496,6 @@ func engineRunUnknownWorkerError(t *testing.T) {
 func engineRunReceiveFailureContinuesPoll(t *testing.T) {
 	t.Parallel()
 
-	// Receive エラー（ctx 起因でない）はエラーとして記録・CB に計上され、loop は次 poll へ続く。
 	f := testkit.NewFake()
 	f.FailReceiveOnce(xerrors.New("broker unreachable"))
 	f.Enqueue(bw.Message{ID: "a"})
@@ -536,8 +521,44 @@ func engineRunRetryableNacked(t *testing.T) {
 
 	require.Eventually(t, func() bool { return len(f.NackedIDs()) >= 1 }, eventually, tick)
 	assert.Empty(t, f.AckedIDs())
-	// retryable は per-message backoff つきで再配送される。
 	assert.True(t, f.NackBackoffApplied("a"), "NackWithBackoff で再配送されること")
+}
+
+func engineRunOutcomeUnknownNacked(t *testing.T) {
+	t.Parallel()
+
+	f := testkit.NewFake()
+	f.Enqueue(bw.Message{ID: "a"})
+	redelivered := make(chan struct{})
+	var deliveries atomic.Int32
+	w := testWorker{name: "w", cons: f, failure: f, handler: handlerFunc(func(context.Context, bw.Message) error {
+		if deliveries.Add(1) == 2 {
+			close(redelivered)
+		}
+		return xerrors.Join(apperror.ErrOutcomeUnknown, xerrors.New("connection lost during commit"))
+	})}
+
+	cancel, done := startEngine(t, baseSettings(), logging.NewTestLogger(t), w)
+	stop := sync.OnceValue(func() error {
+		cancel()
+		select {
+		case err := <-done:
+			return err
+		case <-time.After(10 * time.Second):
+			return xerrors.New("engine did not stop")
+		}
+	})
+	t.Cleanup(func() { require.NoError(t, stop()) })
+	select {
+	case <-redelivered:
+	case <-time.After(eventually):
+		require.FailNow(t, "再配送されなかった")
+	}
+	require.NoError(t, stop())
+
+	assert.True(t, f.NackBackoffApplied("a"))
+	assert.Empty(t, f.AckedIDs())
+	assert.Empty(t, f.Failed())
 }
 
 func engineRunAckErrorLogged(t *testing.T) {
@@ -549,11 +570,11 @@ func engineRunAckErrorLogged(t *testing.T) {
 
 	logger, observed := logging.NewObservedTestLogger(t)
 	w := testWorker{name: "w", cons: mc, handler: handlerFunc(func(context.Context, bw.Message) error { return nil })}
-	eng, err := New([]bw.Worker{w}, baseSettings(), observability.NewNoopTracerFactory(t), observability.NewNoopWorkerMetrics(t), logger)
+	eng, err := New([]bw.Worker{w}, baseSettings(), observability.NewNoopTracerFactory(t), otelmetrics.NewNoopWorkerMetrics(t), logger)
 	require.NoError(t, err)
 	r := newRun(eng, w)
 
-	r.ack(context.Background(), bw.Message{ID: "a"})
+	r.ack(context.Background(), delivery{msg: bw.Message{ID: "a"}, stopExtend: noExtend})
 
 	assert.Equal(t, 1, observed.FilterMessage("ack error").Len())
 }
@@ -567,11 +588,11 @@ func engineRunNackErrorLogged(t *testing.T) {
 
 	logger, observed := logging.NewObservedTestLogger(t)
 	w := testWorker{name: "w", cons: mc, handler: handlerFunc(func(context.Context, bw.Message) error { return nil })}
-	eng, err := New([]bw.Worker{w}, baseSettings(), observability.NewNoopTracerFactory(t), observability.NewNoopWorkerMetrics(t), logger)
+	eng, err := New([]bw.Worker{w}, baseSettings(), observability.NewNoopTracerFactory(t), otelmetrics.NewNoopWorkerMetrics(t), logger)
 	require.NoError(t, err)
 	r := newRun(eng, w)
 
-	r.nack(context.Background(), bw.Message{ID: "a", ReceiveCount: 1})
+	r.nack(context.Background(), delivery{msg: bw.Message{ID: "a", ReceiveCount: 1}, stopExtend: noExtend})
 
 	assert.Equal(t, 1, observed.FilterMessage("nack error").Len())
 }
@@ -579,8 +600,6 @@ func engineRunNackErrorLogged(t *testing.T) {
 func engineRunExtendErrorHeartbeatContinues(t *testing.T) {
 	t.Parallel()
 
-	// Extend 失敗は握り潰さず log+metric で可視化しつつ、ハートビート goroutine は
-	// 生き続け、handler 完了で Ack される（lease 延長失敗は致命ではない）。
 	f := testkit.NewFake()
 	f.Enqueue(bw.Message{ID: "a"})
 	f.SetExtendErr(xerrors.New("extend boom"))
@@ -608,7 +627,6 @@ func engineRunExtendErrorHeartbeatContinues(t *testing.T) {
 func engineRunExtendErrorAfterStopSuppressed(t *testing.T) {
 	t.Parallel()
 
-	// Extend が ctx キャンセル後に失敗した場合は再配送されるため、warn ログや ExtendError metric を出さない。
 	ctrl := gomock.NewController(t)
 	mc := mock_worker.NewMockConsumer(ctrl)
 	entered := make(chan struct{})
@@ -624,14 +642,14 @@ func engineRunExtendErrorAfterStopSuppressed(t *testing.T) {
 	set := baseSettings()
 	set.ExtendInterval = 2 * time.Millisecond
 	w := testWorker{name: "w", cons: mc, handler: handlerFunc(func(context.Context, bw.Message) error { return nil })}
-	eng, err := New([]bw.Worker{w}, set, observability.NewNoopTracerFactory(t), observability.NewNoopWorkerMetrics(t), logger)
+	eng, err := New([]bw.Worker{w}, set, observability.NewNoopTracerFactory(t), otelmetrics.NewNoopWorkerMetrics(t), logger)
 	require.NoError(t, err)
 	r := newRun(eng, w)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	stop := r.startHeartbeat(ctx, bw.Message{ID: "a"})
 	<-entered // ticker 発火で Extend 呼び出し済み・ctx はまだ生存
-	cancel()  // 停止 → Extend が失敗するが ctx.Err() 済みなので握り潰される
+	cancel()
 	stop()
 
 	assert.Equal(t, 0, observed.FilterMessage("extend failed").Len())
@@ -648,15 +666,16 @@ func engineRunAcquireInterruptedByCancel(t *testing.T) {
 	set.CircuitOpenBackoffMax = time.Hour
 	r := newRun(newTestEngine(t, set, w), w)
 
-	r.cb.onFailure()
+	r.cb.onFailure(nil)
 	require.Equal(t, phaseOpen, r.cb.phaseNow())
 
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 
-	n, ok := r.acquire(ctx)
+	n, probe, ok := r.acquire(ctx)
 
 	assert.Equal(t, 0, n)
+	assert.Nil(t, probe)
 	assert.False(t, ok)
 }
 
@@ -710,7 +729,7 @@ func TestEngine_drain(t *testing.T) {
 			r.wg.Add(1) // 完了しない in-flight を模す
 
 			start := time.Now()
-			r.drain()
+			r.drain(start.Add(set.DrainTimeout))
 			elapsed := time.Since(start)
 			r.wg.Done() // drain 用 goroutine をリークさせないため後始末
 

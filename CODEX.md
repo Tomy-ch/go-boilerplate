@@ -3,14 +3,27 @@
 This file applies only to Codex CLI. It supplements `AGENTS.md`; shared repository rules remain
 authoritative unless this file states a Codex-specific execution detail.
 
+## Closed Loop feedback
+
+- When you find a concrete problem in a skill, rule, document, CI check, or tool, save a finding
+  during the work with `sh .agents/closed-loop/marks.sh --feedback-note` before the context may be
+  compacted. Give it a `kind: skill`, `kind: documentation`, `kind: tooling`, `kind: ci`,
+  `kind: ai-misread`, `kind: architecture`, or `kind: developer-experience` first line, then
+  `## Friction`, `## Evidence`, and `## Suggested Improvement` sections on stdin.
+- Write a checkable result or a same-repository reference for the evidence and name the concrete
+  change that would help. Routine activity and aggregate counts alone are not findings. Leave out
+  transcript excerpts, sensitive values, and local paths. An updated note replaces the previous
+  one, so carry forward any finding that still applies.
+
 ## Git operations
 
 - When synchronizing a feature branch with its PR base, run `git merge origin/<pr-base>` without
   supplying a commit message. Preserve Git's generated merge subject and body; do not rename it
   to a conventional-commit-style subject such as `Merge: ...`.
 - Do not amend, rebase, squash, or force-push unless the user explicitly requests that operation.
-- When a GBP pull request merge is authorized, run `sh .codex/scripts/gh-pr-merge.sh <PR number>`
-  wherever a workflow calls for `gh pr merge`.
+- When a GBP pull request merge is authorized, run
+  `sh .codex/scripts/gh-pr-merge.sh <PR number> <approved head SHA>` wherever a workflow calls for
+  `gh pr merge`, from a checkout whose merge check matches the pull request's base.
 - Use this repository's `/commit` workflow for every commit. Do not stage, commit, or push
   manually; `/commit` owns change grouping, verification, and an ordinary push for an open PR.
   The one exception is concluding a conflicted merge: after the user chooses to commit,
@@ -123,11 +136,9 @@ authoritative unless this file states a Codex-specific execution detail.
 
 ## Generated SQL artifacts
 
-- Generate DML and sqlc artifacts from the assigned Git worktree, never from the primary checkout.
-  From the worktree root, run `make merge-dml-ci work-dir=.` followed by `make sqlc-generate-ci`.
-  Passing `work-dir=.` is required: the CI target otherwise defaults to `/app`, which exists in
-  the tool-runner container but not on the host and makes the merge command fail before it can
-  read `database/dml`.
+- Generate the schema dump and the DAO from the assigned Git worktree, never from the primary checkout.
+  With the shared database running and a slot held (`make slot-acquire`), run `make gen-query` from the
+  worktree root: it builds a throwaway database from the worktree's migrations and generates both from it.
 
 <!-- boilerplate-only:end -->
 

@@ -38,7 +38,8 @@ Do NOT use this skill for:
 
 - `internal/usecase/<package>/<package>_usecase.go` — Usecase interface (with `//go:generate mockgen`) + struct + constructor + methods + DTOs
 - `internal/usecase/<package>/<package>_usecase_test.go` — gomock-based tests
-- `internal/di/module/usecase.go` — append `<package>.New` under `UsecaseModule`'s `fx.Provide(...)`
+- `internal/di/module/usecase.go` — append `<package>.New` under `UsecaseModule`'s `fx.Provide(...)`; when the constructor takes `Deps` (Step 4), add its `fx.In` struct and `provide<Package>Usecase`, and register that provider instead
+- `internal/di/module/usecase_test.go` — only when you added a provider: assert that neither `Deps` nor the built usecase has a zero field
 
 **Triggers (via `make`)**:
 
@@ -120,7 +121,8 @@ Order:
 
 1. `<package>_usecase.go` — interface (with `//go:generate mockgen`) + DTOs + struct + constructor + methods
 2. `<package>_usecase_test.go` — gomock tests using subagent viewpoints
-3. `internal/di/module/usecase.go` — append `<package>.New` under the `usecase` `fx.Provide(...)` list
+3. `internal/di/module/usecase.go` — append `<package>.New`, or `provide<Package>Usecase` when the constructor takes `Deps`, under the `usecase` `fx.Provide(...)` list
+4. `internal/di/module/usecase_test.go` — only when you added a provider
 
 Implementation file conventions:
 
@@ -130,6 +132,7 @@ Implementation file conventions:
 - DTOs as `type XxxDTO struct { ... }` from spec's DTOs
 - `type usecase struct { tracer observability.LayerTracer; <deps...> }` from spec's Dependencies
 - `func New(tf observability.TracerFactory, <deps...>) Usecase { return &usecase{tracer: tf.Usecase(), <init...>} }`
+  - Count the parameters, `tf` included. Past the limit `docs/rules.md` "Function Signature Rules" sets for a constructor, write `type Deps struct { <deps...>; Tracer observability.TracerFactory }` and `func New(deps Deps) Usecase` instead, as the usecase README "Naming / Structure" shows. A field left out of the provider still compiles and stays nil, which is why the provider needs its own test.
 - Each method body:
   - Open the tracer span at the top (`u.tracer.Start(ctx)` / `defer endSpan()`), per usecase README "Observability (Tracing)"
   - If `tx_required: true`, wrap the body in `u.txm.Do(ctx, func(ctx context.Context) error { ... })`
@@ -167,12 +170,12 @@ The target is 100% per project convention. Read the generated code against its t
 
 If a test you ran locally fails: TODO + FB summary; no auto-rollback.
 
-> **DI verification (runtime):** `go build` / `make go-test` do NOT construct the Fx graph — a missing provider, an unregistered `New`, or a mismatched constructor signature only fails at **app startup**, not at compile/test time. After the DI registration (`fx.Provide(<package>.New)`), confirm the app actually boots: with `make serve` running, `air` rebuilds on save — verify the `api_server` logs reach `[Fx] RUNNING` ("http server started") with no Fx `provide` / `invoke` errors. Fresh-env caveat: the container builds in **vendor mode**, so run `make tidy-lib` (generates `vendor/`) first — otherwise it fails with `inconsistent vendoring` before Fx even runs.
+> **DI verification (runtime):** `go build` / `make go-test` do NOT construct the Fx graph — a missing provider, an unregistered `New`, or a mismatched constructor signature only fails at **app startup**, not at compile/test time. After the DI registration (`fx.Provide` of `<package>.New` or its provider), confirm the app actually boots: with `make dev-up` running, `air` rebuilds on save — verify the `api_server` logs reach `[Fx] RUNNING` ("http server started") with no Fx `provide` / `invoke` errors. Fresh-env caveat: the container builds in **vendor mode**, so run `make tidy-lib` (generates `vendor/`) first — otherwise it fails with `inconsistent vendoring` before Fx even runs.
 
 ## Step 7. Closing
 
 ```text
-<Package> usecase 層を生成しました。<N> ファイル作成 + DI 1 行追加。
+<Package> usecase 層を生成しました。<N> ファイル作成 + DI 登録。
 コンパイルは確かめました。テストと lint は手元で走らせていません。合否と coverage は CI で確かめます。
 次は scaffold-controller で handler、または scaffold-endpoint で残層を続行できます。
 ```
@@ -185,7 +188,7 @@ Do NOT commit. Do NOT trigger the next scaffold skill.
 
 Per the "Exception: Skill Execution" clause:
 
-- Write scope: `internal/usecase/<package>/` (new directory) + `internal/di/module/usecase.go` (append 1 entry).
+- Write scope: `internal/usecase/<package>/` (new directory) + `internal/di/module/usecase.go` (the registration, plus the `fx.In` struct and provider when the constructor takes `Deps`) + `internal/di/module/usecase_test.go` (that provider's test).
 - Aborts if the package directory already exists.
 
 Remains protected:
@@ -224,7 +227,7 @@ Before reporting completion, confirm:
 - [ ] Plan displayed and confirmed via `AskUserQuestion`
 - [ ] Implementation file written with interface / DTOs / struct / constructor / methods
 - [ ] Test file written with gomock setup + subagent viewpoints
-- [ ] `internal/di/module/usecase.go` updated with new `fx.Provide`
+- [ ] `internal/di/module/usecase.go` updated with new `fx.Provide`; if a provider was added, a test locks its field mapping
 - [ ] `make gen-api` executed; mock file present
 - [ ] `go build` and `go vet` passed over the touched packages
 - [ ] Tests and lint not run as a step; the final summary says what was not run locally

@@ -5,20 +5,20 @@
 # FROM タグ・関連 README へ伝播する。短い名前で解決できないツールは backend を明示する。
 #
 # PyPI のツールだけはここに書かない。バージョンの宣言は python/*.in、推移依存まで含めた
-# 解決結果と sha256 は python/*.txt が持つ（ADR-0084）。
+# 解決結果と sha256 は python/*.txt が持つ（ADR-0088）。
 min_version = "2026.12.5"
 
 [tools]
-# 言語ランタイム。make tool-cooldown-* の検査対象から意図的に外してあり（ADR-0095）、
+# 言語ランタイム。make tool-cooldown-* の検査対象から意図的に外してあり（ADR-0099）、
 # 昇格の判断は LTS を待つ方針が担う。
 go = "1.27.5"
-node = "24.22.1"
+node = "26.15.1"
 python = "3.14.11"
 
 # Go ベース（標準レジストリで解決可）
-golangci-lint = "2.15.0"
+golangci-lint = "2.16.0"
 shellcheck = "0.12.0"
-lefthook = "2.3.2"
+lefthook = "2.3.3"
 
 # Go ベース（backend 明示）
 # aqua ではなく go backend を使うのは、上流がプリビルドバイナリを一部のタグでしか公開せず
@@ -27,10 +27,10 @@ lefthook = "2.3.2"
 "go:github.com/go-delve/delve/cmd/dlv" = "1.28.0"
 "go:golang.org/x/tools/gopls" = "0.25.0"
 
-# Rust ベース（標準レジストリで解決可）
+# Rust ベース（backend 明示）
 # エージェントの Bash 出力を圧縮するトークンプロキシ。make target が呼ぶのではなく
 # アシスタントのフックが host で直接呼ぶ点が、ここの他の宣言と違う。
-rtk = "0.51.0"
+"github:rtk-ai/rtk" = { version = "1.4.0", matching_regex = '^rtk-oss-.*[.](tar[.]gz|zip)$' }
 
 # Rust ベース（backend 明示）
 "aqua:zizmorcore/zizmor" = "1.33.1"
@@ -39,7 +39,7 @@ rtk = "0.51.0"
 # scripts/ の依存解決に使う。aqua backend ではなく
 # npm backend を指定するのは、pnpm の公開元が npm レジストリであり、cooldown の窓を
 # レジストリ側（7 日）で測るのが実態に合うため。
-"npm:pnpm" = "12.29.0"
+"npm:pnpm" = "12.30.1"
 
 # Python ベース
 # 下限は 0.13.15。CPython 3.14.11 の配布物を知るのがこの版からで、これより古いと
@@ -48,4 +48,6 @@ uv = "0.13.16"
 
 # Docker イメージのバージョン。[tools] は mise の解決対象専用のため [env] で宣言する。
 [env]
+RTK_TELEMETRY_DISABLED = "1"
+RTK_ONRAMP_DISABLED = "1"
 OTEL_LGTM_VERSION = "0.30.0"

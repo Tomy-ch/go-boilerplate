@@ -3,8 +3,12 @@ package worker
 
 import (
 	"context"
-	"time"
+
+	"go-boilerplate/internal/cli/stopgrace"
+	"go-boilerplate/pkg/xerrors"
 )
+
+var errResultTimeout = xerrors.Wrap(context.DeadlineExceeded, "worker did not report its result within the shutdown grace")
 
 // StartFunc は、worker を起動して完了チャネルを返す関数の型です。
 type StartFunc func(ctx context.Context, name string) <-chan error
@@ -13,19 +17,21 @@ type StartFunc func(ctx context.Context, name string) <-chan error
 type StopFunc func(ctx context.Context) error
 
 // RunWorkerWith は、provide が返す開始・停止関数で worker を実行します。
-// grace は停止 context の deadline に用います。
+// grace は、起動の失敗後の片付け・停止処理・実行結果の待ちが分け合う猶予です。
 func RunWorkerWith(
 	ctx context.Context,
 	name string,
-	grace time.Duration,
+	grace *stopgrace.Grace,
 	provide func() (StartFunc, StopFunc),
 ) error {
 	start, stop := provide()
 	return runWorker(ctx, name, grace, start, stop)
 }
 
-// runWorker は、worker を起動し、ctx の完了または engine 自走停止でグレースフルに停止します。
-func runWorker(ctx context.Context, name string, grace time.Duration, start StartFunc, stop StopFunc) error {
+// runWorker は、worker を起動し、ctx の完了か実行結果の到着を受けてグレースフルに停止します。
+// 猶予の期限（[stopgrace.Grace.Begin]）を過ぎても実行結果が届かなければ errResultTimeout を返します。
+// stop の失敗は戻り値に含めません。
+func runWorker(ctx context.Context, name string, grace *stopgrace.Grace, start StartFunc, stop StopFunc) error {
 	done := start(ctx, name)
 
 	var (
@@ -34,26 +40,34 @@ func runWorker(ctx context.Context, name string, grace time.Duration, start Star
 	)
 	select {
 	case runErr = <-done:
-		// engine が自走停止（Fatal / unknown worker）。done は消費済み。
+		// 起動を終えなかった start の結果もここに届く。done は消費済み。
 		selfStopped = true
 	case <-ctx.Done():
 	}
 
-	gracefulStop(ctx, grace, stop)
-
-	// 非ブロッキングで default を取ると、drain 中に発生した Fatal を取りこぼし exit 0 になる。
-	if !selfStopped {
-		runErr = <-done
-	}
-	return runErr
-}
-
-// gracefulStop は、停止開始時点から grace の猶予を与えて後始末を実行します。
-// 親の ctx が既にキャンセルされていても停止できるよう、停止用 context はキャンセルだけ切り離して
-// （trace/baggage は引き継ぎつつ）作り直します。
-// 停止エラーは worker 本体の実行結果（runErr）で返すため、後始末失敗は exit code に含めない。
-func gracefulStop(ctx context.Context, grace time.Duration, stop StopFunc) {
-	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), grace)
+	// 親の ctx は既にキャンセルされていることがあるため、キャンセルだけ切り離す（trace/baggage は引き継ぐ）。
+	stopCtx, cancel := context.WithDeadline(context.WithoutCancel(ctx), grace.Begin())
 	defer cancel()
 	_ = stop(stopCtx)
+
+	if selfStopped {
+		return runErr
+	}
+	return awaitResult(stopCtx, done)
+}
+
+// awaitResult は、ctx の期限まで実行結果を待ちます。届いている結果は、期限切れより優先します。
+func awaitResult(ctx context.Context, done <-chan error) error {
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+	}
+
+	select {
+	case err := <-done:
+		return err
+	default:
+		return errResultTimeout
+	}
 }

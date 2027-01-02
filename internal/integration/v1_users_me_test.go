@@ -10,6 +10,7 @@ import (
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/user"
 	mock_user "go-boilerplate/internal/usecase/user/mock"
+	mock_withdrawal "go-boilerplate/internal/usecase/withdrawal/mock"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 
 	"github.com/labstack/echo/v5"
@@ -38,7 +39,7 @@ func TestV1UsersMe_Integration(t *testing.T) {
 			mockApp := mock_user.NewMockUsecase(ctrl)
 			mockApp.EXPECT().GetUser(gomock.Any(), gomock.Any(), gomock.Any()).Return(expectedDTO, nil)
 
-			detail.BindHandler(e, tf, mockApp)
+			detail.BindHandler(e, tf, mockApp, mock_withdrawal.NewMockUsecase(ctrl))
 			headers := MakeAvailableUserID(t, e, uuidtestkit.NewTestFromSalt(t, "me-self"))
 
 			actual := StartServer(t, e).DoJSON(http.MethodGet, mePath, nil, headers)
@@ -59,7 +60,7 @@ func TestV1UsersMe_Integration(t *testing.T) {
 
 			mockApp := mock_user.NewMockUsecase(ctrl)
 
-			detail.BindHandler(e, tf, mockApp)
+			detail.BindHandler(e, tf, mockApp, mock_withdrawal.NewMockUsecase(ctrl))
 
 			actual := StartServer(t, e).DoJSON(http.MethodGet, mePath, nil, http.Header{})
 			AssertErrorResponse(t, actual, http.StatusUnauthorized)
@@ -75,7 +76,7 @@ func TestV1UsersMe_Integration(t *testing.T) {
 			mockApp := mock_user.NewMockUsecase(ctrl)
 			mockApp.EXPECT().GetUser(gomock.Any(), gomock.Any(), gomock.Any()).Return(user.UserView{}, apperror.ErrNotFound)
 
-			detail.BindHandler(e, tf, mockApp)
+			detail.BindHandler(e, tf, mockApp, mock_withdrawal.NewMockUsecase(ctrl))
 			headers := MakeAvailableUserID(t, e, uuidtestkit.NewTestFromSalt(t, "me-404"))
 
 			actual := StartServer(t, e).DoJSON(http.MethodGet, mePath, nil, headers)
@@ -92,7 +93,7 @@ func TestV1UsersMe_Integration(t *testing.T) {
 
 			// Echo のルータは DELETE を兄弟の /v1/users/:userId へマッチさせるため 405 と判断せず、
 			// 405 を出すのは OpenAPI のルータだけになる。この経路では Allow の情報源が spec しかない。
-			detail.BindHandler(e, tf, mock_user.NewMockUsecase(ctrl))
+			detail.BindHandler(e, tf, mock_user.NewMockUsecase(ctrl), mock_withdrawal.NewMockUsecase(ctrl))
 
 			actual := StartServer(t, e).DoJSON(http.MethodDelete, mePath, nil, http.Header{})
 			AssertErrorResponse(t, actual, http.StatusMethodNotAllowed)

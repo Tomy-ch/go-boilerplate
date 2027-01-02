@@ -38,7 +38,7 @@ The source of truth for design, rules, and flows is under `docs/` and the per-pa
 | Non-negotiable rules (layer deps, generated code, domain constraints, DTO boundary, tx, errors, comments) | `docs/rules.md` |
 | How to perform a change (API / DB / business-logic flows, finding related code) | `docs/development-flow.md` |
 | Testing conventions (structure, naming, `require`/`assert`, mocks, coverage exceptions) | `docs/testing-conventions.md` (DoD in `docs/rules.md`) |
-| Technology rationale (per-file ADR: onion / OpenAPI-first / sqlc / echo / fx / worker / o11y) | `docs/adr/` (log: `docs/adr/README.md`). An ADR records what was decided and what was rejected; the criterion for deciding a given case may live in `docs/design/` instead |
+| Technology rationale (per-file ADR: onion / OpenAPI-first / GORM Gen / echo / fx / worker / o11y) | `docs/adr/` (log: `docs/adr/README.md`). An ADR records what was decided and what was rejected; the criterion for deciding a given case may live in `docs/design/` instead |
 | Per-layer / per-package detail | `internal/**/README.md`, `pkg/**/README.md` |
 | Cross-cutting & subsystem design — the criterion for deciding a given case (data-access placement, auth, security posture, async subsystems, …) | `docs/design/README.md` — open the index; the examples here are not the inventory |
 | Why AI assistance is the standard path, and how a control in the agent environment is judged, re-evaluated and retired | ADR-0007 / ADR-0008, interpreted in `docs/design/agent-environment.md` |
@@ -230,7 +230,7 @@ AI agents may modify code only in these directories unless explicitly instructed
 
 - `internal/`
 - `pkg/`
-- `database/` (`database/dml/**`; `database/migrations/**` — add new files for changes to
+- `database/` (`database/migrations/**` — add new files for changes to
   executable SQL. Existing files may be reformatted when a lint or formatter flags them and a
   mechanical comparison confirms that the executable SQL is identical. See
   [Database Migration](docs/rules.md#database-migration).)
@@ -258,7 +258,7 @@ for the paths the skill's defined procedure needs. Conditions:
 - Relaxed only for the skill's duration and only to the scope the skill defines; the skill's `SKILL.md` still governs (honor any "confirm before touching X" step).
 - **Hard-protected even during skill execution:**
   - `AGENTS.md`
-  - Generated files: `**/*.gen.go`, `*.sql.go`, `*_mock.go`, `**/openapi.gen.yaml`
+  - Generated files: `**/*.gen.go`, `*_mock.go`, `**/openapi.gen.yaml`
   - Generated content under `docs/`: `docs/openapi/**`, `docs/coverage/**`, `docs/db-schema/**`, `docs/godoc/**`, `docs/portal/docs.json`, `docs/portal/guides/**`
   - Anything under `permissions.deny` in `.claude/settings.json`
 - Canonical Markdown under `docs/` (`architecture.md`, `rules.md`, `decisions.md`, `development-flow.md`, `testing-conventions.md`, `maintenance/**`, `ja/**`, `portal/manifest.yaml`, …) is NOT generated and remains editable per the skill's scope.
@@ -267,7 +267,6 @@ for the paths the skill's defined procedure needs. Conditions:
 ## Do Not Edit Generated Files
 
 - `**/*.gen.go`
-- `**/*.sql.go`
 - `*_mock.go`
 - `**/openapi.gen.yaml`
 - Generated content under `docs/`: `docs/openapi/**`, `docs/coverage/**`, `docs/db-schema/**`, `docs/godoc/**`, `docs/portal/docs.json`, `docs/portal/guides/**`
@@ -343,8 +342,8 @@ This is the default, not a judgment call about which targets look noisy — a co
 otherwise read into your context in full, and a *failing* command is excerpted with no file to
 recover the rest, which cuts exactly the diagnosis you ran it for. **The exceptions are a closed
 list**: targets whose output is itself the answer (`help`, `load-status`, `base-branch`, `graphify-query`,
-`ci-queue`), and targets that never return, where buffering would hang the caller (`serve`, `worker`,
-`outbox-relay`). Convention and `make clean-ai-logs`: `.makefiles/README.md`.
+`ci-queue`), and targets that never return, where buffering would hang the caller (`worker`, `outbox-relay`).
+Convention and `make clean-ai-logs`: `.makefiles/README.md`.
 
 The names below are the registered target names, so reach each one as `ai-<name>`.
 Common ones:
@@ -352,7 +351,7 @@ Common ones:
 Code generation:
 
 - `make gen-api` — generate API code from the OpenAPI spec (oapi-codegen + mock)
-- `make gen-query` — generate SQL query code from SQL files (sqlc)
+- `make gen-query` — generate the DAO from the migrations (GORM Gen), with the schema dump and the schema page
 - `make gen` — all of the above plus the docs (`gen-api` → `gen-query` → `gen-docs`)
 - `make tidy-lib` — `go mod tidy` + `go mod vendor` after any dependency change
 
@@ -365,15 +364,18 @@ Run tests and lint locally only when you cannot go on without the result, and th
 - `make go-test` — run all tests with coverage
 - `make go-lint-fast` + `make go-test-arch` — the light pair, for when you do need a local answer:
   only what propagates to other files, no DB, seconds rather than minutes. Neither is a gate —
-  `make go-lint` / `make go-test` and CI decide (ADR-0088)
+  `make go-lint` / `make go-test` and CI decide (ADR-0092)
 - `make md-lint` / `make md-fix` — Markdown lint / auto-fix
 - `make sql-lint` / `make sql-fix` — SQL lint / auto-fix
 
 Run / DB:
 
-- `make serve` — start the local dev environment (for runtime / `curl` verification)
-- `make serve-build` — build the app image first, then start. Reach for it when `serve` exits 0 but
-  the API never answers: a cached image built on an older toolchain fails silently
+- `make dev-up` — start the local dev environment (for runtime / `curl` verification). It never
+  re-creates the shared infra
+- `make dev-up-build` — build the app image first, then start. Reach for it when `dev-up` fails because
+  the cached image was built on an older toolchain
+- `make serve` / `serve-build` / `serve-build-clean` / `infra-up` / `infra-down` / `tools` / `all` are
+  for humans. They can re-create or stop the infra every checkout shares, so ask a human to run them
 - `make serve-stop` — stop this checkout's app container (the shared infra stays up)
 - `make db-init` — migrate + seed both the local and test DBs (prerequisite for DB-backed tests)
 - `make new-migrate-<name>` — scaffold a new migration (`.up.sql` / `.down.sql`)
@@ -429,10 +431,10 @@ per command. Three places using it is wrong:
 The exclusion criterion, and the machine-local setup the pin does not reach: `.claude/README.md`.
 
 **Working in a `git worktree` (DB + serve isolation):** all worktrees share one Postgres, and each
-leases a slot for its own databases. Before DB-backed tasks or `make serve` in a worktree, run
+leases a slot for its own databases. Before DB-backed tasks or `make dev-up` in a worktree, run
 `make slot-acquire` (`make slot-status` shows what the pool holds, and is the first thing to check
 when acquire fails); `make slot-free` when done, or `make slot-release` to retire the worktree
-entirely. `make serve` then isolates the app per worktree — curl `localhost:$API_HOST_PORT`. **Do NOT
+entirely. `make dev-up` then isolates the app per worktree — curl `localhost:$API_HOST_PORT`. **Do NOT
 start a duplicate DB stack or hijack another checkout's containers.** Without `slot-acquire`, targets
 default to `local` / `test` on 5432 / 8080 / 2010 (single-stack, unchanged).
 Details: `docs/maintenance/db-worktree-pool.md`.

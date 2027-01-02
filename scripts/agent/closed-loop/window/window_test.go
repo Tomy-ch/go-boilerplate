@@ -85,6 +85,19 @@ func TestCollect(t *testing.T) {
 			assert.Equal(t, MarkOrder, strings.Fields(names))
 		})
 
+		t.Run("worker の明示マーカーと所見を同じ窓から読む", func(t *testing.T) {
+			t.Parallel()
+			windows, err := Collect(fstest.MapFS{
+				"w1/openedAt": file("100\n"), "w1/worker": file(""), "w1/workerNote": file("所見\n"),
+				"cluster-worker-2/openedAt": file("110\n"),
+			})
+			require.NoError(t, err)
+			require.Len(t, windows, 2)
+			assert.False(t, windows[0].Worker)
+			assert.True(t, windows[1].Worker)
+			assert.Equal(t, "所見\n", windows[1].WorkerNote)
+		})
+
 		t.Run("読めないファイルがあっても、同じ窓の残りとほかの窓は取り込む", func(t *testing.T) {
 			t.Parallel()
 
@@ -317,6 +330,11 @@ func TestWindow_Client(t *testing.T) {
 		t.Run("Codexの打刻が無い窓はClaudeの窓とする", func(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, event.Claude, Window{ClaudeSessionID: new("s1")}.Client())
+		})
+
+		t.Run("OpenCodeの識別子があればOpenCodeの窓とする", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, event.OpenCode, Window{OpenCodeSessionID: new("ses_fixture")}.Client())
 		})
 
 		t.Run("記録のパスだけでもCodexの窓とする", func(t *testing.T) {

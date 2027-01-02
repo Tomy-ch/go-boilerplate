@@ -18,6 +18,7 @@ import (
 	"go-boilerplate/pkg/safecast"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
+	"go-boilerplate/pkg/xerrors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -396,6 +397,29 @@ func Test_usecase_GetPurchases(t *testing.T) {
 			assert.Nil(t, got)
 			require.ErrorIs(t, err, apperror.ErrUnauthenticated)
 		})
+
+		t.Run("他ユーザーを含める指定が認可されないとき、購入を読まずに拒否する", func(t *testing.T) {
+			t.Parallel()
+
+			authn := newTestAuthn(t)
+			denied := xerrors.Wrap(authz.ErrForbidden, "denied")
+			ctrl := gomock.NewController(t)
+			authorizer := mock_authz.NewMockAuthorizer(ctrl)
+			authorizer.EXPECT().
+				Authorize(gomock.Any(), authn, authz.ActionPurchaseReadAll, authz.NewResource("purchase", nil)).
+				Return(denied)
+
+			u := &usecase{
+				tracer:     observability.NewMockUsecaseLayerTracer(t),
+				feedQS:     mock_query.NewMockPurchaseFeedQueryService(ctrl),
+				authorizer: authorizer,
+			}
+			actual, err := u.GetPurchases(
+				context.Background(), authn, ListPurchasesParams{Cursor: firstCursor(t, 2), IncludeOtherUsers: true},
+			)
+			require.ErrorIs(t, err, denied)
+			assert.Nil(t, actual)
+		})
 	})
 }
 
@@ -488,6 +512,8 @@ func Test_usecase_findFeedPage(t *testing.T) {
 		t.Run("他ユーザーを含める指定が認可されないとき所有権で閉じない読み取りを呼ばない", func(t *testing.T) {
 			t.Parallel()
 
+			authn := newTestAuthn(t)
+			denied := xerrors.Wrap(authz.ErrForbidden, "denied")
 			lt := observability.NewMockUsecaseLayerTracer(t)
 			ctrl := gomock.NewController(t)
 			feedQS := mock_query.NewMockPurchaseFeedQueryService(ctrl)
@@ -496,14 +522,14 @@ func Test_usecase_findFeedPage(t *testing.T) {
 			feedQS.EXPECT().FindFeedAll(gomock.Any(), gomock.Any()).Times(0)
 			// 拒否された指定が自分の購入一覧へ降格しないことも同時に固定する。
 			feedQS.EXPECT().FindFeedByUserID(gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
-			authorizer.EXPECT().Authorize(
-				gomock.Any(), gomock.Any(), authz.ActionPurchaseReadAll, gomock.Any(),
-			).Return(apperror.ErrPermissionDenied)
+			authorizer.EXPECT().
+				Authorize(gomock.Any(), authn, authz.ActionPurchaseReadAll, authz.NewResource("purchase", nil)).
+				Return(denied)
 
 			u := &usecase{tracer: lt, feedQS: feedQS, authorizer: authorizer}
-			got, err := u.findFeedPage(context.Background(), authnOf(t, "user"), true, query.ListFeedParams{Limit: 3})
+			got, err := u.findFeedPage(context.Background(), authn, true, query.ListFeedParams{Limit: 3})
 			assert.Nil(t, got)
-			require.ErrorIs(t, err, apperror.ErrPermissionDenied)
+			require.ErrorIs(t, err, denied)
 		})
 
 		t.Run("認証主体のUserIDが未解決のときQueryServiceを呼ばずエラーを返す", func(t *testing.T) {

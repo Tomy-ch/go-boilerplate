@@ -92,12 +92,13 @@ The following must not be done in the Infrastructure layer.
 
 ## Implementation Rules
 
-- Use sqlc for SQL execution
+- Write queries with the generated DAO. Write fixed SQL only when the DAO and `daoexpr` cannot express
+  the statement, or would change what it must keep, such as the index it uses ([Fixed SQL](rdb/README.md#fixed-sql))
 - Split Repository vs QueryService by what the read targets, not by whether it is a "search":
   the aggregate's system-of-record state (full aggregate reconstructable) stays in Repository, a
   derived projection / read model goes to QueryService. See
-  [ADR-0032 (lightweight-cqrs)](../../docs/adr/0032-lightweight-cqrs.md)
-- Acquire the DBTX via `driver.New(ctx, db)` (logging / tracing is applied at the driver connection level)
+  [ADR-0034 (lightweight-cqrs)](../../docs/adr/0034-lightweight-cqrs.md)
+- Start every query from `driver.Gorm(ctx, db)` (logging / tracing is applied at the driver connection level)
 - Always propagate context
 - Always normalize external errors
 
@@ -178,7 +179,7 @@ flowchart TB
 |---|---|---|---|
 |`auth/`|Authentication infrastructure (environment-specific Authenticator impl)|Usecase boundary|[README](auth/README.md)|
 |`authz/`|Authorization infrastructure (Authorizer impl; default `allowall` for non-production)|Usecase boundary|[README](authz/README.md)|
-|`awsclient/`|AWS credential resolution shared by `objectstorage/s3`, `queue/sqs` and `dynamodbclient`|— (substrate, no domain/usecase IF)|[README](awsclient/README.md)|
+|`awsclient/`|AWS credential resolution and SDK error text shared by `objectstorage/s3`, `queue/sqs`, `realtime/aws` and `dynamodbclient`; `testkit/` for the contract test of the error text|— (substrate, no domain/usecase IF)|[README](awsclient/README.md)|
 |`dynamodbclient/`|DynamoDB client substrate shared by the Realtime Delivery stores: endpoint override, fixed retry bound, error normalization, idempotent `EnsureTable`; `testkit/` for the contract tests|— (substrate, no domain/usecase IF)|[README](dynamodbclient/README.md)|
 |`eventlog/`|Realtime Delivery EventLog adapter (DynamoDB impl of `realtime.EventLogStore`; bounded replay store)|Usecase boundary|[README](eventlog/README.md)|
 |`streamticket/`|Realtime Delivery stream-ticket adapter (DynamoDB impl of `realtime.StreamTicketStore`)|Usecase boundary|[README](streamticket/README.md)|
@@ -189,7 +190,7 @@ flowchart TB
 |`objectstorage/`|Object storage adapter (impl of `boundary.Storage`; endpoint / credential swap connects to Garage / MinIO / production S3)|Usecase boundary|[README](objectstorage/README.md)|
 |`publisher/`|Transactional outbox publish destination (HTTP impl of `boundary.Publisher`)|Usecase boundary|[README](publisher/README.md)|
 |`queue/`|Message queue worker seam impl (AWS SQS impl of `worker.Consumer` / `FailureHandler`)|Usecase boundary (worker seam)|[README](queue/sqs/README.md)|
-|`rdb/`|RDB subsystem (Repository / QueryService / driver / sqlc, etc.)|Domain / Usecase|[README](rdb/README.md)|
+|`rdb/`|RDB subsystem (Repository / QueryService / driver / DAO, etc.)|Domain / Usecase|[README](rdb/README.md)|
 |`system/`|System-dependent operations (time retrieval, etc.)|Usecase boundary|[README](system/README.md)|
 |`token/`|Opaque token generation from the OS randomness source (impl of `boundary/token.Generator`)|Usecase boundary|[README](token/README.md)<!-- sample-api:line -->|
 |`webapi/`|External web API gateways (impl of `boundary.Gateway`)|Usecase boundary|[README](webapi/README.md)|
@@ -198,11 +199,7 @@ flowchart TB
 
 These bullets govern the subsystems whose substrate **is** the database. A subsystem built on a different substrate, or with no real I/O at all, declares its own *Test Strategy* in its package README; walking up to this section from such a package is a documentation gap to close there, not a licence to require a real database of it. Every non-database subsystem now declares one, so this section is reached only by the subsystems it was written for, and a subsystem added on a new substrate is expected to declare its own rather than inherit these bullets by default.
 
-<!-- sample-api:replace-begin -->
-The one package that reaches this section from further down is `auth/useridentity`, which reads `user_identities` through the RDB driver. `auth/`'s own section names it explicitly, so the carve-out is visible from both directions rather than only by walking up.
-<!-- sample-api:replace-with -->
-<!-- = A package further down that reaches this section names the carve-out in its own section too, so it is visible from both directions rather than only by walking up. -->
-<!-- sample-api:replace-end -->
+A package further down that reaches this section names the carve-out in its own section too, so it is visible from both directions rather than only by walking up.
 
 - Integration Test using real DB
 - State isolation using transaction rollback

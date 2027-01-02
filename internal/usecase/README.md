@@ -286,7 +286,7 @@ other.** This holds in both directions and is the same rule stated twice.
 
 - **Write** — infrastructure performs the write, then the usecase re-reads the affected aggregate
   through its Repository so the aggregate re-validates the result
-  ([ADR-0032 (lightweight-cqrs)](../../docs/adr/0032-lightweight-cqrs.md)).
+  ([ADR-0034 (lightweight-cqrs)](../../docs/adr/0034-lightweight-cqrs.md)).
 - **Read** — infrastructure applies the filter, then the usecase checks the returned entities
   against the domain predicate that defines the criterion. Infrastructure *executes* a criterion; it
   does not *author* one (see [`internal/domain/README.md`](../domain/README.md) § Query and
@@ -324,8 +324,8 @@ since that is the only place a reader can see what was left out.
 
 - Usecase should rely mostly on **standard library** (`context`, `time`, `errors`, `fmt` etc.).
 - ORM / SQL execution / HTTP clients / Echo / I/O frameworks must not be used.
-- Cross-cutting exception: `internal/logging.Logger` may be injected directly (constructor DI) without a dedicated boundary, like `internal/apperror`. It is a pure, mockable interface, and only background workers that need failure logging (e.g. the outbox relay's dead-message warning) use it. Prefer `metrics` / boundaries for everything else.
-- DTOs and types should remain inside the project. sqlc types, driver types, and OpenAPI generated types should be isolated to other layers.
+- Cross-cutting exception: `internal/logging.Logger` may be injected directly (constructor DI) without a dedicated boundary, like `internal/apperror`. It is a pure, mockable interface, and only code that continues after a failure without returning the error to its caller uses it, because nothing else would report that failure (e.g. the outbox relay's dead-message warning, or a reference amount omitted when its rate is unavailable). Prefer `metrics` / boundaries for everything else.
+- DTOs and types should remain inside the project. GORM Gen models, DAO types, driver types, and OpenAPI generated types should be isolated to other layers.
 - Tests should use minimal tools (`testify`, `mock`). Mocks are injected via interfaces.
 - If absolutely necessary, create a thin wrapper under `[pkg/](../../pkg/)`.
 
@@ -335,6 +335,51 @@ since that is the only place a reader can see what was left out.
 
 - Interface name should be unified as `Usecase` (e.g., `user.Usecase`).
 - Constructor should be named `New`, registered in `di/module/usecase.go`.
+- A constructor too long to list its dependencies (the limit is *Function Signature Rules* in [`docs/rules.md`](../../docs/rules.md#function-signature-rules)) takes them as one `Deps` struct, and `di/module/usecase.go` registers, in place of `New`, a provider that fills it:
+
+  ```go
+  // internal/usecase/<package>
+  type Deps struct {
+      Txm    tx.Manager
+      Clock  clock.Clock
+      Repo   <aggregate>.Repository
+      // ...
+      Tracer observability.TracerFactory
+  }
+
+  func New(deps Deps) Usecase {
+      return &usecase{
+          tracer: deps.Tracer.Usecase(),
+          txm:    deps.Txm,
+          clock:  deps.Clock,
+          repo:   deps.Repo,
+          // ...
+      }
+  }
+
+  // internal/di/module/usecase.go
+  type <package>UsecaseIn struct {
+      fx.In
+
+      Txm    tx.Manager
+      Clock  clock.Clock
+      Repo   <aggregate>.Repository
+      // ...
+      Tracer observability.TracerFactory
+  }
+
+  func provide<Package>Usecase(in <package>UsecaseIn) <package>.Usecase {
+      return <package>.New(<package>.Deps{
+          Txm:    in.Txm,
+          Clock:  in.Clock,
+          Repo:   in.Repo,
+          // ...
+          Tracer: in.Tracer,
+      })
+  }
+  ```
+
+  `fx.In` stays in `di/module`, so the usecase does not depend on the DI framework. The provider's test asserts that neither `Deps` nor the built usecase has a zero field.
 
 ### `event/payload_parity.yaml` — the one non-Go file in a usecase package
 
@@ -359,7 +404,7 @@ payloads:
 The declaration belongs to this layer because the wire format does: the event's *name* is domain
 vocabulary, its representation is not (`internal/domain/README.md` § Domain events). `TestOutboxPayloadParity`
 reconciles the declaration with the code, so adding a field to an aggregate fails until the payload's
-treatment of it is written down — see [ADR-0113](../../docs/adr/0113-outbox-payload-kinds-and-parity-declaration.md).
+treatment of it is written down — see [ADR-0058](../../docs/adr/0058-outbox-payload-kinds-and-parity-declaration.md).
 
 Owning the wire format includes how a payload spells a time: **every time field in an
 `<aggregate>/event/` payload goes through [`tools/datetime`](tools/datetime/README.md)**, which
@@ -429,7 +474,7 @@ Forbidden types in parameters or return values:
 
 - `http.*`
 - `*echo.Context`
-- `sqlc` generated types
+- GORM Gen models and DAO types
 - `sql.Null*`
 - DB column names
 - OpenAPI generated types
@@ -657,7 +702,7 @@ to observe depends on the part of the wire contract the operation owns.
 
 - **Build a payload.** Use a real aggregate when its state drives the payload. Observe the
   public field names, values, and omissions that distinguish the supported states. Cover
-  reachable failures that the builder owns. Use [ADR-0113](../../docs/adr/0113-outbox-payload-kinds-and-parity-declaration.md)
+  reachable failures that the builder owns. Use [ADR-0058](../../docs/adr/0058-outbox-payload-kinds-and-parity-declaration.md)
   to distinguish aggregate snapshots from bounded notifications and rely on the existing parity
   check for declared snapshot field correspondence, not for the values or arithmetic of an
   emitted payload.
@@ -681,7 +726,7 @@ to observe depends on the part of the wire contract the operation owns.
 
 - Return Domain entities directly
 - Accept / return `http.Status` or `*echo.Context`
-- Use `sqlc` generated types
+- Use GORM Gen models or DAO types
 - Return OpenAPI generated types
 - Treat empty list as error
 - Call other Usecases directly
@@ -830,10 +875,14 @@ func New(
     }
 }
 
-func (u *usecase) ListUsersByKeyword(ctx context.Context, params *ListUsersByKeywordParams, page paging.Page) ([]UserView, error) {
+func (u *usecase) ListUsersByKeyword(ctx context.Context, params *ListUsersByKeywordParams, page *paging.Page) ([]UserView, error) {
     // Start and end the span
     ctx, endSpan := u.tracer.Start(ctx)
     defer endSpan()
+
+    if page == nil {
+        return nil, xerrors.Wrap(apperror.ErrInvalidArgument, "page must not be nil")
+    }
 
     var (
         us  user.Users

@@ -124,7 +124,6 @@ jobs:
             dl.google.com
             go.dev
             golang.org
-            downloads.sqlc.dev
             nodejs.org
             registry.npmjs.org
             get.pnpm.io
@@ -137,11 +136,14 @@ jobs:
             api.npmjs.org
             api.osv.dev
             npm.jsr.io
+            endevco.github.io
             semgrep.dev
             *.semgrep.dev
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_COMMITTER_EMAIL: ci@example.invalid
         with:
           persist-credentials: false
 
@@ -150,8 +152,8 @@ jobs:
         with:
           tools: aqua:opengrep/opengrep
           github-token: ${{ secrets.GITHUB_TOKEN }}
-
-      # The version is pinned in mise.toml (SSOT) — never duplicated here.
+        env:
+          MISE_AQUA_REGISTRIES: https://raw.githubusercontent.com/aquaproj/aqua-registry/2640e1b8a079d87778539b5e7563ce901f520af5/pkgs/opengrep/opengrep/registry.yaml
 
       - name: Opengrep scan (JSON)
         run: |
@@ -162,7 +164,6 @@ jobs:
             --config p/owasp-top-ten \
             --taint-intrafile \
             --exclude '*.gen.go' \
-            --exclude '*.sql.go' \
             --exclude '*_mock.go' \
             --exclude 'openapi.gen.yaml' \
             --exclude 'node_modules' \
@@ -186,6 +187,7 @@ jobs:
           GATING=$(jq '[(.results // [])[] | select(.extra.severity == "ERROR")] | length' opengrep.json)
 
           echo "gating=${GATING}" >> "$GITHUB_OUTPUT"
+          jq -n --argjson count "${TOTAL}" '{count: $count}' > scan-result.json
 
           if [ "$TOTAL" -eq 0 ]; then
             echo "status=success" >> "$GITHUB_OUTPUT"
@@ -220,6 +222,7 @@ jobs:
           path: |
             opengrep.json
             opengrep-summary.md
+            scan-result.json
 
       - name: Comment SAST result on PR
         if: always() && github.event_name == 'pull_request'
@@ -253,7 +256,6 @@ jobs:
             --config p/owasp-top-ten \
             --taint-intrafile \
             --exclude '*.gen.go' \
-            --exclude '*.sql.go' \
             --exclude '*_mock.go' \
             --exclude 'openapi.gen.yaml' \
             --exclude 'node_modules' \

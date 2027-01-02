@@ -32,9 +32,9 @@ This project adopts a **release-centric branching model**.
 Issue tags using the following commands:
 
 ```bash
-make release-major-tag
-make release-minor-tag
-make release-patch-tag
+make tag-major
+make tag-minor
+make tag-patch
 ```
 
 Manual creation of tags is prohibited.
@@ -42,19 +42,19 @@ Manual creation of tags is prohibited.
 ### Creating the Next Release Branch
 
 ```bash
-make release-major-branch
-make release-minor-branch
-make release-patch-branch
+make branch-major
+make branch-minor
+make branch-patch
 ```
 
 ### Hotfix Procedure
 
 When an urgent fix is required:
 
-- Create a `hotfix/*` branch from the `production` branch using `make hotfix-patch-branch`
+- Create a `hotfix/*` branch from the `production` branch using `make hotfix-patch`
 - Apply the fix on the `hotfix/*` branch and merge it into `production`
-- From the updated `production`, create the next `release/*` branch using `make release-patch-branch`, and merge into `develop` / `staging` / `production` via that `release/*` branch
-- When the `release/*` branch is merged into `production`, issue a PATCH version tag (`make release-patch-tag`)
+- From the updated `production`, create the next `release/*` branch using `make branch-patch`, and merge into `develop` / `staging` / `production` via that `release/*` branch
+- When the `release/*` branch is merged into `production`, issue a PATCH version tag (`make tag-patch`)
 
 ## Rules for Breaking Changes
 

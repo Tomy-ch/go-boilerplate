@@ -7,7 +7,7 @@
 Make targets are mainly organized into the following units.
 
 - `.makefiles/app` : Application startup / Long-running process (worker / outbox-relay) / Job execution / Embedded env materialization
-- `.makefiles/database` : DB initialization / Migration / Seed / DML / Schema
+- `.makefiles/database` : DB initialization / Migration / Seed / Schema / DAO
 - `.makefiles/sql` : SQL Lint / Fix
 - `.makefiles/markdown` : Markdown Lint / Fix
 - `.makefiles/security` : Trivy dependency vulnerability scan
@@ -27,7 +27,7 @@ Make targets are mainly organized into the following units.
 - Targets are split into two flavors:
   - **Normal targets**: invoked by developers locally; run inside Docker containers for reproducibility. A few resolve their tool on the host instead — `lint` / `fix` (`golangci-lint`), `actions-zizmor` (`zizmor`), `go-cooldown-gate` / `go-cooldown-audit`, `tool-cooldown-gate` / `tool-cooldown-audit`, `pnpm-cooldown-check` — because the tool-runners are Alpine and upstream publishes no musl build. That is the documented last resort in [Toolchain Execution Rules](../docs/rules.md#toolchain-execution-rules), not an exception to the convention: `make install-tools` provisions those tools, and the `mise.toml` pin carries the reproducibility the image otherwise would.
   - **`-ci` targets**: low-level commands intended to run on bare metal (CI runners, or developers who already have the tool installed).
-  - **`ai-` targets**: an `ai-%` pattern rule wrapping any of the above. `make ai-<target>` runs `<target>` with stdout and stderr captured to a separate file for each invocation under `tmp/ai-logs/`. Successful invocations print nothing. A failure names that invocation’s log and the child Make exit status in one line. It exists because an AI agent reads a command's whole output into its context, and the harness excerpts a *failing* command without saving it — so the noise is paid for on every run and the diagnosis is the part that gets cut. The `ai-` goes in front for a reason: a `%-ai` suffix is ambiguous wherever the base target is itself a pattern rule (`new-migrate-add-ai` matches both `new-migrate-%` and `%-ai`), which rule wins depends on whether the competing rule's prerequisites are satisfiable, and the loser fails silently rather than erroring. Not for targets whose output is the deliverable (`help`, `load-status`, `base-branch`, `graphify-query`, `ci-queue`) or that never return (`serve`, `worker`, `outbox-relay`), and do not name a new target with an `ai-` prefix.
+  - **`ai-` targets**: an `ai-%` pattern rule wrapping any of the above. `make ai-<target>` runs `<target>` with stdout and stderr captured to a separate file for each invocation under `tmp/ai-logs/`. Successful invocations print nothing. A failure names that invocation’s log and the child Make exit status in one line. It exists because an AI agent reads a command's whole output into its context, and the harness excerpts a *failing* command without saving it — so the noise is paid for on every run and the diagnosis is the part that gets cut. The `ai-` goes in front for a reason: a `%-ai` suffix is ambiguous wherever the base target is itself a pattern rule (`new-migrate-add-ai` matches both `new-migrate-%` and `%-ai`), which rule wins depends on whether the competing rule's prerequisites are satisfiable, and the loser fails silently rather than erroring. Not for targets whose output is the deliverable (`help`, `load-status`, `base-branch`, `graphify-query`, `ci-queue`, `ci-verdict`) or that never return (`worker`, `outbox-relay`), and do not name a new target with an `ai-` prefix. A doubled prefix (`ai-ai-<target>`) is refused, because it would reach a target whose `ai-` form is denied to agents.
 - Every target should be `.PHONY` and self-documenting via a trailing `##` comment so `make help` can pick it up.
 
 ## Notes
@@ -49,17 +49,21 @@ per-checkout **app** layer (`api_server` / `mock_auth_server`) runs in this chec
 
 | Command | Description | Main Use |
 | --- | --- | --- |
-| `make serve` | Brings up the shared infra (`infra-up`), then starts this checkout's app services through `app-up` and refreshes the DB slot heartbeat. | Start normal local development |
+| `make serve` | For humans, as are `serve-build` / `serve-build-clean` / `infra-up` / `infra-down` / `tools` / `all`: they can re-create or stop the infra every checkout shares. Brings up the shared infra (`infra-up`), then starts this checkout's app services through `app-up` and refreshes the DB slot heartbeat. | Start normal local development |
 | `make serve-build` | Rebuilds the app images (cache enabled), brings up the shared infra, then starts the app services through `app-up`. | Reflect Dockerfile or dependency changes |
 | `make serve-build-clean` | Cleanly rebuilds the app images with `--no-cache --pull`, brings up the shared infra, then starts the app services through `app-up`. | Pick up base image updates (e.g., Go version upgrade) |
-| `make app-up` | Starts this checkout's app services and waits for the `api_server` healthcheck (`up --wait`), so the caller's success message means the API can answer rather than that a container exists. On failure prints the last `APP_LOG_TAIL` (default `50`) lines of the `api_server` log and exits non-zero. | Internal — called by the three `serve` targets. Useful on its own to restart just the app after a startup failure, skipping the infra and provisioning steps |
+| `make dev-up` | Runs `serve` with `INFRA_NO_RECREATE=--no-recreate`, so a running shared-infra container is never re-created. | Start the app in a worktree, or from an AI agent |
+| `make dev-up-build` | Runs `serve-build` the same way. | Rebuild the app images without re-creating the shared infra |
+| `make dev-up-build-clean` | Runs `serve-build-clean` the same way. | Pick up base image updates without re-creating the shared infra |
+| `make app-up` | Starts this checkout's app services and waits for the `api_server` healthcheck (`up --wait`), so the caller's success message means the API can answer rather than that a container exists. On failure prints the last `APP_LOG_TAIL` (default `50`) lines of the `api_server` log and exits non-zero. | Internal — called by the three `serve` targets and, through them, by `dev-up*`. Useful on its own to restart just the app after a startup failure, skipping the infra and provisioning steps |
 | `make serve-stop` | Stops this checkout's app project only. | Stop the API without touching the shared infra or other checkouts |
-| `make infra-up` | Starts the shared infra services (`--wait`) plus the one-shot `garage_init` in the `gobp-shared` project. | Bring up the shared infra alone (called idempotently by `serve` / `job` / `worker`). In a worktree it also passes `INFRA_NO_RECREATE`, keeping a running container another checkout may be using — a definition change then takes `infra-down` followed by `infra-up` |
+| `make infra-up` | Starts the shared infra services (`--wait`) plus the one-shot `garage_init` in the `gobp-shared` project. | Bring up the shared infra alone (called by `serve` / `job` / `worker`) and bring it in line with this checkout's definition. A running container is kept as it is in a worktree and while another checkout is in use; see `INFRA_NO_RECREATE` below |
+| `make infra-start` | Runs `infra-up` with `INFRA_NO_RECREATE=--no-recreate`. | Start what is missing or stopped, without re-creating a running container |
 | `make infra-down` | Stops the shared infra project (named volumes are kept). | Shut the infra down — **affects every checkout / worktree** |
-| `make tools` | Starts development support tools with the `tools` profile in the shared infra project. | When using development tools (SQL editor `:2000` / documentation server `:2001`). Also passes `INFRA_NO_RECREATE` — the profile covers `database` / `garage` too |
+| `make tools` | Starts development support tools with the `tools` profile in the shared infra project. | When using development tools (SQL editor `:2000` / documentation server `:2001`). Follows `INFRA_NO_RECREATE` as `infra-up` does — the profile covers `database` / `garage` too. When a running container is kept, a rebuilt `docs_server` image takes effect with `make tools INFRA_NO_RECREATE=` |
 | `make all` | Starts everything: `tools` followed by `serve-build`. | Bring up the whole local stack at once |
-| `make tool-runners-build` | Builds the on-demand tool runner images (go/node/python, cache enabled, no startup). | When updating tool runner Dockerfile or dependencies |
-| `make tool-runners-build-clean` | Cleanly builds the tool runner images with `--no-cache --pull` (no startup). | Pick up base image updates for tool runners |
+| `make tool-runners-build` | Builds the on-demand tool runner images (go/node/python, cache enabled, no startup). | Not needed in ordinary work: a target that uses a runner builds its image when it is missing. Use it to build all three ahead of time |
+| `make tool-runners-build-clean` | Cleanly builds the tool runner images with `--no-cache --pull` (no startup). | Pick up a change that the [image name](../docker/tools/README.md#image-names) does not cover, such as a newer distribution package |
 
 #### `make job NAME=<job_name> ARGS="<arguments>"`
 
@@ -130,20 +134,20 @@ that step (and its undo for drift checks).
 ## `.makefiles/database` group
 
 This is a group of targets that handle all DB operations.
-Provides migration, seed insertion, DML merge, schema generation, DB initialization, etc.
+Provides migration, seed insertion, schema and DAO generation, DB initialization, etc.
 
 ### DB initialization related
 
 | Command | Description | Notes |
 | --- | --- | --- |
 | `make db-init` | Executes initialization for both the owned local and test databases. | Calls `db-init-local` and `db-init-test` sequentially. |
-| `make db-init-local` | Initializes the owned local database. | Executes `db-local-migrate-down` → `db-local-migrate-up` → `db-local-seed`. |
-| `make db-init-test` | Initializes the owned test database. | Executes `db-test-migrate-down` → `db-test-migrate-up` → `db-test-seed`. |
-| `make db-reinit` | Rebuilds the database named by `DB`: `db-drop-tables` → `db-migrate-up` → `db-seed`. | Does not go through `migrate-down`, so it recovers a database whose migration history no longer matches this branch. |
-| `make db-local-reinit` | Rebuilds the shared `local` database that way, then runs `realtime-reset`. | `DB=$(DB_LOCAL)`. |
-| `make db-test-reinit` | Rebuilds the shared `test` database that way. | `DB=$(DB_TEST)`. |
+| `make db-init-local` | Initializes the owned local database. | Executes `db-local-ensure` → `db-local-migrate-down` → `db-local-migrate-up` → `db-local-seed` → `realtime-reset`. |
+| `make db-init-test` | Initializes the owned test database. | Executes `db-test-ensure` → `db-test-migrate-down` → `db-test-migrate-up` → `db-test-seed`. |
+| `make db-reinit` | Rebuilds the database named by `DB`: `db-ensure` → `db-drop-tables` → `db-migrate-up` → `db-seed`. | Does not go through `migrate-down`, so it recovers a database whose migration history no longer matches this branch. |
+| `make db-local-reinit` | Rebuilds the `local` database this checkout owns that way, then runs `realtime-reset`. | Uses `$(DB_LOCAL)`. A `DB` that names another database is refused, not ignored; the same goes for every `db-local-*` / `db-test-*` target. |
+| `make db-test-reinit` | Rebuilds the `test` database this checkout owns that way. | Uses `$(DB_TEST)`. |
 | `make db-drop-tables` | Drops every table in `public`, keeping extensions. | Feeds `database/maintenance/drop-all-tables.sql` to `psql` with `ON_ERROR_STOP=1`. For maintenance where `migrate-down` cannot be used. Requires a database owner. |
-| `make require-db-owner` | Verifies that this checkout owns a database. | Prerequisite of every target that resolves a database name. Fails in a linked worktree that holds no DB slot, instead of falling back to the main checkout's `local` / `test` — see `docs/maintenance/db-worktree-pool.md`. The decision lives in `internal/cli/dbslot`: a missing `git` executable and a directory that is no repository both pass through, while a repository whose layout `git` will not report fails. |
+| `make require-db-owner` | Verifies that this checkout owns a database. | Prerequisite of every target that resolves a database name. Fails in a linked worktree that holds no DB slot, instead of falling back to the main checkout's `local` / `test` — see `docs/maintenance/db-worktree-pool.md`. The decision lives in `internal/cli/dbslot`: a directory that is no repository passes through, while a repository fails when `git` is not installed or will not report its layout. The targets that take `DB` also check that name inside their recipes, right before they write. Refuses `make -i`, which would carry on past a failed check. |
 
 ### DB migration related
 
@@ -154,7 +158,7 @@ Provides migration, seed insertion, DML merge, schema generation, DB initializat
 | `make check-migration-down-version` | Checks duplicate versions in `down` migrations. | Runs `scripts/lint/migration-lint`. |
 | `make check-migration-up-gap` | Checks sequence gaps in `up` migrations. | Runs `scripts/lint/migration-lint`. Passes when there are no migrations at all, so an empty migration set does not trip the gate. |
 | `make check-migration-down-gap` | Checks sequence gaps in `down` migrations. | Runs `scripts/lint/migration-lint`. |
-| `make db-migrate-up DB=<database>` | Applies all migrations to the specified DB up to the latest. | Example: `make db-migrate-up DB=local` |
+| `make db-migrate-up DB=<database>` | Applies all migrations to the specified DB up to the latest. | Example, in a main checkout without a slot: `make db-migrate-up DB=local` |
 | `make db-migrate-up-<steps> DB=<database>` | Applies the given number of migrations relative to the current position. | Example: `make db-migrate-up-2 DB=local` |
 | `make db-migrate-down DB=<database>` | Downgrades all migrations to the initial state. | None |
 | `make db-migrate-down-<steps> DB=<database>` | Rolls back the given number of migrations. | None |
@@ -192,36 +196,17 @@ make db-migrate-up-10 DB=local
 
 | Command | Description | Notes |
 | --- | --- | --- |
-| `make gen-db-schema` | Generates SchemaCrawler HTML from the owned local database into the untracked `docs/db-schema/`. | Runs `gen-db-schema-pages-ci` against the shared PostgreSQL, which must be up (`make infra-up`). Always reads `local`, or `wt<N>_local` while a slot is held; `DB=` is ignored, and a worktree without a slot is refused. |
-| `make gen-db-schema-pages-ci` | Generates SchemaCrawler HTML from migrated PostgreSQL. | Pages CI target. Set the absolute output path in `SCHEMA_DOCS_DIR` and the PostgreSQL service network in `SCHEMA_DOCS_NETWORK`. |
-| `make dump-schema` | Executes schema dump. | Used as preprocessing for SQLC generation and DML merge. Rebuilds the owner's throwaway database (`gen_schema`, or `gen_schema_wt<N>` while a slot is held) from this branch's migrations and dumps that. |
+| `make gen-db-schema` | Generates SchemaCrawler HTML from this branch's migrations into `docs/db-schema/`, which is committed. | Runs `schema-gen-db`, then `gen-db-schema-pages-ci` against that database. The shared PostgreSQL must be up (`make infra-up`). `DB=` is ignored, and a worktree without a slot is refused. |
+| `make gen-db-schema-pages-ci` | Generates SchemaCrawler HTML from migrated PostgreSQL. | CI target for GitHub Pages and the drift check. Set the absolute output path in `SCHEMA_DOCS_DIR` and the PostgreSQL service network in `SCHEMA_DOCS_NETWORK`. |
+| `make schema-gen-db` | Rebuilds the owner's throwaway database (`gen_schema`, or `gen_schema_wt<N>` while a slot is held) from this branch's migrations. | Prerequisite of `dump-schema`, `gen-db-schema` and `gen-dao`. Drops the whole database. The name comes from the held slot (`db-slot env`), and no `make` variable changes it. Waits while another generation uses the database. |
+| `make dump-schema` | Executes schema dump. | Writes `database/gen/schema.gen.sql`, which `make go-dao-typecheck-ci` reads. Runs `schema-gen-db` and dumps that database. |
 | `make dump-schema-ci` | Executes `cmd/main.go dump-schema` directly without Docker. | CI target |
-| `make sql-fix-collation` | Fixes database collation. | None |
-| `make sql-fix-collation-ci` | Executes collation fix directly without Docker. | CI target |
-| `make db-ensure` | Creates the database named by `DB` if it does not exist, then initializes the `pg_trgm` extension. | Idempotent. Requires a database owner. |
-
-### DML merge related
-
-| Command | Description | Notes |
-| --- | --- | --- |
-| `make merge-dml` | Executes all DML merge processes. | Executes `merge-dml-repo` → `merge-dml-qs` → `merge-dml-sysq` → `merge-dml-cs`. |
-| `make merge-dml-repo` | Merges DML for Repository. | None |
-| `make merge-dml-qs` | Merges DML for Query Service. | None |
-| `make merge-dml-cs` | Merges DML for Command Service. | None |
-| `make merge-dml-sysq` | Merges DML for System Query. | None |
-| `make merge-dml-core type="<type>" work-dir="<dir>"` | Executes DML merge for specified type. | Calls `make merge-dml-ci-core` via Docker container. |
-| `make merge-dml-ci` | Executes all DML merge processes directly. | CI target |
-| `make merge-dml-ci-repo` | Merges DML for Repository. | CI target |
-| `make merge-dml-ci-qs` | Merges DML for Query Service. | CI target |
-| `make merge-dml-ci-cs` | Merges DML for Command Service. | CI target |
-| `make merge-dml-ci-sysq` | Merges DML for System Query. | CI target |
-| `make merge-dml-ci-core type="<type>" work-dir="<dir>"` | Executes `cmd/main.go merge-dml` directly. | CI target |
-
-Example:
-
-```sh
-make merge-dml-core type="repository" work-dir="/app"
-```
+| `make gen-dao` | Regenerates the GORM Gen models and DAOs under `internal/infrastructure/rdb/dao/gen/`. | Runs `schema-gen-db` and reads every table of that database except `schema_migrations`, so a new migration needs no list to be edited. Also run by `gen-query`. |
+| `make gen-dao-ci` | Regenerates them from the database named by `DB_NAME`, without Docker. | CI target |
+| `make sql-fix-collation` | Reindexes one database this checkout owns and refreshes its collation version. | Uses the local database unless `DB=<name>` names another one this checkout owns; a worktree without a slot is refused. For `template1`, run `fix-collation --database template1` directly. |
+| `make sql-fix-collation-ci` | Executes collation fix directly without Docker. | CI target. Takes `DB=<name>` without checking who owns it. |
+| `make db-ensure` | Creates the database named by `DB` if it does not exist, then prepares its roles, ownership and the `pg_trgm` extension. | Feeds `docker/database/sql/lib/prepare-database.sql` to `psql`. Idempotent. Requires a database owner. |
+| `make db-local-ensure` / `make db-test-ensure` | Runs `db-ensure` on the `local` / `test` database this checkout owns. | Uses `$(DB_LOCAL)` / `$(DB_TEST)`. |
 
 ### DB slot pool (worktree) related
 
@@ -232,40 +217,36 @@ invariants live in [db-worktree-pool.md](../docs/maintenance/db-worktree-pool.md
 
 | Command | Description | Notes |
 | --- | --- | --- |
-| `make slot-acquire` | Leases a DB slot and rebuilds the databases it hands out. | Runs `go run ./cmd/ db-slot acquire`, then `db-reinit` once per slot database. The two rebuilds are separate `make` invocations on purpose: they share the `db-reinit` prerequisite, so a single invocation would run it once and leave the second database untouched. |
-| `make slot-free` | Releases the held slot only, leaving the worktree in place. | The databases are kept, so re-acquiring is warm. |
-| `make slot-release` | Retires the worktree: stops the app and removes its local images, frees the slot, then removes the worktree, in that order. | Refuses to run in the main checkout — it compares `--git-dir` against `--git-common-dir` and exits non-zero when they match. |
+| `make slot-acquire` | Leases a DB slot and rebuilds the databases it hands out. | Runs `go run ./cmd/ db-slot acquire`, then `db-reinit` once per slot database. The two rebuilds are separate `make` invocations on purpose: `make` runs a target once per invocation, so a single one would run `db-reinit` once and leave the second database untouched. |
+| `make slot-free` | Releases the held slot only, leaving the worktree in place. | The databases are kept, so re-acquiring is warm. Refused while a database target or a schema generation is using the slot. |
+| `make slot-release` | Retires the worktree: stops the app and removes its local images, frees the slot, then removes the worktree, in that order. | Runs only in a linked worktree, as `db-slot env` reports it. When the release fails or its stop reaches the time limit, the worktree is not removed. |
 | `make slot-status` | Shows what the slot pool is currently holding. | Useful after a failed `slot-acquire`, where the lease often succeeded even though the rebuild did not. |
 
 ## `.makefiles/sql` group
 
 This group handles static analysis and auto-fix for SQL files.
-Targets include Migration / DML / Seed SQL.
+Targets include Migration / Seed SQL.
 
 ### SQL Lint related
 
 | Command | Description | Notes |
 | --- | --- | --- |
-| `make sql-lint` | Executes SQL lint in batch. | Executes `sql-lint-migrations` → `sql-lint-dml` → `sql-lint-seed`. |
+| `make sql-lint` | Executes SQL lint in batch. | Executes `sql-lint-migrations` → `sql-lint-seed`. |
 | `make sql-lint-migrations` | Lints migration SQL. | None |
-| `make sql-lint-dml` | Lints DML SQL. | None |
 | `make sql-lint-seed` | Lints seed SQL. | None |
-| `make sql-lint-ci` | Runs every SQL category's lint in one container. | CI target. Depends on `sql-lint-migrations-ci` / `sql-lint-dml-ci` / `sql-lint-seed-ci`. |
+| `make sql-lint-ci` | Runs every SQL category's lint in one container. | CI target. Depends on `sql-lint-migrations-ci` / `sql-lint-seed-ci`. |
 | `make sql-lint-migrations-ci` | Executes `sqlfluff lint` on `database/migrations/`. | CI target |
-| `make sql-lint-dml-ci` | Executes `sqlfluff lint` on `database/dml/`. | CI target |
 | `make sql-lint-seed-ci` | Executes `sqlfluff lint` on `database/seed/`. | CI target |
 
 ### SQL Fix related
 
 | Command | Description | Notes |
 | --- | --- | --- |
-| `make sql-fix` | Executes SQL auto-fix in batch. | Executes `sql-fix-migrations` → `sql-fix-dml` → `sql-fix-seed`. |
+| `make sql-fix` | Executes SQL auto-fix in batch. | Executes `sql-fix-migrations` → `sql-fix-seed`. |
 | `make sql-fix-migrations` | Auto-fixes migration SQL. | None |
-| `make sql-fix-dml` | Auto-fixes DML SQL. | None |
 | `make sql-fix-seed` | Auto-fixes seed SQL. | None |
-| `make sql-fix-ci` | Runs every SQL category's auto-fix in one container. | CI target. Depends on `sql-fix-migrations-ci` / `sql-fix-dml-ci` / `sql-fix-seed-ci`. |
+| `make sql-fix-ci` | Runs every SQL category's auto-fix in one container. | CI target. Depends on `sql-fix-migrations-ci` / `sql-fix-seed-ci`. |
 | `make sql-fix-migrations-ci` | Executes `sqlfluff fix` on `database/migrations/`. | CI target |
-| `make sql-fix-dml-ci` | Executes `sqlfluff fix` on `database/dml/`. | CI target |
 | `make sql-fix-seed-ci` | Executes `sqlfluff fix` on `database/seed/`. | CI target |
 
 ## `.makefiles/markdown` group
@@ -277,7 +258,7 @@ This group handles linting and auto-fixing of Markdown files.
 | `make md-lint` | Lints Markdown (markdownlint + mermaid syntax + skill-definition lint + document references). | Runs the Node checks inside the `node_tool_runner` container and the Go ones on the host. |
 | `make md-fix` | Auto-fixes Markdown files. | Invokes `make md-fix-ci` inside the `node_tool_runner` container. |
 | `make md-mermaid-lint` | Validates only the ` ```mermaid ` fences. | Invokes `make md-mermaid-lint-ci` inside the `node_tool_runner` container. |
-| `make md-skill-lint` | Checks `.claude/**` definitions with `scripts/lint/skill-lint` (frontmatter / translation-pair structure / reference existence) and their `.codex/**` correspondence (skill / agent existence parity, Codex skill structure). Scope: [Skill Lint](../scripts/lint/README.md#skill-lint). | Runs on the host with `go run`. markdownlint never checks whether the prose matches reality, and nothing else notices a skill that landed on only one of the two environments. |
+| `make md-skill-lint` | Checks `.claude/**` definitions with `scripts/lint/skill-lint` (frontmatter / translation-pair structure / reference existence) and their `.codex/**` correspondence (skill / agent existence parity, Codex skill structure, and the Make targets each side forbids). Scope: [Skill Lint](../scripts/lint/README.md#skill-lint). | Runs on the host with `go run`. markdownlint never checks whether the prose matches reality, and nothing else notices a skill that landed on only one of the two environments. |
 | `make md-premise-lint` | Mechanises the *No premise the document will outlive* rule from [docs/rules.md](../docs/rules.md) with `scripts/lint/premise-lint`. Fails when a document that survives template instantiation carries a self-reference that stops being true there; the phrases it looks for are declared in `scripts/lint/premise-lint/rules.go`. | Runs on the host with `go run`. A premise may be stated in `README*` / `docs/get-started/**`, which the setup rewrites or deletes, or inside a `boilerplate-only` / `sample-api` marker. Other senses of the same words are declared with a reason in `scripts/lint/premise-lint/allowances.go`.  <!-- boilerplate-only:line --> |
 | `make md-doc-ref-lint` | Checks that ADR references and translation pairs actually resolve. | Runs `scripts/lint/doc-ref-lint` on the host with `go run`. |
 | `make md-doc-ref-fix` | Fills the canonical slug into ADR references. | Runs `scripts/lint/doc-ref-lint -write` on the host with `go run`. |
@@ -335,11 +316,11 @@ overridden by `.gobp-db-slot` when a DB slot is held (see `internal/cli/dbslot/R
 | Variable | Default | Description |
 | --- | --- | --- |
 | `INFRA_PROJECT` | `gobp-shared` | Fixed compose project holding the single shared infra instance. |
-| `APP_PROJECT` | `gobp-app-$(notdir $(CURDIR))` | Per-checkout compose project for the app layer. Becomes `SERVE_PROJECT` (`gobp-wt-N`) when a DB slot is held. |
+| `APP_PROJECT` | `gobp-app-<directory name>` in a main checkout without a DB slot | Per-checkout compose project for the app layer, resolved by `db-slot env`. `gobp-wt-N` while a DB slot is held; empty in a linked worktree without one, where `COMPOSE_APP` stops. |
 | `INFRA_SERVICES` | `database observability garage elasticmq dynamodb_local goaws` | Services that can only run on fixed ports, hence shared. |
 | `APP_SERVICES` | `api_server mock_auth_server` | Services started per checkout. |
 | `COMPOSE_INFRA` | `docker compose -p $(INFRA_PROJECT)` | Compose invocation for the infra layer. |
-| `INFRA_NO_RECREATE` | `--no-recreate` in a worktree, empty otherwise | Keeps a shared-infra container another checkout is using instead of re-creating it. Empty in a single checkout, where compose re-converges on a definition change as usual. Set it explicitly for a topology the worktree test misses, such as several independent clones. Resolved inside the recipe by `db-slot env`, not at make's parse time. |
+| `INFRA_NO_RECREATE` | `--no-recreate` in a worktree, while another checkout is in use, and when that cannot be determined; empty otherwise | Keeps a shared-infra container another checkout is using instead of re-creating it. Resolved inside the recipe by `db-slot infra-flag`, right before each `up` on the shared project (`infra-up` / `tools` / `realtime-reset`). A value on the command line wins over the check: an empty one (`make infra-up INFRA_NO_RECREATE=`) applies a definition change even while others are running. From the environment only `--no-recreate` is read, so a leftover empty value cannot drop the protection. |
 | `COMPOSE_APP` | `docker compose -p $(APP_PROJECT) -f docker-compose.yaml -f docker-compose.attach.yaml --profile development` | Compose invocation for the app layer. `docker-compose.attach.yaml` points the app services at the shared infra via `host.docker.internal`. |
 | `APP_LOG_TAIL` | `50` | Lines of the `api_server` log `app-up` prints when the API fails to come up. Raise it when the failure is older than the tail. |
 | `API_HOST_PORT` / `MOCK_AUTH_HOST_PORT` | `8080` / `2010` | Published host ports of the API / mock auth server. |
@@ -352,7 +333,7 @@ overridden by `.gobp-db-slot` when a DB slot is held (see `internal/cli/dbslot/R
 | --- | --- | --- |
 | `make docker-lint` | Lints `docker/*/Dockerfile` with hadolint. | Invokes `make docker-lint-ci` inside the `go_tool_runner` container. |
 | `make docker-lint-ci` | Runs `hadolint docker/*/Dockerfile` directly. | CI target. Ignored rules are in `.hadolint.yaml`. |
-| `make compose-lint` | Checks the compose service declarations against the rules in [`scripts/lint/compose-lint`](../scripts/lint/README.md) — currently that every `APP_SERVICES` member declares a `healthcheck`. | Runs on the host (`go run`), like `migration-lint`, because the decision is our own tool rather than an installed linter. Also runs in CI (`compose-lint.yaml`). |
+| `make compose-lint` | Checks the compose service declarations against the rules in [`scripts/lint/compose-lint`](../scripts/lint/README.md) — that every `APP_SERVICES` member declares a `healthcheck`, and that the tool runner override only names local images. Also checks that the inputs of the tool runner images can be read. | Runs on the host (`go run`), like `migration-lint`, because the decision is our own tool rather than an installed linter. Also runs in CI (`compose-lint.yaml`). |
 | `make pin-images-resolve` | Resolves every registry reference — `FROM`, `docker-compose*.yaml` `image:`, and a workflow's `uses: docker://` and `services.*.image` — to its current digest and updates the `docker/images-pin.toml` lockfile. | Quarantines digests younger than `PIN_IMAGES_MIN_AGE_DAYS` (default 14; 0 disables). `PIN_IMAGES_ONLY` limits resolution to comma-separated `image:tag` keys and retains other existing pins; apply uses the same selection. `PIN_IMAGES_EXPECT` requires exact digests for every selected key. `PIN_IMAGES_ALLOW_FRESH` accepts comma-separated exact `image:tag=sha256:<64-hex>` exceptions. Needs registry access (`docker`). |
 | `make pin-images-apply` | Pins those same four reference forms to `image:tag@sha256:...` from the lockfile (quarantined images stay tag-only). | None |
 | `make pin-images-check` | Verifies those same four reference forms are pinned per the lockfile (no write). An `image:` built from a `${{ }}` expression is not a fixable reference and is skipped. | CI gate. |
@@ -390,7 +371,7 @@ throttling happens without anyone remembering to ask for it. Three bands:
 | `ci-first` | 5 or more | Throttled like `low`. `gate-fix` does nothing and leaves formatting to CI, and the heavy gates are meant to be left to CI as well |
 
 The git hooks are the same in every band: they hold only the checks that are too late to fix after a push
-([ADR-0089](../docs/adr/0089-local-hooks-irreversible-only.md)), and CI runs the rest.
+([ADR-0093](../docs/adr/0093-local-hooks-irreversible-only.md)), and CI runs the rest.
 
 | Command | Description | Notes |
 | --- | --- | --- |
@@ -413,11 +394,6 @@ generation, Trivy scans) is left alone — it is not what saturates a host, beca
 | --- | --- | --- |
 | `make gen-go-code` | Executes Go code generation. | Runs `go generate ./...` inside a Docker container. |
 | `make gen-go-code-ci` | Executes `go generate ./...` directly without Docker. | CI target |
-| `make gen-sqlc` | Executes SQLC code generation in batch. | Executes `remove-generated-sqlc` → `sqlc-generate`. |
-| `make remove-generated-sqlc` | Deletes existing SQLC generated code. | None |
-| `make sqlc-generate` | Executes SQLC code generation. | None |
-| `make remove-generated-sqlc-ci` | Deletes `*.gen.sql.go` under `$(SQLC_OUT)`. | CI target |
-| `make sqlc-generate-ci` | Executes `sqlc generate -f sqlc.yaml` directly. | CI target |
 
 ### Go format / lint / dependency update related
 
@@ -425,8 +401,10 @@ generation, Trivy scans) is left alone — it is not what saturates a host, beca
 | --- | --- | --- |
 | `make fmt` | Formats Go code. | Executes `go fmt ./...`. |
 | `make go-lint` | Executes static analysis via GolangCI-Lint. | None |
-| `make go-lint-config-check` | Verifies that all three golangci configs parse (`golangci-lint config verify`). | CI runs it before the heavy lint. Only `.golangci.yaml` is consumed by a gate, so this is the one check the other two get (ADR-0088). |
-| `make go-lint-fast` | Static analysis with `.golangci-fast.yaml` — only the rules whose violation propagates. | Not a gate; `go-lint` / CI decide. With `go-test-arch`, the light pair for when you need a local answer (ADR-0088). |
+| `make go-lint-config-check` | Verifies that all three golangci configs parse (`golangci-lint config verify`). | CI runs it before the heavy lint. Only `.golangci.yaml` is consumed by a gate, so this is the one check the other two get (ADR-0092). |
+| `make go-dao-typecheck-ci` | Checks, down to the types, that every package depending on GORM uses the generated DAO only in the allowed forms. Packages that generate or connect the DAO are excluded by name. | CI target (`.makefiles/go/dao-typecheck.mk`), run by `go-lint.yaml` and `sample-removal-check.yaml`. Needs no DB. Fails when it finds no DAO operation, unless `DAO_TYPECHECK_FLAGS` has `-allow-empty`. |
+| `make go-dao-typecheck-cover-ci` | Fails when the coverage of `scripts/lint/dao-typecheck` alone is below `SCRIPTS_COVERAGE_THRESHOLD`. | CI target (`.makefiles/go/dao-typecheck.mk`), run by `go-test.yaml`. `cover-scripts` measures all tools together, which would hide it. |
+| `make go-lint-fast` | Static analysis with `.golangci-fast.yaml` — only the rules whose violation propagates. | Not a gate; `go-lint` / CI decide. With `go-test-arch`, the light pair for when you need a local answer (ADR-0092). |
 | `make go-fix` | Executes auto-fix via GolangCI-Lint. | None |
 | `make tidy-lib` | Cleans Go module dependencies and updates `vendor`. | Executes `go mod tidy` and `go mod vendor`. |
 | `make vendor-sync` | Regenerates `vendor` when it has drifted from `go.mod`. | Runs `go mod vendor` only when Go's own vendor consistency check fails, so it is a no-op in the normal case. Called by the `post-merge` / `post-checkout` hooks: `vendor` is gitignored, so the checkout that breaks is the one merely receiving someone else's `go.mod` change. |
@@ -440,9 +418,11 @@ generation, Trivy scans) is left alone — it is not what saturates a host, beca
 | `make go-test-cached` | Executes tests locally with the test cache enabled. | For repeated local runs. Same excluded packages as `test`, but omits `-count=1` so cached results are reused. |
 | `make gen-test-repo` | Executes tests and generates HTML coverage report. | Output is `docs/coverage/index.html`. |
 | `make go-test-cover-ci` | Executes tests with coverage. | CI target, outputs `coverage.out`. |
+| `make go-test-apperror-ci` | Runs the `internal/apperror` tests, which are left out of the coverage targets and run nowhere else. | CI target, run by `go-test.yaml`. |
+| `make go-test-warm-ci` | Compiles what `go-test-cover-ci` compiles, without running a test. | CI target for the build cache: [`go-test-cache-warm.yaml`](../.github/workflows/README.md#cache-safety). Needs no DB. Linking is repeated on every run, because Go does not cache the linked test binaries. |
 | `make cover-gate` | Fails if total coverage is below the threshold. | CI gate. `COVERAGE_THRESHOLD` (default 90). Requires `coverage.out` (run `go-test-cover-ci` first). |
 | `make go-test-scripts` | Executes the `scripts/` tool tests for CI. | `scripts/` is excluded from the coverage targets above, so its tests need their own entry point. Not part of `cover-gate`. `actions-shellcheck`'s tests need `shellcheck` on the host (installed by `install-tools`) and skip themselves without it; CI sets `REQUIRE_SHELLCHECK` so those skips fail instead. |
-| `make go-test-fails` | Prints a `go test` log with everything that only reports success removed — `ok` lines, `[no test files]` lines, and every standalone `coverage:` line — with absolute paths shortened to repo-relative and the per-line `<job>/<step>/<timestamp>` prefix that `gh run view --log` adds stripped, which both shrinks each line and restores the line anchors the prefix would otherwise defeat. `LOG=` selects the log (default `tmp/ai-logs/go-test.txt`, the most recently published completed `ai-go-test` log); `LOG=-` reads stdin, so `gh run view --log-failed \| make go-test-fails LOG=-` narrows a CI log the same way. | The `coverage:` lines are the reason this exists: `go-test-cover-ci` and `gen-test-repo` pass every target package to `-coverpkg`, and `go test` repeats that whole list on each coverage report, so one failing run prints megabytes in which the failure is a handful of bytes. Dropping them costs nothing — `cover-gate` reads `coverage.out`, not stdout. A deny list, not an allow list: only lines that say nothing but "passed" go, so an unanticipated panic, build error, or race report still comes through, and the full log stays on disk. Reads a log; runs nothing. |
+| `make go-test-fails` | Prints a `go test` log with everything that only reports success removed — `ok` lines, `[no test files]` lines, and every standalone `coverage:` line — with absolute paths shortened to repo-relative and the per-line `<job>/<step>/<timestamp>` prefix that `gh run view --log` adds stripped, which both shrinks each line and restores the line anchors the prefix would otherwise defeat. `LOG=` selects the log (default `tmp/ai-logs/go-test.txt`, the most recently published completed `ai-go-test` log); `LOG=-` reads stdin, so `gh run view --log-failed \| make go-test-fails LOG=-` narrows a CI log the same way. | The `coverage:` lines are the reason this exists: `go-test-cover-ci` and `gen-test-repo` pass every target package to `-coverpkg`, and `go test` repeats that whole list on each coverage report, so one failing run prints megabytes in which the failure is a handful of bytes. Folding them with `::group::` would not help: it folds in the browser and leaves every byte in the log that `gh run view` fetches. Dropping them costs nothing — `cover-gate` reads `coverage.out`, not stdout. A deny list, not an allow list: only lines that say nothing but "passed" go, so an unanticipated panic, build error, or race report still comes through, and the full log stays on disk. Reads a log; runs nothing. |
 | `make cover-scripts` | Measures the total coverage of the `scripts/` tools and fails when it falls below `SCRIPTS_COVERAGE_THRESHOLD`. | Kept apart from `make cover-gate`: the tools have their own profile and threshold, so neither total can hide a drop in the other. Needs `shellcheck` on PATH: without it those tests skip and the total drops. The profile is deleted afterwards. |
 | `make build-scripts` | Builds the `scripts/` tools into `scripts/bin/`. | The `-o scripts/bin/` is fixed here because `go build ./scripts/<tool>` run at the repository root drops a package-named binary of tens of MB into it, untracked. The output directory is git-ignored. |
 
@@ -472,7 +452,7 @@ both are gates, and a broken gate reports a clean run rather than an error.
 ## `.makefiles/python` group
 
 The CLI tools this repository installs from PyPI are declared in `python/*.in` and locked, with a
-sha256 hash per package, in `python/*.txt` ([ADR-0084 (mise-ssot-drift-gate)](../docs/adr/0084-mise-ssot-drift-gate.md)).
+sha256 hash per package, in `python/*.txt` ([ADR-0088 (mise-ssot-drift-gate)](../docs/adr/0088-mise-ssot-drift-gate.md)).
 These targets regenerate the lockfiles; nothing installs from a `.in` file directly.
 
 | Command | Description | Notes |
@@ -494,6 +474,7 @@ the transcripts are under the user's home directory, and `gh` needs the user's c
 | Command | Description | Notes |
 | --- | --- | --- |
 | `make closed-loop-report` | Reports the phase spans and the anomalies of the marked development windows. | Runs `scripts/agent/closed-loop` on the host. |
+| `make opencode-check` | Checks OpenCode permissions, references, and hooks, plus shell syntax and diff whitespace. | Runs with Node and shell on the host; does not run Go tests. |
 | `make closed-loop-send` | Sends the windows that have closed but have not been sent yet to the Feedback Issue. | Runs `.agents/closed-loop/send.sh` on the host. |
 | `make closed-loop-send-dry` | Prints what would be sent without sending it. | `send.sh --dry-run`. |
 | `make closed-loop-weekly` | Aggregates the Feedback Issues in a period and lists the questions they raise. Covers the latest completed Monday-to-Sunday week in JST by default; `FROM=` / `TO=` set the period. | Runs on the host: it calls `gh` with the user's credentials. |
@@ -631,11 +612,8 @@ and a rewritten ADR are not the same amount of work to re-extract.
 | `make gen` | Executes all code and documentation generation in batch. | Executes `gen-api` → `gen-query` → `gen-docs`. |
 | `make gen-api` | Executes API-related generation in batch. | Executes `gen-bundle-oapi` →  `gen-api-docs` → `gen-go-code`. |
 | `make gen-docs` | Executes documentation-related generation in batch. | Executes `gen-portal-docs` and `gen-docs-json`. Use `gen-portal-build` to preview the static index. |
-| `make gen-all-docs` | Generates local documentation previews. | Executes `gen-api-docs`, `gen-db-schema`, `gen-docs`, and `gen-test-repo`, in that order: the portal index links the DB report only when it already exists. Pages CI generates the DB report. |
-| `make gen-query` | Executes SQLC code generation in batch. | Executes `dump-schema` → `merge-dml` → `gen-sqlc` → `fmt`. |
-| `make gen-query-repo` | Executes SQLC code generation for Repository. | Executes `dump-schema` → `merge-dml-repo` → `gen-sqlc`. |
-| `make gen-query-qs` | Executes SQLC code generation for Query Service. | Executes `dump-schema` → `merge-dml-qs` → `gen-sqlc`. |
-| `make gen-query-sysq` | Executes SQLC code generation for System Query. | Executes `dump-schema` → `merge-dml-sysq` → `gen-sqlc`. |
+| `make gen-all-docs` | Generates local documentation previews. | Executes `gen-api-docs`, `gen-db-schema`, `gen-docs`, and `gen-test-repo`, in that order: the portal index links the DB report only when it already exists. Pages CI generates its own copy of the DB report. |
+| `make gen-query` | Generates the schema dump, the DB schema page and the DAO in batch. | Generates all three from one throwaway database built from the migrations, then runs `fmt`. |
 
 ## `.makefiles/github` group
 
@@ -665,14 +643,15 @@ and a rewritten ADR are not the same amount of work to re-extract.
 | `make pin-actions-apply` | Pins `uses:` to `@<sha> # <tag>` from the lockfile. | None |
 | `make pin-actions-check` | Verifies `uses:` are pinned per the lockfile (no write). | CI / pre-push gate. |
 | `make egress-apply` | Writes `.github/egress.toml` into the `with:` block of every job's bullfrog step. | The classes and how to add a host: [`.github/workflows/README.md`](../.github/workflows/README.md) § Runner Hardening. |
-| `make egress-check` | Verifies every bullfrog step's `with:` block matches the SSOT (no write). | CI / pre-push gate. |
+| `make egress-check` | Verifies every bullfrog step's `with:` block matches the SSOT and every `actions/checkout` step sets the committer email (no write). | CI / pre-push gate. |
 | `make pr-checks-apply` | Writes `.github/settings/checks.json` into the `on.pull_request` block of each workflow it names. | How to declare a check: [`.github/workflows/README.md`](../.github/workflows/README.md) § Pull Request Triggers. |
 | `make pr-checks-check` | Verifies every workflow's `on.pull_request` block matches the SSOT, every path it declares exists, and no declared check can be skipped on a pull request (no write). The SSOT can give a reason for a missing path or a skipped check. | CI gate. |
 | `make line-checks-start` | Starts, on the tip of the checked-out branch, every check that `.github/settings/checks.json` does not exclude from the unfiltered run. Skips the ones that succeeded or are still running on that commit. | Uses your `gh` login. When to run it: [`.github/workflows/README.md`](../.github/workflows/README.md) § Unfiltered Run Before a Promotion. |
 | `make line-checks` | Lists the result of each of those checks on the same commit, and fails unless every one succeeded. | Read-only. |
+| `make ci-verdict PR=<n>` | Decides once, without waiting, whether every check that pull request needs has succeeded, and prints the head SHA when it has. | Read-only, on GitHub and in the working tree. Uses your `gh` login. Fails on a failed, cancelled or unfinished check, one that never started, a conflict, or a head or base that moved during the reading. A green CI Gate does not count. Does not look at review threads, reviews, checks outside GitHub Actions, or new static analysis findings. |
 | `make ci-queue [WORKERS=<n>]` | Lists every open pull request in the order its CI started, with the state and the number of runs on its current head, then the number of runs waiting across the repository. With `WORKERS`, also prints how many pull requests may run CI at once (`WORKERS` kept between 3 and 5) and how many of those slots are free; a negative number is the excess. | Read-only. Uses your `gh` login. States: `scripts/workflow/README.md`. |
-| `make ci-hold PR=<n>` | Cancels the unfinished runs on the current head of that pull request, CI Gate first, and waits until they have stopped. | Uses your `gh` login. The pull request stays unmergeable until `make ci-resume`. |
-| `make ci-resume PR=<n>` | Reruns the cancelled runs on the current head of that pull request, CI Gate last. Successful runs are kept. | Uses your `gh` login. A rerun tests the merge commit of the original run, so a base that moved in the meantime is not covered. |
+| `make ci-hold PR=<n>` | Cancels the unfinished runs on the current head of that pull request, CI Gate first, and waits until they have stopped. When only the cleanup of cancelled runs remains after about three minutes, it prints their names and succeeds. | Uses your `gh` login. `make ci-verdict` does not pass while a check it counts is cancelled. |
+| `make ci-resume PR=<n>` | Reruns the cancelled runs on the current head of that pull request, CI Gate last. Successful runs are kept. While a cancelled run is still finishing, it fails and reruns nothing. | Uses your `gh` login. A rerun tests the merge commit of the original run, so a base that moved in the meantime is not covered. |
 
 ### Commit message lint related
 
@@ -723,9 +702,9 @@ This is the initial setup command when launching a new repository.
 | `make setup-replace-codeowners OWNERS='<owners>'` | Replaces the owner of every rule in `.github/CODEOWNERS` in batch. | Takes `@user` / `@org/team` / an email, space-separated for several. Comment lines are left untouched, so the header keeps its example.  <!-- setup-localize:line --> |
 | `make setup-verify` | Verifies the localization landed, then removes the localization tooling. | Runs `scripts/setup/verify-setup`; expects the Phase 5 values in the environment.  <!-- setup-localize:line --> |
 | `make setup-remove-boilerplate-identity` | Removes what only holds while this repository is a boilerplate. | Scans the repository for `boilerplate-only` markers and resolves each, deletes the boilerplate-only conventions doc, then removes itself. Preview with `DRY_RUN=1`. <!-- boilerplate-only:line --> |
-| `make setup-remove-sample-api` | Removes the sample API (`user`/`product`/`order`) in batch. | Deletes, then runs `db-local-reinit` / `db-test-reinit` → `gen-api` → `gen-query` → `tidy-lib` → `fix` → `lint`, and verifies the removal. The DB rebuild drops every table in the `public` schema of the local and test DBs, and `tidy-lib` drops the direct dependencies the sample API was the only user of. **Requires the DB container (`database`) running**. Preview without changing anything with `DRY_RUN=1` (any non-empty value counts as preview, `0` included, so omit the variable entirely for a real run). <!-- sample-api:line --> |
+| `make setup-remove-sample-api` | Removes the samples registered in `scripts/setup/remove-sample-api/manifest.go` in batch. | Deletes, then runs `db-local-reinit` / `db-test-reinit` → `gen-api` → `gen-query` → `tidy-lib` → `fix` → `lint`, and verifies the removal. The DB rebuild drops every table in the `public` schema of the local and test DBs, and `tidy-lib` drops the direct dependencies the sample API was the only user of. **Requires the DB container (`database`) running**. A real run in a worktree without a DB slot stops before anything is deleted; the preview needs no slot. Preview without changing anything with `DRY_RUN=1` (any non-empty value counts as preview, `0` included, so omit the variable entirely for a real run). <!-- sample-api:line --> |
 | `make setup-remove-doc-language` | Resolves the documentation / skill translation pairs against `LANG_CHOICE` — `en` / `ja` fold into that language, `both` keeps the pairs and resolves the markers. | Runs on the host, not through the tool runner: it commits the whole fold at once and needs the host's git. Run it **before** every other removal — each removal tool carries paired declarations and prunes its own pair when the fold resolves it, while `make setup-verify` deletes a workflow this tool declares a string in, so a fold to one language attempted afterwards aborts. Preview with `DRY_RUN=1` (works on a dirty tree; the real run requires a clean one). <!-- lang-choice:line --> |
-| `make setup-remove-licensed-scanners` | Removes the two scanners that need credentials or billing, committing once per product. | `SETUP_DRY_RUN_FLAG` reports what it would remove without writing. |
+| `make setup-remove-licensed-scanners` | Removes the two scanners that need credentials or billing, committing once per product. | `DRY_RUN=1` reports what it would remove without writing. |
 
 ### Base branch resolution related
 
@@ -737,7 +716,7 @@ This is the initial setup command when launching a new repository.
 
 | Command | Description | Notes |
 | --- | --- | --- |
-| `make hotfix-patch` | Creates a hotfix branch from `production` and sets it as the default branch. | Advances patch by one based on the latest tag. Runs `scripts/release/release branch`, which aborts when the branch already exists on `origin` or the worktree is dirty. |
+| `make hotfix-patch` | Creates a hotfix branch from `production` and sets it as the default branch. | Advances patch by one based on the latest tag. Runs `scripts/release/release branch`, which resumes after a failure partway, and aborts when the branch on `origin` points at another commit or the worktree is dirty. |
 | `make branch-patch` | Creates a patch release branch from `production` and sets it as the default branch. | Advances patch version based on the latest tag. Runs `scripts/release/release branch`. |
 | `make branch-minor` | Creates a minor release branch from `production` and sets it as the default branch. | Advances minor version based on the latest tag. Runs `scripts/release/release branch`. |
 | `make branch-major` | Creates a major release branch from `production` and sets it as the default branch. | Advances major version based on the latest tag. Runs `scripts/release/release branch`. |

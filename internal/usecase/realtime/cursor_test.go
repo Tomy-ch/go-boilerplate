@@ -75,12 +75,16 @@ func Test_cursorValidator_Validate(t *testing.T) {
 			require.NoError(t, v.Validate(t.Context(), "s", 3))
 		})
 
-		t.Run("cursor+1 がちょうど保持期間の境界なら replay できる", func(t *testing.T) {
+		t.Run("空読みの直後に cursor+1 が追記されていれば、読み直して replay できる", func(t *testing.T) {
 			t.Parallel()
 
 			v, log := newValidator(t)
-			log.EXPECT().ReadAfter(gomock.Any(), readAfter(3)).
-				Return(rt.ReadAfterResult{Events: []rt.DeliveryEvent{eventAt(4, now.Add(-rt.EventLogRetention))}}, nil)
+			gomock.InOrder(
+				log.EXPECT().ReadAfter(gomock.Any(), readAfter(3)).Return(rt.ReadAfterResult{}, nil),
+				log.EXPECT().AppendedThrough(gomock.Any(), rt.StreamID("s")).Return(rt.Sequence(4), nil),
+				log.EXPECT().ReadAfter(gomock.Any(), readAfter(3)).
+					Return(rt.ReadAfterResult{Events: []rt.DeliveryEvent{eventAt(4, now)}}, nil),
+			)
 
 			require.NoError(t, v.Validate(t.Context(), "s", 3))
 		})
@@ -154,7 +158,7 @@ func Test_cursorValidator_Validate(t *testing.T) {
 			t.Parallel()
 
 			v, log := newValidator(t)
-			log.EXPECT().ReadAfter(gomock.Any(), readAfter(3)).Return(rt.ReadAfterResult{}, nil)
+			log.EXPECT().ReadAfter(gomock.Any(), readAfter(3)).Return(rt.ReadAfterResult{}, nil).Times(2)
 			log.EXPECT().AppendedThrough(gomock.Any(), rt.StreamID("s")).Return(rt.Sequence(9), nil)
 
 			require.ErrorIs(t, v.Validate(t.Context(), "s", 3), ErrCursorExpired)
@@ -164,10 +168,53 @@ func Test_cursorValidator_Validate(t *testing.T) {
 			t.Parallel()
 
 			v, log := newValidator(t)
-			log.EXPECT().ReadAfter(gomock.Any(), readAfter(0)).Return(rt.ReadAfterResult{}, nil)
+			log.EXPECT().ReadAfter(gomock.Any(), readAfter(0)).Return(rt.ReadAfterResult{}, nil).Times(2)
 			log.EXPECT().AppendedThrough(gomock.Any(), rt.StreamID("s")).Return(rt.Sequence(5), nil)
 
 			require.ErrorIs(t, v.Validate(t.Context(), "s", 0), ErrCursorExpired)
+		})
+
+		t.Run("読み直して見つかった event が cursor+1 でなければ（gap）ErrCursorExpired", func(t *testing.T) {
+			t.Parallel()
+
+			v, log := newValidator(t)
+			gomock.InOrder(
+				log.EXPECT().ReadAfter(gomock.Any(), readAfter(3)).Return(rt.ReadAfterResult{}, nil),
+				log.EXPECT().AppendedThrough(gomock.Any(), rt.StreamID("s")).Return(rt.Sequence(9), nil),
+				log.EXPECT().ReadAfter(gomock.Any(), readAfter(3)).
+					Return(rt.ReadAfterResult{Events: []rt.DeliveryEvent{eventAt(9, now)}}, nil),
+			)
+
+			require.ErrorIs(t, v.Validate(t.Context(), "s", 3), ErrCursorExpired)
+		})
+
+		t.Run("読み直して見つかった cursor+1 が保持期間より古ければ ErrCursorExpired", func(t *testing.T) {
+			t.Parallel()
+
+			v, log := newValidator(t)
+			gomock.InOrder(
+				log.EXPECT().ReadAfter(gomock.Any(), readAfter(3)).Return(rt.ReadAfterResult{}, nil),
+				log.EXPECT().AppendedThrough(gomock.Any(), rt.StreamID("s")).Return(rt.Sequence(4), nil),
+				log.EXPECT().ReadAfter(gomock.Any(), readAfter(3)).
+					Return(rt.ReadAfterResult{Events: []rt.DeliveryEvent{eventAt(4, now.Add(-rt.EventLogRetention-time.Second))}}, nil),
+			)
+
+			require.ErrorIs(t, v.Validate(t.Context(), "s", 3), ErrCursorExpired)
+		})
+
+		t.Run("読み直しに失敗したら失効とせず store のエラーをそのまま返す", func(t *testing.T) {
+			t.Parallel()
+
+			v, log := newValidator(t)
+			gomock.InOrder(
+				log.EXPECT().ReadAfter(gomock.Any(), readAfter(3)).Return(rt.ReadAfterResult{}, nil),
+				log.EXPECT().AppendedThrough(gomock.Any(), rt.StreamID("s")).Return(rt.Sequence(4), nil),
+				log.EXPECT().ReadAfter(gomock.Any(), readAfter(3)).Return(rt.ReadAfterResult{}, errStoreOff),
+			)
+
+			err := v.Validate(t.Context(), "s", 3)
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			require.NotErrorIs(t, err, ErrCursorExpired)
 		})
 
 		t.Run("EventLog が読めなければ store のエラー（ErrUnavailable）をそのまま返す", func(t *testing.T) {
@@ -191,6 +238,37 @@ func Test_cursorValidator_Validate(t *testing.T) {
 			err := v.Validate(t.Context(), "s", 3)
 			require.ErrorIs(t, err, apperror.ErrUnavailable)
 			require.NotErrorIs(t, err, ErrCursorExpired)
+		})
+	})
+}
+
+func Test_checkNext(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("cursor+1 がちょうど保持期間の境界なら nil", func(t *testing.T) {
+			t.Parallel()
+
+			require.NoError(t, checkNext(eventAt(4, now.Add(-rt.EventLogRetention)), 3, now))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("cursor+1 が保持期間を 1 ナノ秒でも過ぎていれば ErrCursorExpired", func(t *testing.T) {
+			t.Parallel()
+
+			next := eventAt(4, now.Add(-rt.EventLogRetention-time.Nanosecond))
+			require.ErrorIs(t, checkNext(next, 3, now), ErrCursorExpired)
+		})
+
+		t.Run("cursor+1 を飛ばしていれば、保持期間内でも ErrCursorExpired", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, checkNext(eventAt(5, now), 3, now), ErrCursorExpired)
 		})
 	})
 }

@@ -41,7 +41,7 @@ domain パッケージは他の集約を import してはなりません（depgu
 基準がリンタの引く境界を越えて型を押し込むことはできないためです。`pkg/` で落ちたことは lexicon の
 根拠になりません。どちらも満たさない型は所有する集約に残します。入場基準は意図的に狭く（値オブジェクト /
 2 集約以上で使用 / 業務意味論を持つ / 共同所有の判断。詳細はその README）、名前が入場時の問いを
-表しています——これは業務の語か。根拠: [ADR-0039](adr/0039-domain-lexicon.ja.md)。
+表しています——これは業務の語か。根拠: [ADR-0042](adr/0042-domain-lexicon.ja.md)。
 
 ### ドメインサービス
 
@@ -83,6 +83,8 @@ Usecase → Boundary(interface) → Infrastructure
 
 ## 生成コードルール
 
+> 根拠: [ADR-0014 (oapi-codegen-strict-server)](adr/0014-oapi-codegen-strict-server.ja.md)、[ADR-0027 (gorm-gen-dao)](adr/0027-gorm-gen-dao.ja.md)、[ADR-0029 (dao-from-migrated-database)](adr/0029-dao-from-migrated-database.ja.md)。ドリフトは [ADR-0096 (generated-artifact-drift-gate)](adr/0096-generated-artifact-drift-gate.ja.md) のゲートが検出する。
+
 一部のファイルは **自動生成されるコード** です。
 
 これらのファイルは **手動で編集してはいけません**。
@@ -92,7 +94,7 @@ Usecase → Boundary(interface) → Infrastructure
 例：
 
 - OpenAPI から生成されたサーバコード
-- sqlc によって生成されたクエリバインディング
+- GORM Gen が生成した model と DAO
 - mock 生成ファイル
 
 ### ルール
@@ -107,7 +109,7 @@ Usecase → Boundary(interface) → Infrastructure
 |生成コード|ソース|
 |---|---|
 |OpenAPI server code|OpenAPI specification|
-|SQL bindings|SQL query files|
+|model と DAO|使い捨てデータベースへ適用した SQL マイグレーション|
 |Mocks|Interface definitions|
 
 ## OpenAPI-first
@@ -134,9 +136,13 @@ OpenAPI 定義は **APIの唯一のソース（Single Source of Truth）** で�
 
 ### マイグレーションルール
 
-- 既存の migration ファイルを **変更してはいけません**
+- 既存の migration の、実行される SQL とバージョン識別子は変更できません
+- 既存の migration は、lint や formatter の指摘に応じて体裁を直せます。その場合は、文の順序、SQL の
+  トークン、実行に影響する空白が、前後で同じことを機械的に確かめます。up と down の両方の migration に
+  当てはまります。
 - migration は **append-only（追記のみ）** です
 - スキーマ変更は必ず **migration から開始**します
+- 表を足す migration は、アプリケーションのグループ役割に、その表で必要な操作の権限も与えます
 
 <!-- boilerplate-only:begin -->
 **上流の例外 — 指示があれば採番のし直しを許します。** このリポジトリが boilerplate の正本として
@@ -157,7 +163,7 @@ OpenAPI 定義は **APIの唯一のソース（Single Source of Truth）** で�
 
 ```mermaid
 flowchart TB
-    Migration --> Schema["Schema change"] --> SQL["SQL query update"] --> Gen["sqlc regeneration"]
+    Migration --> Schema["Schema change"] --> Gen["DAO regeneration"] --> Query["Query update"]
 ```
 
 これにより、データベースの履歴を常に再現可能に保つことができます。
@@ -219,9 +225,9 @@ Infrastructure コンポーネントは
 
 > 判定基準: [`docs/design/data-access-pattern.md`](design/data-access-pattern.ja.md) —— ある操作が
 > どの構築物に属するのか、そしてなぜか。決定:
-> [ADR-0032 (lightweight-cqrs)](adr/0032-lightweight-cqrs.ja.md)、
-> [ADR-0033 (system-cqrs-dml-category)](adr/0033-system-cqrs-dml-category.ja.md)、
-> [ADR-0034 (commandservice-atomicity-criterion)](adr/0034-commandservice-atomicity-criterion.ja.md)。
+> [ADR-0034 (lightweight-cqrs)](adr/0034-lightweight-cqrs.ja.md)、
+> [ADR-0035 (system-cqrs-category)](adr/0035-system-cqrs-category.ja.md)、
+> [ADR-0036 (commandservice-atomicity-criterion)](adr/0036-commandservice-atomicity-criterion.ja.md)。
 
 Repository は読み・書きの両方向で既定である。QueryService と CommandService は、非機能要件が操作を集約単位の
 作業へ分解することを禁じるときに残る残余であり、`system_cqrs` は分割の外側にある。**判定基準をここにも、ADR にも、
@@ -253,7 +259,7 @@ Repository は読み・書きの両方向で既定である。QueryService と C
 
 ## Infrastructure 型漏洩禁止
 
-- sqlc の生成型を Usecase / Domain に渡してはいけない
+- GORM Gen の model や DAO の型を Usecase / Domain に渡してはいけない
 - 必ず Domain Entity または DTO に変換する
 
 ## 関数シグネチャルール
@@ -314,12 +320,6 @@ Repository は読み・書きの両方向で既定である。QueryService と C
     <!-- = （例: `<名詞><名詞>`）。既存の連結パッケージは現状維持とし、コンテキストに 2 つ目の -->
     <!-- sample-api:replace-end -->
     サブアグリゲートが加わった時点でネストを優先する。
-- データベース DML と sqlc 生成物のディレクトリは、Go パッケージ構成とは独立に、**テーブル名準拠の snake_case**
-  <!-- sample-api:replace-begin -->
-  を用いる（`product_category`、`user_identity`）。
-  <!-- sample-api:replace-with -->
-  <!-- = を用いる（`<名詞>_<名詞>`）。 -->
-  <!-- sample-api:replace-end -->
 - Controller ハンドラのディレクトリは Go パッケージ構成ではなく **HTTP リソース（route）名**に一致させる。
   <!-- 撤去後にこの箇所へ自分の例を置くための指針。
        目的: ルート名と Go パッケージ名がずれる実例が無いと、規則が空文に見える。
@@ -391,8 +391,8 @@ Usecase は **直接 Infrastructure に依存することを避けるべき**で
 - 理由: 到達不能な `if err != nil { return err }` はデッドコードであり、テスト不能・カバレッジ低下・意図の隠蔽を招く。`panic` は不変条件を文書化し、前提が破られたら確実に気づける。
 - **関数本体の中で組み立てた `xerrors.New(...)` を返さない。** package-level のセンチネル（`var errXxx = xerrors.New("...")`）として宣言し、動的な文脈は `xerrors.Wrap(errXxx, ctx)` で付与する。その場で生成したエラーは `errors.Is` から辿れないため、呼び出し側が分岐できず、テストはメッセージ文字列一致に追い込まれる — 一語の文言変更でテストが壊れ、逆に別のエラーでも通ってしまう。`internal/architest`（`TestNoInlineXerrorsNew`）で機械検証しており、allowlist は持たない。`_test.go` は対象外 — テストが注入用のアドホックなエラーを作るのは正当な用法。
 - `apperror` センチネルを元エラーに付与する場合は `pkg/xerrors` を使う。元エラーを文字列へ潰す `Wrap(sentinel, err.Error())` より、型・スタックを chain に残して `Is` / `As` で辿れる `Join(sentinel, err)` を優先する。例外は2つ: 機密（クエリ・userinfo を含む URL 等）を含みうるエラーへの **redact** ルールと、**意図的な型消去** ルール — `Wrap` による潰しは意図的なこともある（元の型を chain から消す）ため、既存の正規化器を `Join` へ変える前に、その型に**マッチしないこと**に依存する下流の `Is` / `As` 述語（例: `*pgconn.PgError` の SQLSTATE を見る tx リトライ述語）をすべて確認する。完全な方針は [`pkg/xerrors/README.md`](../pkg/xerrors/README.ja.md) を参照。
-- レスポンスで動的なエラー `code` / `details` を返す場合は、どの層であれエラー発生箇所で `apperror.Meta` を付与する（`apperror.WithMeta` / `WithDetails`）。レスポンスに利用者向け文言も要る場合は、文言を設定できるのが controller だけ（`Meta.WithMessage`）なので、発生側の層は固有のセンチネルを返し、controller がそのセンチネルに `code` と文言をまとめて付与する。`Meta` は HTTP ステータスを運ばず、ステータスはセンチネル分類のみで解決する。`Details` には公開して安全な識別子のみ（例: 不正フィールド名）を入れ、理由文や入力値そのものを入れてはならない。理由はラップしたエラーメッセージ側に残し、ログ専用とする。理由: [ADR-0048](adr/0048-error-metadata-code-message-details.ja.md)。
-- クライアントへ `details` を返すのは**エンドポイントごとの opt-in かつ fail-closed**。error レスポンスが `details` を運ぶのは、その operation が OpenAPI で `ErrorResponseWithDetails` スキーマを宣言している場合のみ（唯一の opt-in スイッチ）。opt-in していない operation では `errorhandler` が wire から `details` を落とす（`Meta` に details を付けるだけでは不十分）。ログには完全な `details` を残す。理由: [ADR-0049](adr/0049-error-details-opt-in-gate.ja.md)。
+- レスポンスで動的なエラー `code` / `details` を返す場合は、どの層であれエラー発生箇所で `apperror.Meta` を付与する（`apperror.WithMeta` / `WithDetails`）。レスポンスに利用者向け文言も要る場合は、文言を設定できるのが controller だけ（`Meta.WithMessage`）なので、発生側の層は固有のセンチネルを返し、controller がそのセンチネルに `code` と文言をまとめて付与する。`Meta` は HTTP ステータスを運ばず、ステータスはセンチネル分類のみで解決する。`Details` には公開して安全な識別子のみ（例: 不正フィールド名）を入れ、理由文や入力値そのものを入れてはならない。理由はラップしたエラーメッセージ側に残し、ログ専用とする。理由: [ADR-0051](adr/0051-error-metadata-code-message-details.ja.md)。
+- クライアントへ `details` を返すのは**エンドポイントごとの opt-in かつ fail-closed**。error レスポンスが `details` を運ぶのは、その operation が OpenAPI で `ErrorResponseWithDetails` スキーマを宣言している場合のみ（唯一の opt-in スイッチ）。opt-in していない operation では `errorhandler` が wire から `details` を落とす（`Meta` に details を付けるだけでは不十分）。ログには完全な `details` を残す。理由: [ADR-0052](adr/0052-error-details-opt-in-gate.ja.md)。
 
 ## コメントルール
 
@@ -422,6 +422,7 @@ Usecase は **直接 Infrastructure に依存することを避けるべき**で
 - **関数内コメントは godoc の管轄外だが、このゲートの外ではない。** 他の追加コメントと同じトリガ（**変更はコメントを「獲得する」**）と、同じ前提テストで入場する — 実際にはほぼ常に、前提がまさにその場にある制約である。ゲートは 1 つで、上に一度だけ書かれている。この箇条書きが独自の基準を追加することはない。ノイズ一覧はそのまま適用される。
 - **言語スコープ**: godoc は Go のみを統べるが、この内容基準は**言語非依存** — 非 Go（shell, `.mjs` / `.jsx`, Dockerfile, Makefile, SQL, YAML）にも等しく適用する。非 Go は**高リスク**で対象外ではない: `revive` は Go しか見ないため、非 Go では `settle-comments` のパス（とそれが fan-out する `comment-reviewer` agent）が唯一のチェックになる。同基準で扱う — How ナレーション・経緯・言い換えは NG、前提がその場にある制約は残す。
 - **強制の分担**: `revive` の `exported` ルールは export 宣言の doc コメントの **有無**と **`Name` 前置の形式**しか保証しない。この **内容**ルール（godoc 準拠の契約 + 前提がその場にある制約 + ノイズなし + 既に何らかの機構が守っている事実の写しでないこと）は意味的で lint 不能 — `settle-comments` スキルが強制する。上記の問いと管轄の判定基準を適用し、他の機構が既に守っている内容を落とし、文書が管轄を持つ内容を移設する。このパスは、変更が触れた宣言に対して**すべての実装の最後に無条件で**走り（`AGENTS.md` の *タスク実行プロトコル*）、蓄積した在庫そのものが主題のときはパッケージ / レイヤ / リポジトリ単位で走る。レビューのレンズにしていないのは意図的である: この判定はコードを書き終えた検出の文脈で下される必要があり、同じ実行が散文をタダで生成している最中では効かない。
+- **`//nolint` には、その行で指摘が当たらない理由を書く。** linter の名前と説明が要ることは `nolintlint` が確かめるが、説明の中身は確かめられない。linter の指摘の言い換えではなく、ここでは問題にならない事実を書く。「同上」とせず、行ごとに書く。上の行は動いたり消えたりする。
 
 ## ドキュメントルール
 
@@ -442,7 +443,7 @@ Usecase は **直接 Infrastructure に依存することを避けるべき**で
   ディレクトリごとの一覧も、それを再掲したうえで腐る（このリポジトリでも、実在するディレクトリが抜けた木や、
   実在しないディレクトリを載せた木が繰り返し見つかっている）。木を箇条書きへ直しても何も変わらない
   — 列挙であることは同じで、同じ理由で古くなる。書くのは、名前が運べないものだけである。
-  - **閉じた設計上の集合** — その要素と、なぜその区切りなのか。`database/dml/` の区分が 4 つなのは設計が
+  - **閉じた設計上の集合** — その要素と、なぜその区切りなのか。`internal/infrastructure/rdb/` のデータアクセスの区分が 4 つなのは設計が
     そう決めたからであり、5 つ目を足すことはこの記述を動かすべき判断である。この 4 つの列挙は目録ではなく
     契約である。
   - **名前に存在理由が入っていないディレクトリ** — その理由を、そのディレクトリについてだけ書く。
@@ -461,8 +462,8 @@ Usecase は **直接 Infrastructure に依存することを避けるべき**で
 - 変更が「完了」とは、コンパイルが通ることではなく、**テスト済みでカバレッジ基準を満たす**こと（新規/変更パッケージ > 90%、handler はおおむね 100%）。`go build` の成功は完了の signal では**ない**。
 - 「コンパイル可 ≠ 完了」は配線にも適用する: DI グラフの正しさは **runtime**（アプリが起動し `[Fx] RUNNING` に到達する）で検証する。ビルドや unit テストだけでは不十分。
 - 意図的に到達不能な防御分岐（あり得ない `switch` の default、失敗し得ない前提を守る `panic`、強制困難なインフラのエラー経路）は未カバーで許容する — テストを歪めて到達させるのではなく、アサーションとして残す。
-- テスト環境は `make db-init` 実行済みを前提とする: local/test 両 DB を migrate **かつ seed** する。`make serve` の後にまず `make db-init` を走らせること。seed を伴わない `db-*-migrate-up` 単体では DB 依存テストが落ちる。
-- mock した unit / integration テストに加え、`make serve` の実アプリに `curl` で新エンドポイントを smoke 検証する: mock は実 DI グラフ・実 DB・end-to-end 配線を通らない。構造化 observability ログ（`docker compose logs api_server` — 層ごとの span + logging DB driver が出力する実 SQL）を durable な検証エビデンスとして扱い、再確認は再実行せずログを読む。
+- テスト環境は `make db-init` 実行済みを前提とする: local/test 両 DB を migrate **かつ seed** する。アプリを起動する前に実行します。順は `make infra-up` → `make db-init` → `make serve` です（AI エージェントは `make infra-start` と `make dev-up`）。`db-init` はこの checkout の Realtime の表も削除し、アプリの起動がそれを作り直すためです。worktree では `make slot-acquire` が済ませています。`db-*-migrate-up` だけ（seed 無し）では、DB を使うテストが失敗します。
+- mock した unit / integration テストに加え、新しいエンドポイントは、動いているアプリ（`make serve`。AI エージェントは `make dev-up`）に `curl` で確かめる: mock は実 DI グラフ・実 DB・end-to-end 配線を通らない。構造化 observability ログ（`docker compose logs api_server` — 層ごとの span + logging DB driver が出力する実 SQL）を durable な検証エビデンスとして扱い、再確認は再実行せずログを読む。
 - 破壊的なランタイム検証（dev DB に対する `POST` / `PUT` / `PATCH` / `DELETE`）は、非破壊な代替が無い場合は事前にユーザー確認する。検証後は `make db-init` で復元する。
 
 ## AIエージェントルール
@@ -475,7 +476,8 @@ AI エージェントは以下を守る必要があります。
 
 - レイヤ境界を守る
 - OpenAPI-first 開発を遵守する
-- SQL ファイルを契約として扱う
+- SQL マイグレーションをスキーマの契約として扱い、固定の SQL の定数とその `fixed_sql.yaml` の項目を、DAO でも `daoexpr` でも書けない文と、
+  それらで書くと大事な点が変わる文の契約として扱う
 - 生成コードを編集しない
 
 コード生成を行う前に、AI エージェントは以下のドキュメントを参照してください。
@@ -485,7 +487,7 @@ AI エージェントは以下を守る必要があります。
 
 標準経路であることの意味は、次の 3 つの制約に境界づけられます。
 
-- **決定論的な検査はエージェントの判断に優先する。** テスト・lint・CI・アーキテクチャルールが性質を決められる場面では、その判定が答えであり、エージェントの読解がそれを覆すことはありません。そうした検査が無い場面の判断は、主張ではなく独立レビューで確かめます（[ADR-0097 (multi-model-adversarial-review)](adr/0097-multi-model-adversarial-review.ja.md)）。
+- **決定論的な検査はエージェントの判断に優先する。** テスト・lint・CI・アーキテクチャルールが性質を決められる場面では、その判定が答えであり、エージェントの読解がそれを覆すことはありません。そうした検査が無い場面の判断は、主張ではなく独立レビューで確かめます（[ADR-0103 (multi-model-adversarial-review)](adr/0103-multi-model-adversarial-review.ja.md)）。
 - **アーキテクチャ・ドメイン・ポリシーの判断には Human Gate を維持する。** エージェントは判断と選択肢を提示するだけで、判断そのものは行いません。これは *ドキュメントルール* が describing 文書と governing 文書の間に引くのと同じ非対称です。
 - **アプリケーションは AI に依存しない。** アプリケーションランタイム、ビルド、テスト、本番ランタイム、ドメインモデル、API コントラクト、データベーススキーマ、通常の CI 検査は、AI サービスやエージェントが利用できなくても成立しなければなりません。AI 依存は開発ワークフロー / ナビゲーション / 自動化 / フィードバック / レビューに限定します。
 
@@ -496,7 +498,7 @@ AI エージェントは以下を守る必要があります。
 ホストと共用のツールは mise の既定設定 `mise.toml` に固定します。コンテナのツールランナーと CI は
 `tool` 環境を選び、`mise.tool.toml` の固定版も読み込みます。PyPI から入れる
 ツールだけは `python/*.in` で宣言し、`python/*.txt` にパッケージごとのハッシュ付きで固定します。
-mise の pin では推移依存が固定されないためです（[ADR-0084](adr/0084-mise-ssot-drift-gate.ja.md)）。
+mise の pin では推移依存が固定されないためです（[ADR-0088](adr/0088-mise-ssot-drift-gate.ja.md)）。
 
 - ツール実行（lint / format / codegen / doc 生成 / commit-message lint 等）は、tool-runner
   （`go_tool_runner` / `node_tool_runner` / `python_tool_runner`）内で走る `make` ターゲット経由で
@@ -518,7 +520,7 @@ mise の pin では推移依存が固定されないためです（[ADR-0084](ad
   のような固定した外部ツールを動かす Go ツールは、そのツールが用意されている場所で動かします。git の
   フックとスキルは、どちらも `make` ターゲット経由で呼びます。CI の step は `go run` を直接呼んでも
   構いません。
-  （[ADR-0086 (scripts-in-go)](adr/0086-scripts-in-go.md)）
+  （[ADR-0090 (scripts-in-go)](adr/0090-scripts-in-go.md)）
 
 ## Summary
 

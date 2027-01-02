@@ -16,6 +16,7 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/infrastructure/awsclient"
+	otelhttpclient "go-boilerplate/internal/observability/httpclient"
 	"go-boilerplate/pkg/xerrors"
 )
 
@@ -40,6 +41,10 @@ const (
 	tableWaitTimeout = 60 * time.Second
 )
 
+// errCallTimedOut は、呼び出し元の context が生きているのに呼び出しが時間切れになったことを示します。
+// 呼び出し元の取り消しと分け、Normalize が ErrUnavailable に分類できるようにします。
+var errCallTimedOut = xerrors.New("dynamodb call timed out")
+
 // Config は、DynamoDB 互換 store への接続設定です。
 type Config struct {
 	// Endpoint は、DynamoDB 互換エンドポイントです（例 DynamoDB Local: "http://dynamodb_local:8000"）。
@@ -58,10 +63,9 @@ type Config struct {
 
 // TableSpec は、EnsureTable が作る table の定義です。各 adapter package が自分の table の定義を返します。
 type TableSpec struct {
-	Name                   string
-	Attributes             []types.AttributeDefinition
-	KeySchema              []types.KeySchemaElement
-	GlobalSecondaryIndexes []types.GlobalSecondaryIndex
+	Name       string
+	Attributes []types.AttributeDefinition
+	KeySchema  []types.KeySchemaElement
 	// TTLAttribute は、期限切れ item の掃除に使う属性名（epoch 秒）です。空なら TTL を設定しません。
 	TTLAttribute string
 }
@@ -89,13 +93,13 @@ func New(ctx context.Context, cfg Config) (*dynamodb.Client, error) {
 		if cfg.Endpoint != "" {
 			o.BaseEndpoint = aws.String(cfg.Endpoint)
 		}
-		o.APIOptions = append(o.APIOptions, withCallTimeout(CallTimeout))
+		o.APIOptions = append(o.APIOptions, withCallTimeout())
 	}), nil
 }
 
 // withCallTimeout は、API 呼び出し 1 回の全体に上限を与える middleware を stack の先頭へ差します。
 // retry の外側に置くので、上限は試行ごとではなく呼び出し全体に掛かります。
-func withCallTimeout(d time.Duration) func(*smithymiddleware.Stack) error {
+func withCallTimeout() func(*smithymiddleware.Stack) error {
 	return func(stack *smithymiddleware.Stack) error {
 		return stack.Initialize.Add(
 			smithymiddleware.InitializeMiddlewareFunc(
@@ -103,10 +107,16 @@ func withCallTimeout(d time.Duration) func(*smithymiddleware.Stack) error {
 				func(
 					ctx context.Context, in smithymiddleware.InitializeInput, next smithymiddleware.InitializeHandler,
 				) (smithymiddleware.InitializeOutput, smithymiddleware.Metadata, error) {
-					ctx, cancel := context.WithTimeout(ctx, d)
+					callCtx, cancel := context.WithTimeout(ctx, CallTimeout)
 					defer cancel()
 
-					return next.HandleInitialize(ctx, in)
+					out, metadata, err := next.HandleInitialize(callCtx, in)
+					if ctx.Err() == nil && xerrors.Is(err, context.DeadlineExceeded) {
+						timedOut := xerrors.Wrap(errCallTimedOut, awsclient.SafeError(err).Error())
+						err = otelhttpclient.NewSafeError(timedOut.Error(), timedOut)
+					}
+
+					return out, metadata, err
 				},
 			),
 			smithymiddleware.Before,
@@ -115,7 +125,6 @@ func withCallTimeout(d time.Duration) func(*smithymiddleware.Stack) error {
 }
 
 // IsConditionalCheckFailed は、条件式が成立せず書き込みが拒否されたエラーかを判定します。
-// 冪等な append や cleanup ownership の競合は、この失敗を「他者が先に書いた」として読みます。
 func IsConditionalCheckFailed(err error) bool {
 	var target *types.ConditionalCheckFailedException
 
@@ -123,25 +132,24 @@ func IsConditionalCheckFailed(err error) bool {
 }
 
 // Normalize は、SDK の失敗を apperror sentinel へ正規化します。context の取り消しは ErrCanceled、
-// それ以外は ErrUnavailable です。条件式の不成立は呼び出し側が IsConditionalCheckFailed で先に判定します。
+// 期限切れを含むそれ以外は ErrUnavailable です。条件式の不成立は呼び出し側が IsConditionalCheckFailed で先に判定します。
 func Normalize(err error, op string) error {
-	if xerrors.Is(err, context.Canceled) || xerrors.Is(err, context.DeadlineExceeded) {
-		return xerrors.Wrap(apperror.ErrCanceled, op+": "+err.Error())
+	if xerrors.Is(err, context.Canceled) {
+		return xerrors.Wrap(apperror.ErrCanceled, op+": "+awsclient.SafeError(err).Error())
 	}
 
-	return xerrors.Wrap(apperror.ErrUnavailable, op+": "+err.Error())
+	return xerrors.Wrap(apperror.ErrUnavailable, op+": "+awsclient.SafeError(err).Error())
 }
 
 // EnsureTable は、table が無ければ作り、ACTIVE を待ち、TTL が未設定なら設定します。
-// 既にある table に対しては何も変えずに成功するので、何度実行しても同じ状態に収束します
+// 既にある table の key や index は変えないので、何度実行しても成功します
 // （application の起動時ではなく one-shot の初期化で呼びます）。
 func EnsureTable(ctx context.Context, c *dynamodb.Client, spec TableSpec) error {
 	_, err := c.CreateTable(ctx, &dynamodb.CreateTableInput{
-		TableName:              aws.String(spec.Name),
-		AttributeDefinitions:   spec.Attributes,
-		KeySchema:              spec.KeySchema,
-		GlobalSecondaryIndexes: spec.GlobalSecondaryIndexes,
-		BillingMode:            types.BillingModePayPerRequest,
+		TableName:            aws.String(spec.Name),
+		AttributeDefinitions: spec.Attributes,
+		KeySchema:            spec.KeySchema,
+		BillingMode:          types.BillingModePayPerRequest,
 	})
 	if err != nil && !isResourceInUse(err) {
 		return Normalize(err, "create table "+spec.Name)
@@ -209,7 +217,7 @@ func NumberAttr(item map[string]types.AttributeValue, name, kind string) (int64,
 
 	v, err := strconv.ParseInt(n.Value, 10, 64)
 	if err != nil {
-		return 0, xerrors.Wrap(apperror.ErrInternal, kind+" item: "+name+": "+err.Error())
+		return 0, xerrors.Wrap(apperror.ErrInternal, kind+" item: "+name+" is not an integer")
 	}
 
 	return v, nil

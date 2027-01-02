@@ -31,11 +31,10 @@ func Test_authzModule_GraphIsValid(t *testing.T) {
 func Test_provideAuthorizer(t *testing.T) {
 	t.Parallel()
 
-	newAppCfg := func(t *testing.T, env string) *config.ApplicationConfig {
+	newAppCfg := func(t *testing.T, env string) config.ApplicationConfig {
 		t.Helper()
-		cfg := config.MockConfigForTest(t)
+		cfg := config.MockConfigForTest(t, func(in *config.Loader) { in.App.Env = env })
 		appCfg := config.NewApplicationConfig(cfg)
-		appCfg.SetApplicationEnv(t, env)
 
 		return appCfg
 	}

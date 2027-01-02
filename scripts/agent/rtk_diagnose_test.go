@@ -12,7 +12,7 @@ import (
 // fakeMise は、版の宣言をリポジトリの直下の mise.toml から、実行ファイルを同じ直下から求められたときだけ答える mise。
 const fakeMise = `#!/bin/sh
 case "$1" in
-  config) [ "$#:$*" = "5:config get --file $RTK_TEST_ROOT/mise.toml tools.rtk" ] && printf '%s\n' '0.51.0' ;;
+  config) [ "$#:$*" = "5:config get --file $RTK_TEST_ROOT/mise.toml tools.github:rtk-ai/rtk.version" ] && printf '%s\n' '1.4.0' ;;
   which) [ "$#:$* $(pwd -P)" = "2:which rtk $RTK_TEST_ROOT" ] && printf '%s\n' "$RTK_TEST_MISE_BIN" ;;
   *) exit 1 ;;
 esac
@@ -35,7 +35,7 @@ func newRTKFixture(t *testing.T) rtkFixture {
 	require.NoError(t, os.Mkdir(f.tools, 0o750))
 	require.NoError(t, os.Mkdir(f.hookTools, 0o750))
 	writeExecutable(t, filepath.Join(f.tools, "mise"), fakeMise)
-	writeExecutable(t, f.rtk(), "#!/bin/sh\n[ \"$MISE_AUTO_INSTALL\" = false ] || exit 1\nprintf '%s\\n' 'rtk 0.51.0'\n")
+	writeExecutable(t, f.rtk(), "#!/bin/sh\n[ \"$MISE_AUTO_INSTALL\" = false ] || exit 1\nprintf '%s\\n' 'rtk 1.4.0'\n")
 
 	return f
 }
@@ -85,10 +85,10 @@ func TestRTKDiagnose(t *testing.T) {
 			f := newRTKFixture(t)
 			report := f.report(t, f.tools)
 
-			assert.Contains(t, report, "リポジトリ固定版: 0.51.0")
-			assert.Contains(t, report, "mise の解決結果: 0.51.0 ("+f.rtk()+"、一致)")
+			assert.Contains(t, report, "リポジトリ固定版: 1.4.0")
+			assert.Contains(t, report, "mise の解決結果: 1.4.0 ("+f.rtk()+"、一致)")
 			assert.Contains(t, report, "ホームフック: 未使用として確認")
-			assert.Contains(t, report, "現在の PATH: 0.51.0 ("+f.rtk()+"、一致)")
+			assert.Contains(t, report, "現在の PATH: 1.4.0 ("+f.rtk()+"、一致)")
 		})
 
 		t.Run("指定されたフックの PATH が別の版を解決すると、不一致になる", func(t *testing.T) {
@@ -106,7 +106,7 @@ func TestRTKDiagnose(t *testing.T) {
 
 			f := newRTKFixture(t)
 
-			assert.Contains(t, f.report(t, "tools"), "mise の解決結果: 0.51.0 ("+f.rtk()+"、一致)")
+			assert.Contains(t, f.report(t, "tools"), "mise の解決結果: 1.4.0 ("+f.rtk()+"、一致)")
 		})
 
 		t.Run("フックの PATH が空のディレクトリなら、未導入と判定する", func(t *testing.T) {
@@ -140,7 +140,7 @@ func TestRTKDiagnose(t *testing.T) {
 			t.Parallel()
 
 			f := newRTKFixture(t)
-			writeExecutable(t, filepath.Join(f.hookTools, "rtk"), "#!/bin/sh\nprintf '%s\\n' '0.51.0'\n")
+			writeExecutable(t, filepath.Join(f.hookTools, "rtk"), "#!/bin/sh\nprintf '%s\\n' '1.4.0'\n")
 
 			assert.Contains(t, f.report(t, f.tools, "--hook-path", f.hookTools), "ホームフックの PATH: 実効版不明")
 		})
@@ -164,7 +164,7 @@ func TestRTKDiagnose(t *testing.T) {
 			report := f.report(t, f.tools)
 
 			assert.Contains(t, report, "リポジトリ固定版: 不明\n")
-			assert.Contains(t, report, "mise の解決結果: 0.51.0 ("+f.rtk()+"、比較不可)")
+			assert.Contains(t, report, "mise の解決結果: 1.4.0 ("+f.rtk()+"、比較不可)")
 		})
 	})
 

@@ -11,20 +11,19 @@ import (
 	"go-boilerplate/internal/controller/ctxhelper"
 	"go-boilerplate/internal/controller/handler/v1/campaigns/claims/gen"
 	idempotencymw "go-boilerplate/internal/controller/httpstack/idempotency"
+	observabilitymw "go-boilerplate/internal/controller/httpstack/observability"
 	"go-boilerplate/internal/observability"
 	campaignuc "go-boilerplate/internal/usecase/campaign"
 	"go-boilerplate/internal/usecase/idempotency"
+	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
-
-	openapi_types "github.com/oapi-codegen/runtime/types"
 
 	"github.com/labstack/echo/v5"
 )
 
 type server struct {
-	tracer observability.LayerTracer
-	uc     campaignuc.Usecase
-	idem   idempotency.Deps
+	uc   campaignuc.Usecase
+	idem idempotency.Deps
 }
 
 // BindHandler は、コードによる受け取りのハンドラを Echo に登録します。
@@ -35,19 +34,18 @@ func BindHandler(
 	idem idempotency.Deps,
 ) {
 	gen.RegisterHandlers(e, gen.NewStrictHandler(&server{
-		tracer: tf.Controller(),
-		uc:     uc,
-		idem:   idem,
-	}, []gen.StrictMiddlewareFunc{idempotencymw.StrictMiddleware[gen.StrictHandlerFunc]()}))
+		uc:   uc,
+		idem: idem,
+	}, []gen.StrictMiddlewareFunc{
+		observabilitymw.StrictMiddleware[gen.StrictHandlerFunc](tf.Controller()),
+		idempotencymw.StrictMiddleware[gen.StrictHandlerFunc](),
+	}))
 }
 
 // PostCampaignsClaims は、コードを示してクーポンを 1 枚受け取ります。
 func (s *server) PostCampaignsClaims(
 	ctx context.Context, request gen.PostCampaignsClaimsRequestObject,
 ) (gen.PostCampaignsClaimsResponseObject, error) {
-	ctx, endSpan := s.tracer.Start(ctx)
-	defer endSpan()
-
 	authn, err := ctxhelper.RequireAuthn(ctx)
 	if err != nil {
 		return nil, err
@@ -76,7 +74,7 @@ func toCouponResponse(v campaignuc.ClaimedCouponView) gen.CouponResponse {
 		},
 		Scope: gen.CouponScope{
 			Kind:     gen.CouponScopeKind(v.ScopeKind),
-			TargetId: toPrimitivePtr(v.ScopeTargetID),
+			TargetId: ptr.Map(v.ScopeTargetID, uuid.UUID.ToPrimitive),
 		},
 		MinPurchaseAmount: v.MinPurchaseAmount,
 		UsableFrom:        v.UsableFrom,
@@ -84,14 +82,4 @@ func toCouponResponse(v campaignuc.ClaimedCouponView) gen.CouponResponse {
 		UsedAt:            v.UsedAt,
 		IssuedAt:          v.IssuedAt,
 	}
-}
-
-// toPrimitivePtr は、任意の UUID を OpenAPI 生成型のポインタへ写します。nil はそのまま nil です。
-func toPrimitivePtr(id *uuid.UUID) *openapi_types.UUID {
-	if id == nil {
-		return nil
-	}
-	p := id.ToPrimitive()
-
-	return &p
 }

@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -12,6 +13,7 @@ import (
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/observability"
 	mock_clock "go-boilerplate/internal/usecase/boundary/clock/mock"
+	clocktestkit "go-boilerplate/internal/usecase/boundary/clock/testkit"
 	rt "go-boilerplate/internal/usecase/boundary/realtime"
 	mock_realtime "go-boilerplate/internal/usecase/boundary/realtime/mock"
 	"go-boilerplate/pkg/xerrors"
@@ -103,6 +105,25 @@ func Test_ticketService_Issue(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, TicketView{Value: ticketValue, ExpiresAt: now.Add(TicketTTL)}, got)
 		})
+
+		t.Run("発行時刻に秒未満があれば、保存する期限も返す期限も秒へ切り捨て、発行時刻は切り捨てない", func(t *testing.T) {
+			t.Parallel()
+
+			s, store, secrets := newTicketServiceForTest(t)
+			issuedAt := now.Add(999 * time.Millisecond)
+			s.clock = clocktestkit.NewMockClock(t, issuedAt)
+			want := savedTicket()
+			want.IssuedAt = issuedAt
+			secrets.EXPECT().Generate().Return(ticketValue, nil)
+			store.EXPECT().Save(gomock.Any(), want).Return(nil)
+
+			got, err := s.Issue(
+				t.Context(),
+				IssueTicketInput{Subject: "alice", Destination: "stream-a", Scope: "read", InitialCursor: 7},
+			)
+			require.NoError(t, err)
+			assert.Equal(t, now.Add(TicketTTL), got.ExpiresAt)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -141,13 +162,17 @@ func Test_ticketService_Verify(t *testing.T) {
 			t.Parallel()
 
 			s, store, _ := newTicketServiceForTest(t)
-			store.EXPECT().Find(gomock.Any(), hashTicket(ticketValue), now).Return(savedTicket(), true, nil)
+			saved := savedTicket()
+			saved.IssuedAt = now.Add(-time.Minute)
+			store.EXPECT().Find(gomock.Any(), hashTicket(ticketValue), rt.StreamID("stream-a"), now).Return(saved, true, nil)
 
 			got, err := s.Verify(t.Context(), ticketValue, "stream-a")
 			require.NoError(t, err)
 			assert.Equal(
 				t,
-				rt.StreamGrant{Subject: "alice", Destination: "stream-a", Scope: "read", InitialCursor: 7},
+				rt.StreamGrant{
+					Subject: "alice", Destination: "stream-a", Scope: "read", InitialCursor: 7, IssuedAt: now.Add(-time.Minute),
+				},
 				got,
 			)
 		})
@@ -167,24 +192,13 @@ func Test_ticketService_Verify(t *testing.T) {
 			require.ErrorIs(t, err, apperror.ErrUnauthenticated)
 		})
 
-		t.Run("無い（または期限切れの）ticket は ErrTicketInvalid", func(t *testing.T) {
+		t.Run("store が有効と答えない ticket は ErrTicketInvalid", func(t *testing.T) {
 			t.Parallel()
 
 			s, store, _ := newTicketServiceForTest(t)
-			store.EXPECT().Find(gomock.Any(), hashTicket(ticketValue), now).Return(rt.StreamTicket{}, false, nil)
+			store.EXPECT().Find(gomock.Any(), hashTicket(ticketValue), rt.StreamID("stream-a"), now).Return(rt.StreamTicket{}, false, nil)
 
 			got, err := s.Verify(t.Context(), ticketValue, "stream-a")
-			require.ErrorIs(t, err, ErrTicketInvalid)
-			assert.Equal(t, rt.StreamGrant{}, got)
-		})
-
-		t.Run("destination が違えば ErrTicketInvalid", func(t *testing.T) {
-			t.Parallel()
-
-			s, store, _ := newTicketServiceForTest(t)
-			store.EXPECT().Find(gomock.Any(), hashTicket(ticketValue), now).Return(savedTicket(), true, nil)
-
-			got, err := s.Verify(t.Context(), ticketValue, "stream-b")
 			require.ErrorIs(t, err, ErrTicketInvalid)
 			assert.Equal(t, rt.StreamGrant{}, got)
 		})
@@ -194,7 +208,7 @@ func Test_ticketService_Verify(t *testing.T) {
 
 			s, store, _ := newTicketServiceForTest(t)
 			store.EXPECT().
-				Find(gomock.Any(), hashTicket(ticketValue), now).
+				Find(gomock.Any(), hashTicket(ticketValue), rt.StreamID("stream-a"), now).
 				Return(rt.StreamTicket{}, false, errStoreOff)
 
 			_, err := s.Verify(t.Context(), ticketValue, "stream-a")

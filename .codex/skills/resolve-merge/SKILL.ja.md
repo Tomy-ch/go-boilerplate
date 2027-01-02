@@ -23,13 +23,13 @@
 
 ## このスキルが必要な理由
 
-生成物には「正しい片側」がありません。`*.gen.go`、`*.sql.go`、`*_mock.go`、
-`openapi.gen.yaml`、`database/gen/*.gen.sql`、生成文書、pin lockfile、バージョン派生値には、
+生成物には「正しい片側」がありません。`*.gen.go`、`*_mock.go`、
+`openapi.gen.yaml`、`database/gen/schema.gen.sql`、生成文書、pin lockfile、バージョン派生値には、
 それぞれ正本か resolver があります。片側を選ぶとマーカーは消えても正本から再現できず、後続の無関係な変更で
 `gen-*-artifacts-check` が失敗し得ます。
 
-名前が「衝突」ではなく **「マージ」** なのは意図的です。`database/gen/*.gen.sql` は DML 入力の連結物です。
-両ブランチが別々の DML を追加すると、テキスト衝突なしでマージできても連結物は古いままです。すべての
+名前が「衝突」ではなく **「マージ」** なのは意図的です。スキーマのダンプと DAO は migration の全体から作ります。
+両ブランチが別々の migration を追加すると、テキスト衝突なしでマージできても両方が古いままです。すべての
 コミット済み派生物に同じ危険があるため、衝突パスが 0 件でも再生成を省略しません。
 
 ## 引数
@@ -69,8 +69,8 @@ git diff --name-only --diff-filter=U
 
 | クラス | パス | 機械的解決 |
 | --- | --- | --- |
-| Go / API 生成物 | `**/*.gen.go`、`**/*.sql.go`、`**/*_mock.go`、`openapi/openapi.gen.yaml` | 衝突した生成物を除き、所有する `make gen-api` または `make gen-query` で再生成 |
-| DML 連結物 | `database/gen/*.gen.sql` | 割り当て済み worktree で `make merge-dml-ci work-dir=.`、続いて `make sqlc-generate-ci`。衝突なしでも実行 |
+| Go / API 生成物 | `**/*.gen.go`、`**/*_mock.go`、`openapi/openapi.gen.yaml` | 衝突した生成物を除き、所有する `make gen-api` または `make gen-query` で再生成 |
+| DB の生成物 | `database/gen/schema.gen.sql`、`internal/infrastructure/rdb/dao/gen/**`、`docs/db-schema/**` | 共有の DB を起動し、スロットを持つ（`make slot-acquire`）割り当て済み worktree から `make gen-query`。どちらかの側が migration か生成器を変えたときは、衝突なしでも実行 |
 | 生成文書 | `docs/openapi/**` | OpenAPI HTML は release push のワークフローが再生成する。 |
 | Git 追跡外の生成文書 | Pages 成果物とローカルプレビュー | DB レポートとポータル出力は Pages が生成し、godoc とカバレッジ HTML はローカル生成のみ。いずれもマージ対象にしない。 |
 | Pin lockfile | `.github/actions-pin.toml`、`docker/images-pin.toml` | `make pin-actions-resolve` と `make pin-actions-apply`、または `make pin-images-resolve` と `make pin-images-apply` を再実行。手で行を統合しない |
@@ -91,24 +91,25 @@ git diff --name-only --diff-filter=U
 
 ## Step 3 — 依存順に機械的クラスを適用する
 
-派生物より先に正本を解決します。`mise.toml` → `sync-versions`、migration → DML 連結、DML → sqlc 生成、
+派生物より先に正本を解決します。`mise.toml` → `sync-versions`、migration → `gen-query`、
 OpenAPI 正本 → API 生成の順です。
 
 生成物では生成物レベルの衝突を除き、解決済みの正本から全体を作り直します。生成行を統合したり片側を
-選んだりしません。pin lockfile は resolver を再実行します。手で統合した tag-to-SHA cache は、上流に
+選んだりしません。DAO だけは、先に 2 つ手順が要ります。`make gen-query` は生成の前にアプリケーションをコンパイルするので、衝突した DAO や
+一部を消した DAO、衝突した API のコードからは始められません。API のコードを作り直す必要があれば先に `make gen-api` を回し、`git restore --source=MERGE_HEAD -- internal/infrastructure/rdb/dao/gen` で
+片側の一式を置いてから実行します。結果はフォルダごと置き換わります。もう片側にしか無い列・表・model の型を使うコードは、型の宣言も含めて、生成の間だけスタブにし、後で戻します。pin lockfile は resolver を再実行します。手で統合した tag-to-SHA cache は、上流に
 存在しなかった対応を正しいものとして表せてしまいます。
 
 `--class` では除外クラスに触れず、結果に列挙します。除外された未解決クラスは Step 6 の残件です。
 
 ## Step 4 — 衝突なしでも派生物を再構築する
 
-Step 2 が 0 件でも、毎回該当する再構築を実行し、実行コマンドを明記します。Codex に割り当てられた
-worktree では CI 用 SQL コマンドを使います。
+Step 2 が 0 件でも、毎回該当する再構築を実行し、実行コマンドを明記します。`make gen-query` は、
+その出力のどれかが衝突したか、migration か生成器が変わったときだけ実行します。
 
 ```bash
-make merge-dml-ci work-dir=.
-make sqlc-generate-ci
 make gen-api
+make gen-query
 make sync-versions
 ```
 
@@ -200,12 +201,12 @@ PR への自動 push を所有する場合、その状態で選択肢 2 は実�
   ```bash
   test -z "$(git diff --name-only --diff-filter=U)" \
     && ! git diff --cached --check | grep 'leftover conflict marker' \
-    && git commit --no-verify --no-edit
+    && git commit --no-edit
   ```
 
   未解決パスとステージ済みの衝突マーカーがどちらも残っていない場合だけコミットします。`--no-edit` は Git が
-  生成したマージメッセージを保持します。`--no-verify` は `commit` と同じ指定です。Step 5 でゲートを実行するか、
-  CI へ延期したゲートを明示済みです。
+  生成したマージメッセージを保持します。`commit-msg` フックは有効にしておきます。
+  実行済みの検査と CI に委ねた検査は Step 5 に記録します。
 - **ない** — マージは衝突せず、Git がすでにコミットしています。Step 4 で変更が生じた場合は
   `.codex/skills/commit/SKILL.md` を読み、通常の変更としてその workflow に従います。Step 4 で変更が生じなければ、
   コミットするものはありません。
@@ -235,7 +236,7 @@ amend、rebase、squash、force-push、現行スキルの確認契約の手動�
 - [ ] 生成物は正本から再構築し、pin データは resolver から得た。
 - [ ] 追記専用レジストリを和集合にし、重複キーは判断せず返した。
 - [ ] 日本語訳の同期より先に英語正本を解決した。
-- [ ] 衝突 0 件でも DML、sqlc、API、バージョン派生を検討した。
+- [ ] 衝突 0 件でもスキーマのダンプ、DAO、API、バージョン派生を検討した。
 - [ ] 実行コマンド、失敗、CI 延期ゲートを正確に報告した。
 - [ ] Step 6 の 1 状態だけで終了した。
 - [ ] 残件ではマーカーを保ち、commit も提案もしなかった。

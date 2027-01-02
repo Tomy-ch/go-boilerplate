@@ -18,7 +18,9 @@ on:
       - '.github/actions/setup-mise/**'
       - 'mise.toml'
       - 'mise.tool.toml'
+      - '.github/actions/upsert-pr-comment/action.yaml'
       - '.github/workflows/scripts-check.yaml'
+      - '.github/workflows/**'
       - '.github/settings/checks.json'
       - '.lefthook.yaml'
       - '**.go'
@@ -27,6 +29,7 @@ on:
       - 'env/.env*'
       - 'makefile'
       - 'scripts/**/testdata/**'
+      - 'scripts/workflow/scan-report/filter/accepted.json'
       - 'scripts/**.tpl'
       - 'scripts/*.ts'
       - 'scripts/**/*.ts'
@@ -38,6 +41,9 @@ on:
       - 'scripts/**/*.sh'
       - '.makefiles/node/**'
       - '.makefiles/**.mk'
+      - '.claude/skills/**'
+      - '.codex/skills/**'
+      - '.codex/scripts/gh-pr-merge.sh'
       - '.codex/scripts/make-ai.sh'
       - '.agents/closed-loop/marks.sh'
       - '.agents/closed-loop/send.sh'
@@ -45,6 +51,22 @@ on:
       - '.codex/hooks.json'
       - '.agents/doc-router/**'
       - 'docs/**'
+      - 'openapi/**'
+      - 'database/**'
+      - 'storage/seed/**'
+      - '**.md'
+      - '.gitignore'
+      - '.gitleaksignore'
+      - '.graphifyignore'
+      - '.agents/closed-loop/skill-meta.yaml'
+      - 'sonar-project.properties'
+      - '.github/egress.toml'
+      - '.github/actions-pin.toml'
+      - 'docker-compose.yaml'
+      - 'commitlint.config.js'
+      - '.agents/ddd-audit/pattern-ledger.yaml'
+      - '.agents/glossary-drift/exclusions.yaml'
+      - '.codex/agents/drift-detector-glossary.toml'
   workflow_dispatch:
 
 permissions:
@@ -92,7 +114,6 @@ jobs:
             dl.google.com
             go.dev
             golang.org
-            downloads.sqlc.dev
             nodejs.org
             registry.npmjs.org
             get.pnpm.io
@@ -105,9 +126,12 @@ jobs:
             api.npmjs.org
             api.osv.dev
             npm.jsr.io
+            endevco.github.io
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_COMMITTER_EMAIL: ci@example.invalid
         with:
           persist-credentials: false
 
@@ -144,6 +168,15 @@ jobs:
       # The Go tools embed env/.env, so it is materialized before their tests.
       - name: Materialize ci env for embedding
         run: make materialize-env
+
+      # These two tests read every workflow, and go-test.yaml does not start when only other workflows
+      # change. The log is checked because -run passes when no test matches, and a skip passes too.
+      - name: Run the timezone tests that read the workflows
+        run: |
+          set -o pipefail
+          go test ./internal/architest -count=1 -v \
+            -run '^(TestTimezoneMechanismValuesMatch|TestPostgresProvisionersDeclareTimeZone)$' | tee /tmp/timezone-tests.log
+          test "$(grep -c '^--- PASS: Test' /tmp/timezone-tests.log)" -eq 2 && ! grep -q '^ *--- SKIP: ' /tmp/timezone-tests.log
 
       - name: Run Go tool tests
         env:

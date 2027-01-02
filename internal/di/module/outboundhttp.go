@@ -2,15 +2,15 @@ package module
 
 import (
 	"go-boilerplate/internal/config"
-	"go-boilerplate/internal/observability"
+	otelhttpclient "go-boilerplate/internal/observability/httpclient"
 )
 
 // provideOutboundHTTPClient は、外部 SDK へ渡す SSRF ガード付き HTTP クライアントを構築します。
 // 自前の substrate を通せない SDK（AWS SDK 等）はこれを受け取ります。
 func provideOutboundHTTPClient(
-	transport *observability.HTTPClientTransport, appCfg *config.ApplicationConfig,
-) *observability.OutboundHTTPClient {
-	return observability.NewOutboundHTTPClient(transport, allowPrivateNetworkForEnv(appCfg.Env()))
+	transport *otelhttpclient.HTTPClientTransport, appCfg config.ApplicationConfig,
+) *otelhttpclient.OutboundHTTPClient {
+	return otelhttpclient.NewOutboundHTTPClient(transport, allowPrivateNetworkForEnv(appCfg.Env()))
 }
 
 // allowPrivateNetworkForEnv は、private 網宛て接続を許可してよい環境かを返します。

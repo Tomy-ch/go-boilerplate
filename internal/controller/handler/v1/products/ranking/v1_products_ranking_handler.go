@@ -8,6 +8,7 @@ import (
 	"context"
 
 	"go-boilerplate/internal/controller/handler/v1/products/ranking/gen"
+	observabilitymw "go-boilerplate/internal/controller/httpstack/observability"
 	"go-boilerplate/internal/observability"
 	rankinguc "go-boilerplate/internal/usecase/product/ranking"
 	"go-boilerplate/internal/usecase/tools/timewindow"
@@ -16,25 +17,22 @@ import (
 )
 
 type server struct {
-	tracer observability.LayerTracer
-	uc     rankinguc.Usecase
+	uc rankinguc.Usecase
 }
 
 // BindHandler は、商品売上ランキングのハンドラを Echo に登録します。
 func BindHandler(e *echo.Echo, tf observability.TracerFactory, uc rankinguc.Usecase) {
 	gen.RegisterHandlers(e, gen.NewStrictHandler(&server{
-		tracer: tf.Controller(),
-		uc:     uc,
-	}, nil))
+		uc: uc,
+	}, []gen.StrictMiddlewareFunc{
+		observabilitymw.StrictMiddleware[gen.StrictHandlerFunc](tf.Controller()),
+	}))
 }
 
 // GetProductsRankingQuantity は、購入明細を集計した商品ランキングを販売数量の降順で返します。認証不要の公開エンドポイントです。
 func (s *server) GetProductsRankingQuantity(
 	ctx context.Context, request gen.GetProductsRankingQuantityRequestObject,
 ) (gen.GetProductsRankingQuantityResponseObject, error) {
-	ctx, endSpan := s.tracer.Start(ctx)
-	defer endSpan()
-
 	window, err := timewindow.New(timewindow.Bounds{
 		After:  request.Params.OrderedAfter,
 		Before: request.Params.OrderedBefore,
@@ -58,9 +56,6 @@ func (s *server) GetProductsRankingQuantity(
 func (s *server) GetProductsRankingAmount(
 	ctx context.Context, request gen.GetProductsRankingAmountRequestObject,
 ) (gen.GetProductsRankingAmountResponseObject, error) {
-	ctx, endSpan := s.tracer.Start(ctx)
-	defer endSpan()
-
 	window, err := timewindow.New(timewindow.Bounds{
 		After:  request.Params.OrderedAfter,
 		Before: request.Params.OrderedBefore,

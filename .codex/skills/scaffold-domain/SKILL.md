@@ -44,7 +44,6 @@ Do NOT use this skill for:
 **Triggers (via `make`)**:
 
 - `make gen-api` — regenerates Repository mock under `internal/domain/<aggregate>/mock/`.
-- `make go-fix` + `make go-test` — final verification.
 
 **Never touches**:
 
@@ -100,7 +99,7 @@ If the subagent returns no viewpoints, fall back to a minimal default set and wa
 Apply auto-derivation rules to fill in elements that are NOT in the spec but follow convention. These rules map spec → generated elements; the canonical *shape* of the resulting Go (error-wrapping pattern, constant naming, getter / `ptr.Copy` style) lives in `internal/domain/README.md` and wins on any drift:
 
 - **Errors**: for every spec field with validation, generate `ErrInvalid<Field>` in `error.go`. For VOs, generate `ErrInvalid<VO>`. Wrap them under a single group root `errInvalid` (see README `error.go` example for the exact two-level wrapping).
-- **Field identifiers + collect-all validation**: for every user-correctable input field (fields a client submits and can fix), generate a `Field<Name> = "<property>"` constant in `constant.go` matching the API request property name, and shape the input-field validation to collect **all** failures — append `xerrors.Wrap(ErrInvalid<Field>, msg)` and `Field<Name>` per failing field, then `return apperror.WithDetails(xerrors.Join(errs...), fields...)` — so the API can report every invalid field at once (`details`). Server-internal invariants (id, timestamps, password hash) keep first-error return: they are not user-correctable. The canonical shape lives in the README `Errors` section and the rationale in ADR-0048 (error-metadata-code-message-details); reason texts stay in the wrapped message (log-only), never in the identifiers.
+- **Field identifiers + collect-all validation**: for every user-correctable input field (fields a client submits and can fix), generate a `Field<Name> = "<property>"` constant in `constant.go` matching the API request property name, and shape the input-field validation to collect **all** failures — append `xerrors.Wrap(ErrInvalid<Field>, msg)` and `Field<Name>` per failing field, then `return apperror.WithDetails(xerrors.Join(errs...), fields...)` — so the API can report every invalid field at once (`details`). Server-internal invariants (id, timestamps, password hash) keep first-error return: they are not user-correctable. The canonical shape lives in the README `Errors` section and the rationale in ADR-0051 (error-metadata-code-message-details); reason texts stay in the wrapped message (log-only), never in the identifiers.
 - **Constants**: for every field with `min_length` / `max_length`, generate `min<Field>Length` / `max<Field>Length` constants. For `min` / `max` numeric fields, generate analogous constants.
 - **Getters**: for every unexported entity field, generate `func (e *Entity) Field() T { return e.field }` on a single line. For pointer types, use `return ptr.Copy(e.field)`.
 - **ID validation**: for `uuid.UUID` fields named `id` or `<x>ID`, add `if id.IsNil() { return nil, xerrors.Wrap(ErrInvalidID, "...") }` in the constructor.
@@ -137,14 +136,15 @@ This processes the `//go:generate mockgen` directive in `<aggregate>_repository.
 
 ## Step 7. Verify
 
-```sh
-make go-fix    # absorb formatting
-make go-test   # compile + tests + coverage
+Build the packages you changed once. Leave formatting to /commit and CI, and leave lint, tests and coverage to CI. Fix a failed build within this skill's scope or report the failure and preserve the edits.
+
+```bash
+go build ./path/to/pkg/...
 ```
 
-Check the coverage line for `internal/domain/<aggregate>`. Domain tests must reach 100% per the project's testing convention. If coverage dropped, identify untested branches (likely an invariant or VO factory path) and request a follow-up test addition.
+Review the generated code against its tests. Cover every branch, including invariants and value-object factories, to meet the domain's 100% target.
 
-If `make go-test` fails:
+If an authorized local test fails:
 
 - Surface the failure to the user.
 - Write a TODO comment in the failing file at the relevant location.
@@ -155,7 +155,8 @@ If `make go-test` fails:
 Print a one-line summary:
 
 ```text
-<Aggregate> domain 層を生成しました。<N> ファイル作成、make go-test OK、coverage 100%。
+<Aggregate> domain 層を生成しました。<N> ファイル作成。
+コンパイルは確認しました。lint・テスト・カバレッジは CI で確認します。
 次は scaffold-infra-db で repository 実装、または scaffold-endpoint で残層を続行できます。
 ```
 
@@ -202,6 +203,6 @@ Before reporting completion, confirm:
 - [ ] Plan displayed and confirmed via `ask the user explicitly`
 - [ ] Files written in dependency order (constant → error → entity → repository → VO → tests)
 - [ ] `make gen-api` executed; mock file present
-- [ ] `make go-fix` + `make go-test` run; coverage 100% confirmed (or failure surfaced with TODO + FB)
+- [ ] Reported the build result and which checks are left to CI.
 - [ ] No commits / pushes
 - [ ] Final summary in Japanese

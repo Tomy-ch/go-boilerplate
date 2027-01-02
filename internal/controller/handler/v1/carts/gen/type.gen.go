@@ -71,8 +71,9 @@ type CartItemResponse struct {
 	// Example: products/b1d4e0f2-3c5a-4b6d-8e7f-1a2b3c4d5e6f.png
 	ImagePath *string `json:"imagePath"`
 
-	// Issues この明細の再評価結果。空配列なら現時点で購入可能です。
-	// subtotalAmount の合算対象になるのは、この配列が空の明細だけです。
+	// Issues この明細の再評価結果。空配列なら問題は見つかっていません。
+	// priceIncreased と priceDecreased は価格が変わったことの知らせで、購入を妨げません。
+	// この 2 つ以外が 1 つでも立った明細は、今は購入できず、subtotalAmount にも入りません。
 	Issues []CartItemIssue `json:"issues"`
 
 	// ProductId 商品 ID。カート内で明細を一意に指す自然キー。
@@ -99,7 +100,7 @@ type CartItemResponse struct {
 	UnitPrice *string `json:"unitPrice"`
 }
 
-// CartResponse カートのレスポンススキーマ。カート参照・投入・削除の各操作で共有します。
+// CartResponse カートのレスポンススキーマ。カート参照・投入の各操作で共有します。
 // カートは在庫を押さえず、確定単価も持ちません。買うつもりの控えであって、
 // 売り越しの禁止も請求額の確定も購入成立時の関心です。
 type CartResponse struct {
@@ -123,8 +124,9 @@ type CartResponse struct {
 	// Example: b3JnLWV4YW1wbGUtc2Vzc2lvbi10b2tlbi1zYW1wbGU
 	SessionToken *string `json:"sessionToken"`
 
-	// SubtotalAmount 小計。issues が空の明細（現時点で購入可能なもの）だけを単価×数量で合算した参考値で、
+	// SubtotalAmount 小計。いま購入できる明細だけを単価×数量で合算した参考値で、
 	// USD セント単位の整数です。請求額ではありません。
+	// issues が空の明細と、issues が priceIncreased か priceDecreased だけの明細が入ります。
 	// 合算は decimal のまま行い、最後に一度だけ最小単位へ丸めます。
 	// 合算対象が 1 件も無い場合は 0 です。
 	//
@@ -139,6 +141,29 @@ type ErrorResponse struct {
 	//
 	// Example: EXAMPLE_ERROR
 	Code string `json:"code"`
+
+	// Message 人間が読めるエラーメッセージ
+	//
+	// Example: 定義されたエラーメッセージ
+	Message string `json:"message"`
+
+	// RequestId リクエストID
+	//
+	// Example: abcdefghijklmnopqrstuvwxyz
+	RequestId string `json:"requestId"`
+}
+
+// ErrorResponseWithDetails 詳細識別子付きエラーレスポンススキーマ。 この schema を error レスポンスに宣言したエンドポイントだけが details を返せる（opt-in）。 未宣言のエンドポイントでは errorhandler が details を fail-closed で落とす。
+type ErrorResponseWithDetails struct {
+	// Code 機械的に処理可能なエラーコード
+	//
+	// Example: EXAMPLE_ERROR
+	Code string `json:"code"`
+
+	// Details エラー詳細を示す公開可能な識別子(任意)。検証エラーでは不正なフィールド名が入る
+	//
+	// Example: ["firstName","email"]
+	Details *[]string `json:"details,omitempty"`
 
 	// Message 人間が読めるエラーメッセージ
 	//
@@ -168,6 +193,9 @@ type ServiceUnavailable503 = ErrorResponse
 
 // Unauthorized401 エラーレスポンスの共通スキーマ（base）。 details は返さない。details を返すエンドポイントは ErrorResponseWithDetails を参照する。
 type Unauthorized401 = ErrorResponse
+
+// UnprocessableEntity422 詳細識別子付きエラーレスポンススキーマ。 この schema を error レスポンスに宣言したエンドポイントだけが details を返せる（opt-in）。 未宣言のエンドポイントでは errorhandler が details を fail-closed で落とす。
+type UnprocessableEntity422 = ErrorResponseWithDetails
 
 // DeleteCartsMeParams defines parameters for DeleteCartsMe.
 type DeleteCartsMeParams struct {

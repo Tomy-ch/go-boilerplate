@@ -110,7 +110,6 @@ jobs:
             dl.google.com
             go.dev
             golang.org
-            downloads.sqlc.dev
             nodejs.org
             registry.npmjs.org
             get.pnpm.io
@@ -123,9 +122,12 @@ jobs:
             api.npmjs.org
             api.osv.dev
             npm.jsr.io
+            endevco.github.io
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_COMMITTER_EMAIL: ci@example.invalid
         with:
           persist-credentials: false
 
@@ -213,7 +215,7 @@ jobs:
             --hide-progress-bar \
             --no-color \
             --skip-rule 'go_gosec_filesystem_filereadtaint,javascript_react_dangerously_set_inner_html,javascript_lang_observable_timing' \
-            --skip-path 'vendor/**,**/node_modules/**,**/dist/**,**/coverage/**,**/src/generated/**,docs/**,/scripts/**,.claude/**,**/*.gen.go,**/*.sql.go,**/*_mock.go'
+            --skip-path 'vendor/**,**/node_modules/**,**/dist/**,**/coverage/**,**/src/generated/**,docs/**,/scripts/**,.claude/**,**/*.gen.go,**/*_mock.go'
         shell: bash
 
       - name: Create Bearer summary (Markdown)

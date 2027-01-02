@@ -85,6 +85,21 @@ func (mr *MockUsecaseMockRecorder) MergeOnLogin(ctx, params any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "MergeOnLogin", reflect.TypeOf((*MockUsecase)(nil).MergeOnLogin), ctx, params)
 }
 
+// PurgeExpired mocks base method.
+func (m *MockUsecase) PurgeExpired(ctx context.Context, batchSize int32) (int, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "PurgeExpired", ctx, batchSize)
+	ret0, _ := ret[0].(int)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// PurgeExpired indicates an expected call of PurgeExpired.
+func (mr *MockUsecaseMockRecorder) PurgeExpired(ctx, batchSize any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PurgeExpired", reflect.TypeOf((*MockUsecase)(nil).PurgeExpired), ctx, batchSize)
+}
+
 // RemoveItem mocks base method.
 func (m *MockUsecase) RemoveItem(ctx context.Context, params cart.RemoveItemParams) error {
 	m.ctrl.T.Helper()

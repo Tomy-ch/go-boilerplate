@@ -40,11 +40,13 @@ The claim and the business write share **one** transaction (strict consistency).
 
 Two steps (opt-in; an endpoint without the steps is unchanged):
 
-1. **Entry middleware** — add the StrictMiddleware to the handler's `NewStrictHandler` second argument:
+1. **Entry middleware** — add the StrictMiddleware to the handler's `NewStrictHandler` second argument, after the observability one:
 
    ```go
-   gen.RegisterHandlers(e, gen.NewStrictHandler(server,
-       []gen.StrictMiddlewareFunc{idempotencymw.StrictMiddleware[gen.StrictHandlerFunc]()}))
+   gen.RegisterHandlers(e, gen.NewStrictHandler(server, []gen.StrictMiddlewareFunc{
+       observabilitymw.StrictMiddleware[gen.StrictHandlerFunc](tf.Controller()),
+       idempotencymw.StrictMiddleware[gen.StrictHandlerFunc](),
+   }))
    ```
 
 2. **Wrap the usecase call** in `Run[T]` with the success status:
@@ -68,7 +70,7 @@ Two steps (opt-in; an endpoint without the steps is unchanged):
 - **`Idempotency-Key` header**: non-empty, ≤ 255 chars, printable ASCII (`0x21`–`0x7E`). UUID is recommended but not required. Malformed → **400**.
 - **Replay**: a retry with the same key + same request returns the original response.
 - **409 Conflict** (`code`: `IDEMPOTENCY_KEY_IN_PROGRESS`): the key is currently being processed (concurrent retry) — retry later.
-- **422 Unprocessable Entity** (`code`: `IDEMPOTENCY_KEY_REUSED`): the same key was reused with a *different* request body — send it again under a new key.
+- **422 Unprocessable Entity** (`code`: `IDEMPOTENCY_KEY_REUSED`): the same key was reused with a *different* request — send it again under a new key.
 - `Run` signals these two as `ErrKeyInProgress` / `ErrKeyReused`, which wrap `apperror.ErrConflict` / `apperror.ErrValidation`; the codes and their messages are attached by the controller middleware ([`internal/controller/httpstack/idempotency`](../../controller/httpstack/idempotency/README.md)), because the user-facing message belongs to the controller (`apperror.Meta.WithMessage`). A business error returned by `businessFn` keeps its own code.
 - Scoped to the authenticated principal: a key is unique **per user** (`UNIQUE (scope, idempotency_key)`), so one user cannot collide with or read another user's key.
 
@@ -83,7 +85,7 @@ Default scope = principal. To isolate keys per endpoint as well (`scope = princi
 - **Metrics**: the idempotency outcome / failure / GC-cleanup counters are observed at the usecase boundary (not by guessing from HTTP status), since hit/miss/conflict can only be decided from the `Claim`/`Get`/`Complete` results.
   - `Run[T]` reports `Deps.Metrics` (`idempotency.Metrics`): `IncMiss` (new claim), `IncHit` (completed replay), `IncConflict` (lock timeout / still-claimed / entry vanished after claim), `IncFingerprintMismatch`, `IncClaimFailure` (non-`ErrLockTimeout` claim error), `IncCompleteFailure`.
   - `GCUsecase` reports `GCMetrics`: `IncExpiredCleanup(count)` per successful batch and `IncExpiredCleanupFailure()` on a delete error.
-  - The wired implementation is `observability.NewIdempotencyMetrics` (provided in `internal/di/module/usecase.go`, annotated as both interfaces). It emits OpenTelemetry counters `idempotency.requests{operation_id,result}`, `idempotency.failures{operation_id,phase}` (per-request failures: `phase=claim/complete`), `idempotency.expired_cleanup{job}`, and `idempotency.expired_cleanup_failure{job}` (GC batch failures — kept symmetric with GC success under the `job` label rather than folded into the per-request `failures` counter). High-cardinality / sensitive values (Idempotency-Key, scope, fingerprint, PII, raw error) are **never** labels; an empty `operation_id` is normalized to `unknown`.
+  - The wired implementation is `otelmetrics.NewIdempotencyMetrics` (provided in `internal/di/module/usecase.go`, annotated as both interfaces). It emits OpenTelemetry counters `idempotency.requests{operation_id,result}`, `idempotency.failures{operation_id,phase}` (per-request failures: `phase=claim/complete`), `idempotency.expired_cleanup{job}`, and `idempotency.expired_cleanup_failure{job}` (GC batch failures — kept symmetric with GC success under the `job` label rather than folded into the per-request `failures` counter). High-cardinality / sensitive values (Idempotency-Key, scope, fingerprint, PII, raw error) are **never** labels; an empty `operation_id` is normalized to `unknown`.
   - Both `Deps.Metrics` and the `GCMetrics` argument remain optional: a `nil` value is **no-op** (so `Run`/`GC` work without an observability backend).
 <!-- sample-api:replace-begin -->
 - **Single success status per operation**: `Run[T]` records one `successStatus` and `PostUsers` always returns 201. If you adopt `Run[T]` on an endpoint that can return multiple success statuses (e.g. 200 vs 201), extend the handler to dispatch on the stored status — replay currently re-renders via the handler's fixed response type.
@@ -102,7 +104,7 @@ Default scope = principal. To isolate keys per endpoint as well (`scope = princi
 | Layer | Path |
 | --- | --- |
 | migration | `database/migrations/000001_create_idempotency_keys.*.sql` |
-| sqlc DML | `database/dml/system_cqrs/idempotency/` |
+| models and DAO | `internal/infrastructure/rdb/dao/gen/system/` |
 | boundary | `internal/usecase/boundary/idempotency/` (`Store`) |
 | infrastructure | `internal/infrastructure/rdb/system_cqrs/idempotency/` |
 | usecase | `internal/usecase/idempotency/` (`Run[T]`, `GCUsecase`) |

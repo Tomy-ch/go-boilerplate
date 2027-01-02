@@ -24,9 +24,9 @@ import (
 const (
 	// pending は、窓をまだ送れていないことを表します。
 	pending outcome = iota
-	// settled は、窓が既に Issue と結び付いていたことを表します。
+	// settled は、この送出で窓を新たに公開せず、保留にも数えないことを表します。
 	settled
-	// sent は、窓を Issue と結び付けたことを表します。
+	// sent は、窓に対応する Issue または観測コメントを確認したことを表します。
 	sent
 )
 
@@ -49,10 +49,10 @@ type Sender struct {
 	Observer Observer
 	Git      origin.Command
 	GitHub   origin.Command
-	// Create は、Issue を作る gh です。送出が落ちても作成が終わるまでロックが続くよう、作成のプロセスに Lock の返した
+	// Create は、Issue や観測コメントを作る gh です。送出が落ちても作成が終わるまでロックが続くよう、作成のプロセスに Lock の返した
 	// ファイルを渡すものにします。
 	Create origin.Command
-	// Model が nil なら、要約せずに計測値だけを送ります。
+	// Model が nil なら、保存済みの所見だけを起票します。
 	Model  Model
 	Now    time.Time
 	Out    io.Writer
@@ -89,9 +89,11 @@ type delivery struct {
 	store      index
 	attempts   map[string]attempt
 	retry      bool
+	workerSink int
+	workerSeen map[string]issue.Observation
 }
 
-// Send は、閉じていてまだ送っていない窓を送ります。呼び出し側は Lock を取っておく必要があります。
+// Send は、閉じた窓の所見または worker の計測を送ります。呼び出し側は Lock を取っておく必要があります。
 func (s Sender) Send(ctx context.Context) error {
 	return s.run(ctx, "")
 }
@@ -102,7 +104,7 @@ func (s Sender) Retry(ctx context.Context, windowID string) error {
 	return s.run(ctx, windowID)
 }
 
-// DryRun は、送る内容を Out に書きます。GitHub に接続せず、状態も書きません。
+// DryRun は、送出候補の計測値を Out に書きます。GitHub に接続せず、状態も書きません。
 func (s Sender) DryRun() error {
 	p, err := s.plan("")
 	if err != nil {
@@ -122,12 +124,20 @@ func (s Sender) DryRun() error {
 
 	for _, j := range p.jobs {
 		_, attempted := p.attempts[j.windowID]
-		if j.target == nil || attempted || p.store.find(j.windowID) != nil || s.malformed(j.windowID, j.target.observation) {
+		if j.target == nil || attempted || p.store.find(j.windowID) != nil {
 			continue
 		}
 
 		observation := j.target.observation
-		fmt.Fprintf(&text, "--- %s\nラベル: %s\n%s\n", observation.Title(), feedbackLabel, observation.Block())
+		label := feedbackLabel
+		if j.target.window.Worker && workerFinding(j.target.window.WorkerNote) == nil {
+			label = issue.WorkerSinkLabel
+			observation.Branch, observation.BranchState = "", ""
+		}
+		if s.malformed(j.windowID, observation) {
+			continue
+		}
+		fmt.Fprintf(&text, "--- %s\nラベル: %s\n%s\n", observation.Title(), label, observation.Block())
 
 		planned++
 	}
@@ -207,7 +217,10 @@ func (s Sender) plan(only string) (plan, error) {
 	}
 
 	for _, w := range windows {
-		if _, closed := w.At(window.Closed); closed && needsSend(p.store.find(w.ID)) {
+		if w.FeedbackNote == "" && (w.Client() == event.OpenCode || (!w.Worker && w.Client() == event.Codex)) {
+			continue
+		}
+		if _, closed := w.At(window.Closed); closed && !w.FeedbackFiltered && needsSend(p.store.find(w.ID)) {
 			p.observe(w, s.Observer)
 		}
 	}
@@ -326,7 +339,7 @@ func (s Sender) deliver(ctx context.Context, p plan, files state, retry bool) (i
 	return counts[sent], counts[pending], nil
 }
 
-// settle は、窓を既存の Issue と照合し、無ければ作ります。
+// settle は、窓を既存の Issue や観測コメントと照合し、送出できる経路を選びます。
 func (d *delivery) settle(ctx context.Context, j job) (outcome, error) {
 	previous := d.store.find(j.windowID)
 
@@ -336,7 +349,7 @@ func (d *delivery) settle(ctx context.Context, j job) (outcome, error) {
 	}
 
 	if !needsSend(previous) {
-		if attempted && previous.FeedbackIssue != nil {
+		if attempted && (previous.FeedbackIssue != nil || previous.WorkerObservation) {
 			return settled, d.state.removeAttempt(j.windowID)
 		}
 
@@ -350,6 +363,8 @@ func (d *delivery) settle(ctx context.Context, j job) (outcome, error) {
 		return d.hold(j.windowID, "既存 Issue を一意に確定できません。"), nil
 	case kind == found:
 		return sent, d.register(j.windowID, match.number, match.observation.Branch, match.observation.ParentIssue, attempted)
+	case j.target != nil && j.target.window.Worker && workerFinding(j.target.window.WorkerNote) == nil:
+		return d.sendWorker(ctx, *j.target, attempted)
 	case j.target == nil, !d.retry && (attempted || previous != nil):
 		return d.hold(j.windowID,
 			"未作成と確認し、前回の送出と gh が停止してから --retry-unconfirmed で対象窓を指定してください。"), nil
@@ -358,15 +373,33 @@ func (d *delivery) settle(ctx context.Context, j job) (outcome, error) {
 	}
 }
 
-// create は、窓を要約して Issue を作ります。
+// create は、根拠と具体的な改善案が揃った窓の Issue を作ります。
 func (d *delivery) create(ctx context.Context, windowID string, target observed) (outcome, error) {
 	if d.malformed(windowID, target.observation) {
 		return pending, nil
 	}
 
-	observation, sections := d.summarize(target)
+	observation, sections := target.observation, workerFinding(target.window.WorkerNote)
+	if !target.window.Worker {
+		observation, sections = d.summarize(target)
+	}
 
-	labels, err := d.labels(observation.ModelKinds)
+	if err := ctx.Err(); err != nil {
+		return pending, err
+	}
+	if !actionable(sections) {
+		if !d.retry && (sections != nil || observation.SummaryState == issue.SummaryNoCandidates) {
+			return settled, d.state.saveFiltered(windowID)
+		}
+
+		return settled, nil
+	}
+
+	kinds := observation.ModelKinds
+	if target.window.Worker || target.window.FeedbackNote != "" {
+		kinds = issue.KindsOf([]string{"feedback/" + sections["kind"]})
+	}
+	labels, err := d.labels(kinds)
 	if err != nil {
 		return d.hold(windowID, "分類ラベルの一覧を取得できません。次回の送出で作成します。"), ctx.Err()
 	}
@@ -379,10 +412,7 @@ func (d *delivery) create(ctx context.Context, windowID string, target observed)
 		return pending, nil
 	}
 
-	body := observation.Block()
-	if sections != nil {
-		body = observation.Body(sections)
-	}
+	body := observation.Body(sections)
 
 	args := []string{"issue", "create", repoFlag, d.repository.name(), "--title", observation.Title(), "--body", body}
 	for _, name := range append([]string{feedbackLabel}, labels...) {
@@ -410,10 +440,13 @@ func (d *delivery) create(ctx context.Context, windowID string, target observed)
 	return sent, d.register(windowID, number, observation.Branch, nil, true)
 }
 
-// summarize は、要約の結果を足した計測値と、公開する節を返します。要約が無ければ、節は nil です。
+// summarize は、計測値と、所見または要約から公開できる内容を返します。
 func (d *delivery) summarize(target observed) (issue.Observation, map[string]string) {
 	observation := target.observation
 
+	if target.window.FeedbackNote != "" {
+		return observation, recordedFinding(target.window.FeedbackNote)
+	}
 	if d.Model == nil {
 		observation.SummaryState = issue.SummaryDisabled
 

@@ -5,13 +5,20 @@ import (
 	"context"
 	"time"
 
+	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/domain/user"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
+	"go-boilerplate/internal/infrastructure/rdb/daoexpr"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
+	"go-boilerplate/internal/infrastructure/rdb/like"
 	"go-boilerplate/internal/infrastructure/rdb/pgerror"
-	"go-boilerplate/internal/infrastructure/rdb/sqlc"
-	"go-boilerplate/internal/infrastructure/rdb/sqlc/gen"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/pkg/uuid"
+	"go-boilerplate/pkg/xerrors"
+
+	"gorm.io/gen"
+	"gorm.io/gen/field"
 )
 
 type repository struct {
@@ -35,25 +42,22 @@ func (r *repository) FindByActive(ctx context.Context, active *bool, limit, offs
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, r.db))
-
-	switch {
-	case active == nil:
-		return fetchListUsersRows(ctx, db, &gen.ListUsersParams{
-			OffsetParam: offset,
-			LimitParam:  limit,
-		})
-	case *active:
-		return fetchListUsersRowsByActive(ctx, db, &gen.ListActiveUsersParams{
-			OffsetParam: offset,
-			LimitParam:  limit,
-		})
-	default:
-		return fetchListUsersRowsByDeleted(ctx, db, &gen.ListDeletedUsersParams{
-			OffsetParam: offset,
-			LimitParam:  limit,
-		})
+	if err := checkPage(ctx, limit, offset); err != nil {
+		return nil, err
 	}
+
+	q := query.Use(driver.Gorm(ctx, r.db))
+	rows, err := q.User.WithContext(driver.WithQueryName(ctx, "user.find_by_active")).
+		Where(activeConditions(q, active)...).
+		Order(q.User.CreatedAt.Desc(), q.User.ID.Desc()).
+		Limit(int(limit)).
+		Offset(int(offset)).
+		Find()
+	if err != nil {
+		return nil, pgerror.NormalizeError(err)
+	}
+
+	return rowsToUsers(rows)
 }
 
 // FindFeed は、(created_at DESC, id DESC) の keyset で取得します。
@@ -61,86 +65,121 @@ func (r *repository) FindFeed(ctx context.Context, after *user.FeedCursor, limit
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, r.db))
-
-	if after == nil {
-		rows, err := db.ListUsersFeedFirst(ctx, limit)
-		if err != nil {
-			return nil, pgerror.NormalizeError(err)
-		}
-		return rowsToUsers(rows, func(r *gen.ListUsersFeedFirstRow) gen.Users { return r.Users })
+	if err := checkLimit(ctx, limit); err != nil {
+		return nil, err
 	}
 
-	rows, err := db.ListUsersFeedAfter(ctx, &gen.ListUsersFeedAfterParams{
-		AfterCreatedAt: after.CreatedAt(),
-		AfterID:        after.ID(),
-		LimitParam:     limit,
-	})
+	q := query.Use(driver.Gorm(ctx, r.db))
+	rows, err := q.User.WithContext(driver.WithQueryName(ctx, "user.find_feed")).
+		Where(q.User.DeletedAt.IsNull()).
+		Where(feedAfter(q, after)...).
+		Order(q.User.CreatedAt.Desc(), q.User.ID.Desc()).
+		Limit(int(limit)).
+		Find()
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
-	return rowsToUsers(rows, func(r *gen.ListUsersFeedAfterRow) gen.Users { return r.Users })
+
+	return rowsToUsers(rows)
 }
 
-// SearchByKeyword は、buildLikeTokens が組み立てた ILIKE パターン列のいずれかに search_text が一致するユーザーを、
-// active の値で 3 つの固定クエリ（全件 / アクティブのみ / 削除済みのみ）へ振り分けて取得します。
-// keywords が空の場合は全件マッチのパターン（%）を用います。
+// SearchByKeyword は、検索テキストがいずれかのキーワードに大文字・小文字を区別せず部分一致するユーザーを取得します。
+// active が nil なら全状態、true なら未削除、false なら論理削除済みが対象です。keywords が空ならキーワードで絞り込みません。
 func (r *repository) SearchByKeyword(ctx context.Context, keywords []string, active *bool, limit, offset int32) (user.Users, error) {
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	tokens := buildLikeTokens(keywords)
-	db := gen.New(driver.New(ctx, r.db))
-
-	switch {
-	case active == nil:
-		rows, err := db.SearchUsers(ctx, &gen.SearchUsersParams{
-			PatternsParam: tokens,
-			LimitParam:    limit,
-			OffsetParam:   offset,
-		})
-		if err != nil {
-			return nil, pgerror.NormalizeError(err)
-		}
-		return rowsToUsers(rows, func(r *gen.SearchUsersRow) gen.Users { return r.Users })
-	case *active:
-		rows, err := db.SearchActiveUsers(ctx, &gen.SearchActiveUsersParams{
-			PatternsParam: tokens,
-			LimitParam:    limit,
-			OffsetParam:   offset,
-		})
-		if err != nil {
-			return nil, pgerror.NormalizeError(err)
-		}
-		return rowsToUsers(rows, func(r *gen.SearchActiveUsersRow) gen.Users { return r.Users })
-	default:
-		rows, err := db.SearchDeletedUsers(ctx, &gen.SearchDeletedUsersParams{
-			PatternsParam: tokens,
-			LimitParam:    limit,
-			OffsetParam:   offset,
-		})
-		if err != nil {
-			return nil, pgerror.NormalizeError(err)
-		}
-		return rowsToUsers(rows, func(r *gen.SearchDeletedUsersRow) gen.Users { return r.Users })
+	if err := checkPage(ctx, limit, offset); err != nil {
+		return nil, err
 	}
+
+	q := query.Use(driver.Gorm(ctx, r.db))
+	rows, err := q.User.WithContext(driver.WithQueryName(ctx, "user.search_by_keyword")).
+		Where(activeConditions(q, active)...).
+		Where(keywordConditions(q, keywords)...).
+		Order(q.User.CreatedAt.Desc(), q.User.ID.Desc()).
+		Limit(int(limit)).
+		Offset(int(offset)).
+		Find()
+	if err != nil {
+		return nil, pgerror.NormalizeError(err)
+	}
+
+	return rowsToUsers(rows)
 }
 
-// buildLikeTokens は、キーワードを部分一致の LIKE パターンへ変換します。空の場合は全件マッチの ["%"] を返します。
-func buildLikeTokens(keywords []string) []string {
-	if len(keywords) == 0 {
-		return []string{"%"}
+func checkLimit(ctx context.Context, limit int32) error {
+	if limit >= 0 {
+		return nil
 	}
+	if err := ctx.Err(); err != nil {
+		return pgerror.NormalizeError(err)
+	}
+	return xerrors.Wrap(apperror.ErrInternal, "limit must not be negative")
+}
+
+func checkPage(ctx context.Context, limit, offset int32) error {
+	if err := checkLimit(ctx, limit); err != nil {
+		return err
+	}
+	if offset >= 0 {
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return pgerror.NormalizeError(err)
+	}
+	return xerrors.Wrap(apperror.ErrInternal, "offset must not be negative")
+}
+
+func activeConditions(q *query.Query, active *bool) []gen.Condition {
+	var out []gen.Condition
+	if active != nil {
+		if *active {
+			out = append(out, q.User.DeletedAt.IsNull())
+		} else {
+			out = append(out, q.User.DeletedAt.IsNotNull())
+		}
+	}
+	return out
+}
+
+func keywordConditions(q *query.Query, keywords []string) []gen.Condition {
+	var out []gen.Condition
+	if len(keywords) > 0 {
+		out = append(out, daoexpr.ILikeAny(q.User.SearchText, buildLikeTokens(keywords)))
+	}
+	return out
+}
+
+func feedAfter(q *query.Query, after *user.FeedCursor) []gen.Condition {
+	var out []gen.Condition
+	if after != nil {
+		out = append(out,
+			q.User.CreatedAt.Lte(after.CreatedAt()),
+			field.Or(q.User.CreatedAt.Lt(after.CreatedAt()), q.User.ID.Lt(after.ID())),
+		)
+	}
+	return out
+}
+
+func idAfter(q *query.Query, id *uuid.UUID) []gen.Condition {
+	var out []gen.Condition
+	if id != nil {
+		out = append(out, q.User.ID.Gt(*id))
+	}
+	return out
+}
+
+func buildLikeTokens(keywords []string) []string {
 	tokens := make([]string, len(keywords))
 	for i, kw := range keywords {
-		escaped := sqlc.EscapeForLike(kw, sqlc.DefaultLikeEscapeChar)
-		tokens[i] = sqlc.WrapContainsLikePattern(escaped)
+		escaped := like.EscapeForLike(kw, like.DefaultLikeEscapeChar)
+		tokens[i] = like.WrapContainsLikePattern(escaped)
 	}
 	return tokens
 }
 
-// rowToUser は、sqlc が返す Users 行をドメインエンティティへ変換します。
-func rowToUser(u gen.Users) (*user.User, error) {
+func rowToUser(u *model.User) (*user.User, error) {
 	entity, err := user.New(u.ID, user.Attributes{
 		FirstName:    u.FirstName,
 		LastName:     u.LastName,
@@ -161,11 +200,10 @@ func rowToUser(u gen.Users) (*user.User, error) {
 	return entity, nil
 }
 
-// rowsToUsers は、行スライスをドメインエンティティ列へ変換します。
-func rowsToUsers[T any](rows []T, extract func(T) gen.Users) (user.Users, error) {
+func rowsToUsers(rows []*model.User) (user.Users, error) {
 	users := make(user.Users, len(rows))
 	for i, row := range rows {
-		u, err := rowToUser(extract(row))
+		u, err := rowToUser(row)
 		if err != nil {
 			return nil, err
 		}
@@ -174,100 +212,69 @@ func rowsToUsers[T any](rows []T, extract func(T) gen.Users) (user.Users, error)
 	return users, nil
 }
 
-// fetchListUsersRows は、ユーザーの情報を取得します。
-func fetchListUsersRows(
-	ctx context.Context, db *gen.Queries, params *gen.ListUsersParams,
-) (user.Users, error) {
-	rows, err := db.ListUsers(ctx, params)
-	if err != nil {
-		return nil, pgerror.NormalizeError(err)
-	}
-	return rowsToUsers(rows, func(r *gen.ListUsersRow) gen.Users { return r.Users })
-}
-
-// fetchListUsersRowsByActive は、アクティブ状態に基づいてユーザーの情報を取得します。
-func fetchListUsersRowsByActive(
-	ctx context.Context, db *gen.Queries, params *gen.ListActiveUsersParams,
-) (user.Users, error) {
-	rows, err := db.ListActiveUsers(ctx, params)
-	if err != nil {
-		return nil, pgerror.NormalizeError(err)
-	}
-	return rowsToUsers(rows, func(r *gen.ListActiveUsersRow) gen.Users { return r.Users })
-}
-
-// fetchListUsersRowsByDeleted は、削除されたユーザーの情報を取得します。
-func fetchListUsersRowsByDeleted(
-	ctx context.Context, db *gen.Queries, params *gen.ListDeletedUsersParams,
-) (user.Users, error) {
-	rows, err := db.ListDeletedUsers(ctx, params)
-	if err != nil {
-		return nil, pgerror.NormalizeError(err)
-	}
-	return rowsToUsers(rows, func(r *gen.ListDeletedUsersRow) gen.Users { return r.Users })
-}
-
 func (r *repository) Create(ctx context.Context, u *user.User) error {
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, r.db))
-	err := db.CreateUser(ctx, &gen.CreateUserParams{
-		ID:           u.ID(),
-		FirstName:    u.FirstName(),
-		LastName:     u.LastName(),
-		Email:        u.Email(),
-		Phone:        u.Phone(),
-		PrefectureID: u.PrefectureID(),
-		City:         u.City(),
-		Street:       u.Street(),
-		Building:     u.Building(),
-		PostalCode:   u.PostalCode(),
-		CreatedAt:    u.CreatedAt(),
-		UpdatedAt:    u.UpdatedAt(),
-	})
-	if err != nil {
-		return pgerror.NormalizeError(err)
-	}
-	return nil
+	q := query.Use(driver.Gorm(ctx, r.db))
+	return pgerror.NormalizeError(q.User.WithContext(driver.WithQueryName(ctx, "user.create")).
+		Omit(q.User.DeletedAt).
+		Create(&model.User{
+			ID:           u.ID(),
+			FirstName:    u.FirstName(),
+			LastName:     u.LastName(),
+			Email:        u.Email(),
+			Phone:        u.Phone(),
+			PrefectureID: u.PrefectureID(),
+			City:         u.City(),
+			Street:       u.Street(),
+			Building:     u.Building(),
+			PostalCode:   u.PostalCode(),
+			CreatedAt:    u.CreatedAt(),
+			UpdatedAt:    u.UpdatedAt(),
+		}))
 }
 
-// FindByID は、IDから単一ユーザーを取得します。存在しない場合は NotFound に正規化したエラーを返します。
+// FindByID は、ID から未削除の単一ユーザーを取得します。論理削除済み・不存在の場合は NotFound に正規化したエラーを返します。
 func (r *repository) FindByID(ctx context.Context, id uuid.UUID) (*user.User, error) {
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, r.db))
-	row, err := db.GetUserByID(ctx, id)
+	q := query.Use(driver.Gorm(ctx, r.db))
+	row, err := q.User.WithContext(driver.WithQueryName(ctx, "user.find_by_id")).
+		Where(q.User.ID.Eq(id), q.User.DeletedAt.IsNull()).
+		Take()
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
 
-	return rowToUser(row.Users)
+	return rowToUser(row)
 }
 
 // Update は、ユーザーの mutable フィールドと updatedAt / deletedAt を更新します。
-// 影響行数 0 は対象不存在として pgerror.NormalizeExecResult が NotFound へ正規化します。
+// 論理削除済み・不存在の場合は NotFound に正規化したエラーを返します。
 func (r *repository) Update(ctx context.Context, u *user.User) error {
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, r.db))
-	rows, err := db.UpdateUser(ctx, &gen.UpdateUserParams{
-		FirstName:    u.FirstName(),
-		LastName:     u.LastName(),
-		Email:        u.Email(),
-		Phone:        u.Phone(),
-		PrefectureID: u.PrefectureID(),
-		City:         u.City(),
-		Street:       u.Street(),
-		Building:     u.Building(),
-		PostalCode:   u.PostalCode(),
-		UpdatedAt:    u.UpdatedAt(),
-		DeletedAt:    u.DeletedAt(),
-		ID:           u.ID(),
-	})
-	return pgerror.NormalizeExecResult(rows, err)
+	q := query.Use(driver.Gorm(ctx, r.db))
+	result, err := q.User.WithContext(driver.WithQueryName(ctx, "user.update")).
+		Where(q.User.ID.Eq(u.ID()), q.User.DeletedAt.IsNull()).
+		UpdateSimple(
+			q.User.FirstName.Value(u.FirstName()),
+			q.User.LastName.Value(u.LastName()),
+			q.User.Email.Value(u.Email()),
+			q.User.Phone.Value(u.Phone()),
+			q.User.PrefectureID.Value(u.PrefectureID()),
+			q.User.City.Value(u.City()),
+			q.User.Street.Value(u.Street()),
+			daoexpr.ValueOrNull(q.User.Building, u.Building()),
+			q.User.PostalCode.Value(u.PostalCode()),
+			q.User.UpdatedAt.Value(u.UpdatedAt()),
+			daoexpr.ValueOrNull(q.User.DeletedAt, u.DeletedAt()),
+		)
+
+	return pgerror.NormalizeExecResult(result.RowsAffected, err)
 }
 
 // CountByActive は、アクティブ状態に基づいてユーザーの総件数を返します。
@@ -275,22 +282,10 @@ func (r *repository) CountByActive(ctx context.Context, active *bool) (int64, er
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, r.db))
-
-	var (
-		count int64
-		err   error
-	)
-
-	switch {
-	case active == nil:
-		count, err = db.CountUsers(ctx)
-	case *active:
-		count, err = db.CountActiveUsers(ctx)
-	default:
-		count, err = db.CountDeletedUsers(ctx)
-	}
-
+	q := query.Use(driver.Gorm(ctx, r.db))
+	count, err := q.User.WithContext(driver.WithQueryName(ctx, "user.count_by_active")).
+		Where(activeConditions(q, active)...).
+		Count()
 	if err != nil {
 		return 0, pgerror.NormalizeError(err)
 	}
@@ -304,83 +299,35 @@ func (r *repository) FindDeletedBefore(ctx context.Context, cutoff time.Time, af
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	db := gen.New(driver.New(ctx, r.db))
-
-	var (
-		ids []uuid.UUID
-		err error
-	)
-	if afterID == nil {
-		ids, err = db.ListPurgeCandidateUserIDsFirst(ctx, &gen.ListPurgeCandidateUserIDsFirstParams{
-			Cutoff:     &cutoff,
-			LimitParam: limit,
-		})
-	} else {
-		ids, err = db.ListPurgeCandidateUserIDsAfter(ctx, &gen.ListPurgeCandidateUserIDsAfterParams{
-			Cutoff:     &cutoff,
-			AfterID:    *afterID,
-			LimitParam: limit,
-		})
+	if err := checkLimit(ctx, limit); err != nil {
+		return nil, err
 	}
+
+	q := query.Use(driver.Gorm(ctx, r.db))
+	ids := make([]uuid.UUID, 0)
+	err := q.User.WithContext(driver.WithQueryName(ctx, "user.find_deleted_before")).
+		Select(q.User.ID).
+		Where(q.User.DeletedAt.IsNotNull(), q.User.DeletedAt.Lt(cutoff)).
+		Where(idAfter(q, afterID)...).
+		Order(q.User.ID).
+		Limit(int(limit)).
+		Scan(&ids)
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
+
 	return ids, nil
-}
-
-// PurgeByIDs は、coupons → user_identities → user_roles → users の順に削除し、users の削除件数を返します。
-// 子行を先に消すことで FK 違反を避けます。
-// 4 クエリとも deleted_at IS NOT NULL を条件に持つため、論理削除されていないユーザーの ID を渡しても
-// そのユーザーは子行を含めて一切削除されず、返る件数が ids の件数を下回ります。
-func (r *repository) PurgeByIDs(ctx context.Context, ids []uuid.UUID) (int64, error) {
-	ctx, endSpan := r.tracer.Start(ctx)
-	defer endSpan()
-
-	if len(ids) == 0 {
-		return 0, nil
-	}
-
-	db := gen.New(driver.New(ctx, r.db))
-	if err := db.DeleteCampaignClaimsByUserIDs(ctx, ids); err != nil {
-		return 0, pgerror.NormalizeError(err)
-	}
-	if err := db.DeleteCouponsByUserIDs(ctx, ids); err != nil {
-		return 0, pgerror.NormalizeError(err)
-	}
-	if err := db.DeleteUserIdentitiesByUserIDs(ctx, ids); err != nil {
-		return 0, pgerror.NormalizeError(err)
-	}
-	if err := db.DeleteUserRolesByUserIDs(ctx, ids); err != nil {
-		return 0, pgerror.NormalizeError(err)
-	}
-	purged, err := db.DeleteUsersByIDs(ctx, ids)
-	if err != nil {
-		return 0, pgerror.NormalizeError(err)
-	}
-	return purged, nil
 }
 
 func (r *repository) CountByKeyword(ctx context.Context, keywords []string, active *bool) (int64, error) {
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
 
-	tokens := buildLikeTokens(keywords)
-	db := gen.New(driver.New(ctx, r.db))
-
-	var (
-		count int64
-		err   error
-	)
-
-	switch {
-	case active == nil:
-		count, err = db.CountSearchUsers(ctx, tokens)
-	case *active:
-		count, err = db.CountSearchActiveUsers(ctx, tokens)
-	default:
-		count, err = db.CountSearchDeletedUsers(ctx, tokens)
-	}
-
+	q := query.Use(driver.Gorm(ctx, r.db))
+	count, err := q.User.WithContext(driver.WithQueryName(ctx, "user.count_by_keyword")).
+		Where(activeConditions(q, active)...).
+		Where(keywordConditions(q, keywords)...).
+		Count()
 	if err != nil {
 		return 0, pgerror.NormalizeError(err)
 	}

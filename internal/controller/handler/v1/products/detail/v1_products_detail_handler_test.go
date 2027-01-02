@@ -9,6 +9,7 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/controller/ctxhelper"
+	"go-boilerplate/internal/controller/handler/testkit/testauth"
 	"go-boilerplate/internal/controller/handler/v1/products/detail/gen"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/boundary/auth"
@@ -17,7 +18,6 @@ import (
 	mock_product "go-boilerplate/internal/usecase/product/mock"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
 	"go-boilerplate/pkg/patch"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/safecast"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
@@ -42,7 +42,7 @@ var patchPublishedAt = time.Date(2026, time.February, 3, 4, 5, 6, 0, time.UTC)
 func newServer(t *testing.T) (*server, *mock_product.MockUsecase) {
 	t.Helper()
 	mockApp := mock_product.NewMockUsecase(gomock.NewController(t))
-	return &server{tracer: observability.NewMockControllerLayerTracer(t), uc: mockApp}, mockApp
+	return &server{uc: mockApp}, mockApp
 }
 
 func newProductView(t *testing.T, salt string) productuc.ProductView {
@@ -50,15 +50,15 @@ func newProductView(t *testing.T, salt string) productuc.ProductView {
 	return productuc.ProductView{
 		ID:                    uuidtestkit.NewTestFromSalt(t, salt),
 		Name:                  "商品-" + salt,
-		Description:           ptr.To("説明-" + salt),
+		Description:           new("説明-" + salt),
 		Price:                 decimaltestkit.MustParse(t, "19.99"),
 		Quantity:              100,
-		StockWarningThreshold: ptr.To(10),
+		StockWarningThreshold: new(10),
 		StatusID:              uuidtestkit.NewTestFromSalt(t, salt+"_status"),
 		StatusName:            "在庫あり",
 		CategoryID:            uuidtestkit.NewTestFromSalt(t, salt+"_category"),
 		CategoryName:          "電子機器",
-		PublishedAt:           ptr.To(time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)),
+		PublishedAt:           new(time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)),
 		Images: []productuc.ProductImageItemView{
 			{Path: "products/" + salt + ".png", DisplaySort: 1},
 		},
@@ -174,16 +174,6 @@ func Test_server_GetProductsDetail(t *testing.T) {
 	})
 }
 
-// authnContext は、認証済みスロットを仕込んだ context を返します。
-func authnContext(t *testing.T) context.Context {
-	t.Helper()
-	ctx := ctxhelper.WithAuthn(context.Background())
-	a, err := auth.New("subject-1", auth.IssuerMock, nil, nil)
-	require.NoError(t, err)
-	require.True(t, ctxhelper.SetAuthn(ctx, *a))
-	return ctx
-}
-
 // newPatchProductsDetailRequest は、全フィールドを値指定した商品部分更新の gen リクエストを生成します。
 func newPatchProductsDetailRequest(t *testing.T, productID uuid.UUID) gen.PatchProductsDetailRequestObject {
 	t.Helper()
@@ -191,11 +181,11 @@ func newPatchProductsDetailRequest(t *testing.T, productID uuid.UUID) gen.PatchP
 		ProductId: productID.ToPrimitive(),
 		Body: &gen.ProductPatchRequest{
 			Version:               7,
-			Name:                  ptr.To("更新後の商品名"),
-			Price:                 ptr.To("29.99"),
-			Quantity:              ptr.To(int32(50)),
-			CategoryId:            ptr.To(uuidtestkit.NewTestFromSalt(t, "patch_category").ToPrimitive()),
-			StatusId:              ptr.To(uuidtestkit.NewTestFromSalt(t, "patch_status").ToPrimitive()),
+			Name:                  new("更新後の商品名"),
+			Price:                 new("29.99"),
+			Quantity:              new(int32(50)),
+			CategoryId:            new(uuidtestkit.NewTestFromSalt(t, "patch_category").ToPrimitive()),
+			StatusId:              new(uuidtestkit.NewTestFromSalt(t, "patch_status").ToPrimitive()),
 			Description:           nullable.NewNullableWithValue("<p>更新後の説明</p>"),
 			StockWarningThreshold: nullable.NewNullableWithValue(int32(5)),
 			PublishedAt:           nullable.NewNullableWithValue(patchPublishedAt),
@@ -248,7 +238,10 @@ func Test_server_PatchProductsDetail(t *testing.T) {
 					return view, nil
 				})
 
-			resp, err := s.PatchProductsDetail(authnContext(t), newPatchProductsDetailRequest(t, targetID))
+			resp, err := s.PatchProductsDetail(
+				testauth.MakeAvailableAuthn(context.Background(), t, "subject-1"),
+				newPatchProductsDetailRequest(t, targetID),
+			)
 			require.NoError(t, err)
 
 			actual, ok := resp.(gen.PatchProductsDetail200JSONResponse)
@@ -282,7 +275,7 @@ func Test_server_PatchProductsDetail(t *testing.T) {
 				ProductId: targetID.ToPrimitive(),
 				Body:      &gen.ProductPatchRequest{Version: 7},
 			}
-			_, err := s.PatchProductsDetail(authnContext(t), req)
+			_, err := s.PatchProductsDetail(testauth.MakeAvailableAuthn(context.Background(), t, "subject-1"), req)
 			require.NoError(t, err)
 		})
 
@@ -311,7 +304,7 @@ func Test_server_PatchProductsDetail(t *testing.T) {
 					Images:                nullable.NewNullNullable[[]gen.ProductImageInput](),
 				},
 			}
-			_, err := s.PatchProductsDetail(authnContext(t), req)
+			_, err := s.PatchProductsDetail(testauth.MakeAvailableAuthn(context.Background(), t, "subject-1"), req)
 			require.NoError(t, err)
 		})
 	})
@@ -336,7 +329,10 @@ func Test_server_PatchProductsDetail(t *testing.T) {
 				UpdateProduct(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(productuc.ProductView{}, apperror.ErrConflict)
 
-			resp, err := s.PatchProductsDetail(authnContext(t), newPatchProductsDetailRequest(t, targetID))
+			resp, err := s.PatchProductsDetail(
+				testauth.MakeAvailableAuthn(context.Background(), t, "subject-1"),
+				newPatchProductsDetailRequest(t, targetID),
+			)
 			assert.Nil(t, resp)
 			require.ErrorIs(t, err, apperror.ErrConflict)
 		})
@@ -377,7 +373,7 @@ func Test_server_PatchProductsStock(t *testing.T) {
 					return view, nil
 				})
 
-			resp, err := s.PatchProductsStock(authnContext(t), newRequest(50))
+			resp, err := s.PatchProductsStock(testauth.MakeAvailableAuthn(context.Background(), t, "subject-1"), newRequest(50))
 			require.NoError(t, err)
 
 			actual, ok := resp.(gen.PatchProductsStock200JSONResponse)
@@ -398,7 +394,7 @@ func Test_server_PatchProductsStock(t *testing.T) {
 					return newProductView(t, "stock_decreased"), nil
 				})
 
-			_, err := s.PatchProductsStock(authnContext(t), newRequest(-3))
+			_, err := s.PatchProductsStock(testauth.MakeAvailableAuthn(context.Background(), t, "subject-1"), newRequest(-3))
 			require.NoError(t, err)
 		})
 	})
@@ -423,7 +419,7 @@ func Test_server_PatchProductsStock(t *testing.T) {
 				UpdateProductStock(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(productuc.ProductView{}, apperror.ErrValidation)
 
-			resp, err := s.PatchProductsStock(authnContext(t), newRequest(-100))
+			resp, err := s.PatchProductsStock(testauth.MakeAvailableAuthn(context.Background(), t, "subject-1"), newRequest(-100))
 			assert.Nil(t, resp)
 			require.ErrorIs(t, err, apperror.ErrValidation)
 		})
@@ -515,7 +511,7 @@ func Test_toProductResponse(t *testing.T) {
 			dto := newProductView(t, "conv_boundary")
 			dto.Quantity = math.MaxInt32
 			dto.Version = math.MaxInt32
-			dto.StockWarningThreshold = ptr.To(math.MaxInt32)
+			dto.StockWarningThreshold = new(math.MaxInt32)
 
 			actual, err := toProductResponse(dto)
 			require.NoError(t, err)
@@ -541,7 +537,7 @@ func Test_toProductResponse(t *testing.T) {
 		t.Run("在庫警告閾値がint32の範囲を超える場合、オーバーフローとして返す", func(t *testing.T) {
 			t.Parallel()
 			dto := newProductView(t, "conv_over_threshold")
-			dto.StockWarningThreshold = ptr.To(math.MaxInt32 + 1)
+			dto.StockWarningThreshold = new(math.MaxInt32 + 1)
 
 			_, err := toProductResponse(dto)
 			require.ErrorIs(t, err, safecast.ErrOverflow)
@@ -697,7 +693,7 @@ func Test_server_PostProductsDiscontinue(t *testing.T) {
 					return view, nil
 				})
 
-			resp, err := s.PostProductsDiscontinue(authnContext(t), newRequest("0.10", 30))
+			resp, err := s.PostProductsDiscontinue(testauth.MakeAvailableAuthn(context.Background(), t, "subject-1"), newRequest("0.10", 30))
 			require.NoError(t, err)
 
 			actual, ok := resp.(gen.PostProductsDiscontinue200JSONResponse)
@@ -718,7 +714,7 @@ func Test_server_PostProductsDiscontinue(t *testing.T) {
 				DiscontinueProduct(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(productuc.DiscontinueProductView{DiscontinuedAt: discontinuedAt}, nil)
 
-			resp, err := s.PostProductsDiscontinue(authnContext(t), newRequest("1", 1))
+			resp, err := s.PostProductsDiscontinue(testauth.MakeAvailableAuthn(context.Background(), t, "subject-1"), newRequest("1", 1))
 			require.NoError(t, err)
 
 			actual, ok := resp.(gen.PostProductsDiscontinue200JSONResponse)
@@ -746,7 +742,7 @@ func Test_server_PostProductsDiscontinue(t *testing.T) {
 			t.Parallel()
 			s, _ := newServer(t)
 
-			resp, err := s.PostProductsDiscontinue(authnContext(t), newRequest("ten-percent", 30))
+			resp, err := s.PostProductsDiscontinue(testauth.MakeAvailableAuthn(context.Background(), t, "subject-1"), newRequest("ten-percent", 30))
 			assert.Nil(t, resp)
 			require.ErrorIs(t, err, apperror.ErrInvalidArgument)
 		})
@@ -758,7 +754,7 @@ func Test_server_PostProductsDiscontinue(t *testing.T) {
 				DiscontinueProduct(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(productuc.DiscontinueProductView{}, apperror.ErrConflict)
 
-			resp, err := s.PostProductsDiscontinue(authnContext(t), newRequest("0.10", 30))
+			resp, err := s.PostProductsDiscontinue(testauth.MakeAvailableAuthn(context.Background(), t, "subject-1"), newRequest("0.10", 30))
 			assert.Nil(t, resp)
 			require.ErrorIs(t, err, apperror.ErrConflict)
 		})
@@ -796,7 +792,7 @@ func Test_server_GetProductsDiscontinueImpact(t *testing.T) {
 					}, nil
 				})
 
-			resp, err := s.GetProductsDiscontinueImpact(authnContext(t), newRequest())
+			resp, err := s.GetProductsDiscontinueImpact(testauth.MakeAvailableAuthn(context.Background(), t, "subject-1"), newRequest())
 			require.NoError(t, err)
 
 			actual, ok := resp.(gen.GetProductsDiscontinueImpact200JSONResponse)
@@ -829,7 +825,7 @@ func Test_server_GetProductsDiscontinueImpact(t *testing.T) {
 				GetDiscontinueImpact(gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(productuc.DiscontinueImpactView{}, apperror.ErrNotFound)
 
-			resp, err := s.GetProductsDiscontinueImpact(authnContext(t), newRequest())
+			resp, err := s.GetProductsDiscontinueImpact(testauth.MakeAvailableAuthn(context.Background(), t, "subject-1"), newRequest())
 			assert.Nil(t, resp)
 			require.ErrorIs(t, err, apperror.ErrNotFound)
 		})

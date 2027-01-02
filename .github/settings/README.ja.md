@@ -46,7 +46,7 @@ JSON 配列には、ブランチの種類ごとに独立した ruleset が 1 つ
 | `pull_request` | 対象ブランチへの変更は PR 経由に限る。承認 1 件、push 時に既存の承認を破棄、最終 push 後の再承認、全レビュースレッドの解決、CODEOWNERS レビュー、マージ方法は merge commit か squash に限定（rebase merge を除外）。 |
 | `copilot_code_review` | Copilot が各 PR を自動レビューする。push のたび、および draft に対しても実行する。 |
 | `code_quality` | GitHub の code quality ルールを `errors` 深刻度でブロックする。 |
-| `required_status_checks` | `ci-gate` の成功をマージの条件とする。 |
+| `required_status_checks` | `ci-gate` の成功をマージの条件とする。`release` と `hotfix` は、ブランチの作成時にはこれを求めない（`do_not_enforce_on_create`）。`make branch-*` と `make hotfix-patch` は `production` の先端を push する。`ci-gate` は pull request でだけ始まり、そのコミットには結果を付けないので、このルールが push を断るおそれがある。 |
 
 ### 単独メンテナのリポジトリに `pull_request` を適用する場合
 

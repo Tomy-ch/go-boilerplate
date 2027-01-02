@@ -2,8 +2,7 @@ name: Scan Issue Report
 
 on:
   # zizmor: ignore[dangerous-triggers]
-  # This privileged run streams known report files only; it never checks out or executes
-  # content from the completed workflow.
+  # 完了したワークフローの成果物は報告データとしてのみ扱い、実行するコードは既定ブランチから取得する。
   workflow_run:
     workflows:
       - CodeQL Scan
@@ -36,12 +35,14 @@ permissions:
 jobs:
   report:
     if: >-
-      ${{ github.event.workflow_run.event == 'schedule' ||
-          github.event.workflow_run.event == 'workflow_dispatch' }}
+      ${{ (github.event.workflow_run.event == 'schedule' ||
+          github.event.workflow_run.event == 'workflow_dispatch') &&
+          github.event.workflow_run.head_branch == github.event.repository.default_branch }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # Dropping a pending report for another one is safe only because `latestRun` picks the run anew.
     concurrency:
-      group: scan-issue-report-${{ github.event.workflow_run.id }}
+      group: scan-issue-report-${{ github.event.workflow_run.workflow_id }}
       cancel-in-progress: false
 
     steps:
@@ -64,6 +65,24 @@ jobs:
             *.actions.githubusercontent.com
             *.blob.core.windows.net
 
+      - name: 報告処理を既定ブランチの固定 SHA から取得
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          filter=scripts/workflow/scan-report/filter
+          mkdir -p "$filter"
+          for file in go.mod "$filter/main.go" "$filter/accepted.json"; do
+            gh api -H 'Accept: application/vnd.github.raw+json' \
+              "repos/$GITHUB_REPOSITORY/contents/$file?ref=$GITHUB_SHA" > "$file"
+          done
+
+      - name: Go の準備
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+          cache: false
+
       - name: Create or update scan issues
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         env:
@@ -76,123 +95,206 @@ jobs:
             const path = require('path');
             const { execFileSync } = require('child_process');
 
-            const run = context.payload.workflow_run;
+            const trigger = context.payload.workflow_run;
+            const scan = context.payload.workflow?.name ?? trigger.name;
             const owner = context.repo.owner;
             const repo = context.repo.repo;
             const issuePrefix = 'Code Scan Report: ';
-            const reportUrl = run.html_url;
-            const commitUrl = `${context.serverUrl}/${owner}/${repo}/commit/${run.head_sha}`;
+            const marker = '<!-- scan-issue-report -->';
+            // An artifact holds a whole report, and execFileSync fails above 1 MiB unless told otherwise.
+            const maxBuffer = 100 * 1024 * 1024;
+            // GitHub rejects an issue body above 65536 characters.
+            const maxDetail = 50000;
 
             const targets = {
-              'Bearer Scan': [{ name: 'Bearer Scan', artifact: 'bearer', files: ['bearer-summary.md', 'bearer.sarif'] }],
-              'Checkov Scan': [{ name: 'Checkov Scan', artifact: 'checkov', files: ['checkov-summary.md', 'results_sarif.sarif'] }],
-              'Config Scan': [{ name: 'Config Scan', artifact: 'trivy-config', files: ['trivy-config-summary.md', 'trivy-config.sarif'] }],
-              'DAST': [{ name: 'DAST', artifact: 'zap-dast-sarif', files: ['zap.sarif'] }],
-              'Dependency Scan': [{ name: 'Dependency Scan', artifact: 'trivy-fs', files: ['trivy-fs-summary.md', 'trivy-fs.sarif'] }],
-              'DevSkim Scan': [{ name: 'DevSkim Scan', artifact: 'devskim', files: ['devskim-summary.md', 'devskim.sarif'] }],
-              'Grype Scan': [{ name: 'Grype Scan', artifact: 'grype', files: ['grype-summary.md', 'grype.sarif'] }],
+              'Bearer Scan': [{ name: 'Bearer Scan', artifact: 'bearer', file: 'bearer.sarif' }],
+              'Checkov Scan': [{ name: 'Checkov Scan', artifact: 'checkov', file: 'results_sarif.sarif' }],
+              'Config Scan': [{ name: 'Config Scan', artifact: 'trivy-config', file: 'scan-result.json' }],
+              'DAST': [{ name: 'DAST', artifact: 'zap-dast-sarif', file: 'zap.sarif' }],
+              'Dependency Scan': [{ name: 'Dependency Scan', artifact: 'trivy-fs', file: 'scan-result.json' }],
+              'DevSkim Scan': [{ name: 'DevSkim Scan', artifact: 'devskim', file: 'devskim.sarif' }],
+              'ESLint Scan': [{ name: 'ESLint Scan', artifact: 'eslint-scripts', file: 'eslint.sarif', countOnly: true }],
+              'Grype Scan': [{ name: 'Grype Scan', artifact: 'grype', file: 'grype.sarif' }],
               'Image Scan': [
-                { name: 'Image Scan / Trivy', artifact: 'trivy-image-scan.txt', files: ['trivy-image-scan.txt'] },
-                { name: 'Image Scan / Dockle', artifact: 'image-practice-scan', files: ['dockle-summary.md', 'dockle.sarif'] },
-                { name: 'Image Scan / Trivy SBOM', artifact: 'image-practice-scan', files: ['trivy-sbom-scan.txt', 'trivy-sbom-scan.sarif'] },
+                { name: 'Image Scan / Trivy', artifact: 'trivy-image-scan.txt', file: 'scan-result.json' },
+                { name: 'Image Scan / Dockle', artifact: 'image-practice-scan', file: 'dockle.sarif' },
+                { name: 'Image Scan / Trivy SBOM', artifact: 'image-practice-scan', file: 'trivy-sbom-scan.sarif' },
               ],
-              'OSV Scan': [{ name: 'OSV Scan', artifact: 'osv-scanner', files: ['osv-scanner-summary.md', 'osv-scanner.sarif'] }],
-              'OpenAPI Security': [{ name: 'OpenAPI Security', artifact: 'spectral', files: ['spectral.log'] }],
-              'OpenSSF Scorecard': [{ name: 'OpenSSF Scorecard', artifact: 'scorecard', files: ['scorecard.sarif'] }],
-              'SAST': [{ name: 'SAST', artifact: 'opengrep', files: ['opengrep-summary.md', 'opengrep.sarif'] }],
-              'Secret Scan': [{ name: 'Secret Scan', artifact: 'trivy-secret', files: ['trivy-secret-summary.md', 'trivy-secret.sarif'] }],
-              'Secret Scan (TruffleHog)': [{ name: 'Secret Scan (TruffleHog)', artifact: 'trufflehog', files: ['trufflehog-summary.md'] }],
-              'Vulnerability Scan': [{ name: 'Vulnerability Scan', artifact: 'govulncheck', files: ['govulncheck-summary.md', 'govulncheck.json'] }],
-              'Actions Static Analysis': [{ name: 'Actions Static Analysis', artifact: 'zizmor', files: ['zizmor.sarif'] }],
+              'OSV Scan': [{ name: 'OSV Scan', artifact: 'osv-scanner', file: 'osv-scanner.sarif' }],
+              'OpenAPI Security': [{ name: 'OpenAPI Security', artifact: 'spectral', file: 'scan-result.json' }],
+              'OpenSSF Scorecard': [{ name: 'OpenSSF Scorecard', artifact: 'scorecard', file: 'scorecard.sarif' }],
+              'SAST': [{ name: 'SAST', artifact: 'opengrep', file: 'scan-result.json' }],
+              'Secret Scan': [{ name: 'Secret Scan', artifact: 'trivy-secret', file: 'scan-result.json' }],
+              'Secret Scan (TruffleHog)': [{ name: 'Secret Scan (TruffleHog)', artifact: 'trufflehog', file: 'scan-result.json' }],
+              'Vulnerability Scan': [{ name: 'Vulnerability Scan', artifact: 'govulncheck', file: 'scan-result.json' }],
+              'Actions Static Analysis': [{ name: 'Actions Static Analysis', artifact: 'zizmor', file: 'zizmor.sarif' }],
             };
 
             const codeScanningTargets = {
               'CodeQL Scan': [{ name: 'CodeQL Scan', category: 'codeql' }],
-              'ESLint Scan': [{ name: 'ESLint Scan', category: 'eslint-' }],
-              'Image Scan': [
-                { name: 'Image Scan / Trivy', category: 'trivy-image' },
-                { name: 'Image Scan / Dockle', category: 'dockle' },
-                { name: 'Image Scan / Trivy SBOM', category: 'trivy-sbom' },
-              ],
               'Fuzz': [{ name: 'Fuzz', category: null }],
             };
 
-            const artifactList = await github.paginate(github.rest.actions.listWorkflowRunArtifacts, {
-              owner, repo, run_id: run.id, per_page: 100,
-            });
-            const artifacts = new Map(artifactList.map(artifact => [artifact.name, artifact]));
-            const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'scan-issue-report-'));
+            const unknown = reason => ({ unknown: reason });
 
-            const readArtifactFiles = (artifact, wantedFiles) => {
-              const archive = path.join(tempDir, `${artifact.id}.zip`);
-              const zip = execFileSync('gh', ['api', `repos/${owner}/${repo}/actions/artifacts/${artifact.id}/zip`]);
-              fs.writeFileSync(archive, zip);
-              const entries = execFileSync('unzip', ['-Z1', archive], { encoding: 'utf8' }).split('\n');
-              return wantedFiles.flatMap(wanted => {
-                const entry = entries.find(name => name === wanted || name.endsWith(`/${wanted}`));
-                if (!entry) return [];
-                return [{ name: wanted, text: execFileSync('unzip', ['-p', archive, entry], { encoding: 'utf8' }) }];
+            const latestRun = async () => {
+              const { data } = await github.rest.actions.listWorkflowRuns({
+                owner, repo, workflow_id: trigger.workflow_id, branch: trigger.head_branch, status: 'completed', per_page: 100,
               });
+              return [trigger, ...data.workflow_runs]
+                .filter(({ event, conclusion }) => ['schedule', 'workflow_dispatch'].includes(event) && conclusion !== 'skipped')
+                .sort((a, b) => b.run_number - a.run_number)[0];
             };
 
-            const summarizeFindings = files => {
-              const sarifFiles = files.filter(file => file.name.endsWith('.sarif'));
-              if (sarifFiles.length > 0) {
-                const findings = sarifFiles.flatMap(file => {
-                  const sarif = JSON.parse(file.text);
-                  return (sarif.runs || []).flatMap(run => run.results || []);
-                }).filter(result => {
-                  // A result carrying a non-empty `suppressions` array was suppressed at the
-                  // source (e.g. a `#checkov:skip=` comment) and keeps its original level, so
-                  // counting it would reopen an issue for a finding the repository already
-                  // answered.
-                  if ((result.suppressions || []).length > 0) return false;
-                  return result.level === 'error' || result.level === 'warning';
-                });
-                const errors = findings.filter(result => result.level === 'error');
-                const warnings = findings.filter(result => result.level === 'warning');
-                const format = result => {
-                  const message = (result.message?.text || result.message?.markdown || '詳細なし').replace(/\s+/g, ' ').trim();
-                  return `[${result.ruleId || 'unknown'}] ${message}`;
-                };
-                return { errors, warnings, detail: [...errors, ...warnings].map(format).join('\n') };
-              }
+            const readArtifactFile = (tempDir, artifact, wanted) => {
+              const archive = path.join(tempDir, `${artifact.id}.zip`);
+              fs.writeFileSync(archive, execFileSync('gh', ['api', `repos/${owner}/${repo}/actions/artifacts/${artifact.id}/zip`], { maxBuffer }));
+              const entries = execFileSync('unzip', ['-Z1', archive], { encoding: 'utf8', maxBuffer }).split('\n');
+              const entry = entries.find(name => name === wanted || name.endsWith(`/${wanted}`));
+              if (!entry) throw new Error(`${wanted} is not in the artifact`);
+              return execFileSync('unzip', ['-p', archive, entry], { encoding: 'utf8', maxBuffer });
+            };
 
-              const count = files.reduce((total, file) => {
-                if (file.name.endsWith('.json')) {
-                  const json = JSON.parse(file.text);
-                  if (Array.isArray(json.vulnerable)) return total + json.vulnerable.length;
-                  if (typeof json.num_vulnerable === 'number') return total + json.num_vulnerable;
-                }
-                const match = file.text.match(/(?:^|\D)(\d+)\s+(?:finding|vulnerabilit|alert|issue|failed check)/im);
-                return total + (match ? Number(match[1]) : 0);
-              }, 0);
-              return { errors: [], warnings: Array.from({ length: count }), detail: '' };
+            // A result suppressed at the source (e.g. a `#checkov:skip=` comment) keeps its original
+            // level, so counting it would reopen an issue for a finding the repository already
+            // answered. A suppression still under review, or rejected, answers nothing.
+            const isSuppressed = ({ suppressions }) => (suppressions || []).length > 0
+              && suppressions.every(({ status }) => (status ?? 'accepted') === 'accepted');
+
+            // Without `level`, SARIF takes `none` for a `kind` other than `fail`, then the default of the
+            // rule, then `warning`.
+            const effectiveLevel = (result, { driver, extensions = [] }) => {
+              if (result.level !== undefined) return result.level;
+              if (result.kind && result.kind !== 'fail') return 'none';
+              const ruleId = result.ruleId ?? result.rule?.id;
+              const extension = result.rule?.toolComponent?.index;
+              const components = extension === undefined ? [driver, ...extensions] : [extensions[extension]];
+              const rule = components[0]?.rules?.[result.ruleIndex ?? result.rule?.index]
+                ?? components.flatMap(component => component?.rules || []).find(({ id }) => id === ruleId);
+              return rule?.defaultConfiguration?.level ?? 'warning';
+            };
+
+            const filterDir = './scripts/workflow/scan-report/filter';
+            const policy = JSON.parse(fs.readFileSync(path.join(filterDir, 'accepted.json'), 'utf8'));
+            const reportable = (target, tool, results) => {
+              const scanPolicy = policy.scans[target.name];
+              if (policy.repository !== `${owner}/${repo}` || !scanPolicy || scanPolicy.driver !== tool?.driver?.name) return results;
+              const findings = results.map(result => ({
+                ruleId: result.ruleId,
+                uri: result.locations?.length === 1 ? result.locations[0]?.physicalLocation?.artifactLocation?.uri : undefined,
+                message: result.message?.text,
+                primaryLocationLineHash: result.partialFingerprints?.primaryLocationLineHash,
+              }));
+              const input = JSON.stringify({ findings, suffix: scanPolicy.suffix, rules: scanPolicy.rules });
+              const accepted = JSON.parse(execFileSync('go', ['run', filterDir], { input, maxBuffer, encoding: 'utf8' }));
+              return results.filter((_, index) => !accepted[index]);
+            };
+
+            const summarizeSarif = (sarif, target) => {
+              if (!Array.isArray(sarif.runs) || sarif.runs.length === 0) throw new Error('the SARIF log has no run');
+              const findings = sarif.runs.flatMap(({ tool, results }) => {
+                if (!Array.isArray(results)) throw new Error('a SARIF run has no results');
+                return reportable(target, tool, results).filter(result => !isSuppressed(result))
+                  .map(result => ({ result, level: effectiveLevel(result, tool || {}) }));
+              });
+              if (findings.some(({ level }) => !['error', 'warning', 'note', 'none'].includes(level))) {
+                throw new Error('a SARIF result has an unknown level');
+              }
+              const errors = findings.filter(({ level }) => level === 'error');
+              const warnings = findings.filter(({ level }) => level === 'warning');
+              const detail = target.countOnly ? [] : [...errors, ...warnings].filter(({ result }) => result.level).map(({ result }) => {
+                const message = (result.message?.text || result.message?.markdown || '詳細なし').replace(/\s+/g, ' ').trim();
+                return `[${result.ruleId || 'unknown'}] ${message}`;
+              });
+              return { errors: errors.length, warnings: warnings.length, detail };
+            };
+
+            const summarizeArtifact = (tempDir, target, artifact) => {
+              if (!artifact) return unknown('スキャン結果の成果物がありません');
+              try {
+                const content = JSON.parse(readArtifactFile(tempDir, artifact, target.file));
+                if (target.file.endsWith('.sarif')) return summarizeSarif(content, target);
+                if (!Number.isSafeInteger(content.count) || content.count < 0) throw new Error('count is not a count');
+                return { count: content.count, detail: [] };
+              } catch (error) {
+                // The message can quote the report, so only the kind of error is logged.
+                core.warning(`${target.name}: could not read ${target.file} (${error.code || error.name})`);
+                return unknown('スキャン結果を読み取れませんでした');
+              }
+            };
+
+            const summarizeAlerts = async target => {
+              const alerts = await github.paginate(github.rest.codeScanning.listAlertsForRepo, {
+                owner, repo, ref: run.head_branch, state: 'open', per_page: 100,
+              });
+              const matched = alerts.filter(alert => (alert.most_recent_instance?.analysis_key || '').includes(target.category));
+              const errors = matched.filter(alert => alert.rule.severity === 'error');
+              const warnings = matched.filter(alert => alert.rule.severity === 'warning');
+              const detail = [...errors, ...warnings]
+                .map(alert => `[${alert.rule.id}] ${alert.rule.description || alert.rule.name || '詳細なし'}`);
+              return { errors: errors.length, warnings: warnings.length, detail };
+            };
+
+            const countOf = summary => summary.count ?? summary.errors + summary.warnings;
+
+            const findReport = async title => {
+              const issues = await github.paginate(github.rest.issues.listForRepo, {
+                owner, repo, state: 'open', per_page: 100,
+              });
+              const reports = issues.filter(issue => issue.title === title && !issue.pull_request
+                && issue.user?.login === 'github-actions[bot]' && (issue.body || '').startsWith(marker));
+              if (reports.length > 1) {
+                throw new Error(`more than one open report: ${reports.map(issue => `#${issue.number}`).join(', ')}`);
+              }
+              return reports[0];
+            };
+
+            const formatDetail = lines => {
+              if (lines.length === 0) return [];
+              const shown = [];
+              let length = 0;
+              for (const line of lines) {
+                length += line.length + 1;
+                if (length > maxDetail) break;
+                shown.push(line);
+              }
+              if (shown.length < lines.length) shown.push(`ほか ${lines.length - shown.length} 件`);
+              // Shortening every longer run of backticks to three lets a fence of four hold any text.
+              return ['````text', shown.join('\n').replace(/`{4,}/g, '```'), '````'];
             };
 
             const upsert = async (name, summary) => {
               const title = `${issuePrefix}${name}`;
-              const issues = await github.paginate(github.rest.issues.listForRepo, {
-                owner, repo, state: 'open', per_page: 100,
-              });
-              const existing = issues.find(issue => issue.title === title);
-              const findings = summary.errors.length + summary.warnings.length;
-              if (findings === 0) {
-                if (existing) await github.rest.issues.update({ owner, repo, issue_number: existing.number, state: 'closed' });
+              const existing = await findReport(title);
+              const runLink = `[${scan} #${run.run_number}](${run.html_url})`;
+              const comment = body => github.rest.issues.createComment({ owner, repo, issue_number: existing.number, body });
+
+              if (summary.unknown && existing) {
+                await comment(`${summary.unknown}。検出の有無を確認できないので、この報告は開いたままにします。実行: ${runLink}`);
                 return;
               }
-              const fence = '`'.repeat(Math.max(3, ...Array.from(summary.detail.matchAll(/`+/g), match => match[0].length)) + 1);
+              if (!summary.unknown && countOf(summary) === 0) {
+                if (!existing) return;
+                await comment(`報告対象の検出が 0 件になったので閉じます。実行: ${runLink}`);
+                await github.rest.issues.update({ owner, repo, issue_number: existing.number, state: 'closed' });
+                return;
+              }
+
+              const result = summary.unknown
+                ? [`${summary.unknown}。検出の有無を確認できません。実行のログを確認してください。`, '']
+                : summary.count === undefined
+                  ? [`エラー: **${summary.errors}**`, `警告: **${summary.warnings}**`]
+                  : [`検出: **${summary.count}**`];
               const body = [
-                '<!-- scan-issue-report -->',
+                marker,
                 `## ${name}`,
                 '',
-                `エラー: **${summary.errors.length}**`,
-                `警告: **${summary.warnings.length}**`,
+                ...result,
                 `対象ブランチ: \`${run.head_branch}\``,
                 `コミット: [\`${run.head_sha.slice(0, 7)}\`](${commitUrl})`,
-                `実行: [${run.name} #${run.run_number}](${reportUrl})`,
+                `実行: ${runLink}`,
                 '',
-                ...(summary.detail ? [`${fence}text`, summary.detail, fence] : []),
+                ...formatDetail(summary.detail || []),
               ].join('\n');
               if (existing) {
                 await github.rest.issues.update({ owner, repo, issue_number: existing.number, body });
@@ -201,40 +303,40 @@ jobs:
               }
             };
 
-            try {
-              for (const target of targets[run.name] || []) {
-                const artifact = artifacts.get(target.artifact);
-                if (!artifact) {
-                  if (run.conclusion === 'success') await upsert(target.name, { errors: [], warnings: [], detail: '' });
-                  continue;
-                }
-                const files = readArtifactFiles(artifact, target.files);
-                const summary = summarizeFindings(files);
-                if (summary.errors.length === 0 && summary.warnings.length === 0 && files.length === 0) {
-                  summary.errors.push({});
-                  summary.detail = 'スキャン結果を取得できませんでした。実行ログを確認してください。';
-                }
-                await upsert(target.name, summary);
-              }
+            const registered = [...(targets[scan] || []), ...(codeScanningTargets[scan] || [])];
+            if (registered.length === 0) {
+              core.setFailed(`no target is registered for the workflow "${scan}"`);
+              return;
+            }
+            const run = await latestRun();
+            if (!run) {
+              core.info('the scan was skipped, so there is nothing to report');
+              return;
+            }
+            const commitUrl = `${context.serverUrl}/${owner}/${repo}/commit/${run.head_sha}`;
 
-              for (const target of codeScanningTargets[run.name] || []) {
-                if (!target.category) {
-                  await upsert(target.name, run.conclusion === 'success'
-                    ? { errors: [], warnings: [], detail: '' }
-                    : { errors: [{}], warnings: [], detail: `スキャンは ${run.conclusion} で終了しました。実行ログを確認してください。` });
-                  continue;
+            const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'scan-issue-report-'));
+            const failures = [];
+            try {
+              const artifacts = new Map((await github.paginate(github.rest.actions.listWorkflowRunArtifacts, {
+                owner, repo, run_id: run.id, per_page: 100,
+              })).sort((a, b) => a.id - b.id).map(artifact => [artifact.name, artifact]));
+
+              for (const target of registered) {
+                try {
+                  let summary = { count: 0 };
+                  if (target.artifact) summary = summarizeArtifact(tempDir, target, artifacts.get(target.artifact));
+                  else if (target.category) summary = await summarizeAlerts(target);
+                  // A run that did not succeed may have stopped before it looked at everything.
+                  if (!summary.unknown && countOf(summary) === 0 && run.conclusion !== 'success') {
+                    summary = unknown(`スキャンは ${run.conclusion} で終了しました`);
+                  }
+                  await upsert(target.name, summary);
+                } catch (error) {
+                  failures.push(`${target.name}: ${error.message}`);
                 }
-                const alerts = await github.paginate(github.rest.codeScanning.listAlertsForRepo, {
-                  owner, repo, ref: run.head_branch, state: 'open', per_page: 100,
-                });
-                const matched = alerts.filter(alert => (alert.most_recent_instance?.analysis_key || '').includes(target.category));
-                const errors = matched.filter(alert => alert.rule.severity === 'error');
-                const warnings = matched.filter(alert => alert.rule.severity === 'warning');
-                const detail = [...errors, ...warnings]
-                  .map(alert => `[${alert.rule.id}] ${alert.rule.description || alert.rule.name || '詳細なし'}`)
-                  .join('\n');
-                await upsert(target.name, { errors, warnings, detail });
               }
             } finally {
               fs.rmSync(tempDir, { recursive: true, force: true });
             }
+            if (failures.length > 0) core.setFailed(failures.join('\n'));

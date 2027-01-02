@@ -166,7 +166,7 @@ skills:
     opportunity_predicate: "`openapi/` に operation が追加された"
   - skill: scaffold-infra-db
     usage_class: situational
-    opportunity_predicate: "`database/dml/**` にクエリが追加された"
+    opportunity_predicate: "`internal/domain/<aggregate>/` に Repository interface が追加された"
   - skill: scaffold-integration-test
     usage_class: situational
     opportunity_predicate: "新しい endpoint が追加された"

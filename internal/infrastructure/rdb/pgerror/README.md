@@ -27,7 +27,7 @@ Primary responsibilities:
 
 - Convert PostgreSQL SQLSTATE into `apperror`
 - Determine database connectivity errors
-- Convert `pgx.ErrNoRows` into `NotFound`
+- Convert the "no rows" errors of pgx, `database/sql` and GORM into `NotFound`
 - Standardize error contracts between Infrastructure and Usecase layers
 
 This enables **separating DB implementation-dependent error handling from application code**.
@@ -49,7 +49,7 @@ flowchart TB
 
 This function is recommended to be used as the **single normalization point for errors returned from the Infrastructure layer to the Usecase layer**.
 
-For write queries that return an affected-row count (sqlc `:execrows`), use `NormalizeExecResult` instead — it applies `NormalizeError` to the error and additionally treats **0 affected rows as `apperror.ErrNotFound`**, so `UPDATE` / `DELETE` against a non-existent row fails loudly rather than succeeding silently. Keep this 0-rows judgment here (next to `NormalizeError`), not inlined in each repository, so every write path shares it.
+For a write where 0 affected rows means that the target does not exist, pass its `RowsAffected` to `NormalizeExecResult` instead — it applies `NormalizeError` to the error and additionally treats **0 affected rows as `apperror.ErrNotFound`**, so `UPDATE` / `DELETE` against a non-existent row fails loudly rather than succeeding silently. Keep this 0-rows judgment here (next to `NormalizeError`), not inlined in each repository, so every write path shares it.
 
 ```go
 func NormalizeExecResult(affected int64, err error) error
@@ -74,23 +74,28 @@ The following PostgreSQL SQLSTATE values are converted into application errors.
 |22001|string too long|InvalidArgument|
 |22021|character not in repertoire (e.g. a NUL byte in a `text` parameter)|InvalidArgument|
 |22P02|invalid text representation|InvalidArgument|
-|42501|insufficient privilege|PermissionDenied|
+|42501|insufficient privilege of the role the application connects with|Internal|
 |40001|serialization failure|Unavailable|
 |40P01|deadlock detected|Unavailable|
 |55P03|lock not available (`lock_timeout` expiry)|Unavailable|
 |57014|query canceled|Unavailable|
+|57P01|admin shutdown|Unavailable|
+|57P02|crash shutdown|Unavailable|
+|57P03|cannot connect now (starting up or shutting down)|Unavailable|
+|53300|too many connections|Unavailable|
 
 PostgreSQL errors that do not match these cases are converted into `Internal` errors.
 
 ## Special Handling
 
-### pgx.ErrNoRows
+### No rows
 
-`pgx.ErrNoRows` is not a PostgreSQL SQLSTATE, so it is handled specially.
+`pgx.ErrNoRows`, `sql.ErrNoRows` and `gorm.ErrRecordNotFound` are not PostgreSQL SQLSTATEs, so they are handled specially.
+`IsNoRows` matches the same three.
 
 ```mermaid
 flowchart TB
-    NoRows["pgx.ErrNoRows"] --> NotFound["NotFound"]
+    NoRows["pgx.ErrNoRows / sql.ErrNoRows / gorm.ErrRecordNotFound"] --> NotFound["NotFound"]
 ```
 
 This allows the Repository layer to handle `NotFound` errors simply by:
@@ -98,6 +103,8 @@ This allows the Repository layer to handle `NotFound` errors simply by:
 ```go
 return NormalizeError(err)
 ```
+
+With GORM, only `Take`, `First` and `Last` return this error. `Find` and `Scan` succeed with no rows, so read one row with `Take`.
 
 ## Connection Failure Detection
 
@@ -110,8 +117,10 @@ func IsUnavailable(err error) bool
 The following errors are treated as connectivity failures.
 
 - context.DeadlineExceeded
+- driver.ErrBadConn (`database/sql/driver`: the connection can no longer be used)
 - net.Error (timeout, connection refused, DNS failure, etc.)
-- PostgreSQL SQLSTATE 08XXX (connection exception)
+- io.ErrUnexpectedEOF / pgconn.ErrConnClosed (the connection was closed)
+- PostgreSQL SQLSTATE 08XXX (connection exception), 57P01, 57P02, 57P03 and 53300
 
 Note: context.Canceled (client cancellation / disconnect) is NOT a connectivity failure. It is classified as a client error (`apperror.ErrCanceled`, HTTP 499 Client Closed Request).
 
@@ -136,14 +145,42 @@ func IsLockNotAvailable(err error) bool // 55P03 lock_not_available (lock_timeou
 
 ## Error Wrapping
 
-`NormalizeError` combines the `apperror` sentinel with the original DB error via `xerrors.Join`, preserving the original error in the chain.
+`NormalizeError` combines the `apperror` sentinel with `SafeError(err)` via `xerrors.Join`. The original error stays reachable through `xerrors.Is` / `xerrors.As`, but its text is not shown.
 
 This allows `xerrors.Is` to match both:
 
 - application error classification (e.g. `apperror.ErrConflict`)
-- the original DB error (e.g. the underlying `pgconn.PgError` / `pgx.ErrNoRows`)
+- the original DB error (e.g. the underlying `pgconn.PgError` / `pgx.ErrNoRows` / `gorm.ErrRecordNotFound`)
 
 (`NormalizeExecResult`'s 0-rows case is the exception: it uses `xerrors.Wrap(apperror.ErrNotFound, ...)` since there is no underlying DB error to join.)
+
+## Error Text
+
+The message of a DB error can contain the values passed to the SQL. `SafeError` rebuilds the text from fixed items, in every environment, and leaves classification to the original error.
+
+```go
+func SafeError(err error) error
+```
+
+|Failure|Text|
+|---|---|
+|PostgreSQL error|severity, SQLSTATE, the names of the table / column / type / constraint, and the position in the SQL|
+|Argument encoding|the index of the argument|
+|Column scan|the index of the column|
+|Connection|the connection target and the cause as they are, including what the server answered while connecting|
+|No rows, cancellation, deadline, closed connection, finished transaction, wrong number of arguments, GORM update or delete without a condition, GORM field that does not exist|the fixed text of that error. When a lost connection comes with a cancellation or a deadline, the text is that of the latter|
+|Other network failure|the kind of failure|
+|Anything else|`database driver error` and the type name|
+
+Rules that keep values out of the text:
+
+- Pass a DB error to `NormalizeError` before attaching any `apperror` sentinel to it. `NormalizeError` returns an already classified error as it is, so a raw DB error classified beforehand keeps its own text.
+- A DB function must not put a value into the name fields of an error it raises (`TABLE` / `COLUMN` / `DATATYPE` / `CONSTRAINT`). Those names are shown.
+- Do not run SQL that takes arguments in a connection callback (`AfterConnect` / `ValidateConnect` of `pgconn`). Its failure is reported as a connection failure, whose cause is shown as it is.
+- Do not add `Unwrap`, `Cause` or a formatter to the error `SafeError` returns.
+
+The driver's query tracer passes errors through `SafeError` as well, so spans and query logs follow the same rules. So do the errors that
+the transaction manager logs, and the cause it attaches to an unknown `COMMIT` result.
 
 ## Necessity
 
@@ -167,7 +204,7 @@ Reason:
 
 - Hide DB error semantics from tests
 - Stabilize error handling in CI
-- Improve readability of sqlc / repository tests
+- Improve readability of repository tests
 
 ## Notes
 

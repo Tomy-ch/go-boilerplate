@@ -69,7 +69,6 @@ jobs:
             dl.google.com
             go.dev
             golang.org
-            downloads.sqlc.dev
             nodejs.org
             registry.npmjs.org
             get.pnpm.io
@@ -82,12 +81,15 @@ jobs:
             api.npmjs.org
             api.osv.dev
             npm.jsr.io
+            endevco.github.io
 
       # fetch-depth: 0 so the PR's base and head commits are present locally. The default
       # shallow checkout fetches only the merge commit, so the `git diff` that classifies the
       # cause below cannot resolve either parent.
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_COMMITTER_EMAIL: ci@example.invalid
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -104,6 +106,10 @@ jobs:
           tools: go oapi-codegen go:go.uber.org/mock/mockgen
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
+      # Keep this step before generation. See README.md for how it finds stale files.
+      - name: Remove generated Go
+        run: go run ./scripts/codegen/remove-generated-go
+
       - name: Run Go generators
         run: make gen-go-code-ci
 
@@ -116,105 +122,26 @@ jobs:
           files="$(git diff --cached --name-only)"
           if [ -n "$files" ]; then
             echo "has_diff=true" >> "$GITHUB_OUTPUT"
-            printf "%s\n" "$files" > /tmp/changed_files.txt
           else
             echo "has_diff=false" >> "$GITHUB_OUTPUT"
-            : > /tmp/changed_files.txt
           fi
 
-      # Classify the PR so the report can name the actual cause:
-      #   - source_modified:   `.go` source changed, so a forgotten `make gen-go-code` is likely
-      #   - artifact_modified: the generated output was edited directly, which is a rule violation
-      #   - neither:           generator-side drift is the likely cause
-      - name: Detect source modifications in this PR
-        id: source_mod
-        if: github.event_name == 'pull_request' && steps.gen_diff.outputs.has_diff == 'true'
-        shell: bash
+      # Keep this step non-blocking. The staged file list alone decides the verdict.
+      - name: Build PR comment body
+        id: comment
+        continue-on-error: true
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          LABEL: Go generated output
+          SOURCE_NAME: a Go source (`.go` or the OpenAPI definition)
+          COMMAND: make gen-go-code
+          SOURCE: '\.go$|^openapi/.+\.yaml$'
+          GENERATED: '\.gen\.go$|/mock/.+\.go$|^internal/controller/ctxhelper/.+_ctx(_test)?\.go$'
+          GENERATOR: '^scripts/codegen/genctxkey/.+\.go$|\.tpl$|^go\.(mod|sum)$|^mise(\.tool)?\.toml$|^makefile$|^\.makefiles/.+\.mk$|^\.github/(actions/setup-mise/|workflows/gen-go-artifacts-check\.yaml$)'
         run: |
-          set -euo pipefail
-          base_sha="${BASE_SHA-}"
-          head_sha="${HEAD_SHA-}"
-          # Surface a diff failure rather than degrading to an empty file list, which would
-          # silently misreport every cause below as generator-side drift.
-          if ! changed="$(git diff --name-only "$base_sha" "$head_sha")"; then
-            echo "::warning::failed to diff ${base_sha}..${head_sha}; cause classification skipped"
-            changed=""
-          fi
-          # mockgen writes into a `mock/` directory and its output ends in `.gen.go`, so the two
-          # patterns below cover every generated file. A bare `_mock.go$` must NOT be added: the
-          # only file matching it is the hand-written helper internal/config/config_testing_mock.go.
-          generated='\.gen\.go$|\.sql\.go$|/mock/.+\.go$'
-          # Exclude the generated output itself from the source set
-          if grep -E '\.go$' <<< "$changed" | grep -vE "$generated" > /dev/null; then
-            echo "source_modified=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "source_modified=false" >> "$GITHUB_OUTPUT"
-          fi
-          if grep -qE "$generated" <<< "$changed"; then
-            echo "artifact_modified=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "artifact_modified=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Build PR comment body
-        id: comment
-        if: github.event_name == 'pull_request'
-        shell: bash
-        env:
-          HAS_DIFF: ${{ steps.gen_diff.outputs.has_diff }}
-          SOURCE_MODIFIED: ${{ steps.source_mod.outputs.source_modified }}
-          ARTIFACT_MODIFIED: ${{ steps.source_mod.outputs.artifact_modified }}
-        run: |
-          set -euo pipefail
-          out=/tmp/gen-go-comment.md
-          if [ "${HAS_DIFF-}" != "true" ]; then
-            echo "title=## ✅ No differences in Go generated output were detected" >> "$GITHUB_OUTPUT"
-            echo "No differences in Go generated output were detected." > "$out"
-            exit 0
-          fi
-          # Disable SC2016: `make ...` in the notification message is shown literally (must not expand)
-          # shellcheck disable=SC2016
-          if [ "${SOURCE_MODIFIED-}" = "true" ]; then
-            echo "title=## 🧾 Differences in Go generated output have been detected" >> "$GITHUB_OUTPUT"
-            printf '%s\n' "Run \`make gen-go-code\` (or \`make gen\`) locally and commit the changes." > "$out"
-          elif [ "${ARTIFACT_MODIFIED-}" = "true" ]; then
-            echo "title=## ✋ Go generated output was edited directly" >> "$GITHUB_OUTPUT"
-            printf '%s\n' "This PR changes Go generated output without changing any \`.go\` source. Generated files must not be hand-edited (see \`AGENTS.md\`). Discard the edit, run \`make gen-go-code\` so the output comes from the generator, and commit that instead." > "$out"
-          else
-            echo "title=## ⚠️ Drift in Go generated output detected (.go source unchanged)" >> "$GITHUB_OUTPUT"
-            printf '%s\n' "This PR does not modify any \`.go\` source, so this may be generator-side drift (mockgen / oapi-codegen dependency version differences, stale generated artifacts on the base, etc.). Run \`make gen-go-code\` locally and commit, or update the base via \`auto-generate-docs\` and then rebase / merge." > "$out"
-          fi
-          # fence_for mirrors upsert-pr-comment's fenceFor: this call passes the body through untouched, so it sizes its own fence. See README.md § PR comment fencing.
-          # `-a`: without it a single NUL byte makes grep report a binary match and print nothing,
-          # collapsing the fence back to three backticks.
-          fence_for() {
-            local longest len
-            longest="$({ grep -a -o '`\{1,\}' "$1" || true; } | awk '{ if (length($0) > n) n = length($0) } END { print n + 0 }')"
-            len=$(( longest + 1 ))
-            if [ "$len" -lt 3 ]; then len=3; fi
-            printf '%*s' "$len" '' | tr ' ' '\140'
-          }
-
-          # The list is fenced, never put in an inline span: a path may carry a backtick. See README.md § PR comment fencing.
-          list=/tmp/gen-go-filelist.txt
-          # Trimmed before the fence is sized, so the action's length cap cannot cut an already-fenced
-          # body (README.md § PR comment fencing). A backtick run never spans a `/`, so a path bounds
-          # the fence at 256 and it cannot crowd out the 45000 default.
-          list_limit=40000
-          head -c "$list_limit" /tmp/changed_files.txt > "$list"
-          if [ "$(wc -c < /tmp/changed_files.txt)" -gt "$list_limit" ]; then
-            printf '\n... (file list truncated)\n' >> "$list"
-          fi
-          fence="$(fence_for "$list")"
-          {
-            echo ""
-            echo "${fence}text"
-            cat "$list"
-            echo "${fence}"
-          } >> "$out"
+          go run ./scripts/workflow/gen-diff-report -out /tmp/gen-go-comment.md
+          cat /tmp/gen-go-comment.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Comment generated artifacts result on PR
         if: always() && github.event_name == 'pull_request'

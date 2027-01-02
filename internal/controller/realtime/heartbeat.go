@@ -5,6 +5,7 @@ import (
 
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
+	otelmetrics "go-boilerplate/internal/observability/metrics"
 	"go-boilerplate/internal/usecase/boundary/clock"
 	rt "go-boilerplate/internal/usecase/boundary/realtime"
 	ucrealtime "go-boilerplate/internal/usecase/realtime"
@@ -20,7 +21,7 @@ type Heartbeat struct {
 	sleeper clock.Sleeper
 	logging logging.Logger
 	tracer  observability.LayerTracer
-	metrics *observability.RealtimeMetrics
+	metrics *otelmetrics.RealtimeMetrics
 }
 
 // NewHeartbeat は、id の instance の heartbeat loop を生成します。
@@ -30,7 +31,7 @@ func NewHeartbeat(
 	sleeper clock.Sleeper,
 	log logging.Logger,
 	tf observability.TracerFactory,
-	metrics *observability.RealtimeMetrics,
+	metrics *otelmetrics.RealtimeMetrics,
 ) *Heartbeat {
 	return &Heartbeat{
 		keeper: keeper, id: id, sleeper: sleeper, logging: log, tracer: tf.Controller(), metrics: metrics,

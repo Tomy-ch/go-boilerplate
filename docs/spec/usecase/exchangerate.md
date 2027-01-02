@@ -1,7 +1,7 @@
 # Exchange Rate — Usecase Spec
 
 > exchange-rate は外部の為替レート配信サービスを参照するだけの非永続 API であり、固有の domain
-> エンティティ・テーブルを持たない。そのため lean-a-spec（[ADR-0098 (lean-a-spec-scaffold)]）の「原則 domain + usecase」から
+> エンティティ・テーブルを持たない。そのため lean-a-spec（[ADR-0104 (lean-a-spec-scaffold)]）の「原則 domain + usecase」から
 > domain.md を省略し、本 usecase.md のみで表現する。外部レート取得への意味的 gateway は
 > `internal/usecase/boundary/exchangerate.Gateway`（boundary IF）として Dependencies 節に明示する。
 
@@ -9,7 +9,8 @@
 
 為替レート換算ユースケース（`GET /v1/exchange-rates`）は、基軸通貨 `base` から `quote` への現在レートを
 外部サービス（gateway 経由）で取得し、`original` を換算した `converted` を返す thin orchestrator。
-`displayCurrency` が指定されたときのみ、`base → displayCurrency` のレートを追加取得して
+`displayCurrency` が指定されたときのみ、`base → displayCurrency` のレート（`quote` と同じ通貨なら主レートを
+再利用し、違うときだけ追加取得）を使って
 **参考換算額（`referenceAmount`）**を添える。外部レスポンスの型・エラーは gateway 内で完結しており、
 本 usecase は boundary DTO（`exchangerate.Rate`）のみを扱う（外部型の内層非漏洩）。
 
@@ -33,13 +34,13 @@ address（外部不通でも `200 + 空候補 + IsFallback: true` へ倒す）�
 方針がエンドポイント間でドリフトしない）。
 
 表示通貨の最小単位桁数（`minorUnitDigits`）は **usecase が持つ policy** であり、汎用の decimal 機構
-（`pkg/decimal.ToScaledInt64`）には焼き込まない（[ADR-0038 (two-scale-quantity-model)]）。現状の表示通貨は JPY のみで
+（`pkg/decimal.ToScaledInt64`）には焼き込まない（[ADR-0041 (two-scale-quantity-model)]）。現状の表示通貨は JPY のみで
 `displayMinorUnitDigits = 0`（1 円 = 小数 0 桁）。JPY はあくまで**参考表示**として現れるだけで、決済通貨は
 USD のみである（決済スケールの仕様は [`docs/spec/domain/purchase.md`](../domain/purchase.md)）。多通貨決済は
 スコープ外。
 
 `original` / `converted` / `rate` はいずれもワイヤ上で**十進文字列**として扱う。JSON number は一般的な
-パーサが IEEE754 double として復号するため、そこで精度が落ちる（[ADR-0038 (two-scale-quantity-model)]）。
+パーサが IEEE754 double として復号するため、そこで精度が落ちる（[ADR-0041 (two-scale-quantity-model)]）。
 
 ## Interface
 
@@ -106,7 +107,7 @@ steps:
   - 取得に失敗した場合は degrade せず error を伝播する（状態1。ErrUnavailable -> 503）
   - Converted = Amount × rate.Value を正確な十進で計算する（ここでは丸めない）
   - DisplayCurrency が nil ならここで ConvertResult{Converted} を返す
-  - exchangerate_gateway.GetRate(base, displayCurrency) で表示用レートを取得する
+  - displayCurrency が quote と同じなら主レートを使い、違うときだけ exchangerate_gateway.GetRate(base, displayCurrency) で取得する
   - 取得に失敗した場合は Warn ログを出し Reference: nil で返す（状態2。error は返さない）
   - BuildReferenceAmount で money.ApplyRateHalfUp(amount, rate, displayMinorUnitDigits) を呼び最小単位整数へ丸める
   - int64 を超える場合は Warn ログを出し Reference: nil で返す（状態3）
@@ -125,7 +126,7 @@ errors:
 叩くのは無駄であり、リクエストのレイテンシを外部依存に結びつけてしまう。キャッシュは
 **`boundary.Gateway` を満たす TTL decorator**（`internal/infrastructure/webapi/exchangerate/cache.go`）として
 infra 層に置き、DI で生の gateway を包む。usecase・domain はキャッシュの存在を知らない。汎用の Cache 抽象を
-作らず既存の継ぎ目を decorate するという判断そのものは [ADR-0110 (no-generic-cache-abstraction)]。
+作らず既存の継ぎ目を decorate するという判断そのものは [ADR-0117 (no-generic-cache-abstraction)]。
 
 - **TTL は `rateTTL = 24h` の定数**であり、config 値にはしない。環境ごとに変える理由を述べられないため。
   配信元が日次更新であることが 24h の根拠である。
@@ -134,8 +135,8 @@ infra 層に置き、DI で生の gateway を包む。usecase・domain はキャ
   鮮度を自分で判断できるようにしている。
 - **エラーはキャッシュしない。** 取得に失敗した場合は次のリクエストで再び配信元を叩くので、一過性の障害が
   キャッシュを汚染しない。
-- キャッシュ件数は `maxCacheEntries = 512` で上限を設ける。未認証エンドポイントで `base` / `quote` が
-  自由入力であるため、無制限の map はメモリ枯渇の攻撃面になる。上限到達時は期限切れを掃除し、それでも
+- キャッシュ件数は `maxCacheEntries = 512` で上限を設ける。未認証エンドポイントで `base` / `quote` を
+  呼び出し元が自由に選べる（長さの上限は 3 文字）ため、無制限の map はメモリ枯渇の攻撃面になる。上限到達時は期限切れを掃除し、それでも
   埋まっている場合は保存を諦める（取得したレート自体は呼び出し元へ返す）。
 - キャッシュキーは `base` / `quote` の struct であって文字列連結ではない。区切り文字が値に混入したときに
   別ペアと衝突し得るため。
@@ -148,10 +149,10 @@ infra 層に置き、DI で生の gateway を包む。usecase・domain はキャ
 operation: GetExchangeRates       # GET /v1/exchange-rates（security: [] = 未認証）
 query:
   - name: base
-    type: string
+    type: string                  # maxLength 3
     required: true
   - name: quote
-    type: string
+    type: string                  # maxLength 3
     required: true
   - name: original
     type: string                  # 十進文字列。pattern ^\d{1,20}(\.\d{1,18})?$ / maxLength 40
@@ -176,6 +177,6 @@ responses: [400, 405, 500, 503]
   `referenceAmount`）も同じ関数を再利用する。
 - 決済スケール（USD セント整数）の仕様は [`docs/spec/domain/purchase.md`](../domain/purchase.md)。
 
-[ADR-0038 (two-scale-quantity-model)]: ../../adr/0038-two-scale-quantity-model.md
-[ADR-0098 (lean-a-spec-scaffold)]: ../../adr/0098-lean-a-spec-scaffold.md
-[ADR-0110 (no-generic-cache-abstraction)]: ../../adr/0110-no-generic-cache-abstraction.md
+[ADR-0041 (two-scale-quantity-model)]: ../../adr/0041-two-scale-quantity-model.md
+[ADR-0104 (lean-a-spec-scaffold)]: ../../adr/0104-lean-a-spec-scaffold.md
+[ADR-0117 (no-generic-cache-abstraction)]: ../../adr/0117-no-generic-cache-abstraction.md

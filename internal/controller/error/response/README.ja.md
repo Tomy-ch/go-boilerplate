@@ -58,7 +58,7 @@ HTTPステータスコードはレスポンスヘッダで返し、スタック�
 組み立て、エラーが持つ `details` を付与します。その `details` が実際にクライアントへ届くかは、
 下流の `errorhandler` のエンドポイントごとの opt-in ゲート（fail-closed）が決めます。`requestId` を
 ここで空にして edge で埋めるのと同じ構図です。`errorhandler` README と
-[ADR-0049 (error-details-opt-in-gate)](../../../../docs/adr/0049-error-details-opt-in-gate.md) を参照。
+[ADR-0052 (error-details-opt-in-gate)](../../../../docs/adr/0052-error-details-opt-in-gate.md) を参照。
 
 ## エラーコードとHTTPステータスの対応
 
@@ -96,8 +96,8 @@ HTTP ステータス列は [`internal/apperror/README.ja.md`](../../../apperror/
 |`ACCESS_DENIED`|この操作を行う権限がありません。|
 |`NOT_FOUND`|お探しの情報が見つかりませんでした。|
 |`METHOD_NOT_ALLOWED`|許可されていないリクエスト方法です。|
-|`RESOURCE_CONFLICT`|既に同じ情報が登録されています。|
-|`PAYLOAD_TOO_LARGE`|ファイルサイズが大きすぎます。上限を超えないファイルで再度お試しください。|
+|`RESOURCE_CONFLICT`|現在の状態では、この操作を完了できません。最新の状態を確認してください。|
+|`PAYLOAD_TOO_LARGE`|送信する内容が大きすぎます。サイズを小さくして再度お試しください。|
 |`UNSUPPORTED_MEDIA_TYPE`|サポートされていないファイル形式です。形式をご確認のうえ再度お試しください。|
 |`VALIDATION_FAILED`|入力内容の検証に失敗しました。修正して再度お試しください。|
 |`TOO_MANY_REQUESTS`|リクエストが多すぎます。しばらくしてから再度お試しください。|

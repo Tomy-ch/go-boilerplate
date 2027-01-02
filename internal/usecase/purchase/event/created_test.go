@@ -70,7 +70,11 @@ func TestBuildCreated(t *testing.T) {
 				"bp-code",
 				uuidtestkit.NewTestFromSalt(t, "bp_user"),
 				[]domainpurchase.DetailInput{{ID: uuidtestkit.NewTestFromSalt(t, "bp_d"), ProductID: productA, Quantity: 2}},
-				[]domainpurchase.LockedProduct{domainpurchase.NewLockedProduct(productA, mustPrice(t, "800"), 20)},
+				[]domainpurchase.LockedProduct{domainpurchase.NewLockedProduct(productA, domainpurchase.LockedProductAttributes{
+					Price:     mustPrice(t, "800"),
+					Quantity:  20,
+					Published: true,
+				})},
 			)
 			require.NoError(t, err)
 
@@ -119,7 +123,11 @@ func TestBuildCreated(t *testing.T) {
 				"bpc-code",
 				uuidtestkit.NewTestFromSalt(t, "bpc_user"),
 				[]domainpurchase.DetailInput{{ID: uuidtestkit.NewTestFromSalt(t, "bpc_d"), ProductID: productA, Quantity: 2}},
-				[]domainpurchase.LockedProduct{domainpurchase.NewLockedProduct(productA, mustPrice(t, "800"), 20)},
+				[]domainpurchase.LockedProduct{domainpurchase.NewLockedProduct(productA, domainpurchase.LockedProductAttributes{
+					Price:     mustPrice(t, "800"),
+					Quantity:  20,
+					Published: true,
+				})},
 			)
 			require.NoError(t, err)
 			couponID := uuidtestkit.NewTestFromSalt(t, "bpc_coupon")
@@ -147,7 +155,7 @@ func TestBuildCreated(t *testing.T) {
 			assert.Equal(t, 158900, decoded.TotalAmount)
 			// 購読側が snapshot だけで合計を組み立て直せることを固定する。
 			// 直前のリテラル群から算術的に導けるので単独で赤くなることは無いが、
-			// ADR-0113 が「内訳を運ぶ snapshot は算術を全項非 0 で固定する」を規約に
+			// ADR-0058 が「内訳を運ぶ snapshot は算術を全項非 0 で固定する」を規約に
 			// しているため、規約を満たしている証拠としてここに置く。
 			assert.Equal(t,
 				decoded.TotalAmount,
@@ -164,7 +172,11 @@ func TestBuildCreated(t *testing.T) {
 				"bpn-code",
 				uuidtestkit.NewTestFromSalt(t, "bpn_user"),
 				[]domainpurchase.DetailInput{{ID: uuidtestkit.NewTestFromSalt(t, "bpn_d"), ProductID: productA, Quantity: 1}},
-				[]domainpurchase.LockedProduct{domainpurchase.NewLockedProduct(productA, mustPrice(t, "800"), 20)},
+				[]domainpurchase.LockedProduct{domainpurchase.NewLockedProduct(productA, domainpurchase.LockedProductAttributes{
+					Price:     mustPrice(t, "800"),
+					Quantity:  20,
+					Published: true,
+				})},
 			)
 			require.NoError(t, err)
 
@@ -195,7 +207,11 @@ func TestBuildCreated(t *testing.T) {
 				"bpz-code",
 				uuidtestkit.NewTestFromSalt(t, "bpz_user"),
 				[]domainpurchase.DetailInput{{ID: uuidtestkit.NewTestFromSalt(t, "bpz_d"), ProductID: productA, Quantity: 1}},
-				[]domainpurchase.LockedProduct{domainpurchase.NewLockedProduct(productA, mustPrice(t, "800"), 20)},
+				[]domainpurchase.LockedProduct{domainpurchase.NewLockedProduct(productA, domainpurchase.LockedProductAttributes{
+					Price:     mustPrice(t, "800"),
+					Quantity:  20,
+					Published: true,
+				})},
 			)
 			require.NoError(t, err)
 			require.True(t, entity.OrderedAt().IsZero())

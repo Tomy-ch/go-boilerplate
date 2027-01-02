@@ -2,7 +2,7 @@
 
 > 既存実装（`internal/usecase/user`）を spec 化したベースに、詳細系エンドポイント（GetUsersDetail / Put / Patch / Delete）向けの GetUser / UpdateUser / UpdateUserPartially / DeleteUser を追記したもの。
 > 更新・論理削除は「load → ドメインメソッドで変更 → Update で永続化」に統一。認証は外部の OIDC/JWT に委譲し、ユーザーの認証情報は本ユースケースでは扱わない。
-> 論理削除済みユーザーは detail 系（GET / PUT / PATCH / DELETE）の対象外とし、`FindByID` / `Update` の SQL で `deleted_at IS NULL` をフィルタする。これにより削除済みへの取得・更新・再削除はすべて `NotFound`（404）に統一される（GET で削除済みを返したり、更新でエラー種別がぶれることを防ぐ）。
+> 論理削除済みユーザーは detail 系（GET / PUT / PATCH / DELETE）の対象外とする。対象の取得は GET が `FindByID`、PUT / PATCH / DELETE が `LockByID` で、書き込みは `Update` で行い、どの SQL も `deleted_at IS NULL` でフィルタする。これにより削除済みへの取得・更新・再削除はすべて `NotFound`（404）に統一される（GET で削除済みを返したり、更新でエラー種別がぶれることを防ぐ）。
 
 ## Overview
 
@@ -10,7 +10,7 @@
 
 都道府県は ID 参照のみを保持する設計のため、一覧・作成ともに `prefecture.Repository` から都道府県名を解決して DTO に詰める。作成時はトランザクション境界内で都道府県解決・エンティティ生成・永続化を行い、同じ境界で外部アイデンティティの結び付けとウェルカムクーポンの発行を行う。
 
-認可は 2 通りに分かれる。詳細系（GetUser / UpdateUser / UpdateUserPartially / DeleteUser）は対象ユーザーを所有者とするリソースとして問い合わせるため admin または本人が通る。列挙系（ListUsers / ListUsersWithTotal / ListUsersFeed）は他ユーザーを開示する操作であり、所有者を持たないリソース（`ownerID = nil`）として問い合わせて所有者フォールバックを成立させないことで admin 限定にする。いずれも認可はリポジトリ呼び出しより前に置き、拒否された呼出元がデータへ到達しないようにする。
+認可は 2 通りに分かれる。詳細系（GetUser / UpdateUser / UpdateUserPartially / DeleteUser）は対象ユーザーを所有者とするリソースとして問い合わせるため admin または本人が通る。列挙系（ListUsersWithTotal / ListUsersFeed）は他ユーザーを開示する操作であり、所有者を持たないリソース（`ownerID = nil`）として問い合わせて所有者フォールバックを成立させないことで admin 限定にする。いずれも認可はリポジトリ呼び出しより前に置き、拒否された呼出元がデータへ到達しないようにする。
 
 ## Interface
 
@@ -19,8 +19,6 @@ package: internal/usecase/user
 name: Usecase
 methods:
   # 列挙系（他ユーザーを開示するため admin 限定。認可判定のため認証主体 authn を受け取る）
-  - name: ListUsers
-    signature: ListUsers(ctx context.Context, authn *auth.Authn, active *bool, page *paging.Page) ([]UserView, error)
   - name: ListUsersWithTotal
     signature: ListUsersWithTotal(ctx context.Context, authn *auth.Authn, active *bool, page *paging.Page) (*UserListView, error)
   - name: ListUsersFeed
@@ -57,6 +55,8 @@ methods:
 - name: UserView
   description: ユーザー取得結果の出力 DTO。
   fields:
+    - name: ID
+      type: uuid.UUID
     - name: FirstName
       type: string
     - name: LastName
@@ -101,8 +101,10 @@ methods:
 - name: CreateParamsDTO
   description: ユーザー作成に必要なパラメータ。UpdateProfileParams を埋め込む。
   fields:
-    - name: UserID
-      type: uuid.UUID
+    - name: Issuer
+      type: string                # 認証したトークンの発行者
+    - name: Subject
+      type: string                # 認証したトークンの主体。内部ユーザー ID は受け取らず、usecase が採番する
     - name: UpdateProfileParams
       type: UpdateProfileParams   # embedded
 # 詳細系エンドポイント向け（追記分）
@@ -139,8 +141,12 @@ methods:
   fields:
     - name: Purged
       type: int64   # 物理削除したユーザー件数。dryRun では削除対象となった件数
+    - name: Skipped
+      type: int64   # 削除しなかったユーザー件数。複数の理由に当てはまるユーザーも 1 件と数える
     - name: SkippedWithPurchases
       type: int64   # 購入を保持しているため削除しなかったユーザー件数
+    - name: SkippedWithInquiries
+      type: int64   # 問い合わせの履歴があるため削除しなかったユーザー件数
 ```
 
 ## Dependencies
@@ -151,18 +157,20 @@ methods:
 - clock             # boundary/clock.Clock
 - authorizer        # boundary/authz.Authorizer（詳細系は admin または対象ユーザー本人、列挙系は admin 限定）
 - user_repository   # domain/user.Repository
-- user_lock_repository   # domain/user.LockRepository（退会時の対象行の排他ロック。[ADR-0036 (ordered-pessimistic-row-locks)]）
+- user_lock_repository   # domain/user.LockRepository（更新と退会での対象行の排他ロック。[ADR-0039 (ordered-pessimistic-row-locks)]）
 - prefecture_repository  # domain/prefecture.Repository
-- purchase_repository    # domain/purchase.Repository（退会時の進行中購入の確認）
+- purchase_repository    # domain/purchase.Repository（退会時の進行中購入の確認、物理削除で残すかの判定）
+- inquiry_repository     # domain/inquiry.Repository（物理削除で残すかの判定）
 - coupon_repository      # domain/coupon.Repository（登録時のウェルカムクーポンの発行）
 - identity_registrar     # boundary/auth.IdentityRegistrar（外部アイデンティティと内部ユーザーの結び付け）
 - domain/service/membership        # EnsureWithdrawable（退会可否の判定）
 - outbox_emit       # usecase/outbox.EmitUsecase（退会イベントの発行）
+- user_purge_command_service # usecase/user/command.CommandService（退会済みユーザーの物理削除）
 ```
 
 ## Workflow
 
-### ListUsers
+### ListUsersWithTotal
 
 ```yaml
 tx_required: false
@@ -172,23 +180,7 @@ steps:
   - 取得した各ユーザーの prefectureID を集約し、pftRepo.FindByIDs で都道府県をまとめて解決（N+1 回避、子 span で計測）
   - prefectureID -> Prefecture のマップを構築
   - 各ユーザーを UserView へ変換し、都道府県名を埋める
-calls:
-  - authorizer.Authorize
-  - user_repository.FindByActive
-  - prefecture_repository.FindByIDs
-errors:
-  - authn が nil の場合は apperror.ErrUnauthenticated（401）。認可判定そのものを行わない
-  - 認可が拒否された場合は authz.ErrForbidden（403）。リポジトリには到達しない
-  - userRepo / pftRepo のエラーを伝播。ユーザーが参照する都道府県を FindByIDs で解決できない場合は参照整合性破れとして ErrInternal(500)
-```
-
-### ListUsersWithTotal
-
-```yaml
-tx_required: false
-steps:
-  - authorizer.Authorize で列挙の認可を確認（ListUsers と同じ admin 限定の判定。authn が nil なら ErrUnauthenticated）
-  - 認可済みの内部処理として一覧と総件数を取得し、UserListView へまとめる（認可はこの入口で 1 度だけ行い、内部処理では繰り返さない）
+  - userRepo.CountByActive で総件数を取得し、UserListView へまとめる
 calls:
   - authorizer.Authorize
   - user_repository.FindByActive
@@ -197,15 +189,22 @@ calls:
 errors:
   - authn が nil の場合は apperror.ErrUnauthenticated（401）。認可判定そのものを行わない
   - 認可が拒否された場合は authz.ErrForbidden（403）。リポジトリには到達しない
+  - page が nil の場合は apperror.ErrInvalidArgument
   - 一覧取得・件数取得のエラーをそのまま伝播
+  - ユーザーが参照する都道府県を FindByIDs で解決できない場合は参照整合性破れとして ErrInternal(500)
 ```
+
+**総件数は目安で、一覧との一致を保証しない。** 一覧と総件数は別々の文で読み、同じ時点に固定しない。
+間に登録・退会・物理削除が確定すると食い違い、`Total` が `Items` の件数を下回ることもある。食い違いを
+補正もエラーもせず、そのまま返す。管理者向けの一覧であり、ページをめくる間にも件数は変わるため、
+1 回の応答の中だけをそろえても得るものが小さい。
 
 ### ListUsersFeed
 
 ```yaml
 tx_required: false
 steps:
-  - authorizer.Authorize で列挙の認可を確認（ListUsers と同じ admin 限定の判定。authn が nil なら ErrUnauthenticated）
+  - authorizer.Authorize で列挙の認可を確認（所有者を持たないリソースとして問い合わせるため所有者フォールバックが成立せず admin のみ許可。authn が nil なら ErrUnauthenticated）
   - cursor を復号し、userRepo.FindFeed で未削除ユーザーを作成日時の降順に limit+1 件取得
   - limit を超えた分を切り落として次ページの有無を判定し、最終要素から次カーソルを構築
   - 各ユーザーを UserView へ変換し、UserFeedView へまとめる
@@ -304,22 +303,22 @@ errors:
 ```yaml
 tx_required: true
 steps:
-  - clock.Now で現在時刻を取得
   - トランザクション内で
-      - user_repository.FindByID で対象を取得（存在しない / 論理削除済みなら NotFound 伝播）
+      - user_lock_repository.LockByID で対象を排他ロックして取得（存在しない / 論理削除済みなら NotFound 伝播）
+      - ロックの取得後に clock.Now で現在時刻を取得
       - prefecture_repository.FindByName で都道府県を名前解決
       - user.UpdateProfile で全プロフィールフィールド + updatedAt を置換
       - user_repository.Update で永続化
   - UserView へ変換して返す
 calls:
-  - clock.Now
   - tx_manager.Do
-  - user_repository.FindByID
+  - user_lock_repository.LockByID
+  - clock.Now
   - prefecture_repository.FindByName
   - user.UpdateProfile
   - user_repository.Update
 errors:
-  - FindByID(NotFound) / FindByName / UpdateProfile / Update を伝播
+  - LockByID(NotFound) / FindByName / UpdateProfile / Update を伝播
 ```
 
 ### UpdateUserPartially
@@ -327,24 +326,29 @@ errors:
 ```yaml
 tx_required: true
 steps:
-  - clock.Now で現在時刻を取得
   - トランザクション内で
-      - user_repository.FindByID で対象を取得（存在しない / 論理削除済みなら NotFound 伝播）
+      - user_lock_repository.LockByID で対象を排他ロックして取得（存在しない / 論理削除済みなら NotFound 伝播）
+      - ロックの取得後に clock.Now で現在時刻を取得
       - PrefectureName が指定されていれば prefecture_repository.FindByName で都道府県解決（入力エラーは伝播）、未指定なら prefecture_repository.FindByID で現在の都道府県を解決（レスポンス名用。未解決は参照整合性破れ）
       - 各フィールドは provided なら新値、nil なら現在値（getter）をマージしてフルセットを構築（未指定/null とも nil=据え置き。フィールドのクリアは PATCH では提供せず PUT を使う）
       - user.UpdateProfile でマージ後のフルセット + updatedAt を置換
       - user_repository.Update で永続化
   - UserView へ変換して返す
 calls:
-  - clock.Now
   - tx_manager.Do
-  - user_repository.FindByID
+  - user_lock_repository.LockByID
+  - clock.Now
   - prefecture_repository.FindByName
   - user.UpdateProfile
   - user_repository.Update
 errors:
-  - user FindByID(NotFound) / FindByName / UpdateProfile / Update を伝播。指定なし時に現在の都道府県(FindByID)が NotFound なら ErrInternal(500)
+  - LockByID(NotFound) / FindByName / UpdateProfile / Update を伝播。指定なし時に現在の都道府県(FindByID)が NotFound なら ErrInternal(500)
 ```
+
+`UpdateUser` / `UpdateUserPartially` / `DeleteUser` は、どれも対象の行を排他ロックしてから読み、時刻もロックの後に
+取る（[ADR-0039 (ordered-pessimistic-row-locks)]）。ロックなしで読むと、`UpdateUserPartially` は並行する更新が確定した値を、
+未指定の項目に古い値で書き戻す。時刻をロックの前に取ると、待っている間に確定した更新より古い時刻になり、
+正しい要求が `updatedAt` / `deletedAt` の検証で拒まれる。同じ項目への並行した更新は、後からロックを取った側の値が残る。
 
 ### DeleteUser
 
@@ -352,18 +356,18 @@ errors:
 tx_required: true
 steps:
   - authorizer.Authorize で退会の認可を確認（対象ユーザーを所有者とするリソース。admin または本人のみ許可。authn が nil なら ErrUnauthenticated）
-  - clock.Now で現在時刻を取得
   - トランザクション内で（論理削除・イベント発行・拒否判定を単一 tx にまとめ、退会だけが成立してイベントが失われることを防ぐ）
       - user_lock_repository.LockByID で対象を排他ロックして取得（存在しない / 論理削除済みなら NotFound 伝播。SQL が deleted_at IS NULL でフィルタするため、削除済みへの再 DELETE は NotFound になる）
+      - ロックの取得後に clock.Now で現在時刻を取得
       - purchase_repository.FindStatusesByUserID で購入のステータスを取得し、membership.EnsureWithdrawable で退会可否を判定する。進行中の購入が残っていれば Conflict で拒否（論理削除もイベントも残さない）
       - user.MarkAsDeleted で deletedAt を設定（ドメイン不変条件として既削除なら ErrAlreadyDeleted を返すが、LockByID フィルタにより通常経路では到達しない防御的チェック）
       - user_repository.Update で永続化（論理削除）
-      - event.BuildWithdrawn で自己完結スナップショットを構築し、outbox_emit.Emit で user.withdrawn.v1 を発行（退会に伴う関連データの後始末は受信側の結果整合に委ねる）
+      - event.BuildWithdrawn で自己完結スナップショットを構築し、outbox_emit.Emit で user.withdrawn.v1 を発行（証跡の保存と、購読の権利の失効のやり直しは、受信側の結果整合に委ねる）
 calls:
   - authorizer.Authorize
-  - clock.Now
   - tx_manager.Do
   - user_lock_repository.LockByID
+  - clock.Now
   - purchase_repository.FindStatusesByUserID
   - membership.EnsureWithdrawable
   - user.MarkAsDeleted
@@ -375,9 +379,9 @@ errors:
   - LockByID(NotFound) / FindStatusesByUserID / MarkAsDeleted(ErrAlreadyDeleted) / Update / Emit を伝播
 ```
 
-ロックの取得順が不変条件である（[ADR-0036 (ordered-pessimistic-row-locks)]）。`LockByID` は進行中購入の判定より**前**に置く。判定より後だと
+ロックの取得順が不変条件である（[ADR-0039 (ordered-pessimistic-row-locks)]）。`LockByID` は進行中購入の判定より**前**に置く。判定より後だと
 「退会が判定を通過 → 購入作成が成立 → 退会が確定」の順序を止められず、退会済みユーザーに進行中の購入が
-ぶら下がる。購入作成側は同じ行を共有ロックで押さえるため、この排他ロックとだけ衝突して直列化される。
+ぶら下がる。購入作成側は同じ行を共有ロックで押さえるため、この排他ロックと衝突して直列化される。
 
 この拒否は、購入作成側の「退会済みユーザーは購入できない」と**対になる 1 つの業務ルール**である。片方だけを
 読んでも全体は分からないため、もう一方は [`docs/spec/usecase/purchase.md`](./purchase.md) の
@@ -386,7 +390,16 @@ errors:
 
 不変条件は入口で閉じているため、**退会側に補償処理は置かない**。`user.withdrawn.v1` の consumer が残った
 進行中購入をキャンセルする設計も考えられるが、閉じた不変条件のもとでは対象が存在しない。既存 consumer
-（`internal/controller/worker/withdrawalarchive`）はアーカイブの責務のみを持ち、キャンセルの責務は負わない。
+（`internal/controller/worker/withdrawalarchive`）は購読の権利の失効とアーカイブの責務を持ち、キャンセルの責務は負わない。
+
+**退会した利用者の購読の権利は、退会の確定の直後と、退会イベントの受信側の両方で失効させる。** 失効させるのは
+[`docs/spec/usecase/inquiry.md`](./inquiry.md) の `RevokeStreamAccess` で、`DeleteUser` は呼ばない。両者を束ねるのは
+`internal/usecase/withdrawal` で、退会 API は `DeleteUser` ではなくこちらを呼ぶ。
+
+- 直後の失効は、`DeleteUser` が成功した後にだけ行う。5 秒と要求の期限の早いほうで打ち切り、要求の取り消しでは止めない。失敗だけでは
+  退会の成否も返すステータスも変えず、対象のユーザー ID と原因をエラーとして記録する。
+- 受信側は、直後の成否を知らないので毎回失効させる。失効と証跡の保存は、片方が失敗してももう片方を試し、どちらかが
+  失敗していれば再配送でやり直す。
 
 ### PurgeDeleted（PurgeUsecase）
 
@@ -398,8 +411,10 @@ steps:
   - 候補が尽きるまでバッチを反復（各バッチをトランザクション内で実行）
       - user_repository.FindDeletedBefore で cutoff より古い候補を ID 昇順の keyset で最大 batchSize 件取得
       - 候補が 0 件ならそのバッチは何もしない
-      - purchase_repository.FindUserIDsWithPurchases で購入を持つ候補を特定し、スキップ件数に計上
-      - dryRun でなければ user_repository.PurgeByIDs で残りを物理削除し、削除件数を加算（dryRun では対象件数のみ加算）
+      - purchase_repository.FindUserIDsWithPurchases で、購入を持つ候補を特定する
+      - inquiry_repository.FindUserIDsWithInquiries で、問い合わせの履歴がある候補を特定する（照会にはどちらも候補の全体を渡す）
+      - どちらかに当てはまる候補を対象から外し、理由別の件数と、重複を除いた合計をスキップ件数に計上
+      - dryRun でなければ user_purge_command_service.PurgeWithdrawnUsers で残りを物理削除し、削除件数を加算（dryRun では対象件数のみ加算）
       - 取得件数が batchSize に満たなければ終了。満ちていれば境界を「取得した候補の末尾 ID」へ進めて次バッチへ
   - 累計の PurgeResult を返す
 calls:
@@ -407,13 +422,44 @@ calls:
   - tx_manager.Do
   - user_repository.FindDeletedBefore
   - purchase_repository.FindUserIDsWithPurchases
-  - user_repository.PurgeByIDs
+  - inquiry_repository.FindUserIDsWithInquiries
+  - user_purge_command_service.PurgeWithdrawnUsers
 errors:
-  - 各 Repository のエラーを伝播。失敗したバッチはロールバックされるが、それ以前にコミットされた
+  - 各 Repository と CommandService のエラーを伝播。失敗したバッチはロールバックされるが、それ以前にコミットされた
     バッチの物理削除は取り消せないため、エラー時もそこまでの累計を PurgeResult に含めて返す
 notes:
-  - 境界は削除可否によらず必ず候補の末尾まで進める。購入保持でスキップされた候補は削除されず残るため、
+  - 境界は削除可否によらず必ず候補の末尾まで進める。購入や問い合わせの履歴でスキップされた候補は削除されず残るため、
     境界を進めないと同じ候補を取り直し続け、先頭バッチが全件スキップ対象のときに無限ループする。
+```
+
+**問い合わせの履歴がある退会者は、当面は物理削除しない。** 問い合わせを開始した人と、メッセージを送った人（運営として
+返信した人を含む）が当たる。購入の履歴がある退会者と同じ扱いで、何も失わず、後から方針を変えられる。その代わり、
+その人の行と個人情報は保持期間を過ぎても残り、同じ外部アカウントやメールアドレスでの再登録もできない。
+
+退会者のカートは、物理削除が決まったユーザーの分だけを、同じトランザクションで明細ごと消す。
+
+照会の後、削除の前に新しい参照が入る競合は塞がない。認証は毎回 `deleted_at` を見て退会者を拒むため、参照が増えるのは、
+退会の前に始まった要求が保持期間を過ぎてもまだ走っているときに限られる。カートを消す文が始まる時点で確定していた
+カートは、同じバッチで消える。ユーザーを消す時点で参照が残っていれば、参照制約でそのバッチがロールバックされ、
+次の実行では履歴のある候補として除外されるか、カートごと消える。
+
+## Command Service
+
+```yaml
+- name: PurgeWithdrawnUsers
+  package: internal/usecase/user/command
+  signature: PurgeWithdrawnUsers(ctx context.Context, ids []uuid.UUID) (int64, error)
+  behavior: |
+    指定した ID のうち退会済みのユーザーを、従属データごと物理削除し、削除したユーザーの件数を返す。
+    渡された ctx のトランザクション内で実行する。ids が空の場合は何も削除せず 0 を返す。
+    従属データには、受け取り記録・発行済みのクーポン・カート（明細ごと）を含む。どれも利用者を参照するため、
+    先に消さないと物理削除そのものが参照制約で止まり、以降のバッチが前進できなくなる。
+    クーポンと受け取り記録は 1 人に何件でもあり、持ち主の条件でしか決まらないため、CommandService が担う
+    （ADR-0037 の branch 3b）。
+  invariants:
+    - 退会していないユーザーは、従属データを含めて削除しない。保持期間の判定は usecase の責務だが、
+      「生きているユーザーを不可逆に消さない」ことは呼び手を問わないので、永続化側の最終防壁として持つ
+    - 受け取り記録はクーポンを参照するため、クーポンより先に消す
 ```
 
 ## GET ロール（me）
@@ -457,4 +503,4 @@ workflow:
 ワイヤには UUID や表示名ではなく安定コードを出す。表示名は変更され得るため、クライアントの分岐を名称一致に
 依存させると表示の都合が権限判定を壊す。ロールの追加は `code` の enum 拡張として現れる。
 
-[ADR-0036 (ordered-pessimistic-row-locks)]: ../../adr/0036-ordered-pessimistic-row-locks.md
+[ADR-0039 (ordered-pessimistic-row-locks)]: ../../adr/0039-ordered-pessimistic-row-locks.md

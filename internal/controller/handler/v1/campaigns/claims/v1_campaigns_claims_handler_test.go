@@ -7,11 +7,10 @@ import (
 	"time"
 
 	"go-boilerplate/internal/apperror"
-	"go-boilerplate/internal/controller/ctxhelper"
 	"go-boilerplate/internal/controller/handler/testkit/testassert"
+	"go-boilerplate/internal/controller/handler/testkit/testauth"
 	"go-boilerplate/internal/controller/handler/v1/campaigns/claims/gen"
 	"go-boilerplate/internal/observability"
-	"go-boilerplate/internal/usecase/boundary/auth"
 	campaignuc "go-boilerplate/internal/usecase/campaign"
 	mock_campaignuc "go-boilerplate/internal/usecase/campaign/mock"
 	"go-boilerplate/internal/usecase/idempotency"
@@ -29,28 +28,13 @@ var (
 	testExpiresAt = time.Date(2026, time.December, 1, 0, 0, 0, 0, time.UTC)
 )
 
-// authnContext は、内部ユーザー ID を解決済みの認証コンテキストを返すテストヘルパーです。
-func authnContext(t *testing.T) context.Context {
-	t.Helper()
-	ctx := ctxhelper.WithAuthn(context.Background())
-	authn, err := auth.New("subject", "issuer", nil, nil)
-	require.NoError(t, err)
-
-	resolved, err := authn.WithUserID(uuidtestkit.NewTestFromSalt(t, "claimer"))
-	require.NoError(t, err)
-	require.True(t, ctxhelper.SetAuthn(ctx, *resolved))
-
-	return ctx
-}
-
 func newServer(t *testing.T) (*server, *mock_campaignuc.MockUsecase) {
 	t.Helper()
 	uc := mock_campaignuc.NewMockUsecase(gomock.NewController(t))
 
 	return &server{
-		tracer: observability.NewMockControllerLayerTracer(t),
-		uc:     uc,
-		idem:   idempotency.Deps{},
+		uc:   uc,
+		idem: idempotency.Deps{},
 	}, uc
 }
 
@@ -86,9 +70,12 @@ func Test_server_PostCampaignsClaims(t *testing.T) {
 				ClaimCoupon(gomock.Any(), gomock.Any(), "welcome-2026").
 				Return(want, nil)
 
-			got, err := s.PostCampaignsClaims(authnContext(t), gen.PostCampaignsClaimsRequestObject{
-				Body: &gen.CampaignClaimsPostRequest{Code: "welcome-2026"},
-			})
+			got, err := s.PostCampaignsClaims(
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "claimer")),
+				gen.PostCampaignsClaimsRequestObject{
+					Body: &gen.CampaignClaimsPostRequest{Code: "welcome-2026"},
+				},
+			)
 
 			require.NoError(t, err)
 			res, ok := got.(gen.PostCampaignsClaims201JSONResponse)
@@ -100,15 +87,17 @@ func Test_server_PostCampaignsClaims(t *testing.T) {
 		t.Run("コードは正規化せずそのままユースケースへ渡す", func(t *testing.T) {
 			t.Parallel()
 
-			// 正規化はドメインの責務であり、ハンドラは要求と応答だけを扱う。
 			s, uc := newServer(t)
 			uc.EXPECT().
 				ClaimCoupon(gomock.Any(), gomock.Any(), "  WELCOME-2026  ").
 				Return(newClaimedView(t), nil)
 
-			_, err := s.PostCampaignsClaims(authnContext(t), gen.PostCampaignsClaimsRequestObject{
-				Body: &gen.CampaignClaimsPostRequest{Code: "  WELCOME-2026  "},
-			})
+			_, err := s.PostCampaignsClaims(
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "claimer")),
+				gen.PostCampaignsClaimsRequestObject{
+					Body: &gen.CampaignClaimsPostRequest{Code: "  WELCOME-2026  "},
+				},
+			)
 
 			require.NoError(t, err)
 		})
@@ -125,9 +114,12 @@ func Test_server_PostCampaignsClaims(t *testing.T) {
 				ClaimCoupon(gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(campaignuc.ClaimedCouponView{}, apperror.ErrValidation)
 
-			_, err := s.PostCampaignsClaims(authnContext(t), gen.PostCampaignsClaimsRequestObject{
-				Body: &gen.CampaignClaimsPostRequest{Code: "NOSUCHCODE-0001"},
-			})
+			_, err := s.PostCampaignsClaims(
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "claimer")),
+				gen.PostCampaignsClaimsRequestObject{
+					Body: &gen.CampaignClaimsPostRequest{Code: "NOSUCHCODE-0001"},
+				},
+			)
 
 			require.ErrorIs(t, err, apperror.ErrValidation)
 		})
@@ -197,29 +189,4 @@ func TestBindHandler(t *testing.T) {
 
 	testassert.AssertEchoRouterPath(t, "/v1/campaigns/claims", e.Router().Routes())
 	testassert.AssertEchoRouterMethods(t, []string{http.MethodPost}, e.Router().Routes())
-}
-
-func Test_toPrimitivePtr(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("nil はそのまま nil を返す", func(t *testing.T) {
-			t.Parallel()
-
-			assert.Nil(t, toPrimitivePtr(nil))
-		})
-
-		t.Run("値を持つ場合は OpenAPI 生成型の UUID へ写す", func(t *testing.T) {
-			t.Parallel()
-
-			id := uuidtestkit.NewTestFromSalt(t, "claims_to_primitive_ptr")
-
-			got := toPrimitivePtr(&id)
-
-			require.NotNil(t, got)
-			assert.Equal(t, id.ToPrimitive(), *got)
-		})
-	})
 }

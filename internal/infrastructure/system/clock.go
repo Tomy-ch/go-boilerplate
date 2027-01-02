@@ -22,7 +22,12 @@ func NewSleeper() clock.Sleeper {
 
 // Now は、現在の時刻を返します。
 func (sc *systemClock) Now() time.Time {
-	return time.Now()
+	return truncateToMicrosecond(time.Now())
+}
+
+// truncateToMicrosecond は、マイクロ秒未満の端数を切り捨てた時刻を返します。
+func truncateToMicrosecond(t time.Time) time.Time {
+	return t.Add(-time.Duration(t.Nanosecond() % int(time.Microsecond)))
 }
 
 // Sleep は、d 経過まで待機します。ctx が先に done になった場合は ctx.Err() を返します。

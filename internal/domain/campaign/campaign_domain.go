@@ -183,40 +183,32 @@ func (c *Campaign) SuspendedAt() *time.Time { return ptr.Copy(c.suspendedAt) }
 // IsSuspended は、キャンペーンが停止済みかどうかを返します。
 func (c *Campaign) IsSuspended() bool { return c.suspendedAt != nil }
 
-// IsDistributing は、渡された時点でキャンペーンが受け取りを認めるかどうかを返します。
+// IsDistributing は、渡された時点でキャンペーン全体として受け取りを認めるかどうかを返します。
+// 1 人あたり上限は見ないため、true でも [Campaign.Claim] が拒む利用者はいます。
 //
-// 開始日時ちょうどは認める側に、終了日時ちょうどは認めない側に含めます（有効期限の判定と同じ向きです）。
+// 開始日時ちょうどは認める側に、終了日時ちょうどは認めない側に含めます。
 // 停止済み、または総枚数上限に達している場合も認めません。
-func (c *Campaign) IsDistributing(now time.Time) bool {
-	return !c.IsSuspended() &&
-		!now.Before(c.startsAt) && now.Before(c.endsAt) &&
-		c.issuedCount < c.totalLimit
-}
+func (c *Campaign) IsDistributing(now time.Time) bool { return c.checkDistributing(now) == nil }
 
 // Claim は、受け取りを 1 件受け付け、発行済み枚数を 1 増やし、受け取りの事実を返します。
 //
-// 停止済みなら ErrSuspended、配布期間の外なら ErrNotDistributing、総枚数上限に達していれば
-// ErrTotalLimitReached、その利用者が 1 人あたり上限に達していれば ErrPerUserLimitReached を返し、
-// いずれも状態を変えません。受け取り枚数が負の場合は ErrInvalidClaimedByUser を返します。
+// その利用者の既受け取り枚数が負なら ErrInvalidClaimedByUser、停止済みなら ErrSuspended、配布期間の外なら
+// ErrNotDistributing、総枚数上限に達していれば ErrTotalLimitReached、その利用者が 1 人あたり上限に
+// 達していれば ErrPerUserLimitReached を、この順に判定して返します。最後に受け取り記録の入力を
+// 検証し、不正ならそのエラーを返します。いずれも状態を変えません。
 //
-// **受け取りの事実（[Claim]）はこのメソッドだけが生みます。** 遷移に成功したときだけ記録を返すため、
+// 受け取りの事実（[Claim]）はこのメソッドだけが生みます。 遷移に成功したときだけ記録を返すため、
 // 記録を得た呼び出し元は必ず遷移を通っています（理由は internal/domain/README.md の
 // Aggregate consistency と docs/spec/domain/campaign.md の Claim を参照）。
 //
 // 呼び出す前にキャンペーン行の排他ロックを取ること。ここが守る上限は「読んで判断して書く」形であり、
-// ロックを条件の評価より後に取ると直列化されません（ADR-0036 (ordered-pessimistic-row-locks) の決定 2）。
+// ロックを条件の評価より後に取ると直列化されません（ADR-0039 (ordered-pessimistic-row-locks) の決定 2）。
 func (c *Campaign) Claim(params ClaimParams) (*Claim, error) {
 	if params.ClaimedByUser < 0 {
 		return nil, xerrors.Wrap(ErrInvalidClaimedByUser, "claimedByUser must not be negative")
 	}
-	if c.IsSuspended() {
-		return nil, ErrSuspended
-	}
-	if params.ClaimedAt.Before(c.startsAt) || !params.ClaimedAt.Before(c.endsAt) {
-		return nil, ErrNotDistributing
-	}
-	if c.issuedCount >= c.totalLimit {
-		return nil, ErrTotalLimitReached
+	if err := c.checkDistributing(params.ClaimedAt); err != nil {
+		return nil, err
 	}
 	if params.ClaimedByUser >= c.perUserLimit {
 		return nil, ErrPerUserLimitReached
@@ -246,6 +238,20 @@ func (c *Campaign) Suspend(now time.Time) error {
 	}
 
 	c.suspendedAt = &now
+
+	return nil
+}
+
+func (c *Campaign) checkDistributing(now time.Time) error {
+	if c.IsSuspended() {
+		return ErrSuspended
+	}
+	if now.Before(c.startsAt) || !now.Before(c.endsAt) {
+		return ErrNotDistributing
+	}
+	if c.issuedCount >= c.totalLimit {
+		return ErrTotalLimitReached
+	}
 
 	return nil
 }

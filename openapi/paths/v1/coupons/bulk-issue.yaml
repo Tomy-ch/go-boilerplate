@@ -17,6 +17,7 @@ post:
     キーの管理だけなので、リトライでは必ず同じキーを送ってください。
     適用範囲に `category` / `product` を指定した場合、その対象が存在しなければ 404 を返します。
     存在しない対象を範囲にしたクーポンは誰にも使えないため、発行してから気づくことを避けます。
+    expiresAt はマイクロ秒未満を切り捨てて扱い、応答も切り捨てた値を返します。
     受給対象の人数が上限を超える場合は 409 を返します。409 はこの一義で、要求の形が原因になることは
     ありません（形の誤りは 400 / 422 です）。
     発行されたクーポンは GET /v1/users/me/coupons に並び、他の発行経路のクーポンと区別されません。
@@ -51,6 +52,8 @@ post:
       $ref: '../../../components/schemas/errors/MethodNotAllowed405.yaml'
     '409':
       $ref: '../../../components/schemas/errors/Conflict409.yaml'
+    '413':
+      $ref: '../../../components/schemas/errors/PayloadTooLarge413.yaml'
     '422':
       $ref: '../../../components/schemas/errors/UnprocessableEntity422.yaml'
     '500':

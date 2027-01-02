@@ -11,6 +11,8 @@ import (
 	"go-boilerplate/internal/infrastructure/instancelease"
 	realtimeinfra "go-boilerplate/internal/infrastructure/realtime"
 	"go-boilerplate/internal/observability"
+	otelhttpclient "go-boilerplate/internal/observability/httpclient"
+	otelmetrics "go-boilerplate/internal/observability/metrics"
 	"go-boilerplate/internal/usecase/boundary/clock"
 	ucrealtime "go-boilerplate/internal/usecase/realtime"
 	"go-boilerplate/pkg/uuid"
@@ -26,7 +28,7 @@ func RealtimeCleanupModule() fx.Option {
 	return fx.Module("realtime-cleanup",
 		fx.Provide(
 			// 計装は MeterProvider だけを要求するので、Realtime の substrate を graph に載せません。
-			observability.NewRealtimeMetrics,
+			otelmetrics.NewRealtimeMetrics,
 			provideOrphanSweeperFactory,
 		),
 		provideJobs(orphancleanup.New),
@@ -36,9 +38,9 @@ func RealtimeCleanupModule() fx.Option {
 // provideOrphanSweeperFactory は、掃除役を実行時に組み立てる関数を返します。設定の検証と資格情報の解決も
 // この関数の中で起きるため、ジョブが実行されない限り Realtime の設定は要求されません。
 func provideOrphanSweeperFactory(
-	cfg *config.RealtimeConfig,
-	epCfg *config.EndpointConfig,
-	outbound *observability.OutboundHTTPClient,
+	cfg config.RealtimeConfig,
+	epCfg config.EndpointConfig,
+	outbound *otelhttpclient.OutboundHTTPClient,
 	clk clock.Clock,
 	tf observability.TracerFactory,
 ) orphancleanup.SweeperFactory {

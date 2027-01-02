@@ -3,16 +3,19 @@ package inquiry
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	domaininquiry "go-boilerplate/internal/domain/inquiry"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
+	"go-boilerplate/internal/infrastructure/rdb/driver"
 	realtimesq "go-boilerplate/internal/infrastructure/rdb/system_cqrs/realtime"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
 	rt "go-boilerplate/internal/usecase/boundary/realtime"
-	"go-boilerplate/pkg/ptr"
+	"go-boilerplate/pkg/uuid"
 )
 
 // TestHistoryCursorContract は、履歴の取得と購読の開始の間に追加された 1 通が失われないことを、
@@ -72,7 +75,7 @@ func TestHistoryCursorContract(t *testing.T) {
 				assert.Greater(t, int64(raced), int64(cursor))
 
 				resumed, err := repo.ListMessages(ctx, i.ID(), domaininquiry.HistoryParams{
-					AfterSequence: ptr.To(int64(cursor)), UpToSequence: int64(raced), Limit: 100,
+					AfterSequence: new(int64(cursor)), UpToSequence: int64(raced), Limit: 100,
 				})
 				require.NoError(t, err)
 				require.Len(t, resumed, 1)
@@ -98,4 +101,122 @@ func TestHistoryCursorContract(t *testing.T) {
 			})
 		})
 	})
+}
+
+func TestListCursorContract(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+	repo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: testDB}
+	sequences := realtimesq.NewSequenceAllocator(testDB, observability.NewNoopTracerFactory(t))
+	txm := testkit.NewTestTransactionRunner(t)
+
+	const feed = rt.StreamID("list-cursor-contract")
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("一覧の後の更新と新規は取得済みの一覧に無く、一覧の位置より後ろ、発券時の位置以下になる", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				clearInquiries(ctx, t, testDB)
+				base := time.Now().UTC().Truncate(time.Microsecond).Add(time.Hour)
+				existing := createInquiry(ctx, t, repo, testDB, 9)
+				updateUpdatedAt(ctx, t, repo, existing, base)
+				_, err := sequences.Allocate(ctx, feed)
+				require.NoError(t, err)
+
+				listed, ok, err := sequences.Current(ctx, feed)
+				require.NoError(t, err)
+				require.True(t, ok)
+				before, err := repo.ListForOperator(ctx, domaininquiry.ListParams{Limit: 100})
+				require.NoError(t, err)
+
+				updateUpdatedAt(ctx, t, repo, existing, base.Add(2*time.Hour))
+				updated, err := sequences.Allocate(ctx, feed)
+				require.NoError(t, err)
+				added := createInquiry(ctx, t, repo, testDB, 10)
+				updateUpdatedAt(ctx, t, repo, added, base.Add(time.Hour))
+				created, err := sequences.Allocate(ctx, feed)
+				require.NoError(t, err)
+
+				ticket, ok, err := sequences.Current(ctx, feed)
+				require.NoError(t, err)
+				require.True(t, ok)
+				after, err := repo.ListForOperator(ctx, domaininquiry.ListParams{Limit: 100})
+				require.NoError(t, err)
+
+				require.Equal(t, []uuid.UUID{existing.ID()}, inquiryIDs(before))
+				assert.True(t, base.Equal(before[0].UpdatedAt()))
+				require.Equal(t, []uuid.UUID{existing.ID(), added.ID()}, inquiryIDs(after))
+				assert.True(t, base.Add(2*time.Hour).Equal(after[0].UpdatedAt()))
+				assert.Greater(t, updated, listed)
+				assert.Greater(t, created, updated)
+				assert.Equal(t, created, ticket)
+			})
+		})
+
+		t.Run("ページの間に先頭へ移った行は同じ境界の次ページから外れ、更新の位置は最初のページの位置より後ろになる", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				clearInquiries(ctx, t, testDB)
+				base := time.Now().UTC().Truncate(time.Microsecond).Add(time.Hour)
+				top := createInquiry(ctx, t, repo, testDB, 9)
+				updateUpdatedAt(ctx, t, repo, top, base.Add(2*time.Hour))
+				moved := createInquiry(ctx, t, repo, testDB, 10)
+				updateUpdatedAt(ctx, t, repo, moved, base.Add(time.Hour))
+				rest := createInquiry(ctx, t, repo, testDB, 11)
+				updateUpdatedAt(ctx, t, repo, rest, base)
+				_, err := sequences.Allocate(ctx, feed)
+				require.NoError(t, err)
+
+				firstCursor, _, err := sequences.Current(ctx, feed)
+				require.NoError(t, err)
+				firstPage, err := repo.ListForOperator(ctx, domaininquiry.ListParams{Limit: 1})
+				require.NoError(t, err)
+				require.Equal(t, []uuid.UUID{top.ID()}, inquiryIDs(firstPage))
+				next := domaininquiry.ListParams{
+					Cursor: &domaininquiry.Cursor{UpdatedAt: firstPage[0].UpdatedAt(), ID: firstPage[0].ID()},
+					Limit:  100,
+				}
+				unmoved, err := repo.ListForOperator(ctx, next)
+				require.NoError(t, err)
+				require.Equal(t, []uuid.UUID{moved.ID(), rest.ID()}, inquiryIDs(unmoved))
+
+				updateUpdatedAt(ctx, t, repo, moved, base.Add(3*time.Hour))
+				raced, err := sequences.Allocate(ctx, feed)
+				require.NoError(t, err)
+
+				secondCursor, _, err := sequences.Current(ctx, feed)
+				require.NoError(t, err)
+				secondPage, err := repo.ListForOperator(ctx, next)
+				require.NoError(t, err)
+				reread, err := repo.ListForOperator(ctx, domaininquiry.ListParams{Limit: 1})
+				require.NoError(t, err)
+
+				assert.Equal(t, []uuid.UUID{rest.ID()}, inquiryIDs(secondPage))
+				assert.Equal(t, []uuid.UUID{moved.ID()}, inquiryIDs(reread))
+				assert.Greater(t, raced, firstCursor)
+				assert.Equal(t, raced, secondCursor)
+			})
+		})
+	})
+}
+
+func clearInquiries(ctx context.Context, t *testing.T, testDB driver.DatabaseDriver) {
+	t.Helper()
+	q := query.Use(driver.Gorm(ctx, testDB))
+	// 条件の無い削除は DAO が断るので、必ず成り立つ条件を付ける。
+	_, err := q.Inquiry.WithContext(driver.WithQueryName(ctx, "inquiry.test_clear")).Where(q.Inquiry.ID.IsNotNull()).Delete()
+	require.NoError(t, err)
+}
+
+func inquiryIDs(inquiries []*domaininquiry.Inquiry) []uuid.UUID {
+	ids := make([]uuid.UUID, 0, len(inquiries))
+	for _, i := range inquiries {
+		ids = append(ids, i.ID())
+	}
+	return ids
 }

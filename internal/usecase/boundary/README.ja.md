@@ -51,7 +51,7 @@ Domain Repository は「Aggregate をどう保存するか」を抽象化する�
 |`realtime`|`SequenceAllocator`, `EventLogStore`, `StreamTicketStore`, `InstanceLeaseStore`, `SecretGenerator`, `RevocationNotifier`|Realtime Delivery の seam。feature 中立な封筒 `DeliveryEvent` と、replay store / ticket store / instance lease / ticket 生値 / 失効通知の各境界（詳細は package README）|`internal/infrastructure/{eventlog,streamticket,instancelease}/dynamodb/`、`internal/infrastructure/realtimesecret/`、SNS fan-out の publisher（Phase 7）|
 |`token`|`Generator`|推測できない不透明なトークン文字列を生成する|`internal/infrastructure/token/`<!-- sample-api:line -->|
 |`tx`|`Manager`|トランザクション境界の管理|`internal/infrastructure/rdb/driver/`|
-|`worker`|`Consumer`, `Handler`, `FailureHandler`, `Worker`, `State`|broker 非依存の worker seam（pull-ack）|`internal/infrastructure/queue/sqs/`|
+|`worker`|`Consumer`, `Handler`, `FailureHandler`, `Worker`, `State`|broker 非依存の worker seam（pull-ack）|`internal/infrastructure/queue/`|
 
 ## 各パッケージの詳細
 
@@ -113,7 +113,7 @@ type Sleeper interface {
 }
 ```
 
-Domain / Usecase が `time.Now()` に直接依存しないための抽象。テスト時にモック差し替え可能。`Sleeper` は待機について同じ役割を果たし、実時間 sleep なしで backoff とリトライを検証できます。
+Domain / Usecase が `time.Now()` に直接依存しないための抽象。テスト時にモック差し替え可能。`Now()` はマイクロ秒未満の端数を持たないので、マイクロ秒精度の DB の列に保存しても、イベントに載せた同じ時刻との差は生じません。テスト用の時計は、渡された時刻を切り捨てずにそのまま返します。`Sleeper` は待機について同じ役割を果たし、実時間 sleep なしで backoff とリトライを検証できます。
 
 <!-- sample-api:begin -->
 ### exchangerate
@@ -154,7 +154,7 @@ Domain / Usecase が `time.Now()` に直接依存しないための抽象。テ�
 
 |型 / 関数|説明|
 |---|---|
-|`Storage`|`Put(ctx, PutObject) (Path, error)` でオブジェクトをキー配下へ保存する。`List(ctx, ListQuery) (ListResult, error)` で条件に一致するオブジェクトを 1 ページ分列挙する。`Delete(ctx, keys []string) error` でまとめて削除する（空スライスは何もせず、存在しないキーもエラーにならず、同じキーで再実行しても結果は変わらない）。失敗時は `apperror` sentinel（例 `ErrUnavailable`）を返す|
+|`Storage`|`Put(ctx, PutObject) (Path, error)` でオブジェクトをキー配下へ保存する。`List(ctx, ListQuery) (ListResult, error)` で条件に一致するオブジェクトを 1 ページ分列挙する。オブジェクトの更新時刻が分からないときと、続きがあるか、どこから続くかについてのストアの答えが欠けているか食い違うときは失敗する。どちらも示さない答えは、最後のページとみなす。`Delete(ctx, keys []string) error` でまとめて削除する（空スライスは何もせず、存在しないキーもエラーにならず、同じキーで再実行しても結果は変わらない）。失敗時は `apperror` sentinel（例 `ErrUnavailable`）を返す|
 |`PutObject`|入力 DTO（`Key` / `Body` / `ContentType` / `CacheControl`）。`Key` は呼び出し側が採番し（例 `<接頭辞>/{uuid}.png`）、`CacheControl` も呼び出し側が決める。キャッシュ可否はキーの採番方針から導かれるため（空なら未設定）|
 |`ListQuery`|入力 DTO（`Prefix` / `Cursor` / `Limit`）。`Prefix` が空なら全件が対象。`Cursor` は直前の `ListResult.NextCursor` をそのまま渡す adapter 依存の不透明な境界で、`Limit` が 0 以下ならページサイズは adapter の既定値に委ねられる|
 |`ListResult`|1 ページ分のオブジェクトと `NextCursor`。`NextCursor` が非空なら続きがあり、次の `ListQuery.Cursor` に渡す|

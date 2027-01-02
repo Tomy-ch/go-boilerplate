@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"go-boilerplate/scripts/lib/reporoot"
+	"go-boilerplate/scripts/setup/lib/appmetadata"
 	"go-boilerplate/scripts/setup/lib/cliargs"
 	"go-boilerplate/scripts/setup/lib/markerbaseline"
 	"go-boilerplate/scripts/setup/lib/markers"
@@ -57,6 +58,8 @@ func newTree(t *testing.T) string {
 	write(t, root, ".github/CODEOWNERS", got.codeowners)
 	write(t, root, "README.md", got.readme)
 	write(t, root, "openapi/openapi.yaml", got.openapi)
+	write(t, root, "env/.env", "DB_HOST=db\nAPP_NAME=example-app\n")
+	write(t, root, ".github/copilot-instructions.md", "# Example Copilot Instructions\n\n# 次の見出し\n")
 	write(t, root, ".makefiles/setup/tools.mk", enclosed(localizationMarker, "A = 1\n")+"B = 2\n")
 	write(t, root, workflows[0], "name: Setup\n")
 	write(t, root, "scripts/setup/lib/files/files.go", "package files\n")
@@ -74,6 +77,7 @@ func environment(name string) string {
 
 	return map[string]string{
 		"MODULE": want.module, "REPOSITORY": want.repository, "COPYRIGHT_HOLDER": want.holder,
+		"APP_NAME": want.metadata.AppName, "OPENAPI_TITLE": want.metadata.OpenAPITitle, "COPILOT_TITLE": want.metadata.CopilotTitle,
 		"COPYRIGHT_YEAR": want.year, "CODE_OWNERS": want.owners,
 	}[name]
 }
@@ -165,10 +169,12 @@ func Test_expectedIdentity(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("1 つでも空なら拒む", func(t *testing.T) {
+		t.Run("1 つでも空なら、足りない変数だけを挙げて拒む", func(t *testing.T) {
 			t.Parallel()
 
-			for _, missing := range []string{"MODULE", "REPOSITORY", "COPYRIGHT_HOLDER", "COPYRIGHT_YEAR", "CODE_OWNERS"} {
+			for _, missing := range []string{
+				"MODULE", "REPOSITORY", "APP_NAME", "OPENAPI_TITLE", "COPILOT_TITLE", "COPYRIGHT_HOLDER", "COPYRIGHT_YEAR", "CODE_OWNERS",
+			} {
 				_, err := expectedIdentity(func(name string) string {
 					if name == missing {
 						return ""
@@ -177,6 +183,7 @@ func Test_expectedIdentity(t *testing.T) {
 					return environment(name)
 				})
 				require.ErrorIs(t, err, errNoEnv, missing)
+				assert.True(t, strings.HasPrefix(err.Error(), missing+": "), err.Error())
 			}
 		})
 	})
@@ -218,6 +225,98 @@ func Test_verify(t *testing.T) {
 			require.ErrorContains(t, err, "internal/a.go")
 			assert.DirExists(t, filepath.Join(root, "scripts/setup/replace-module"))
 		})
+
+		t.Run("アプリ名かタイトルのどれか 1 つでも違えば、その場所を挙げて、道具と宣言を残す", func(t *testing.T) {
+			t.Parallel()
+
+			for rel, content := range map[string]string{
+				"env/.env":                        "APP_NAME=Example API\n",
+				"env/.env.ci":                     "DB_HOST=db\n",
+				"openapi/openapi.yaml":            "info:\n  title: example-app\n  title: Example API\n# example-org/example-api\n",
+				".github/copilot-instructions.md": "# Example API\n\n# Example Copilot Instructions\n",
+			} {
+				root := newTree(t)
+				write(t, root, rel, content)
+
+				_, want := localized()
+
+				_, err := verify(root, want, false)
+				require.ErrorIs(t, err, errIncomplete, rel)
+				assert.Equal(t, 1, strings.Count(err.Error(), "\n  - "), err.Error())
+				assert.Contains(t, err.Error(), "\n  - "+rel+" ")
+				assert.DirExists(t, filepath.Join(root, "scripts/setup/replace-app-metadata"))
+				assert.Contains(t, read(t, root, ".makefiles/setup/tools.mk"), "A = 1")
+			}
+		})
+
+		t.Run("OpenAPI のタイトルの行が無ければ、その欄を挙げて、道具を残す", func(t *testing.T) {
+			t.Parallel()
+
+			root := newTree(t)
+			write(t, root, "openapi/openapi.yaml", "# example-org/example-api\n")
+
+			_, want := localized()
+
+			_, err := verify(root, want, false)
+			require.ErrorIs(t, err, errIncomplete)
+			require.ErrorContains(t, err, "\n  - openapi/openapi.yaml に ")
+			assert.DirExists(t, filepath.Join(root, "scripts/setup/replace-app-metadata"))
+		})
+
+		t.Run("Copilot の指示書の見出しが無ければ、その欄を挙げて、道具を残す", func(t *testing.T) {
+			t.Parallel()
+
+			root := newTree(t)
+			write(t, root, ".github/copilot-instructions.md", "本文\n")
+
+			_, want := localized()
+
+			_, err := verify(root, want, false)
+			require.ErrorIs(t, err, errIncomplete)
+			require.ErrorContains(t, err, "\n  - .github/copilot-instructions.md に ")
+			assert.DirExists(t, filepath.Join(root, "scripts/setup/replace-app-metadata"))
+		})
+
+		t.Run("2 つのタイトルが入れ替わっていれば、両方の欄を挙げて、道具を残す", func(t *testing.T) {
+			t.Parallel()
+
+			root := newTree(t)
+			_, want := localized()
+			want.metadata.OpenAPITitle, want.metadata.CopilotTitle = want.metadata.CopilotTitle, want.metadata.OpenAPITitle
+
+			_, err := verify(root, want, false)
+			require.ErrorIs(t, err, errIncomplete)
+			require.ErrorContains(t, err, "openapi/openapi.yaml の info.title が違います")
+			require.ErrorContains(t, err, ".github/copilot-instructions.md の 先頭の見出し が違います")
+			assert.DirExists(t, filepath.Join(root, "scripts/setup/replace-app-metadata"))
+		})
+
+		t.Run("アプリ名を書くファイルが 1 つも無ければ、道具を残す", func(t *testing.T) {
+			t.Parallel()
+
+			root := newTree(t)
+			require.NoError(t, os.Remove(filepath.Join(root, "env/.env")))
+
+			_, want := localized()
+
+			_, err := verify(root, want, false)
+			require.ErrorIs(t, err, errIncomplete)
+			require.ErrorContains(t, err, "APP_NAME を書くファイルが 1 つもありません")
+			assert.DirExists(t, filepath.Join(root, "scripts/setup/replace-app-metadata"))
+		})
+
+		t.Run("アプリ名を書くファイルを列挙できなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			root := newTree(t)
+			require.NoError(t, os.RemoveAll(filepath.Join(root, "env")))
+
+			_, want := localized()
+
+			_, err := verify(root, want, false)
+			require.ErrorIs(t, err, fs.ErrNotExist)
+			assert.DirExists(t, filepath.Join(root, "scripts/setup/replace-module"))
+		})
 	})
 }
 
@@ -236,6 +335,7 @@ func Test_readTree(t *testing.T) {
 
 			want, _ := localized()
 			want.leftovers = []string{"scripts/setup/lib/a.go"}
+			want.metadata = nil
 
 			got, err := readTree(root)
 			require.NoError(t, err)
@@ -278,6 +378,54 @@ func Test_readTree(t *testing.T) {
 			_, err := readTree(root)
 			require.ErrorIs(t, err, fs.ErrPermission)
 			require.ErrorContains(t, err, "internal/a.go")
+		})
+	})
+}
+
+func Test_readMetadata(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("欄ごとに、最初に当たる行を読む", func(t *testing.T) {
+			t.Parallel()
+
+			got, want := localized()
+
+			lines, err := readMetadata(newTree(t), want.metadata)
+			require.NoError(t, err)
+			assert.Equal(t, got.metadata, lines)
+		})
+
+		t.Run("ファイルか行が無ければ、見つからなかったとする", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			write(t, root, "env/.env", "")
+
+			lines, err := readMetadata(root, appmetadata.Values{})
+			require.NoError(t, err)
+			require.Len(t, lines, 3)
+
+			for _, line := range lines {
+				assert.False(t, line.found, line.field.File)
+			}
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("読めないファイルがあれば失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			root := newTree(t)
+			require.NoError(t, os.Remove(filepath.Join(root, "openapi/openapi.yaml")))
+			require.NoError(t, os.Mkdir(filepath.Join(root, "openapi/openapi.yaml"), 0o750))
+
+			_, err := readMetadata(root, appmetadata.Values{})
+			require.ErrorContains(t, err, "openapi/openapi.yaml"+unreadable)
 		})
 	})
 }
@@ -439,6 +587,78 @@ func Test_checkRetirable(t *testing.T) {
 
 			_, err := checkRetirable(root)
 			require.ErrorIs(t, err, fs.ErrPermission)
+		})
+	})
+}
+
+func Test_checkGate(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("切り替えの行に印があれば通し、何も書かない", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			gate := enclosed(localizationMarker, "READ_RESULTS: \"false\"\n") + "run: gate\n"
+			write(t, root, gateFile, gate)
+
+			require.NoError(t, checkGate(root))
+			assert.Equal(t, gate, read(t, root, gateFile))
+		})
+
+		t.Run("このリポジトリの ci-gate を通し、印を外しても検査を待つ step が残る", func(t *testing.T) {
+			t.Parallel()
+
+			root := repository(t)
+			require.NoError(t, checkGate(root))
+
+			gate, err := markers.Strip(read(t, root, gateFile), localizationMarker)
+			require.NoError(t, err)
+			assert.Contains(t, gate.Content, "        run: go run ./scripts/workflow/pr-checks check\n")
+			assert.Contains(t, gate.Content, "        run: go run ./scripts/workflow/pr-checks gate\n")
+			assert.NotContains(t, gate.Content, "        if:")
+		})
+
+		t.Run("ci-gate が無ければ通す", func(t *testing.T) {
+			t.Parallel()
+
+			require.NoError(t, checkGate(t.TempDir()))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("印だけが消えて切り替えの行が残っていれば失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			write(t, root, gateFile, "READ_RESULTS: \"false\"\nrun: gate\n")
+
+			require.ErrorIs(t, checkGate(root), errGateSwitch)
+
+			_, err := checkRetirable(root)
+			require.ErrorIs(t, err, errGateSwitch)
+		})
+
+		t.Run("印の対応が崩れていれば失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			write(t, root, gateFile, "# "+localizationMarker+":begin\nrun: gate\n")
+
+			require.Error(t, checkGate(root))
+		})
+
+		t.Run("ファイルとして読めなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			require.NoError(t, os.MkdirAll(filepath.Join(root, filepath.FromSlash(gateFile)), 0o750))
+
+			require.ErrorContains(t, checkGate(root), gateFile)
 		})
 	})
 }

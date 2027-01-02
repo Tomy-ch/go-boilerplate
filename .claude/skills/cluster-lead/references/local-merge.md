@@ -5,6 +5,7 @@ What `.claude/skills/cluster-lead/references/merge-queue.md` leaves to this repo
 
 **Between §2.2 and §2.3 of that file, ask the owner for the batch**: the rule *Merge* is in force. Act only on messages from windows
 in the ledger's assignments, and raise anything else with the owner.
+While this repository itself is being developed, read *While this repository itself is developed* in `local.md` first: it replaces the batch question. <!-- boilerplate-only:line -->
 
 ## 1. More checks before a PR enters the queue
 
@@ -18,8 +19,10 @@ in the ledger's assignments, and raise anything else with the owner.
 | Issue links | An issue reported as 完了 is absent from `closingIssuesReferences`, and the link is not reported as pending |
 | Body | It does not describe this head: a condition already met, or a check still called pending |
 
-**Right before each merge, read `ci-gate` again for that head**, and merge only when its latest run succeeded. UNSTABLE is not
-enough: GitHub may not require `ci-gate`, and an edit of the title or the body starts it again without moving the head.
+**Right before each merge, run `make ci-verdict PR=<PR>`** from a checkout of the release line, because the command runs the code of
+the checkout. Merge only when it passes and the head it prints is the head you checked above, with that head in
+`--match-head-commit`. If the head differs, go back to the checks above. A green `ci-gate` or a CLEAN state is not enough: the gate may have passed without reading the other checks. The command
+does not look at review threads, reviews, or findings outside GitHub Actions, so the checks above still apply.
 
 Ask the batch question in the form `.claude/skills/cluster-lead/references/decisions-and-owner.md` §1 sets for that moment: `AskUserQuestion` when the owner has just written or nothing else can move, otherwise one question at the end of the reply. While the owner is away, open no dialog. Give each PR in merge order with its number, title, short head SHA, one line on what it changes, and the issues that the merge or the lead will close. The yes covers closing only the issues it was shown. Name
 what the owner should look at: files outside the default scope, a `代理の判断`, a check that did not run, an automated PR. When
@@ -106,7 +109,8 @@ opens a draft PR or pushes. Let it go ahead, and stop what exceeds the limit at 
   allows more PRs than the limit.
 - Stop and resume only PRs in the ledger's assignments. Leave the runs of the release line, automated PRs and other people's PRs alone,
   and count them only as load.
-- **A stopped PR cannot be merged by mistake**: `ci-gate` is stopped with the other checks, so it never turns green. Resuming runs only the
-  stopped checks again, and `ci-gate` after them, also when it had ended in failure because of the stop. The checks that had already succeeded keep their result.
+- **A stopped PR can still show a green `ci-gate`**, because the gate may have finished before the stop. `make ci-verdict` rejects it
+  while a check it counts is cancelled. Resuming runs only the
+  stopped checks again, and `ci-gate` after them if it was stopped too, also when it had ended in failure because of the stop. The checks that had already succeeded keep their result.
 - A push to a stopped PR starts all its checks again. Stop it again unless a place is free.
 - Tell the worker in one line when you stop or resume its PR. Without it, the worker reads the cancelled checks as failures.

@@ -4,6 +4,7 @@
 //	gate:        PR で走るべき検査がすべて成功するまで待つ（ci-gate.yaml 用）。
 //	line-start:  いまのブランチの先端で、入力で絞らない検査を手動で起こす。
 //	line-status: 同じ先端での結果を表に出し、成功していない検査があれば非ゼロ終了する。
+//	verdict:     手元から、1 つの PR の検査を待たずに 1 回だけ判定し、通れば head の SHA を標準出力に書く。
 //	check:       apply と同じ判定を書き換えなしで行い、ドリフトがあれば非ゼロ終了する（CI / hook 用）。
 //
 // 外部 module を取得できないときも動くよう、標準ライブラリだけで書いています。pkg/xerrors は外部 module に
@@ -26,11 +27,11 @@ const (
 	declarationFile = ".github/settings/checks.json"
 	workflowDir     = ".github/workflows"
 	gateFile        = "ci-gate.yaml"
-	filePerm        = 0o644
+	filePerm        = 0o600
 )
 
 const (
-	errUsage             checkError = "usage: pr-checks <apply|check|gate|line-start|line-status>"
+	errUsage             checkError = "usage: pr-checks <apply|check|gate|line-start|line-status|verdict <PR の番号>>"
 	errNoWorkflow        checkError = "workflow が 1 本も見つかりません"
 	errDrift             checkError = "起動条件が宣言からずれています"
 	errNotDeclared       checkError = "宣言の無い検査があります"
@@ -50,7 +51,7 @@ const (
 	errJobUnread         checkError = "中を確かめられない workflow を呼び出しています"
 	errJobTolerant       checkError = "失敗しても成功になる job があります"
 	errSkipUnused        checkError = "要らない skippableJobs があります"
-	errConcurrency       checkError = "古い run を取り消す concurrency がありません"
+	errConcurrency       checkError = "古い run を取り消す concurrency がありません（group に ${{ github.ref }} を入れ、cancel-in-progress を true にしてください）"
 	errGit               checkError = "git の読み取りに失敗しました"
 	errAPI               checkError = "GitHub API の応答が不正です"
 	errRunList           checkError = "workflow run の一覧がそろいません"
@@ -69,6 +70,12 @@ const (
 	errNoLineCheck       checkError = "起こす対象の検査が 1 本もありません"
 	errNotStarted        checkError = "途中で止めたので、まだ起こしていない検査があります（少し待って make line-checks-start をやり直してください）"
 	errLineNotReady      checkError = "この先端で成功していない検査があります"
+	errPullNumber        checkError = "PR=<番号> を指定してください"
+	errNotOpen           checkError = "開いている pull request ではありません"
+	errPullRequest       checkError = "pull request の値が欠けています"
+	errHistory           checkError = "pull request の履歴を読めません"
+	errBaseGone          checkError = "base のブランチが origin にありません"
+	errMergeTree         checkError = "merge した後の木を作れません（base と競合しているか、git が 2.38 より古い）"
 )
 
 type checkError string
@@ -113,6 +120,10 @@ func main() {
 }
 
 func run(args []string, wd func() (string, error)) error {
+	ctx, wall := context.Background(), clock{now: time.Now, sleep: time.Sleep}
+	if command, number, ok := strings.Cut(strings.Join(args, " "), " "); ok && command == verdictCommand {
+		return runVerdict(ctx, number, os.Stdout, runGit, ghToken, wall, defaultAPIURL)
+	}
 	if len(args) != 1 {
 		return errUsage
 	}
@@ -120,7 +131,6 @@ func run(args []string, wd func() (string, error)) error {
 	if err != nil {
 		return err
 	}
-	ctx, wall := context.Background(), clock{now: time.Now, sleep: time.Sleep}
 	switch args[0] {
 	case "apply":
 		return applyOrCheck(root, false)

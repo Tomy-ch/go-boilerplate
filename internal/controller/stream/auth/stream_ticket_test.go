@@ -8,10 +8,13 @@ import (
 
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/getkin/kin-openapi/openapi3filter"
+	"github.com/labstack/echo/v5"
+	oapimw "github.com/oapi-codegen/echo-v5-middleware"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
+	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/controller/ctxhelper"
 	"go-boilerplate/internal/controller/httpstack/oapi/validator"
 	rt "go-boilerplate/internal/usecase/boundary/realtime"
@@ -106,8 +109,8 @@ func Test_streamTicket_Authenticate(t *testing.T) {
 			in := newInput(t, "/v1/streams/stream-1?ticket=raw-ticket&after=1", apiKeyScheme, true)
 			require.NoError(t, New(v).Authenticate(context.Background(), in))
 
-			got, ok := ctxhelper.GetStreamGrant(in.RequestValidationInput.Request.Context())
-			assert.True(t, ok)
+			got, err := ctxhelper.RequireStreamGrant(in.RequestValidationInput.Request.Context())
+			require.NoError(t, err)
 			assert.Equal(t, want, got)
 		})
 
@@ -159,8 +162,49 @@ func Test_streamTicket_Authenticate(t *testing.T) {
 			err := New(v).Authenticate(context.Background(), in)
 
 			require.ErrorIs(t, err, ucrealtime.ErrTicketInvalid)
-			_, ok := ctxhelper.GetStreamGrant(in.RequestValidationInput.Request.Context())
-			assert.False(t, ok)
+			_, err = ctxhelper.RequireStreamGrant(in.RequestValidationInput.Request.Context())
+			require.ErrorIs(t, err, ctxhelper.ErrStreamGrantMissing)
+		})
+
+		authenticateWithEcho := func(t *testing.T, cause error) *httptest.ResponseRecorder {
+			t.Helper()
+
+			v := mock_realtime.NewMockTicketVerifier(gomock.NewController(t))
+			v.EXPECT().Verify(gomock.Any(), "raw", rt.StreamID("stream-1")).Return(rt.StreamGrant{}, cause)
+			in := newInput(t, "/v1/streams/stream-1?ticket=raw", apiKeyScheme, true)
+			rec := httptest.NewRecorder()
+			c := echo.New().NewContext(in.RequestValidationInput.Request, rec)
+			//nolint:staticcheck // validator が echo.Context を渡すときの key をそのまま使う。
+			ctx := context.WithValue(context.Background(), oapimw.EchoContextKey, c)
+
+			require.ErrorIs(t, New(v).Authenticate(ctx, in), cause)
+
+			return rec
+		}
+
+		t.Run("ticketを確かめられなければRetry-Afterを添える", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "5", authenticateWithEcho(t, apperror.ErrUnavailable).Header().Get("Retry-After"))
+		})
+
+		t.Run("無効なticketにはRetry-Afterを添えない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Empty(t, authenticateWithEcho(t, ucrealtime.ErrTicketInvalid).Header().Get("Retry-After"))
+		})
+
+		t.Run("echo.Contextが無くても、ticketを確かめられないエラーをそのまま返す", func(t *testing.T) {
+			t.Parallel()
+			v := mock_realtime.NewMockTicketVerifier(gomock.NewController(t))
+			v.EXPECT().Verify(gomock.Any(), "raw", rt.StreamID("stream-1")).
+				Return(rt.StreamGrant{}, apperror.ErrUnavailable)
+
+			err := New(v).Authenticate(
+				context.Background(), newInput(t, "/v1/streams/stream-1?ticket=raw", apiKeyScheme, true),
+			)
+
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
 		})
 
 		t.Run("schemeにパラメータ名が無ければ検証せずErrSchemeDeclarationMissing", func(t *testing.T) {

@@ -16,10 +16,10 @@ Responsibility split (who owns what):
 | **state** (`State`) | controller | thread-safe holder of the selected run (name / args / `done` channel) for the lifecycle-hook hand-off | job execution, arg interpretation |
 | **seam** (`Job`/`Runner`/`State`) | usecase/boundary | the contract between the CLI lifecycle and the business jobs | implementations |
 | **Job** (business) | implemented by the integrator (calls usecases) | one-shot processing for a single invocation (**idempotent recommended**) | dispatch, lifecycle, shutdown |
-| **DI / cli / cmd** | di / cli / cmd(main) | per-invocation `fx.App` composition / subcommand / timeout & graceful stop / detached goroutine / shutdown request | business logic |
+| **DI / cli / cmd** | di / cli / cmd(main) | per-invocation `fx.App` composition / subcommand / timeout & graceful stop / detached goroutine | business logic |
 | **OperatingSystemConfig** | config | time zone for structured job logs | job behavior |
 
-Design principle (invariant): **the runner and state depend only on the seam (`job.Job` / `job.Runner` / `job.State`) and never import implementations.** Each invocation builds a **fresh `fx.App`** (no resident process), runs exactly one job, then requests shutdown. Unlike the worker there is **no broker, no circuit breaker, no drain, and no health listener** — a job's failure is simply returned to the CLI as a non-zero exit.
+Design principle (invariant): **the runner and state depend only on the seam (`job.Job` / `job.Runner` / `job.State`) and never import implementations.** Each invocation builds a **fresh `fx.App`** (no resident process), runs exactly one job, then stops the app. Unlike the worker there is **no broker, no circuit breaker, no drain, and no health listener** — a job's failure is simply returned to the CLI as a non-zero exit.
 
 ---
 
@@ -31,21 +31,21 @@ Design principle (invariant): **the runner and state depend only on the seam (`j
 stateDiagram-v2
     [*] --> Idle: RunJobWith(provide) → (StartFunc, StopFunc)
     Idle --> Started: start(ctx, name, args) — state.Set + app.Start(ctx)
-    Started --> Running: RegisterJobHooks OnStart spawns runJobAndShutdown goroutine
+    Started --> Running: RegisterJobHooks OnStart spawns runSelectedJob goroutine
     Running --> Completed: runner.Run(name, args) → Job.Execute returns; result sent to done
-    Running --> TimedOut: timeout>0 and waitCtx done first (DeadlineExceeded / parent Canceled)
+    Running --> Interrupted: waitCtx done first (DeadlineExceeded when timeout>0 / Canceled on SIGINT or SIGTERM)
     Completed --> Stopping: gracefulStop → app.Stop (grace = APP_SHUTDOWN_TIMEOUT)
-    TimedOut --> Stopping: gracefulStop → app.Stop (grace = APP_SHUTDOWN_TIMEOUT)
-    Stopping --> Stopped: sd.Shutdown requested + app.Stop done
-    Stopped --> [*]: runJob returns err (job result / waitCtx.Err())
+    Interrupted --> Stopping: gracefulStop → app.Stop (grace = APP_SHUTDOWN_TIMEOUT)
+    Stopping --> Stopped: app.Stop done
+    Stopped --> [*]: runJob returns err (job result / waitCtx.Err(), joined with a stop error)
 
     note right of Running
-      the job runs on a detached goroutine via context.WithoutCancel(startCtx),
+      the job runs on a detached goroutine whose context derives from context.Background(),
       so OnStart completion does not cancel the job.
-      done==nil (no job selected) → log "No job to run" → shutdown.
+      done==nil (no job selected) → log "No job to run" and return.
     end note
-    note right of TimedOut
-      stop uses a fresh context, not the expired waitCtx, to grant a grace window.
+    note right of Interrupted
+      stop uses a fresh context, not the finished waitCtx, to grant a grace window.
     end note
 ```
 
@@ -109,14 +109,13 @@ flowchart TD
         %% sample-api:begin
         UC["usercount/: sample Job (sample-api)"]
         %% sample-api:end
-        GC["idempotencygc/: sample Job (idempotency GC)"]
+        GC["idempotencygc/: Job (idempotency GC)"]
     end
     subgraph seamL["internal/usecase/boundary/job  = seam"]
         PORT["job.go: Job / Runner / State (port)"]
         MOCK["mock/: generated mocks"]
     end
     subgraph crossL["cross-cutting"]
-        SD["di/shutdowner: Shutdowner (app stop request)"]
         CFG["config: OperatingSystemConfig (TZ)"]
         LOG["logging: JobNameKey/JobArgsKey/JobResultKey/JobErrorKey"]
         OTEL["observability: TracerFactory / LayerTracer"]
@@ -135,7 +134,6 @@ flowchart TD
     UC --> PORT
     %% sample-api:end
     GC --> PORT
-    DIH --> SD
     DIH --> STATE
     RUN --> LOG
     %% sample-api:begin
@@ -146,9 +144,9 @@ flowchart TD
 
     classDef done fill:#e6ffed,stroke:#2da44e;
     %% sample-api:replace-begin
-    class CMD,CLI,DIJ,DIR,DIH,DIM,RUN,STATE,UC,GC,PORT,MOCK,SD,CFG,LOG,OTEL done;
+    class CMD,CLI,DIJ,DIR,DIH,DIM,RUN,STATE,UC,GC,PORT,MOCK,CFG,LOG,OTEL done;
     %% sample-api:replace-with
-    %% = class CMD,CLI,DIJ,DIR,DIH,DIM,RUN,STATE,GC,PORT,MOCK,SD,CFG,LOG,OTEL done;
+    %% = class CMD,CLI,DIJ,DIR,DIH,DIM,RUN,STATE,GC,PORT,MOCK,CFG,LOG,OTEL done;
     %% sample-api:replace-end
 ```
 
@@ -164,19 +162,24 @@ sequenceDiagram
     participant Hook as RegisterJobHooks (goroutine)
     participant Run as Runner (controller)
     participant J as Job (business)
-    Cobra->>CLI: RunJobWith(ctx, name, args, timeout, provide)
+    Cobra->>CLI: RunJobWith(ctx, name, args, timeout, grace, provide)
     CLI->>DI: start(ctx, name, args)
     DI->>DI: state.Set(name, args, done) + app.Start(ctx)
-    DI-->>Hook: OnStart fires → go runJobAndShutdown
+    DI-->>Hook: OnStart fires → go runSelectedJob
     Hook->>Hook: name,args,done := state.Snapshot()
-    Hook->>Run: runner.Run(WithoutCancel(ctx), name, args)
+    Hook->>Run: runner.Run(runCtx, name, args)
     Run->>J: Execute(ctx, args)  // span started, usecase called
-    J-->>Run: nil / error
-    Run-->>Hook: result
-    Hook->>Hook: done <- result, close(done), sd.Shutdown()
-    CLI->>CLI: err := <-done (or waitCtx.Done() on timeout)
-    CLI->>DI: gracefulStop → stop(ctx) = app.Stop (≤ grace)
-    CLI-->>Cobra: return err (exit code)
+    alt the job finishes
+        J-->>Run: nil / error
+        Run-->>Hook: result
+        Hook-->>CLI: done <- result, then close(done)
+        CLI->>DI: gracefulStop → stop(ctx) = app.Stop (≤ grace)
+    else a timeout or a signal ends the wait first
+        CLI->>DI: gracefulStop → stop(ctx) = app.Stop (≤ grace)
+        DI->>Hook: OnStop cancels runCtx and waits for the job (≤ grace)
+        Note over Hook,J: a job that returns still sends its result to done#59; the CLI does not use it
+    end
+    CLI-->>Cobra: return err (the job result or why the wait ended, joined with a stop error)
 ```
 
 ---
@@ -227,11 +230,10 @@ flowchart LR
 | **done channel** | Buffered (`chan error`, cap≥1) channel the hook sends the job result on, then closes. Owned by the hook reader. |
 | **StartFunc / StopFunc** | The start/stop pair returned by `di.RunJob`. `start` does `state.Set` + `app.Start` and returns `done`; `stop` is `app.Stop`. |
 | **RunJobWith** | The `cli/job` facade that makes the provider swappable, then delegates to `runJob` (timeout branch + graceful stop). |
-| **runJobAndShutdown** | The detached goroutine spawned by `RegisterJobHooks` OnStart. Snapshots state, runs the job, sends the result, requests shutdown. |
-| **context.WithoutCancel** | Used so the job's context is not cancelled when the fx OnStart hook returns (the job runs past OnStart). |
-| **timeout (`--timeout`)** | Optional CLI deadline. `>0` → wait for the job or the deadline (whichever first); `≤0` → wait indefinitely. |
-| **gracefulStop / stopTimeout** | On completion or timeout, `app.Stop` is given a fresh context (not the expired one) bounded by the shutdown grace (`APP_SHUTDOWN_TIMEOUT`, default 65s) to finish cleanup. |
-| **Shutdowner** | The fx shutdown requester the hook calls after the job finishes, so the app exits. |
+| **runSelectedJob** | The detached goroutine spawned by `RegisterJobHooks` OnStart. Snapshots state, runs the job, sends the result, closes `done`. |
+| **run context** | Derived from `context.Background()`, so the job outlives the fx OnStart hook. Only OnStop cancels it. |
+| **timeout (`--timeout`)** | Optional CLI deadline. `>0` → wait for the job or the deadline (whichever first); `≤0` → no deadline. SIGINT / SIGTERM ends the wait in both cases, and an interrupted job exits non-zero. |
+| **gracefulStop / stopTimeout** | On completion, timeout, or a signal, `app.Stop` is given a fresh context (not the expired one) bounded by the shutdown grace (`APP_SHUTDOWN_TIMEOUT`, default 65s) to finish cleanup. |
 | **provideJobs / `group:"jobs"`** | The Fx aggregation that collects all job constructors into the slice `NewRunner` consumes. |
 | **ErrUnknownJob / ErrDuplicateJob** | Dispatch-time unknown-name error (lists available jobs) / build-time duplicate-name error. |
 | **idempotencygc** | A bundled job that sweeps expired idempotency keys (`--batch-size=N`). See [idempotency.md](idempotency.md). |

@@ -27,7 +27,7 @@ esac
 pin=''
 mise_rtk=''
 if [ -n "$mise_bin" ]; then
-  pin=$("$mise_bin" config get --file "$root/mise.toml" tools.rtk 2>/dev/null || :)
+  pin=$("$mise_bin" config get --file "$root/mise.toml" tools.github:rtk-ai/rtk.version 2>/dev/null || :)
   mise_rtk=$(cd -- "$root" && "$mise_bin" which rtk 2>/dev/null) || mise_rtk=''
 fi
 printf 'リポジトリ固定版: %s\n' "${pin:-不明}"

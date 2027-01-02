@@ -2,6 +2,7 @@ package driver
 
 import (
 	"context"
+	"io"
 	"testing"
 	"time"
 
@@ -25,17 +26,11 @@ func TestWithQueryName(t *testing.T) {
 			assert.Equal(t, "user.find_by_id", queryNameFromContext(ctx))
 		})
 
-		t.Run("未設定の場合は unknown を返す", func(t *testing.T) {
+		t.Run("重ねて設定した場合は後の query_name を取り出せる", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, queryNameUnknown, queryNameFromContext(context.Background()))
-		})
-
-		t.Run("空文字を設定した場合は unknown を返す", func(t *testing.T) {
-			t.Parallel()
-
-			ctx := WithQueryName(context.Background(), "")
-			assert.Equal(t, queryNameUnknown, queryNameFromContext(ctx))
+			ctx := WithQueryName(WithQueryName(context.Background(), "user.find_by_id"), "user.find_by_email")
+			assert.Equal(t, "user.find_by_email", queryNameFromContext(ctx))
 		})
 	})
 }
@@ -121,6 +116,16 @@ func Test_classifyOperation(t *testing.T) {
 			assert.Equal(t, operationOther, classifyOperation("EXPLAIN ANALYZE SELECT 1"))
 		})
 
+		t.Run("ロックを待つ時間の上限を設定する文はotherにする", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, operationOther, classifyOperation(setLockTimeoutSQL))
+		})
+
+		t.Run("ロックを待つ時間の上限を戻す文はotherにする", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, operationOther, classifyOperation(resetLockTimeoutSQL))
+		})
+
 		t.Run("空文字はotherに丸める", func(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, operationOther, classifyOperation(""))
@@ -174,6 +179,47 @@ func Test_classifyErrorClass(t *testing.T) {
 			assert.Equal(t, errorClassConnection, classifyErrorClass(&pgconn.PgError{Code: "08006"}))
 		})
 
+		t.Run("管理者による停止(57P01)はconnection", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, errorClassConnection, classifyErrorClass(&pgconn.PgError{Code: "57P01"}))
+		})
+
+		t.Run("サーバの異常終了(57P02)はconnection", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, errorClassConnection, classifyErrorClass(&pgconn.PgError{Code: "57P02"}))
+		})
+
+		t.Run("起動中・停止中(57P03)はconnection", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, errorClassConnection, classifyErrorClass(&pgconn.PgError{Code: "57P03"}))
+		})
+
+		t.Run("接続数の上限(53300)はconnection", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, errorClassConnection, classifyErrorClass(&pgconn.PgError{Code: "53300"}))
+		})
+
+		t.Run("サーバが閉じた接続の読み取り(io.ErrUnexpectedEOF)はconnection", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, errorClassConnection, classifyErrorClass(io.ErrUnexpectedEOF))
+		})
+
+		t.Run("閉じた接続の利用(pgconn.ErrConnClosed)はconnection", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, errorClassConnection, classifyErrorClass(pgconn.ErrConnClosed))
+		})
+
+		t.Run("接続ロールの権限不足(42501)はunknown", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, errorClassUnknown, classifyErrorClass(&pgconn.PgError{Code: "42501"}))
+		})
+
+		t.Run("期限切れと重なった切断はtimeout", func(t *testing.T) {
+			t.Parallel()
+			err := xerrors.Join(context.DeadlineExceeded, io.ErrUnexpectedEOF)
+			assert.Equal(t, errorClassTimeout, classifyErrorClass(err))
+		})
+
 		t.Run("serialization_failure(40001)はretryable", func(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, errorClassRetryable, classifyErrorClass(&pgconn.PgError{Code: "40001"}))
@@ -220,17 +266,42 @@ func Test_buildQueryAttrs(t *testing.T) {
 			assert.Empty(t, got.ErrorClass)
 		})
 
+		t.Run("明示名が空文字の場合は、指定なしと同じになる", func(t *testing.T) {
+			t.Parallel()
+
+			ctx := WithQueryName(context.Background(), "")
+			got := buildQueryAttrs(ctx, "SELECT 1", time.Millisecond, nil)
+
+			assert.Equal(t, queryNameUnknown, got.QueryName)
+		})
+
+		t.Run("SQL の先頭のコメントは名前として採らない", func(t *testing.T) {
+			t.Parallel()
+
+			got := buildQueryAttrs(context.Background(), "-- name: GetUser :one\nSELECT 1", time.Millisecond, nil)
+
+			assert.Equal(t, queryNameUnknown, got.QueryName)
+			assert.Equal(t, operationSelect, got.Operation)
+		})
+
+		t.Run("SQL の先頭にコメントが在っても、明示名を使う", func(t *testing.T) {
+			t.Parallel()
+
+			ctx := WithQueryName(context.Background(), "user.find_by_id")
+			got := buildQueryAttrs(ctx, "-- name: GetUser :one\nSELECT 1", time.Millisecond, nil)
+
+			assert.Equal(t, "user.find_by_id", got.QueryName)
+		})
+
 		t.Run("ラベルにSQL本文やbind値を含めない", func(t *testing.T) {
 			t.Parallel()
 
-			ctx := WithQueryName(context.Background(), "user.find_by_email")
 			sql := "SELECT id FROM users WHERE email = $1"
-			got := buildQueryAttrs(ctx, sql, time.Millisecond, nil)
+			got := buildQueryAttrs(context.Background(), sql, time.Millisecond, nil)
 
-			// operation / query_name は固定 enum / 明示名のみで、SQL 本文や bind 値は混入しない。
 			assert.NotContains(t, got.Operation, "users")
 			assert.NotContains(t, got.Operation, "email")
-			assert.NotContains(t, got.QueryName, "SELECT")
+			assert.Equal(t, queryNameUnknown, got.QueryName)
 			assert.Equal(t, operationSelect, got.Operation)
 		})
 	})
@@ -263,17 +334,10 @@ func Test_queryNameFromContext(t *testing.T) {
 			assert.Equal(t, "user.find_by_id", queryNameFromContext(ctx))
 		})
 
-		t.Run("未設定の場合はunknownに丸める", func(t *testing.T) {
+		t.Run("未設定の場合は空文字を返す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, queryNameUnknown, queryNameFromContext(context.Background()))
-		})
-
-		t.Run("空文字が設定されている場合はunknownに丸める", func(t *testing.T) {
-			t.Parallel()
-
-			ctx := WithQueryName(context.Background(), "")
-			assert.Equal(t, queryNameUnknown, queryNameFromContext(ctx))
+			assert.Empty(t, queryNameFromContext(context.Background()))
 		})
 	})
 }

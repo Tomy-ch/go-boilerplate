@@ -2,7 +2,6 @@ package ipextractor
 
 import (
 	"context"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -33,12 +32,10 @@ func TestNew(t *testing.T) {
 	})
 }
 
-func TestNewIPExtractor(t *testing.T) {
+func Test_newIPExtractor(t *testing.T) {
 	t.Parallel()
 
-	cidr := "192.168.0.0/16"
-	_, parsedCIDR, err := net.ParseCIDR(cidr)
-	require.NoError(t, err)
+	const cidr = "198.51.100.0/24"
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
@@ -46,47 +43,73 @@ func TestNewIPExtractor(t *testing.T) {
 		t.Run("本番モードでは信頼プロキシ経由のXFFヘッダからIPを抽出する", func(t *testing.T) {
 			t.Parallel()
 
-			cfg := config.MockConfigForTest(t)
+			cfg := config.MockConfigForTest(t, func(in *config.Loader) {
+				in.App.Mode = config.ProductionMode
+				in.Security.CIDR = cidr
+			})
 			appCfg := config.NewApplicationConfig(cfg)
-			appCfg.SetApplicationMode(t, config.ProductionMode)
-
 			secCfg := config.NewSecurityConfig(cfg)
-			secCfg.SetCIDR(t, parsedCIDR)
 
-			actual := NewIPExtractor(appCfg, secCfg)
+			actual := newIPExtractor(appCfg, secCfg)
 			require.NotNil(t, actual)
 
-			// 接続元(RemoteAddr)を信頼 CIDR(192.168.0.0/16)内に置くと、XFF のクライアント IP が採用される。
 			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
-			req.RemoteAddr = "192.168.1.1:1234"
+			req.RemoteAddr = "198.51.100.7:1234"
 			req.Header.Set(echo.HeaderXForwardedFor, "203.0.113.5")
 			assert.Equal(t, "203.0.113.5", actual(req))
+		})
+
+		t.Run("本番モードで接続元が信頼 CIDR の外ならXFFを使わず接続元IPを採用する", func(t *testing.T) {
+			t.Parallel()
+
+			cfg := config.MockConfigForTest(t, func(in *config.Loader) {
+				in.App.Mode = config.ProductionMode
+				in.Security.CIDR = cidr
+			})
+
+			actual := newIPExtractor(config.NewApplicationConfig(cfg), config.NewSecurityConfig(cfg))
+			require.NotNil(t, actual)
+
+			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
+			req.RemoteAddr = "192.0.2.10:1234"
+			req.Header.Set(echo.HeaderXForwardedFor, "203.0.113.5")
+			assert.Equal(t, "192.0.2.10", actual(req))
 		})
 
 		t.Run("開発モードでは接続元IPを直接抽出しXFFを無視する", func(t *testing.T) {
 			t.Parallel()
 
-			cfg := config.MockConfigForTest(t)
+			cfg := config.MockConfigForTest(t, func(in *config.Loader) {
+				in.App.Mode = config.DevelopmentMode
+				in.Security.CIDR = cidr
+			})
 			appCfg := config.NewApplicationConfig(cfg)
-			appCfg.SetApplicationMode(t, config.DevelopmentMode)
-
 			secCfg := config.NewSecurityConfig(cfg)
-			secCfg.SetCIDR(t, parsedCIDR)
 
-			actual := NewIPExtractor(appCfg, secCfg)
+			actual := newIPExtractor(appCfg, secCfg)
 			require.NotNil(t, actual)
 
-			// direct 抽出は RemoteAddr をそのまま採用し、XFF は無視する。
 			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
-			req.RemoteAddr = "192.168.1.1:1234"
+			req.RemoteAddr = "198.51.100.7:1234"
 			req.Header.Set(echo.HeaderXForwardedFor, "203.0.113.5")
-			assert.Equal(t, "192.168.1.1", actual(req))
+			assert.Equal(t, "198.51.100.7", actual(req))
 		})
 
-		t.Run("モード未設定でも非nilのextractorを返す", func(t *testing.T) {
+		t.Run("モード未設定でも信頼プロキシ経由のXFFヘッダからIPを抽出する", func(t *testing.T) {
 			t.Parallel()
-			extractor := NewIPExtractor(&config.ApplicationConfig{}, &config.SecurityConfig{})
-			assert.NotNil(t, extractor)
+
+			cfg := config.MockConfigForTest(t, func(in *config.Loader) {
+				in.App.Mode = ""
+				in.Security.CIDR = cidr
+			})
+
+			actual := newIPExtractor(config.NewApplicationConfig(cfg), config.NewSecurityConfig(cfg))
+			require.NotNil(t, actual)
+
+			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
+			req.RemoteAddr = "198.51.100.7:1234"
+			req.Header.Set(echo.HeaderXForwardedFor, "203.0.113.5")
+			assert.Equal(t, "203.0.113.5", actual(req))
 		})
 	})
 }

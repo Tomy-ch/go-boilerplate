@@ -38,7 +38,6 @@
 **`make` トリガ**:
 
 - `make gen-api` — `internal/domain/<aggregate>/mock/` 配下に Repository mock 再生成
-- `make go-fix` + `make go-test` — 最終検証
 
 **触らない**:
 
@@ -94,7 +93,7 @@ subagent が観点を返さない場合は最小デフォルトで継続し、us
 spec に**書かれていない**が convention で決まる要素を派生:
 
 - **Errors**: validation のある全フィールドに `ErrInvalid<Field>` を `error.go` に生成。VO には `ErrInvalid<VO>`。group root `errInvalid := xerrors.Wrap(apperror.ErrValidation, "invalid <aggregate>")` で包む
-- **Field identifiers + collect-all validation**: ユーザーが修正できる入力フィールド（クライアントが送信し修正可能なフィールド）ごとに、API リクエストのプロパティ名と一致する `Field<Name> = "<property>"` 定数を `constant.go` に生成し、入力フィールドの検証は失敗を**すべて**収集する形にする — 失敗フィールドごとに `xerrors.Wrap(ErrInvalid<Field>, msg)` と `Field<Name>` を append し、`return apperror.WithDetails(xerrors.Join(errs...), fields...)` — これにより API は不正フィールドを一度にすべて報告できる（`details`）。サーバ内部の不変条件（id・タイムスタンプ・パスワードハッシュ）は first-error return のまま: ユーザーが修正できる入力ではないため。正準の形は README の `Errors` 節、理由は ADR-0048 (error-metadata-code-message-details) にある。理由文はラップしたメッセージ側（ログ専用）に残し、識別子には決して入れない
+- **Field identifiers + collect-all validation**: ユーザーが修正できる入力フィールド（クライアントが送信し修正可能なフィールド）ごとに、API リクエストのプロパティ名と一致する `Field<Name> = "<property>"` 定数を `constant.go` に生成し、入力フィールドの検証は失敗を**すべて**収集する形にする — 失敗フィールドごとに `xerrors.Wrap(ErrInvalid<Field>, msg)` と `Field<Name>` を append し、`return apperror.WithDetails(xerrors.Join(errs...), fields...)` — これにより API は不正フィールドを一度にすべて報告できる（`details`）。サーバ内部の不変条件（id・タイムスタンプ・パスワードハッシュ）は first-error return のまま: ユーザーが修正できる入力ではないため。正準の形は README の `Errors` 節、理由は ADR-0051 (error-metadata-code-message-details) にある。理由文はラップしたメッセージ側（ログ専用）に残し、識別子には決して入れない
 - **Constants**: `min_length` / `max_length` 持つフィールドに `min<Field>Length` / `max<Field>Length`。`min` / `max` 数値フィールドに対応定数
 - **Getters**: 全 unexported field に `func (e *Entity) Field() T { return e.field }` を 1 行で生成。pointer は `return ptr.Copy(e.field)`
 - **ID validation**: `uuid.UUID` 型かつ `id` or `<x>ID` 名のフィールドに constructor で `if id.IsNil() { return nil, xerrors.Wrap(ErrInvalidID, "...") }`
@@ -131,14 +130,15 @@ make gen-api
 
 ## Step 7. 検証
 
-```sh
-make go-fix    # フォーマット
-make go-test   # コンパイル + テスト + カバレッジ
+変更したパッケージを一度ビルドする。整形は /commit、lint・テスト・カバレッジは CI に委ねる。ビルドに失敗したら範囲内で直し、直せなければ編集を保って失敗を報告する。
+
+```bash
+go build ./path/to/pkg/...
 ```
 
-`internal/domain/<aggregate>` のカバレッジ行を確認。domain テストはプロジェクト規約で 100% 必須。低下時は未テストブランチ（多くは invariant or VO factory パス）を特定し、テスト追記。
+生成コードとテストを照合し、不変条件や値オブジェクトの生成など未検証の分岐を補う。domain のカバレッジ目標は100%。
 
-`make go-test` 失敗時:
+許可された範囲で行ったテストが失敗した場合
 
 - 失敗を surface
 - 該当ファイルに TODO コメント書き込み
@@ -149,7 +149,8 @@ make go-test   # コンパイル + テスト + カバレッジ
 1 行サマリ:
 
 ```text
-<Aggregate> domain 層を生成しました。<N> ファイル作成、make go-test OK、coverage 100%。
+<Aggregate> domain 層を生成しました。<N> ファイル作成。
+コンパイルは確認しました。lint・テスト・カバレッジは CI で確認します。
 次は scaffold-infra-db で repository 実装、または scaffold-endpoint で残層を続行できます。
 ```
 
@@ -194,6 +195,6 @@ commit しない。次の scaffold skill を起動しない。
 - [ ] プラン表示 + `ask the user explicitly` 確認
 - [ ] 依存順序（constant → error → entity → repository → VO → tests）で書き込み
 - [ ] `make gen-api` 実行、mock ファイル存在確認
-- [ ] `make go-fix` + `make go-test` 実行、カバレッジ 100% 確認（または失敗時 TODO + FB）
+- [ ] 変更パッケージのビルド結果と、CI に委ねた項目を報告した。
 - [ ] commit / push なし
 - [ ] 最終サマリは日本語

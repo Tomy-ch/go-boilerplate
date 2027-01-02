@@ -69,7 +69,7 @@ type ErrorResponseWithDetails struct {
 }
 
 // InquiryHistoryResponse 問い合わせの履歴 1 ページ。
-// streamCursor はこのページを読んだ時点の stream の現在位置で、messages はこれ以下の位置だけを含む。
+// streamCursor はメッセージを読む前の stream の現在位置で、messages はこれ以下の位置だけを含む。まだ 1 通も無ければ "0"。
 // 購読を始めるときにこの値を開始位置として渡せば、履歴の取得と購読の間の event を取りこぼさない。
 type InquiryHistoryResponse struct {
 	// InquiryId 対象の問い合わせ。まだ問い合わせを持たない利用者では null。
@@ -85,10 +85,12 @@ type InquiryHistoryResponse struct {
 	// Example: 20
 	NextAfterSequence *int64 `json:"nextAfterSequence"`
 
-	// StreamCursor このページを読んだ時点の stream の現在位置。まだ 1 通も無ければ 0。
+	// StreamCursor stream 内の位置（stream-local な単調増加 sequence）。JavaScript の数値精度に依存しないよう 10 進文字列で表します。
+	// business event の SSE `id` と同じ値で、`0` は stream の先頭を意味します。
 	//
-	// Example: 12
-	StreamCursor int64 `json:"streamCursor"`
+	//
+	// Example: 1001
+	StreamCursor StreamCursor `json:"streamCursor"`
 }
 
 // InquiryMessage 問い合わせメッセージ 1 通。作成後に編集も取り消しもされない。
@@ -148,6 +150,12 @@ type InquiryMessageResponse struct {
 	Message InquiryMessage `json:"message"`
 }
 
+// StreamCursor stream 内の位置（stream-local な単調増加 sequence）。JavaScript の数値精度に依存しないよう 10 進文字列で表します。
+// business event の SSE `id` と同じ値で、`0` は stream の先頭を意味します。
+//
+// Example: 1001
+type StreamCursor = string
+
 // AfterSequenceParam Example: 12
 type AfterSequenceParam = int64
 
@@ -168,6 +176,9 @@ type InternalServerError500 = ErrorResponse
 
 // MethodNotAllowed405 エラーレスポンスの共通スキーマ（base）。 details は返さない。details を返すエンドポイントは ErrorResponseWithDetails を参照する。
 type MethodNotAllowed405 = ErrorResponse
+
+// PayloadTooLarge413 エラーレスポンスの共通スキーマ（base）。 details は返さない。details を返すエンドポイントは ErrorResponseWithDetails を参照する。
+type PayloadTooLarge413 = ErrorResponse
 
 // ServiceUnavailable503 エラーレスポンスの共通スキーマ（base）。 details は返さない。details を返すエンドポイントは ErrorResponseWithDetails を参照する。
 type ServiceUnavailable503 = ErrorResponse
@@ -195,8 +206,8 @@ type PostInquiriesMeMessagesParams struct {
 	// このヘッダを宣言する操作は、ハンドラが必ず idempotency.Run 経由で処理する契約（完全性テストで機械検証）。
 	//
 	// キーの一意性は認証主体ごとに判定し、全操作で共通です。再送の扱いは次のとおりです。
-	// - 初回が成功していれば、同じキーと同じ本文の再送には初回の応答をそのまま返します。
-	// - 同じキーを別の操作や別の本文に使うと 422（code は IDEMPOTENCY_KEY_REUSED）です。
+	// - 初回が成功していれば、同じキーと同じ要求の再送には初回の応答をそのまま返します。同じ要求とは、メソッドと実際のパスが同じで、本文と、その操作がこの仕様で宣言するパラメータ（パス・クエリ・ヘッダー）の値がすべて同じ要求です。宣言の無いクエリやヘッダーは比べません。
+	// - 同じキーを別の要求に使うと 422（code は IDEMPOTENCY_KEY_REUSED）です。
 	// - 失敗した応答（4xx / 5xx）はキーを消費しません。本文を直して同じキーで再送すれば、新しく実行されます。
 	// - 初回の処理中に同じキーで再送すると 409（code は IDEMPOTENCY_KEY_IN_PROGRESS）です。時間をおいて再送してください。
 	// - キーは最初の要求を受け付けてから少なくとも 24 時間保持します。保持期間を過ぎて掃除された後の再送は、新しい実行として扱います。
