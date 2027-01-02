@@ -46,6 +46,26 @@ func Test_fetchArtifact(t *testing.T) {
 			t.Parallel()
 			checkIncompatibleSeedFallback(t)
 		})
+		t.Run("移管前の seed しかなければ保存せず欠落を返す", func(t *testing.T) {
+			t.Parallel()
+			item := sampleArtifactRun()
+			destination := filepath.Join(t.TempDir(), "seed")
+			run := func(_ string, args ...string) (string, error) {
+				if args[1] == "list" {
+					if args[5] == item.Workflow {
+						return artifactJSON(t, []artifactRun{item}), nil
+					}
+					return "[]", nil
+				}
+				writeArtifactFixture(t, args[8], item, seedGraphArtifact)
+				return "", nil
+			}
+			var out bytes.Buffer
+			_, err := fetchArtifact(run, "NewOwner/Repo", testArtifactBranch, seedGraphArtifact, destination, nil, &out)
+			require.ErrorIs(t, err, errNoArtifact)
+			assert.NoDirExists(t, destination)
+			assert.Contains(t, out.String(), errSeedOwnerMismatch.Error())
+		})
 		t.Run("最新成功成果物が期限切れなら飛ばしたrunを出力して有効な旧成果物を選ぶ", func(t *testing.T) {
 			t.Parallel()
 			checkExpiredArtifactFallback(t)
