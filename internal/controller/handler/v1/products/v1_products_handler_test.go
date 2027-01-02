@@ -15,7 +15,6 @@ import (
 	mock_product "go-boilerplate/internal/usecase/product/mock"
 	"go-boilerplate/internal/usecase/tools/paging"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/safecast"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 
@@ -30,7 +29,7 @@ const targetPath = "/v1/products"
 func newServer(t *testing.T) (*server, *mock_product.MockUsecase) {
 	t.Helper()
 	mockApp := mock_product.NewMockUsecase(gomock.NewController(t))
-	return &server{tracer: observability.NewMockControllerLayerTracer(t), uc: mockApp}, mockApp
+	return &server{uc: mockApp}, mockApp
 }
 
 func newProductView(t *testing.T, salt string) productuc.ProductView {
@@ -38,15 +37,15 @@ func newProductView(t *testing.T, salt string) productuc.ProductView {
 	return productuc.ProductView{
 		ID:                    uuidtestkit.NewTestFromSalt(t, salt),
 		Name:                  "商品-" + salt,
-		Description:           ptr.To("説明-" + salt),
+		Description:           new("説明-" + salt),
 		Price:                 decimaltestkit.MustParse(t, "19.99"),
 		Quantity:              100,
-		StockWarningThreshold: ptr.To(10),
+		StockWarningThreshold: new(10),
 		StatusID:              uuidtestkit.NewTestFromSalt(t, salt+"_status"),
 		StatusName:            "在庫あり",
 		CategoryID:            uuidtestkit.NewTestFromSalt(t, salt+"_category"),
 		CategoryName:          "電子機器",
-		PublishedAt:           ptr.To(time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)),
+		PublishedAt:           new(time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)),
 		Images: []productuc.ProductImageItemView{
 			{Path: "products/" + salt + ".png", DisplaySort: 1},
 		},
@@ -261,6 +260,7 @@ func Test_server_GetProducts(t *testing.T) {
 			require.NoError(t, err)
 			assert.False(t, captured.Ascending)
 			assert.Nil(t, captured.CategoryID)
+			assert.Nil(t, captured.StatusID)
 		})
 	})
 
@@ -271,8 +271,7 @@ func Test_server_GetProducts(t *testing.T) {
 			t.Parallel()
 			s, mockApp := newServer(t)
 
-			// spec の maximum が先に弾くため通常は到達しないが、spec を迂回した呼び出しでは
-			// 切り捨てずに落ちることがこの経路の契約。
+			// spec の maximum が先に弾くため通常は到達しない。
 			mockApp.EXPECT().ListProducts(gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
 			codes := gen.CategoryCodesParam{math.MaxInt16 + 1}
 
@@ -385,7 +384,7 @@ func Test_toProductResponse(t *testing.T) {
 			dto := newProductView(t, "conv_boundary")
 			dto.Quantity = math.MaxInt32
 			dto.Version = math.MaxInt32
-			dto.StockWarningThreshold = ptr.To(math.MaxInt32)
+			dto.StockWarningThreshold = new(math.MaxInt32)
 
 			actual, err := toProductResponse(dto)
 			require.NoError(t, err)
@@ -411,7 +410,7 @@ func Test_toProductResponse(t *testing.T) {
 		t.Run("在庫警告閾値がint32の範囲を超える場合、オーバーフローとして返す", func(t *testing.T) {
 			t.Parallel()
 			dto := newProductView(t, "conv_over_threshold")
-			dto.StockWarningThreshold = ptr.To(math.MaxInt32 + 1)
+			dto.StockWarningThreshold = new(math.MaxInt32 + 1)
 
 			_, err := toProductResponse(dto)
 			require.ErrorIs(t, err, safecast.ErrOverflow)

@@ -6,7 +6,7 @@
 
 # -----Dockerコンテナ内で実行するコマンド群-----
 gen-go-code:
-	@docker compose run --rm go_tool_runner make gen-go-code-ci
+	@$(call tool_run,go_tool_runner) make gen-go-code-ci
 
 # -----CI用ターゲット-----
 gen-go-code-ci:

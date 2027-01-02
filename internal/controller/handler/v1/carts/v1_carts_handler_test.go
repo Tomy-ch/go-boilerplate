@@ -10,15 +10,14 @@ import (
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/controller/ctxhelper"
 	"go-boilerplate/internal/controller/handler/testkit/testassert"
+	"go-boilerplate/internal/controller/handler/testkit/testauth"
 	"go-boilerplate/internal/controller/handler/v1/carts/gen"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/boundary/auth"
 	cartuc "go-boilerplate/internal/usecase/cart"
 	mock_cartuc "go-boilerplate/internal/usecase/cart/mock"
 	"go-boilerplate/pkg/decimal"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/safecast"
-	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 
 	"github.com/labstack/echo/v5"
@@ -29,19 +28,6 @@ import (
 
 // testSessionToken は、ヘッダで受け取るゲストセッショントークンのサンプル値。
 const testSessionToken = "abcdefghijklmnopqrstuvwxyz0123456789-_ABCDE"
-
-// authnContext は、内部ユーザー ID を解決済みの認証コンテキストを返すテストヘルパーです。
-func authnContext(t *testing.T, userID uuid.UUID) context.Context {
-	t.Helper()
-	ctx := ctxhelper.WithAuthn(context.Background())
-	authn, err := auth.New("subject", "issuer", nil, nil)
-	require.NoError(t, err)
-
-	resolved, err := authn.WithUserID(userID)
-	require.NoError(t, err)
-	require.True(t, ctxhelper.SetAuthn(ctx, *resolved))
-	return ctx
-}
 
 func TestBindHandler(t *testing.T) {
 	t.Parallel()
@@ -68,7 +54,7 @@ func Test_server_GetCartsMe(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_cartuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			userID := uuidtestkit.NewTestFromSalt(t, "hc_user")
 			uc.EXPECT().GetCart(gomock.Any(), gomock.Any()).
@@ -79,7 +65,7 @@ func Test_server_GetCartsMe(t *testing.T) {
 					return cartuc.CartView{Items: []cartuc.CartItemView{}, SubtotalAmount: 1200}, nil
 				})
 
-			resp, err := s.GetCartsMe(authnContext(t, userID), gen.GetCartsMeRequestObject{})
+			resp, err := s.GetCartsMe(testauth.MakeResolvedAuthn(context.Background(), t, "subject", userID), gen.GetCartsMeRequestObject{})
 			require.NoError(t, err)
 
 			r, ok := resp.(gen.GetCartsMe200JSONResponse)
@@ -93,7 +79,7 @@ func Test_server_GetCartsMe(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_cartuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			uc.EXPECT().GetCart(gomock.Any(), gomock.Any()).
 				DoAndReturn(func(_ context.Context, subject cartuc.Subject) (cartuc.CartView, error) {
@@ -104,7 +90,7 @@ func Test_server_GetCartsMe(t *testing.T) {
 				})
 
 			_, err := s.GetCartsMe(context.Background(), gen.GetCartsMeRequestObject{
-				Params: gen.GetCartsMeParams{XCartSession: ptr.To(testSessionToken)},
+				Params: gen.GetCartsMeParams{XCartSession: new(testSessionToken)},
 			})
 			require.NoError(t, err)
 		})
@@ -114,7 +100,7 @@ func Test_server_GetCartsMe(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_cartuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			userID := uuidtestkit.NewTestFromSalt(t, "hc_user_both")
 			uc.EXPECT().GetCart(gomock.Any(), gomock.Any()).
@@ -125,8 +111,8 @@ func Test_server_GetCartsMe(t *testing.T) {
 					return cartuc.CartView{Items: []cartuc.CartItemView{}}, nil
 				})
 
-			_, err := s.GetCartsMe(authnContext(t, userID), gen.GetCartsMeRequestObject{
-				Params: gen.GetCartsMeParams{XCartSession: ptr.To(testSessionToken)},
+			_, err := s.GetCartsMe(testauth.MakeResolvedAuthn(context.Background(), t, "subject", userID), gen.GetCartsMeRequestObject{
+				Params: gen.GetCartsMeParams{XCartSession: new(testSessionToken)},
 			})
 			require.NoError(t, err)
 		})
@@ -136,7 +122,7 @@ func Test_server_GetCartsMe(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_cartuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			uc.EXPECT().GetCart(gomock.Any(), cartuc.Subject{}).
 				Return(cartuc.CartView{Items: []cartuc.CartItemView{}}, nil)
@@ -155,7 +141,7 @@ func Test_server_GetCartsMe(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			uc := mock_cartuc.NewMockUsecase(ctrl)
 			uc.EXPECT().GetCart(gomock.Any(), gomock.Any()).Times(0)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			ctx := ctxhelper.WithAuthn(context.Background())
 			authn, err := auth.New("subject", "issuer", nil, nil)
@@ -172,7 +158,7 @@ func Test_server_GetCartsMe(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_cartuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			uc.EXPECT().GetCart(gomock.Any(), gomock.Any()).Return(cartuc.CartView{}, apperror.ErrInternal)
 
@@ -186,7 +172,7 @@ func Test_server_GetCartsMe(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_cartuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			uc.EXPECT().GetCart(gomock.Any(), gomock.Any()).Return(cartuc.CartView{
 				Items: []cartuc.CartItemView{{Quantity: math.MaxInt32 + 1}},
@@ -210,7 +196,7 @@ func Test_server_DeleteCartsMe(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_cartuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			userID := uuidtestkit.NewTestFromSalt(t, "hc_clear_user")
 			uc.EXPECT().ClearCart(gomock.Any(), gomock.Any()).
@@ -221,7 +207,7 @@ func Test_server_DeleteCartsMe(t *testing.T) {
 					return nil
 				})
 
-			resp, err := s.DeleteCartsMe(authnContext(t, userID), gen.DeleteCartsMeRequestObject{})
+			resp, err := s.DeleteCartsMe(testauth.MakeResolvedAuthn(context.Background(), t, "subject", userID), gen.DeleteCartsMeRequestObject{})
 			require.NoError(t, err)
 
 			assert.IsType(t, gen.DeleteCartsMe204Response{}, resp)
@@ -232,7 +218,7 @@ func Test_server_DeleteCartsMe(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_cartuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			uc.EXPECT().ClearCart(gomock.Any(), gomock.Any()).
 				DoAndReturn(func(_ context.Context, subject cartuc.Subject) error {
@@ -243,7 +229,7 @@ func Test_server_DeleteCartsMe(t *testing.T) {
 				})
 
 			resp, err := s.DeleteCartsMe(context.Background(), gen.DeleteCartsMeRequestObject{
-				Params: gen.DeleteCartsMeParams{XCartSession: ptr.To(testSessionToken)},
+				Params: gen.DeleteCartsMeParams{XCartSession: new(testSessionToken)},
 			})
 			require.NoError(t, err)
 
@@ -260,7 +246,7 @@ func Test_server_DeleteCartsMe(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			uc := mock_cartuc.NewMockUsecase(ctrl)
 			uc.EXPECT().ClearCart(gomock.Any(), gomock.Any()).Times(0)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			ctx := ctxhelper.WithAuthn(context.Background())
 			authn, err := auth.New("subject", "issuer", nil, nil)
@@ -277,7 +263,7 @@ func Test_server_DeleteCartsMe(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_cartuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			uc.EXPECT().ClearCart(gomock.Any(), gomock.Any()).Return(apperror.ErrInternal)
 
@@ -299,7 +285,7 @@ func Test_toSubject(t *testing.T) {
 
 			userID := uuidtestkit.NewTestFromSalt(t, "sub_user")
 
-			actual, err := toSubject(authnContext(t, userID), nil)
+			actual, err := toSubject(testauth.MakeResolvedAuthn(context.Background(), t, "subject", userID), nil)
 			require.NoError(t, err)
 
 			require.NotNil(t, actual.UserID)
@@ -310,7 +296,7 @@ func Test_toSubject(t *testing.T) {
 		t.Run("認証コンテキストが無ければヘッダを主体にする", func(t *testing.T) {
 			t.Parallel()
 
-			actual, err := toSubject(context.Background(), ptr.To(testSessionToken))
+			actual, err := toSubject(context.Background(), new(testSessionToken))
 			require.NoError(t, err)
 
 			assert.Nil(t, actual.UserID)
@@ -358,7 +344,7 @@ func Test_toCartResponse(t *testing.T) {
 			expiresAt := time.Date(2026, time.July, 1, 0, 0, 0, 0, time.UTC)
 
 			actual, err := toCartResponse(cartuc.CartView{
-				SessionToken:   ptr.To(testSessionToken),
+				SessionToken:   new(testSessionToken),
 				Items:          []cartuc.CartItemView{},
 				SubtotalAmount: 3998,
 				ExpiresAt:      &expiresAt,
@@ -416,12 +402,12 @@ func Test_toCartItemResponses(t *testing.T) {
 
 			actual, err := toCartItemResponses([]cartuc.CartItemView{{
 				ProductID:         productID,
-				ProductName:       ptr.To("エルゴノミクスチェア"),
-				ImagePath:         ptr.To("products/first.png"),
+				ProductName:       new("エルゴノミクスチェア"),
+				ImagePath:         new("products/first.png"),
 				Quantity:          2,
 				UnitPrice:         &price,
 				Issues:            []cartuc.ItemIssue{cartuc.ItemIssueInsufficientStock},
-				AvailableQuantity: ptr.To(1),
+				AvailableQuantity: new(1),
 			}})
 			require.NoError(t, err)
 
@@ -483,7 +469,7 @@ func Test_toCartItemResponses(t *testing.T) {
 
 			_, err := toCartItemResponses([]cartuc.CartItemView{{
 				Quantity:          1,
-				AvailableQuantity: ptr.To(math.MaxInt32 + 1),
+				AvailableQuantity: new(math.MaxInt32 + 1),
 			}})
 
 			require.ErrorIs(t, err, safecast.ErrOverflow)
@@ -500,7 +486,7 @@ func Test_toAvailableQuantity(t *testing.T) {
 		t.Run("指定された上限をint32へ変換する", func(t *testing.T) {
 			t.Parallel()
 
-			actual, err := toAvailableQuantity(ptr.To(3))
+			actual, err := toAvailableQuantity(new(3))
 			require.NoError(t, err)
 
 			require.NotNil(t, actual)
@@ -523,7 +509,7 @@ func Test_toAvailableQuantity(t *testing.T) {
 		t.Run("int32へ収まらない場合はエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
-			_, err := toAvailableQuantity(ptr.To(math.MaxInt32 + 1))
+			_, err := toAvailableQuantity(new(math.MaxInt32 + 1))
 
 			require.ErrorIs(t, err, safecast.ErrOverflow)
 		})
@@ -568,6 +554,7 @@ func Test_toCartItemIssues(t *testing.T) {
 			actual := toCartItemIssues([]cartuc.ItemIssue{
 				cartuc.ItemIssueNotFound,
 				cartuc.ItemIssueUnpublished,
+				cartuc.ItemIssueDiscontinued,
 				cartuc.ItemIssueOutOfStock,
 				cartuc.ItemIssueInsufficientStock,
 				cartuc.ItemIssuePriceIncreased,
@@ -578,6 +565,7 @@ func Test_toCartItemIssues(t *testing.T) {
 			assert.Equal(t, []gen.CartItemIssue{
 				gen.NotFound,
 				gen.Unpublished,
+				gen.Discontinued,
 				gen.OutOfStock,
 				gen.InsufficientStock,
 				gen.PriceIncreased,

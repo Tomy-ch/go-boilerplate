@@ -1,18 +1,17 @@
-# Spectral 設定 / OWASP API Security ルールセット。`make lint-oapi-security`（CI: openapi-security.yaml）で
+# Spectral 設定 / OWASP API Security ルールセット。`make oapi-security-lint-ci`（CI: openapi-security.yaml）で
 # openapi/openapi.yaml を検証する。規約・命名・メタデータの検証は redocly.yaml の担当で、ここは重複しない。
 #
-# この設定の方針:
-#   - ルールの無効化は一括では行わない。off にしたものは必ず理由を書き、根拠となる ADR か実装を示す。
-#   - 抑止は可能な限りファイルスコープ（overrides）にし、新しいファイルが同じ問題を持てば再び落ちるようにする。
-#   - 実在の欠落はルールを緩めるのではなく spec 側を直す。
+# 無効化と抑止の方針（合わないルールは全体で off・個別の許容は JSON ポインタに絞る・どちらも根拠を必ず書く）は
+# .github/workflows/README.md の Notes、`.spectral.yaml` の行。
+# ここで加えるのは 1 点: 実在の欠落はルールを緩めるのではなく spec 側を直す。
 
 # ruleset は node の解決規則でこのファイルの位置（リポジトリルート）から探されるため、
 # 依存を持つ scripts/ 配下を明示する。
 extends: ["./scripts/node_modules/@stoplight/spectral-owasp-ruleset/dist/ruleset.js"]
 
 rules:
-  # --- レート制限系: ADR-0102 (vendor-neutral-deploy-skeleton) と衝突するため無効化 ---
-  # ADR-0102 (vendor-neutral-deploy-skeleton) は「レート制限をアプリケーションに実装せず、API Gateway / LB / service mesh へ委譲する」
+  # --- レート制限系: ADR-0115 (no-in-app-rate-limiter) と衝突するため無効化 ---
+  # ADR-0115 (no-in-app-rate-limiter) は「レート制限をアプリケーションに実装せず、API Gateway / LB / service mesh へ委譲する」
   # ことを決定として明記している。これらのルールは 429 レスポンスと RateLimit-* ヘッダを
   # spec に宣言することを要求するが、本アプリはレート制限を一切知らないため、宣言すれば
   # 実装が保証しない契約を spec が約束することになる。
@@ -23,19 +22,21 @@ rules:
   # --- string-restricted: 自由入力フィールドと両立しないため無効化 ---
   # 全ての string に format / pattern / enum のいずれかを要求するルール。しかし氏名・
   # 住所・全文検索キーワードのような人間の自由入力は、文字クラスで制約すること自体が誤りで
-  # （日本語や記号を含む正当な入力を拒否する）、長さの上限は string-limit 側が別途担保する。
+  # （日本語や記号を含む正当な入力を拒否する）。パラメータの長さの上限は internal/architest の
+  # TestOpenAPIParameterBounds が確かめる。
   owasp:api4:2023-string-restricted: off
 
-  # --- 制約系: 既定は無効。下の overrides でパラメータに限って有効化する ---
+  # --- 制約系: 無効。パラメータの分は internal/architest の TestOpenAPIParameterBounds が確かめる ---
   # リクエストボディは Pre middleware の body limit（SERVER_BODY_LIMIT_MB、既定 6MB、
   # OpenAPI 検証よりも前に適用）で上位から縛られている。一方 path / query / header の入力には
   # その天井が無く、spec の制約が唯一の防御になる。したがって強制する場所をパラメータへ寄せる。
+  # overrides でパラメータに限ることはできない（$ref の先のファイルに報告される指摘には当たらない）。
   #
   # ボイラープレートとしての判断でもある。ボディの各フィールドに業務的な上限値を焼き込むと、
   # 利用側の業務要件を先取りして固定してしまう（例: 説明文の最大文字数）。パラメータ側の値は
   # いずれも実装から導出できる（UUID の桁数、base64url の文字集合、paging.maxPage など）。
   #
-  # 利用側でフィールド単位の業務上限を定める場合は、この overrides を外して全体で有効化すること。
+  # 利用側でボディのフィールドにも業務上の上限を定める場合は、ここを error にして全体で有効化すること。
   owasp:api4:2023-string-limit: off
   owasp:api4:2023-integer-limit: off
   owasp:api4:2023-integer-limit-legacy: off
@@ -43,8 +44,8 @@ rules:
 
   # --- integer-format: 防御を足さず生成コードだけ壊すため無効化 ---
   # このルールは整数へ format: int32 / int64 を要求する。しかし本 spec の整数パラメータは
-  # いずれも minimum / maximum を持ち、範囲は JSON Schema の標準検証で既に強制されている
-  # （kin-openapi も minimum / maximum は当然に評価する）ため、format は防御を何も足さない。
+  # maximum か format のどちらかを必ず持ち、範囲は既に限られている（internal/architest の
+  # TestOpenAPIParameterBounds）ため、すべてに format を求めても防御は増えない。
   # 一方 oapi-codegen は format 付き整数パラメータに対して *int ではなく名前付き型を生成するため、
   # 追加するとハンドラのシグネチャが壊れる。得るものが無く壊すものがある変更なので採用しない。
   owasp:api4:2023-integer-format: off
@@ -79,6 +80,16 @@ overrides:
     rules:
       owasp:api8:2023-no-server-http: off
 
+  # SSE の stream ticket は query に載せる。ブラウザの EventSource がリクエストヘッダを設定できないため、
+  # Bearer を使えない（ADR-0078 (query-ticket-stream-authentication)）。TTL 5 分・destination 束縛・
+  # hash 保存・log / trace からの除去を前提にした限定的な採用で、他の scheme へは広げない。
+  # ルール自体は有効なまま「この 1 scheme だけ」を対象外にする。pointer で当てるため、この scheme は
+  # openapi.yaml に inline で宣言している（$ref 先ファイルに報告される finding は overrides で抑止できない）。
+  - files:
+      - "openapi/openapi.yaml#/components/securitySchemes/StreamTicket"
+    rules:
+      owasp:api2:2023-no-api-keys-in-url: off
+
   # servers[3] は development 環境。ルールが許容する語は
   # local|sandbox|alpha|beta|test|testing|stag|staging|prod|production|next|preprod|preproduction
   # で development を含まないが、これは本リポジトリの実際の環境名（deploy ブランチ develop に対応）
@@ -87,13 +98,3 @@ overrides:
       - "openapi/openapi.yaml#/servers/3"
     rules:
       owasp:api9:2023-inventory-environment: off
-
-  # パラメータ（path / query / header）には body limit が効かないため、制約系を厳格に有効化する。
-  - files:
-      - "openapi/components/parameters/**"
-    rules:
-      owasp:api4:2023-string-limit: error
-      owasp:api4:2023-integer-limit: error
-      owasp:api4:2023-integer-limit-legacy: error
-      owasp:api4:2023-integer-format: error
-      owasp:api4:2023-array-limit: error

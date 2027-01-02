@@ -11,6 +11,8 @@ package mock_driver
 
 import (
 	context "context"
+	sql "database/sql"
+	driver "go-boilerplate/internal/infrastructure/rdb/driver"
 	reflect "reflect"
 
 	pgx "github.com/jackc/pgx/v5"
@@ -72,10 +74,25 @@ func (mr *MockDatabaseDriverMockRecorder) Close() *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Close", reflect.TypeOf((*MockDatabaseDriver)(nil).Close))
 }
 
-// Exec mocks base method.
-func (m *MockDatabaseDriver) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+// Conn mocks base method.
+func (m *MockDatabaseDriver) Conn(ctx context.Context) (*sql.Conn, error) {
 	m.ctrl.T.Helper()
-	varargs := []any{ctx, sql}
+	ret := m.ctrl.Call(m, "Conn", ctx)
+	ret0, _ := ret[0].(*sql.Conn)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// Conn indicates an expected call of Conn.
+func (mr *MockDatabaseDriverMockRecorder) Conn(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Conn", reflect.TypeOf((*MockDatabaseDriver)(nil).Conn), ctx)
+}
+
+// Exec mocks base method.
+func (m *MockDatabaseDriver) Exec(ctx context.Context, arg1 string, args ...any) (pgconn.CommandTag, error) {
+	m.ctrl.T.Helper()
+	varargs := []any{ctx, arg1}
 	for _, a := range args {
 		varargs = append(varargs, a)
 	}
@@ -86,10 +103,24 @@ func (m *MockDatabaseDriver) Exec(ctx context.Context, sql string, args ...any) 
 }
 
 // Exec indicates an expected call of Exec.
-func (mr *MockDatabaseDriverMockRecorder) Exec(ctx, sql any, args ...any) *gomock.Call {
+func (mr *MockDatabaseDriverMockRecorder) Exec(ctx, arg1 any, args ...any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	varargs := append([]any{ctx, sql}, args...)
+	varargs := append([]any{ctx, arg1}, args...)
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Exec", reflect.TypeOf((*MockDatabaseDriver)(nil).Exec), varargs...)
+}
+
+// GormPool mocks base method.
+func (m *MockDatabaseDriver) GormPool() driver.GormPool {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GormPool")
+	ret0, _ := ret[0].(driver.GormPool)
+	return ret0
+}
+
+// GormPool indicates an expected call of GormPool.
+func (mr *MockDatabaseDriverMockRecorder) GormPool() *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GormPool", reflect.TypeOf((*MockDatabaseDriver)(nil).GormPool))
 }
 
 // Ping mocks base method.
@@ -107,9 +138,9 @@ func (mr *MockDatabaseDriverMockRecorder) Ping(ctx any) *gomock.Call {
 }
 
 // Query mocks base method.
-func (m *MockDatabaseDriver) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+func (m *MockDatabaseDriver) Query(ctx context.Context, arg1 string, args ...any) (pgx.Rows, error) {
 	m.ctrl.T.Helper()
-	varargs := []any{ctx, sql}
+	varargs := []any{ctx, arg1}
 	for _, a := range args {
 		varargs = append(varargs, a)
 	}
@@ -120,16 +151,16 @@ func (m *MockDatabaseDriver) Query(ctx context.Context, sql string, args ...any)
 }
 
 // Query indicates an expected call of Query.
-func (mr *MockDatabaseDriverMockRecorder) Query(ctx, sql any, args ...any) *gomock.Call {
+func (mr *MockDatabaseDriverMockRecorder) Query(ctx, arg1 any, args ...any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	varargs := append([]any{ctx, sql}, args...)
+	varargs := append([]any{ctx, arg1}, args...)
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Query", reflect.TypeOf((*MockDatabaseDriver)(nil).Query), varargs...)
 }
 
 // QueryRow mocks base method.
-func (m *MockDatabaseDriver) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+func (m *MockDatabaseDriver) QueryRow(ctx context.Context, arg1 string, args ...any) pgx.Row {
 	m.ctrl.T.Helper()
-	varargs := []any{ctx, sql}
+	varargs := []any{ctx, arg1}
 	for _, a := range args {
 		varargs = append(varargs, a)
 	}
@@ -139,9 +170,9 @@ func (m *MockDatabaseDriver) QueryRow(ctx context.Context, sql string, args ...a
 }
 
 // QueryRow indicates an expected call of QueryRow.
-func (mr *MockDatabaseDriverMockRecorder) QueryRow(ctx, sql any, args ...any) *gomock.Call {
+func (mr *MockDatabaseDriverMockRecorder) QueryRow(ctx, arg1 any, args ...any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	varargs := append([]any{ctx, sql}, args...)
+	varargs := append([]any{ctx, arg1}, args...)
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "QueryRow", reflect.TypeOf((*MockDatabaseDriver)(nil).QueryRow), varargs...)
 }
 

@@ -1,7 +1,5 @@
 # 冪等性サブシステム設計リファレンス
 
-[Idempotency README（日本語）](../../internal/usecase/idempotency/README.ja.md) | English: [idempotency.md](idempotency.md)
-
 本書は冪等性（`Idempotency-Key`）サブシステムの **役割論・状態遷移・実装箇所・integrator が書く箇所・用語** を、実装を精査して 1 枚にまとめた参照資料です。概要は README、接続先の HTTP 経路は [rest.ja.md](rest.ja.md)、GC 側は [job](job.ja.md) として動きます。
 
 ---
@@ -19,7 +17,7 @@ DB トランザクションは **1 リクエスト内**の原子性を保証す�
 | **middleware**（`httpstack/idempotency`） | controller | `Idempotency-Key` の抽出・検証、認証必須化、**fingerprint** 計算、`Request` を ctx へ載せる | tx・永続化・replay 判定 |
 | **Run[T]** オーケストレータ | usecase（`usecase/idempotency`） | `claim → businessFn → complete` を**単一 tx**で / replay・409・422 振り分け / TTL 付与 / metrics | HTTP 解釈・SQL・業務ルール |
 | **Store**（seam） | usecase/boundary | 永続化契約：`Claim` / `Get` / `Complete` / `DeleteExpired` ＋ `Status` / `Record` / `ErrLockTimeout` | 実装・業務方針 |
-| **store** 実装 | infrastructure（`rdb/system_cqrs`） | sqlc ラップ / `SET LOCAL lock_timeout` / `ON CONFLICT DO NOTHING` / `pgerror.NormalizeError` | replay 判定・HTTP |
+| **store** 実装 | infrastructure（`rdb/system_cqrs`） | 生成した DAO / `driver` 経由のロック待ちの上限 / `ON CONFLICT DO NOTHING` / `pgerror.NormalizeError` | replay 判定・HTTP |
 | **GCUsecase ＋ `idempotencygc` job** | usecase ＋ controller/job | 失効キーの一括削除（TTL 後始末） | リクエスト経路 |
 | **`idempotency_keys` テーブル** | database | 保存状態（scope / key / fingerprint / status / response / `expires_at`） | — |
 
@@ -94,7 +92,7 @@ stateDiagram-v2
     end note
 ```
 
-> 分岐 → ステータス対応：**409 `ErrConflict`** ＝ 並行／in-flight claim（ロックタイムアウト・`status='claimed'`・claim 衝突直後に消えた行）、**422 `ErrValidation`** ＝ 同一キーを別ボディで再利用、**replay** ＝ 完了済み操作への同一キー＋同一 fingerprint（応答復元、`businessFn` 未実行）。`Run` は `(T, replayed bool, error)` を返し、replay 時は保存済みボディ `T` のみ復元し保存済みステータスコードは伝播しない（操作は単一成功ステータス前提、例: 201）。
+> 分岐 → ステータス対応：**409 `ErrConflict`** ＝ 並行／in-flight claim（ロックタイムアウト・`status='claimed'`・claim 衝突直後に消えた行）、**422 `ErrValidation`** ＝ 同一キーを別の要求で再利用、**replay** ＝ 完了済み操作への同一キー＋同一 fingerprint（応答復元、`businessFn` 未実行）。`Run` は `(T, replayed bool, error)` を返し、replay 時は保存済みボディ `T` のみ復元し保存済みステータスコードは伝播しない（操作は単一成功ステータス前提、例: 201）。
 
 ### 2.3 TTL ＆ GC
 
@@ -106,10 +104,18 @@ stateDiagram-v2
     Deleted --> [*]
 
     note right of Stale
-      TTL 後はリトライを新規操作として扱う（キャッシュ状態なし）。
+      キーは初回受付から少なくとも 24h 保持される。Claim は expires_at を読まない
+      （ON CONFLICT DO NOTHING）ため Stale な行も replay / 409 / 422 のまま。
+      リトライが新規操作になるのは GC が行を削除した後だけ。
       DeleteExpired は expires_at 順に ≤ limit 行を削除、index で安価に保つ。
     end note
 ```
+
+### 2.4 外部通信と `Replay[T]`
+
+`Idempotency-Key` があるとき、`businessFn` は `Run` の tx の中で動く。その中の外部通信は、応答を待つ間 tx と行ロックを保持する。`Run` の前に値を取って渡せば、これを避けられる。
+
+`Replay` は、完了済みのキーの応答を tx の外で読む。`Run` の前に外部を待つ操作が、再送を待たせないために使う。完了済みで指紋が違えば 422 を返す。未完了や行なしでは何も決めず、最終の判定は `Run` の claim が行う。
 
 ---
 
@@ -120,7 +126,7 @@ stateDiagram-v2
 ```mermaid
 flowchart TD
     subgraph ctrlL["internal/controller"]
-        MW["httpstack/idempotency: Middleware / StrictMiddleware<br/>key 検証 ＋ fingerprint ＋ WithRequest"]
+        MW["httpstack/idempotency: StrictMiddleware<br/>key 検証 ＋ fingerprint ＋ WithRequest"]
         JOB["job/idempotencygc: SweepExpired CLI ジョブ"]
     end
     subgraph ucL["internal/usecase/idempotency"]
@@ -136,12 +142,12 @@ flowchart TD
         MOCK["idempotency/mock/: 生成モック"]
     end
     subgraph infraL["internal/infrastructure/rdb"]
-        IMPL["system_cqrs/idempotency: store 実装<br/>SET LOCAL lock_timeout='3s' ＋ ON CONFLICT ＋ pgerror"]
-        SQLC["sqlc/gen: ClaimIdempotencyKey/Get/Complete/DeleteExpired"]
+        IMPL["system_cqrs/idempotency: store 実装<br/>ロック待ちの上限 3s ＋ ON CONFLICT ＋ pgerror"]
+        DAO["dao/gen/system: IdempotencyKey の model と DAO"]
+        DRV["driver: SetLocalLockTimeout / ResetLocalLockTimeout"]
     end
     subgraph dbL["database"]
-        DML["dml/system_cqrs/idempotency/*.sql"]
-        MIG["migrations: idempotency_keys (UNIQUE(scope,key), expires_at idx)"]
+        MIG["migrations: idempotency_keys (UNIQUE(scope,idempotency_key), expires_at idx)"]
     end
     subgraph crossL["横断"]
         APPERR["apperror: ErrConflict / ErrValidation / ErrInvalidArgument / ErrInternal"]
@@ -161,15 +167,15 @@ flowchart TD
     GC --> CLK
     JOB --> GC
     IMPL -- implements --> PORT
-    IMPL --> SQLC
-    SQLC --> DML
-    DML --> MIG
+    IMPL --> DAO
+    IMPL --> DRV
+    DAO --> MIG
 
     classDef done fill:#e6ffed,stroke:#2da44e;
-    class MW,JOB,RUN,CTX,DEPS,GC,PORT,TXP,CLK,MOCK,IMPL,SQLC,DML,MIG,APPERR,AUTHN done;
+    class MW,JOB,RUN,CTX,DEPS,GC,PORT,TXP,CLK,MOCK,IMPL,DAO,DRV,MIG,APPERR,AUTHN done;
 ```
 
-> 依存方向は内向き（`controller→usecase`、`infrastructure→usecase/boundary`）。オーケストレータ（`Run`）は SQL を知らず、`Store` seam と `tx.Manager` のみに依存する。RDB `store` が `Store` を実装し、sqlc と `pgerror` に触れる唯一の場所。
+> 依存方向は内向き（`controller→usecase`、`infrastructure→usecase/boundary`）。オーケストレータ（`Run`）は SQL を知らず、`Store` seam・`tx.Manager`・`clock.Clock` と、任意の `Metrics` のみに依存する。RDB `store` が `Store` を実装し、生成した DAO と `pgerror` に触れる唯一の場所。
 
 ### 3.2 リクエスト 1 件の作用シーケンス（冪等性を採用した `POST`）
 
@@ -220,7 +226,7 @@ flowchart LR
 
 | # | 必要な実装 | 置き場 | 参考 |
 | --- | --- | --- | --- |
-| ① | handler の `NewStrictHandler` の middleware スライスへ `idempotency.StrictMiddleware[gen.StrictHandlerFunc]()` を追加、`BindHandler` で `idempotency.Deps` を受け取る | `internal/controller/handler/<path>/*_handler.go` | サンプルの POST handler |
+| ① | handler の `NewStrictHandler` の middleware スライスへ、観測の middleware の後ろに `idempotency.StrictMiddleware[gen.StrictHandlerFunc]()` を追加（最後のものが最も外側なので、拒否されたキーでは controller の span を開かない）、`BindHandler` で `idempotency.Deps` を受け取る | `internal/controller/handler/<path>/*_handler.go` | サンプルの POST handler |
 | ② | usecase 呼び出しを包む：`idempotency.Run(ctx, s.idem, http.StatusCreated, func(ctx) (T, error) { return s.uc.Create(...) })` | 同 handler メソッド | その `Post<Resource>` メソッド |
 | ③（任意） | o11y バックエンドがあれば `Deps.Metrics` を注入、エンドポイント単位で隔離したければ middleware で `Scope` を拡張（例 `subject:operationID`） | DI / middleware | `NewDeps`, `WithRequest` |
 
@@ -237,19 +243,19 @@ flowchart LR
 | 用語 | 意味 |
 | --- | --- |
 | **Idempotency-Key** | クライアント供給のリクエストヘッダ（≤255 印字可能 ASCII）。scope 内で 1 つの論理操作を識別。 |
-| **scope** | キー一意性の名前空間 ＝ 認証プリンシパル（`authn.Subject()`）。`UNIQUE(scope, key)` で越境（IDOR）を防ぐ。`Store` の全呼び出しで必須。 |
-| **fingerprint** | `SHA-256(method + "\n" + path + "\n" + json(request))`。同一キーの別ボディ再利用を検出（→ 422）。middleware が fail-closed で計算。 |
+| **scope** | キー一意性の名前空間 ＝ 認証プリンシパル（`authn.Subject()`）。`UNIQUE(scope, idempotency_key)` で利用者間のキー衝突と越境（IDOR）を防ぐ。`Store` の全呼び出しで必須。 |
+| **fingerprint** | `SHA-256(method + "\n" + path + "\n" + json(request))`。同一キーを別の要求で再利用したことを検出（→ 422）。middleware が fail-closed で計算。 |
 | **Claim** | `SET LOCAL lock_timeout='3s'` 下の `INSERT ... ON CONFLICT DO NOTHING`。`claimed=true`（新規）/ `false`（既存）/ `ErrLockTimeout` を返す。業務 tx 内で実行。 |
 | **claimed / completed** | 2 つの `status` 値。`claimed` ＝ 予約済み・結果未保存、`completed` ＝ `businessFn` 成功・応答保存済み。 |
 | **Complete** | `UPDATE claimed→completed` し `response_status` ＋ `response_payload`（`T` の JSON）を同一 tx で保存。 |
 | **replay** | 同一 `(scope,key,fingerprint)` の完了済み操作へ保存済み応答を返す。`businessFn` は走らない。`Run` は `replayed=true`。カウンタ `IncHit`。 |
 | **409 `ErrConflict`** | 並行／in-flight claim——ロックタイムアウト・`status='claimed'`・claim 衝突後に消えた行。後で再試行。カウンタ `IncConflict`。 |
-| **422 `ErrValidation`** | 同一キーを別ボディで再利用（fingerprint 不一致）。クライアントのバグ。カウンタ `IncFingerprintMismatch`。 |
+| **422 `ErrValidation`** | 同一キーを別の要求で再利用（fingerprint 不一致）。クライアントのバグ。カウンタ `IncFingerprintMismatch`。 |
 | **ErrLockTimeout** | 3s 以内に行ロックを取れなかったときの `Claim` の境界 sentinel。usecase が 409 へマップ。 |
 | **Run[T]** | オーケストレータ。`Run(ctx, deps, successStatus, businessFn) (T, bool, error)`。ctx にキー無し（または scope 空）→ `businessFn` を直実行。 |
 | **Deps** | `Run` の注入束：`Txm`（`tx.Manager`）/ `Store` / `Clock` / 任意 `Metrics`（nil ＝ no-op）。 |
 | **Request（context）** | middleware が載せる in-flight メタ：`Scope` / `Key` / `Fingerprint` / `Method` / `Path` / `OperationID`。 |
-| **ttl** | `24 * time.Hour`。`expires_at = now + ttl`。経過後はリトライを新規操作として扱う。 |
+| **ttl** | `24 * time.Hour`。`expires_at = now + ttl`。最低保持期間であり、`Claim` は `expires_at` を参照しないため、GC が行を削除するまでキーは有効なまま。リトライが新規操作になるのはその後だけ。 |
 | **GCUsecase / idempotencygc** | `SweepExpired(batchSize)` が短いバッチまで `Store.DeleteExpired` をループ。同梱 [job](job.ja.md) から実行。既定バッチ 10,000。 |
 | **Store** | 永続化 seam（`internal/usecase/boundary/idempotency`）：`Claim` / `Get` / `Complete` / `DeleteExpired`、すべて scope 必須。 |
 | **Metrics** | `operationID` ラベルの任意 o11y カウンタ：`IncHit` / `IncMiss` / `IncConflict` / `IncFingerprintMismatch` / `IncClaimFailure` / `IncCompleteFailure`。既定 no-op。 |

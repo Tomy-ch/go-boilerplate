@@ -106,12 +106,7 @@ func (c *consumer) Nack(ctx context.Context, m worker.Message) error {
 	ctx, endSpan := c.tracer.Start(ctx)
 	defer endSpan()
 
-	_, err := c.api.ChangeMessageVisibility(ctx, &sqs.ChangeMessageVisibilityInput{
-		QueueUrl:          aws.String(c.cfg.QueueURL),
-		ReceiptHandle:     aws.String(m.Attributes[worker.AttrReceiptHandle]),
-		VisibilityTimeout: 0,
-	})
-	return normalizeError(err)
+	return c.changeVisibility(ctx, m, 0)
 }
 
 // NackWithBackoff は、最低 d だけ遅延させてからメッセージを再配送へ戻します。
@@ -124,12 +119,7 @@ func (c *consumer) NackWithBackoff(ctx context.Context, m worker.Message, d time
 	ctx, endSpan := c.tracer.Start(ctx)
 	defer endSpan()
 
-	_, err := c.api.ChangeMessageVisibility(ctx, &sqs.ChangeMessageVisibilityInput{
-		QueueUrl:          aws.String(c.cfg.QueueURL),
-		ReceiptHandle:     aws.String(m.Attributes[worker.AttrReceiptHandle]),
-		VisibilityTimeout: visibilitySeconds(d),
-	})
-	return normalizeError(err)
+	return c.changeVisibility(ctx, m, visibilitySeconds(d))
 }
 
 // Extend は、可視性タイムアウトを延長します（長時間 handler のハートビート）。
@@ -137,10 +127,14 @@ func (c *consumer) Extend(ctx context.Context, m worker.Message, d time.Duration
 	ctx, endSpan := c.tracer.Start(ctx)
 	defer endSpan()
 
+	return c.changeVisibility(ctx, m, visibilitySeconds(d))
+}
+
+func (c *consumer) changeVisibility(ctx context.Context, m worker.Message, seconds int32) error {
 	_, err := c.api.ChangeMessageVisibility(ctx, &sqs.ChangeMessageVisibilityInput{
 		QueueUrl:          aws.String(c.cfg.QueueURL),
 		ReceiptHandle:     aws.String(m.Attributes[worker.AttrReceiptHandle]),
-		VisibilityTimeout: visibilitySeconds(d),
+		VisibilityTimeout: seconds,
 	})
 	return normalizeError(err)
 }

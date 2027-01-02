@@ -1,7 +1,5 @@
 # REST Subsystem Design Reference
 
-[Controller README](../../internal/controller/README.md) | 日本語: [rest.ja.md](rest.ja.md)
-
 This document consolidates the REST (HTTP) scaffold's **role theory, state transitions, implementation locations, what an integrator must implement, and glossary** into a single reference, derived from a close reading of the implementation. For the handler-authoring detail see the [handler README](../../internal/controller/handler/README.md); the worker and job are its async / CLI siblings — see [worker.md](worker.md) and [job.md](job.md).
 
 ---
@@ -15,7 +13,7 @@ Responsibility split (who owns what):
 | Component | Layer | Responsibility | Does NOT hold |
 | --- | --- | --- | --- |
 | **HTTP server** (`server.NewAppServer` / `server.NewHTTPServer`) | controller | Echo instance + the `http.Server` that serves it: read·write·idle timeouts / route table via generated `RegisterHandlers` | business logic, middleware policy |
-| **middleware chain** (`httpstack/*`) | controller | cross-cutting concerns in a fixed order: uri(pre) → timeout(pre) → bodyLimit(pre) → requestID → observability → recovery → cors → security → openapi → forcejson → httpredmetrics → logging → cookie | business logic |
+| **middleware chain** (`httpstack/*`) | controller | cross-cutting concerns in a fixed order: uri(pre) → timeout(pre) → bodyLimit(pre) → requestID → observability → recovery → cors → security → httpredmetrics → openapi → forcejson → logging → cookie | business logic |
 | **handler** (`controller/handler/**`) | controller | parse typed request (`StrictHandler`) → call **one** usecase method → convert DTO → `gen` response | business logic, persistence, tx |
 | **error handler** (`httpstack/errorhandler`) | controller | map `apperror` / Echo / OpenAPI errors → HTTP status + code, unified error body | business policy |
 | **usecase** | usecase | **all** business logic, transaction boundaries, domain orchestration, error policy | HTTP, framework, presentation |
@@ -36,9 +34,12 @@ Design principles (invariants):
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Building: NewApplicationCore() → fx.New (config→logging→o11y→db→infra→usecase→controller→server)
+    [*] --> Building: NewApplicationCore → fx.New (config→logging→o11y→db→infra→usecase→controller→server)
     Building --> Wired: BindHandler×N (RegisterHandlers) + ApplyExtends (sort & apply middleware) + RegisterHTTPServerHooks
     Wired --> Listening: fx OnStart → net listen port → go srv.Serve(ln)
+    Wired --> RollingBack: the serve start hook fails
+    RollingBack --> [*]: started participants, then fx OnStop hooks → process exits, with the errors if any
+    Wired --> RollingBack: SIGINT/SIGTERM observed before HTTP opens → participants finish starting, HTTP is not opened
     Listening --> Serving: request → middleware chain → handler → response (resident)
     Serving --> Listening: response sent
     Listening --> Draining: SIGINT/SIGTERM → ctx.Done() in RunServer
@@ -46,12 +47,23 @@ stateDiagram-v2
     Stopped --> [*]: fx OnStop done → process exits
 
     note right of Draining
-      stopCtx is a fresh context timed from shutdown start (not consumed by uptime).
+      One shutdown grace starts when RunServer observes the signal or the serve start hook fails, whichever comes first (not consumed by uptime), and never restarts. A signal observed before HTTP opens lets the participants finish starting, then rolls them back without opening HTTP. The rest of startup, the rollback and the shutdown share the grace; if it runs out, the process may exit before cleanup completes.
     end note
     note right of Building
-      a metrics server is started in non-production mode only (ResolveMetricsStop).
+      a metrics server is started in non-production mode only (StartMetricsAndResolveStop).
     end note
 ```
+
+Realtime Delivery extends this lifecycle rather than replacing it. When at least one feature adapter
+is wired, its DI module contributes serve-lifecycle participants — a startup probe, the lease and
+queue provisioner, the consumer and heartbeat runners, and a drainer — which `internal/di/server/hook`
+runs in the phases above ([realtime-delivery.md §2.5](realtime-delivery.md#25-serve-instance-lifecycle-and-the-instance-lease)).
+Two consequences matter to REST. `Draining` now has long-lived SSE responses to close, so it sends the
+control events that tell clients to reconnect elsewhere instead of severing them and waiting for the
+timeout. And a Realtime substrate that is unreachable degrades `/ready` without taking REST down: the
+subsystem is a separate driving mechanism, so ordinary request serving continues while the stream half
+reports itself unhealthy ([§2.6](realtime-delivery.md#26-degraded-operation)). With no feature adapter
+wired, none of this exists and the lifecycle is exactly the diagram above.
 
 ### 2.2 per-request flow (middleware order → handler → usecase → present)
 
@@ -65,10 +77,10 @@ stateDiagram-v2
     Observability --> Recovery: 3 recovery (defer/recover → 500)
     Recovery --> CORS: 4 cors (origin / preflight)
     CORS --> Security: 5 security (HSTS, X-Frame-Options, …)
-    Security --> OpenAPI: 6 openapi (request schema + auth validation)
-    OpenAPI --> ForceJSON: 7 forcejson (Content-Type)
-    ForceJSON --> HTTPREDMetrics: 8 httpredmetrics (RED metrics)
-    HTTPREDMetrics --> Logging: 9 logging (start time + deferred response log)
+    Security --> HTTPREDMetrics: 6 httpredmetrics (RED metrics)
+    HTTPREDMetrics --> OpenAPI: 7 openapi (request schema + auth validation)
+    OpenAPI --> ForceJSON: 8 forcejson (Content-Type)
+    ForceJSON --> Logging: 9 logging (start time + deferred response log)
     Logging --> Cookie: 10 cookie (Secure/SameSite enforcement)
     Cookie --> Handler: StrictHandler.<Op>
     Handler --> Usecase: parse typed request → s.uc.<Method>(ctx, …)
@@ -80,7 +92,7 @@ stateDiagram-v2
       validation/auth failure short-circuits here → error handler (400/401).
     end note
     note right of Handler
-      adopting handlers add StrictMiddleware (e.g. idempotency) in NewStrictHandler.
+      every handler registered through NewStrictHandler passes the observability StrictMiddleware to it; adopting handlers add others (e.g. idempotency) after it.
     end note
 ```
 
@@ -117,7 +129,7 @@ flowchart TD
         CMD["cmd/serve.go<br/>newServeCommand / config + signals + RunServer"]
     end
     subgraph cliL["internal/cli/server"]
-        CLI["server.go: RunServer / ResolveMetricsStop<br/>start → wait signal → graceful stop"]
+        CLI["server.go: RunServer / StartMetricsAndResolveStop<br/>start → wait signal → graceful stop"]
     end
     subgraph diL["internal/di"]
         DIA["server.go: NewApplicationCore / NewApplicationServer (fx.App)"]
@@ -183,8 +195,8 @@ sequenceDiagram
     participant EH as ErrorHandler
     C->>E: HTTP request
     E->>E: middleware chain (uri→…→cookie), span started, request validated
-    E->>H: typed <Op>RequestObject
-    H->>H: tracer.Start, parse/convert request
+    E->>H: controller span started (StrictMiddleware), typed <Op>RequestObject
+    H->>H: parse/convert request
     H->>U: s.uc.<Method>(ctx, params)
     alt success
         U-->>H: DTO
@@ -222,7 +234,7 @@ flowchart LR
 | --- | --- | --- | --- |
 | ① | define the path / operation / schemas in OpenAPI source, re-bundle | `openapi/**/*.yaml` → `openapi/openapi.gen.yaml` | existing paths |
 | ② | regenerate the server interface + types | `make gen-api` → `internal/controller/handler/<path>/gen/` | — |
-| ③ | implement `BindHandler(echo, tracerFactory, usecase, …)` + one method per `operationId` (tracer span → parse → usecase → response) | `internal/controller/handler/<path>/*_handler.go` | `scaffold-controller`, existing handlers |
+| ③ | implement `BindHandler(echo, tracerFactory, usecase, …)` + one method per `operationId` (parse → usecase → response). Register the observability `StrictMiddleware` first in the slice. When idempotency is enabled, register it second so that it runs before the controller span starts | `internal/controller/handler/<path>/*_handler.go` | `scaffold-controller`, existing handlers |
 | ④ | implement the usecase method (if it does not exist), mapping domain → DTO | `internal/usecase/<feature>/` | `scaffold-usecase` |
 | ⑤ | wire the handler: `fx.Invoke(<pkg>.BindHandler)` | `internal/di/module/controller.go` | existing invokes |
 
@@ -237,16 +249,16 @@ flowchart LR
 | **driving adapter** | An entry point that drives the usecase layer. REST (HTTP) is the synchronous one; the [worker](worker.md) (queue) and [job](job.md) (CLI) are its siblings. |
 | **Echo** | The HTTP framework. `server.NewAppServer()` builds the `*echo.Echo` and `server.NewHTTPServer(e, ServerConfig)` wraps it in an `http.Server` carrying the timeouts; routes are registered by generated code. |
 | **ServerInterface / StrictServerInterface** | The OpenAPI-generated route interface / its strongly-typed (request-object, response-object) variant. Handlers implement the strict form. |
-| **RegisterHandlers / NewStrictHandler** | Generated functions: register routes on Echo / wrap the strict handler with a `StrictMiddlewareFunc` slice (e.g. idempotency). |
-| **BindHandler** | The handler package's constructor: builds the `server{}` (tracer + usecase) and calls `RegisterHandlers(e, NewStrictHandler(...))`. Wired via `fx.Invoke`. |
-| **handler / `server{}`** | The thin controller type with one method per `operationId`: tracer span → parse request → call one usecase method → convert DTO → `gen` response. |
+| **RegisterHandlers / NewStrictHandler** | Generated functions: register routes on Echo / wrap the strict handler with a `StrictMiddlewareFunc` slice (observability, then e.g. idempotency; the last one is the outermost). |
+| **BindHandler** | The handler package's constructor: builds the `server{}` (its dependencies), passes the observability `StrictMiddleware`, and calls `RegisterHandlers(e, NewStrictHandler(...))`. Wired via `fx.Invoke`. |
+| **handler / `server{}`** | The thin controller type with one method per `operationId`: parse request → call one usecase method → convert DTO → `gen` response. |
 | **presenter** | The DTO → `gen.<Op><Status>JSONResponse` conversion, implemented inline in the handler method. |
 | **middleware (Use) / Pre** | Per-request cross-cutting functions applied in priority order (`Use`), plus `Pre` (path normalization, request deadline, body-size limit) that runs before routing. |
-| **priority** | The integer in each middleware's `*_di.go` that the extension engine sorts on (uri-pre 1, timeout-pre 2, bodyLimit-pre 3; requestID 1, observability 2, recovery 3, cors 4, security 5, openapi 6, forcejson 7, httpredmetrics 8, logging 9, cookie 10). |
+| **priority** | The integer in each middleware's `*_di.go` that the extension engine sorts on (uri-pre 1, timeout-pre 2, bodyLimit-pre 3; requestID 1, observability 2, recovery 3, cors 4, security 5, httpredmetrics 6, openapi 7, forcejson 8, logging 9, cookie 10). |
 | **extension engine** (`ApplyExtends`) | Collects `Pre`/`Use`/`SrvCfg` providers, sorts by priority, and applies them to Echo; also applies non-middleware configurators (IP extractor, error handler). |
 | **error handler** | `HTTPErrorHandler` set on Echo; normalizes `apperror` and status-carrying errors (`echo.HTTPError`, OpenAPI validation failures) into a unified `HTTPErrorResponse` with the mapped status + code. |
 | **apperror** | The framework-agnostic error taxonomy; the error handler maps it to HTTP status (e.g. `ErrConflict`→409, `ErrValidation`→422, `ErrInvalidArgument`→400). |
-| **graceful shutdown** | On SIGINT/SIGTERM, `RunServer` stops accepting and calls `srv.Shutdown(stopCtx)` to drain in-flight within `shutdownTimeout` (timed from shutdown start). |
+| **graceful shutdown** | On SIGINT/SIGTERM, `RunServer` calls the application's stop function with one deadline, `shutdownTimeout` after the signal. The serve stop hook stops the participants first, then calls `srv.Shutdown`, which closes the listener and waits for in-flight requests. If the deadline passes, the process may exit before they finish. |
 | **lifecycle / Registrar** | The fx hook seam: `RegisterHTTPServerHooks` registers OnStart (listen + serve) and OnStop (shutdown). |
 | **ServerConfig** | Host / port / read-header / read / write / idle timeouts (`SERVER_*`). Injected into `NewHTTPServer`. |
 | **idempotency middleware** | A `StrictMiddleware` slot adopting handlers add to make non-idempotent writes safe. See [idempotency.md](idempotency.md). |

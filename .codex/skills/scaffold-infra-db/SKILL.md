@@ -1,18 +1,18 @@
 ---
 name: scaffold-infra-db
 description: >-
-  Implement the infrastructure (RDB) layer Repository for one feature, derived from domain Repository IF + sqlc gen functions (lean A — no spec file). Reads the domain Repository Interface at `internal/domain/<aggregate>/<aggregate>_repository.go` for method list, the sqlc gen functions at `internal/infrastructure/rdb/sqlc/gen/*.gen.go` for available DB calls, and `internal/infrastructure/rdb/README.md` for naming convention. Derives the mapping Repository method → sqlc gen function via name-match heuristic. For methods without a derivable mapping, **leaves TODO at the impl location + reports** (user resolves: add SQL + re-run `make gen-query`, or accept hand-write). Wraps each method with tracer span + `pgerror.NormalizeError` + row→entity conversion per the sibling pattern. Reads `internal/infrastructure/README.md` + `internal/infrastructure/rdb/README.md` + an existing `repository/<sibling>/` as structural template, invokes a test-perspective subagent (real DB + rollback via testkit, sqlc gen wrap correctness, pgerror normalization paths, observability spans), writes Go impl + integration-style test, updates `internal/di/module/persistence.go` with `fx.Provide`. Verifies with `make fix` + `make test`. Prerequisites: (1) domain Repository IF exists; (2) `make gen-query` has run. Does NOT generate SQL or run `make gen-query` itself.
+  Implement the infrastructure (RDB) layer Repository for one feature, derived from the domain Repository interface and the generated DAO (lean A — no spec file), and register its provider in the DI module. It writes only the methods whose key, columns, result and errors all follow from those two; any other method is left as a TODO plus a report. Prerequisites: the domain Repository interface exists and `make gen-query` has run — it does NOT generate SQL or run `make gen-query` itself. Use it once the domain layer for the feature is in place. Standalone-callable; the second scaffold step when chained from `scaffold-endpoint`. Do NOT use it to implement any other layer (`scaffold-domain` / `scaffold-usecase` / `scaffold-controller`).
 ---
 
 # Scaffold Infra DB
 
-Generate the infrastructure (RDB) layer Repository for a feature. **lean A: no spec file** — Repository is derived from domain Repository IF + sqlc gen functions via naming convention.
+Generate the infrastructure (RDB) layer Repository for a feature. **lean A: no spec file** — the methods whose key, columns, result and errors follow from the domain Repository IF and the generated DAO are written, and the rest are left as TODO stubs.
 
 A Japanese reference translation of this skill is available at `SKILL.ja.md` in the same directory (not loaded as a skill; for human reference only).
 
 ## When to Use
 
-- After `scaffold-domain` has created the Repository interface AND `make gen-query` has produced the sqlc gen functions.
+- After `scaffold-domain` has created the Repository interface AND `make gen-query` has produced the DAO for the aggregate's tables.
 - As the second step of `scaffold-endpoint` (auto-chained after `scaffold-domain`).
 - Standalone when only the infra layer needs scaffolding.
 
@@ -27,8 +27,8 @@ Do NOT use for:
 **Reads (always)**:
 
 - `internal/domain/<aggregate>/<aggregate>_repository.go` — target interface to implement (method list + signatures)
-- `internal/infrastructure/rdb/sqlc/gen/*.gen.go` — available sqlc functions (for mapping derivation)
-- `internal/infrastructure/rdb/README.md` — naming convention + impl rules
+- `internal/infrastructure/rdb/dao/gen/` — the generated model and DAO of the aggregate's tables, in the `model` and `query` packages of its `app` set (columns, Go types, nullability)
+- `internal/infrastructure/rdb/README.md` — impl rules, and the forms of a DAO query that `make go-dao-typecheck-ci` accepts (its `dao` section)
 - `internal/infrastructure/README.md` — infra-layer convention
 - `internal/infrastructure/rdb/pgerror/README.md` — error normalization rules (SQLSTATE mapping, single-normalization-point principle)
 - `internal/infrastructure/rdb/repository/<sibling>/<sibling>_repository.go` — **de facto reference implementation** (infra READMEs describe principles textually but do not carry full impl snippets, so sibling code is the closest reference; still, if it drifts from README rules the README wins)
@@ -40,13 +40,9 @@ Do NOT use for:
 - `internal/infrastructure/rdb/repository/<aggregate>/<aggregate>_repository_test.go`
 - `internal/di/module/persistence.go` (append `fx.Provide(<aggregate>.New)`)
 
-**Triggers (via `make`)**:
-
-- `make fix` + `make test` — final verification
-
 **Never touches**:
 
-- SQL files or sqlc gen output (read-only references)
+- Migrations or the generated DAO (read-only references)
 - Other aggregates' repository directories
 - domain layer
 
@@ -55,14 +51,14 @@ Do NOT use for:
 The skill verifies before any write:
 
 1. `internal/domain/<aggregate>/<aggregate>_repository.go` exists with the Repository interface.
-2. `internal/infrastructure/rdb/sqlc/gen/` exists with at least some sqlc gen functions.
+2. The `app` set under `internal/infrastructure/rdb/dao/gen/` has the model and the DAO of the aggregate's tables.
 3. `internal/infrastructure/rdb/repository/<aggregate>/` does NOT already exist (abort if it does).
 
 If any precondition fails, abort with corrective guidance (`/scaffold-domain`, `make gen-query`, manual cleanup).
 
-> **Environment note:** `make gen-query` dumps the live DB schema via `pg_dump`, so the database must be running first. Use the dedicated make targets — **not raw `docker compose`** — to prepare it: `make serve` (starts the development profile incl. the `database` service) → **`make db-init`** → `make gen-query`. `make db-init` migrates **and seeds** both the local and test DBs in one shot; the integration-style tests this skill writes (`make test`) also need the running, **seeded** test DB, so `db-init` (not a bare `db-*-migrate-up`) is the correct setup.
+> **Environment note:** `make gen-query` reads neither the local nor the test database. It rebuilds a throwaway database from this branch's migrations, so it needs only the shared PostgreSQL running and, in a worktree, a held DB slot. Use the dedicated make targets — **not raw `docker compose`** — to prepare them: `make infra-start`, then in a worktree without a slot `make slot-acquire`. The integration-style tests this skill writes need a migrated and **seeded** test DB when they run. `make slot-acquire` leaves it so for the migrations that existed when it ran; after adding one later, or in the main checkout, run `make db-init`, not a bare `db-*-migrate-up`. It rebuilds both databases of this checkout, and the data they held is lost.
 >
-> **Toolchain note:** if the final `make fix` / `make test` (or `make lint`) fails on a tool version mismatch (e.g. `golangci-lint` v1-vs-v2 config error), realign the local toolchain with `make install-tools` (`make sync-versions` first if `mise.toml` changed) rather than hand-editing `PATH` — then re-run.
+> **Toolchain note:** Follow the repository toolchain instructions in `AGENTS.md` if a local command fails on a version mismatch.
 
 ## First Step: Resolve Identity
 
@@ -73,21 +69,24 @@ This skill **MUST call `ask the user explicitly` immediately after invocation** 
 ## Step 1. Read Inputs
 
 1. Read `internal/domain/<aggregate>/<aggregate>_repository.go` and extract Repository interface method list (each with signature).
-2. Read `internal/infrastructure/rdb/sqlc/gen/*.gen.go` and extract sqlc-generated function list (the `Queries` methods).
-3. Read `internal/infrastructure/rdb/README.md` for the naming convention (how Repository method names typically map to sqlc gen function names) and impl rules.
+2. Under `internal/infrastructure/rdb/dao/gen/`, read the `<table>.gen.go` of the `app` set's `model` package for the aggregate's tables and extract the columns, their Go types and which of them allow `NULL`.
+3. Read `internal/infrastructure/rdb/README.md` for the impl rules and, in its `dao` section, the forms of a query that the checker accepts.
 4. Read `internal/infrastructure/README.md` for layer rules.
-5. Read `internal/infrastructure/rdb/pgerror/README.md` for SQLSTATE → apperror mapping and the single-normalization-point principle (every sqlc call's error MUST flow through `pgerror.NormalizeError`).
-6. Read 1 sibling repository (`internal/infrastructure/rdb/repository/<sibling>/<sibling>_repository.go` etc.) as **concrete reference** — tracer wiring, `gen.New(driver.New(ctx, r.db))` usage, pgerror normalization placement, conversion helper pattern. The infra READMEs do not carry a full code snippet, so sibling code is the closest concrete reference; on any conflict the READMEs win.
+5. Read `internal/infrastructure/rdb/pgerror/README.md` for SQLSTATE → apperror mapping and the single-normalization-point principle (every database error MUST flow through `pgerror.NormalizeError`).
+6. Read 1 sibling repository (`internal/infrastructure/rdb/repository/<sibling>/<sibling>_repository.go` etc.) as **concrete reference** — tracer wiring, `query.Use(driver.Gorm(ctx, r.db))` and `driver.WithQueryName` usage, pgerror normalization placement, conversion helper pattern. The infra READMEs do not carry a full code snippet, so sibling code is the closest concrete reference; on any conflict the READMEs win.
 
 ## Step 2. Derive Mapping (lean A core)
 
-For each Repository method, find the corresponding sqlc gen function(s) via name-match heuristic:
+A Repository method is **mapped** only when all four of these follow from its signature, its doc comment and the generated model:
 
-- Exact match: `Repository.Save` ↔ `Queries.SaveUser` ↔ ✓ mapped
-- Stem match: `FindByActive` ↔ `Queries.ListUsers` / `ListActiveUsers` / `ListDeletedUsers` (multi-target for switch dispatch) → ✓ mapped (multi)
-- Aggregate-aware: `Repository.Find` ↔ `Queries.GetUser` → ✓ mapped (synonyms)
+- the key: each argument is one column, compared by equality
+- the columns it reads or writes
+- the result: one row, or every row that matches
+- the errors: what a missing row and a violated constraint mean
 
-For each Repository method WITHOUT a derivable sqlc gen match:
+Typical mapped methods insert one row or read one by its key. A method that locks rows, handles a conflict, checks a version, joins, searches, or has a condition or an order of its own is **unmapped**, even when its name looks familiar.
+
+For each unmapped Repository method:
 
 - Do NOT halt. **Generate the method stub with a TODO** explaining what's missing:
 
@@ -96,11 +95,9 @@ For each Repository method WITHOUT a derivable sqlc gen match:
       ctx, endSpan := r.tracer.Start(ctx)
       defer endSpan()
 
-      // TODO: CountByActive に対応する sqlc gen 関数が見当たりません。
-      // 解決方法:
-      //   1. database/dml/repository/<aggregate>/*.sql に CountByActive query を追加
-      //   2. make gen-query を実行
-      //   3. 本 TODO を消して sqlc gen を呼ぶ実装に置き換え
+      // TODO: CountByActive の問い合わせを書いてください（独自の条件があるため、自動では作りません）。
+      // 書ける形は internal/infrastructure/rdb/README.md の dao の節に在ります。
+      // 実 DB の試験も一緒に足してください。
       return 0, errors.New("not implemented")
   }
   ```
@@ -116,7 +113,7 @@ Invoke the Codex delegation to enumerate infra-layer test viewpoints BEFORE writ
 - `subagent_type: general-purpose`
 - Prompt (Japanese): pass the derived mapping + `internal/infrastructure/rdb/README.md` `Test Strategy` + expected infra viewpoints:
   - real DB + rollback isolation per test
-  - sqlc gen wrap correctness (param mapping)
+  - DAO query correctness (keys, columns, and what a missing row returns)
   - pgerror normalization paths (unique violation, no rows, connection error)
   - observability span emission
   - parallel execution safety (Tx serialization)
@@ -127,7 +124,7 @@ Invoke the Codex delegation to enumerate infra-layer test viewpoints BEFORE writ
 Display a Japanese summary:
 
 - Files to be created + DI module update
-- For each Repository method: signature + mapped sqlc gen function(s) (or TODO marker if unmapped)
+- For each Repository method: signature + the table and the columns it uses (or TODO marker with the reason if unmapped)
 - Test method list from subagent
 
 Ask:
@@ -150,11 +147,11 @@ Implementation file conventions:
 - `func New(db driver.DatabaseDriver, tf observability.TracerFactory) <domain>.Repository { return &repository{db: db, tracer: tf.Infra()} }`
 - Each method (mapped):
   - `ctx, endSpan := r.tracer.Start(ctx); defer endSpan()`
-  - `db := gen.New(driver.New(ctx, r.db))` (SQL logging / tracing is applied at the driver connection level; no per-repository wrapper)
-  - Map domain params → sqlc params via heuristic (1:1 by name, types adjusted)
-  - Call `db.<SqlcFunc>(ctx, params)`
-  - Convert sqlc rows → domain entity per sibling pattern
-  - Wrap every sqlc-call error with `pgerror.NormalizeError(err)` (single-normalization principle — see Step 1 / `pgerror/README.md`)
+  - `q := query.Use(driver.Gorm(ctx, r.db))` (SQL logging / tracing is applied at the driver connection level; no per-repository wrapper)
+  - Start the query with `q.<Table>.WithContext(driver.WithQueryName(ctx, "<aggregate>.<method_in_snake_case>"))`; the name is a constant
+  - Compare and set generated columns only (`q.<Table>.<Column>.Eq(...)`); in a `Create`, set each column that has a database default, or leave it out with `Omit`
+  - Convert model rows → domain entity per sibling pattern
+  - Wrap every database error with `pgerror.NormalizeError(err)`; for a write where 0 affected rows means that the target does not exist, return `pgerror.NormalizeExecResult(result.RowsAffected, err)` instead (single-normalization principle — see Step 1 / `pgerror/README.md`)
 - Each method (unmapped): TODO stub as in Step 2
 - Complex helpers (multi-row → slice): follow sibling pattern (helper function in same file)
 
@@ -166,22 +163,23 @@ Test file conventions:
 
 ## Step 6. Verify
 
-```sh
-make fix
-make test
+Build the packages you changed once. Leave formatting to /commit and CI, and leave lint, tests and coverage to CI. Fix a failed build within this skill's scope or report the failure and preserve the edits.
+
+```bash
+go build ./path/to/pkg/...
 ```
 
-Confirm Repository package coverage. Infra layer targets ≥85%. On failure: TODO + FB; no auto-rollback.
+Review the mapped repository methods against their tests and cover missing paths. The infrastructure coverage target is at least 85%.
 
-> **DI verification (runtime):** `go build` / `make test` do NOT construct the Fx graph — a missing provider, an unregistered `New`, or a mismatched constructor signature only fails at **app startup**, not at compile/test time. After the DI registration (`fx.Provide(<aggregate>.New)`), confirm the app actually boots: with `make serve` running, `air` rebuilds on save — verify the `api_server` logs reach `[Fx] RUNNING` ("http server started") with no Fx `provide` / `invoke` errors. Fresh-env caveat: the container builds in **vendor mode**, so run `make tidy-lib` (generates `vendor/`) first — otherwise it fails with `inconsistent vendoring` before Fx even runs.
+> **DI verification (runtime):** `go build` / `make go-test` do NOT construct the Fx graph — a missing provider, an unregistered `New`, or a mismatched constructor signature only fails at **app startup**, not at compile/test time. After the DI registration (`fx.Provide(<aggregate>.New)`), confirm the app actually boots: with `make dev-up` running, `air` rebuilds on save — verify the `api_server` logs reach `[Fx] RUNNING` ("http server started") with no Fx `provide` / `invoke` errors. Fresh-env caveat: the container builds in **vendor mode**, so run `make tidy-lib` (generates `vendor/`) first — otherwise it fails with `inconsistent vendoring` before Fx even runs.
 
 ## Step 7. Closing
 
 ```text
 <Aggregate> infra-db 層を生成しました。<N> ファイル作成 + DI 1 行追加。
-  mapped: <X> methods (sqlc gen 経由)
-  unmapped: <Y> methods (TODO stub、SQL 追加 + make gen-query 後に再 scaffold or 手動実装)
-make test OK、coverage <Z>%。
+  mapped: <X> methods (生成した DAO を使用)
+  unmapped: <Y> methods (TODO stub、問い合わせと実 DB の試験を手で書く)
+コンパイルは確認しました。lint・テスト・カバレッジは CI で確認します。
 次は scaffold-usecase で application service、または scaffold-endpoint で残層を続行できます。
 ```
 
@@ -196,7 +194,7 @@ Per the "Exception: Skill Execution" clause:
 
 Remains protected:
 
-- SQL / sqlc gen output (read-only references)
+- Migrations and the generated DAO (read-only references)
 - Other repository / query_service / system_query directories
 - domain layer
 
@@ -205,32 +203,32 @@ Remains protected:
 - ❌ Add comments that restate the code or explain *why* a choice was made — keep code comments minimal (behavior / contract only); rationale belongs in the commit message / README, not the code. One-line declaration godoc stays (even on unexported symbols). **Volume counts too**: what this skill scaffolds is idiomatic by construction, so a multi-line explanation of a constructor / Params struct / row-to-entity mapping / handler template is noise. State the contract in one line and stop; never restate a repo-wide rule `docs/rules.md` already carries. Suppression, not elimination — a genuinely non-obvious Why still stays.
 - ❌ Invent business logic in Repository (data orchestration only)
 - ❌ Generate SQL or run `make gen-query` (out of scope)
-- ❌ Hand-edit sqlc generated files
+- ❌ Hand-edit generated files under `dao/gen/`
 - ❌ Skip the test-perspective subagent
 - ❌ Skip the identity-confirmation `ask the user explicitly`
 - ❌ Overwrite an existing aggregate repository directory
 - ❌ Touch other aggregates' repositories
 - ❌ Auto-rollback on failure (TODO + FB instead)
-- ❌ Auto-generate dummy sqlc functions for unmapped methods (TODO stub + hand-off)
+- ❌ Guess a query for an unmapped method (TODO stub + hand-off)
 - ✅ Japanese user-facing output + Japanese test case names
 - ✅ Use existing `repository/<sibling>/` as concrete reference (infra READMEs do not include a full impl snippet); READMEs still win on any rule conflict
-- ✅ Mapping derivation strictly via naming convention + sibling pattern
+- ✅ Map a method only when its key, columns, result and errors all follow from the domain IF and the generated model
 - ✅ Update DI registration in same skill run
 - ✅ Partial implementation OK — mapped methods generate, unmapped methods get TODO stubs
 
 ## Checklist
 
 - [ ] Identity (aggregate name) confirmed
-- [ ] Preconditions verified (domain IF exists, sqlc gen exists, target directory does NOT exist)
+- [ ] Preconditions verified (domain IF exists, the DAO of its tables exists, target directory does NOT exist)
 - [ ] Domain Repository IF read for authoritative signatures
-- [ ] sqlc gen function list extracted
+- [ ] Columns of the aggregate's tables extracted from the generated model
 - [ ] `internal/infrastructure/rdb/README.md` + `pgerror/README.md` + sibling repo read (READMEs canonical, sibling concrete reference)
 - [ ] Mapping derivation done (mapped + unmapped lists ready)
 - [ ] Test-perspective subagent invoked
 - [ ] Plan displayed (mapped + unmapped clearly distinguished) and confirmed
-- [ ] Implementation file written; mapped methods call sqlc gen, unmapped methods have TODO stub
+- [ ] Implementation file written; mapped methods use the generated DAO, unmapped methods have TODO stub
 - [ ] Test file written; tests only for mapped methods
 - [ ] `internal/di/module/persistence.go` updated with new `fx.Provide`
-- [ ] `make fix` + `make test` run; coverage reported (or failure surfaced)
+- [ ] Reported the build result and which checks are left to CI.
 - [ ] Final summary clearly lists mapped count + unmapped count + next-step guidance
 - [ ] No commits / pushes

@@ -1,7 +1,5 @@
 # コントローラー層のジョブ（`internal/controller/job`）ガイド
 
-[English](README.md) | 日本語
-
 ## このプロジェクトでの役割
 
 internal/controller/job は、CLI（Cobra）から起動される **バッチ/ジョブのエントリポイント（Controller層）**です。
@@ -16,7 +14,7 @@ internal/controller/job は、CLI（Cobra）から起動される **バッチ/�
 「ビジネスロジック」「DBアクセス」「ドメインモデルの操作」は Usecase / Domain / Infra に寄せ、Controller は薄く保ちます。
 
 <!-- sample-api:begin -->
-配下の `usercount/` / `userpurge/` / `productimagegc/` はサンプル実装です。実際のサービス構築時には参考にした上で、不要であれば削除してください。
+配下の `usercount/` / `userpurge/` / `productimagegc/` / `cartgc/` はサンプル実装です。実際のサービス構築時には参考にした上で、不要であれば削除してください。
 
 <!-- sample-api:end -->
 
@@ -142,6 +140,8 @@ u.logging.Named(jobName).Info(
 
 単純なジョブは `args` を直接解析して構いません。
 
+受け付けるフラグが `--batch-size=N` だけのジョブは、解析を書き直さず `ParseBatchSize`（`flags.go`）を呼びます。
+
 複雑なジョブでは `flag` または `pflag` の利用を推奨します。
 
 ```mermaid
@@ -233,7 +233,7 @@ flowchart TB
 
 ### Don’t
 
-- DB ドライバや sqlc の Querier を Controller で直接触る（Infra の責務）
+- DB ドライバや生成した DAO を Controller で直接触る（Infra の責務）
 - Repository を Controller で直接呼ぶ（Usecase を飛ばさない）
 - ドメインエンティティの生成・永続化ロジックを Controller に書く
 - OTel SDK を直接触る（sdktrace.NewTracerProvider() 等を Controller で書かない）
@@ -385,8 +385,9 @@ flowchart TB
 ### module/job.go の役割
 
 ```go
-func JobModule() fx.Option {
+func JobModule(grace hook.StopGrace) fx.Option {
     return fx.Module("job",
+        fx.Supply(fx.Annotate(grace, fx.As(new(hook.StopGrace)))),
         provideJobs(
             // ここにジョブのコンストラクタを追加します。
             idempotencygc.New,
@@ -394,6 +395,7 @@ func JobModule() fx.Option {
             usercount.New,      // sample-api:line
             userpurge.New,      // sample-api:line
             productimagegc.New, // sample-api:line
+            cartgc.New,         // sample-api:line
         ),
         fx.Provide(
             dijob.ProvideRunner,
@@ -444,6 +446,7 @@ func New(
 ### AI/開発者向けルール
 
 - Job を追加する場合は `module/job.go` の `provideJobs(...)` に追加すること
+- 一部のプロファイルにしか結線されない機構に属する Job は、代わりにその機構自身の module から自分を登録すること。`module/job.go` に、共有のジョブプロファイルが本来持たない依存を持ち込まないため。`orphancleanup` は `module/realtimecleanup.go` がこの形で登録している（登録に使うヘルパーは同じ `provideJobs(...)`）
 - DI をバイパスして new しないこと
 - 依存は必ず constructor 経由で受け取ること
 
@@ -452,9 +455,9 @@ func New(
 このプロジェクトでは、Controller層で直接OpenTelemetrySDKを扱わず、
 observability.LayerTracerを経由してspanの開始・終了を行います。
 
-### 1. Controller層でのspanの開始と終了
+### 1. Job での span の開始と終了
 
-各ハンドラーの先頭で必ず次の2行を記述してください。
+各 Job の先頭で必ず次の2行を記述してください。
 
 ```go
 ctx, endSpan := s.tracer.Start(ctx)
@@ -468,7 +471,7 @@ defer endSpan()
 ポイント：
 
 - Controllerはspanの開始・終了だけを知り、OpenTelemetry SDK の詳細には一切触れません。
-- Job Controller でも同様に span を開始します。これにより CLI 実行のトレースも HTTP トレースと同じトレース基盤に統合されます。
+- HTTP の操作の span は、代わりにミドルウェアが開始します（[ハンドラガイド](../handler/README.ja.md#observability)）。Job には包む対象の生成されたハンドラが無いので、自分で span を開始します。これにより CLI 実行のトレースも HTTP トレースと同じトレース基盤に統合されます。
 
 ### 2. TracerのDI（observability.LayerTracer）
 

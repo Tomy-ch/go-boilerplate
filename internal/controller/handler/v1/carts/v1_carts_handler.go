@@ -1,5 +1,5 @@
-//go:generate oapi-codegen --include-tags=v1/carts --package=gen --generate=types -o ./gen/type.gen.go /app/openapi/openapi.gen.yaml
-//go:generate oapi-codegen --include-tags=v1/carts --package=gen --generate=echo5-server,strict-server -o ./gen/server.gen.go /app/openapi/openapi.gen.yaml
+//go:generate oapi-codegen --include-tags=v1/carts --package=gen --generate=types -o ./gen/type.gen.go ../../../../../openapi/openapi.gen.yaml
+//go:generate oapi-codegen --include-tags=v1/carts --package=gen --generate=echo5-server,strict-server -o ./gen/server.gen.go ../../../../../openapi/openapi.gen.yaml
 
 // Package carts は、/v1/carts エンドポイントに関連するハンドラを提供します。
 package carts
@@ -9,6 +9,7 @@ import (
 
 	"go-boilerplate/internal/controller/ctxhelper"
 	"go-boilerplate/internal/controller/handler/v1/carts/gen"
+	observabilitymw "go-boilerplate/internal/controller/httpstack/observability"
 	"go-boilerplate/internal/observability"
 	cartuc "go-boilerplate/internal/usecase/cart"
 	"go-boilerplate/pkg/decimal"
@@ -19,25 +20,22 @@ import (
 )
 
 type server struct {
-	tracer observability.LayerTracer
-	uc     cartuc.Usecase
+	uc cartuc.Usecase
 }
 
 // BindHandler は、カートのハンドラを Echo に登録します。
 func BindHandler(e *echo.Echo, tf observability.TracerFactory, uc cartuc.Usecase) {
 	gen.RegisterHandlers(e, gen.NewStrictHandler(&server{
-		tracer: tf.Controller(),
-		uc:     uc,
-	}, nil))
+		uc: uc,
+	}, []gen.StrictMiddlewareFunc{
+		observabilitymw.StrictMiddleware[gen.StrictHandlerFunc](tf.Controller()),
+	}))
 }
 
 // GetCartsMe は、呼び出し主体のカートを明細ごとの再評価つきで取得します。
 func (s *server) GetCartsMe(
 	ctx context.Context, request gen.GetCartsMeRequestObject,
 ) (gen.GetCartsMeResponseObject, error) {
-	ctx, endSpan := s.tracer.Start(ctx)
-	defer endSpan()
-
 	subject, err := toSubject(ctx, request.Params.XCartSession)
 	if err != nil {
 		return nil, err
@@ -60,9 +58,6 @@ func (s *server) GetCartsMe(
 func (s *server) DeleteCartsMe(
 	ctx context.Context, request gen.DeleteCartsMeRequestObject,
 ) (gen.DeleteCartsMeResponseObject, error) {
-	ctx, endSpan := s.tracer.Start(ctx)
-	defer endSpan()
-
 	subject, err := toSubject(ctx, request.Params.XCartSession)
 	if err != nil {
 		return nil, err

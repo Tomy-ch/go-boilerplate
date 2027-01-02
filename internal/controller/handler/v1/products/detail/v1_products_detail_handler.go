@@ -1,17 +1,25 @@
-//go:generate oapi-codegen --include-tags=v1/products/detail --package=gen --generate=types -o ./gen/type.gen.go /app/openapi/openapi.gen.yaml
-//go:generate oapi-codegen --include-tags=v1/products/detail --package=gen --generate=echo5-server,strict-server -o ./gen/server.gen.go /app/openapi/openapi.gen.yaml
+//go:generate oapi-codegen --include-tags=v1/products/detail --package=gen --generate=types -o ./gen/type.gen.go ../../../../../../openapi/openapi.gen.yaml
+//go:generate oapi-codegen --include-tags=v1/products/detail --package=gen --generate=echo5-server,strict-server -o ./gen/server.gen.go ../../../../../../openapi/openapi.gen.yaml
 
 // Package detail は、/v1/products/{productId} エンドポイントに関連するハンドラを提供します。
 package detail
 
 import (
 	"context"
+	"net/http"
+	"time"
+
+	"go-boilerplate/internal/apperror"
 
 	"go-boilerplate/internal/controller/conv"
 	"go-boilerplate/internal/controller/ctxhelper"
 	"go-boilerplate/internal/controller/handler/v1/products/detail/gen"
+	idempotencymw "go-boilerplate/internal/controller/httpstack/idempotency"
+	observabilitymw "go-boilerplate/internal/controller/httpstack/observability"
 	"go-boilerplate/internal/observability"
+	"go-boilerplate/internal/usecase/idempotency"
 	productuc "go-boilerplate/internal/usecase/product"
+	"go-boilerplate/pkg/decimal"
 	"go-boilerplate/pkg/patch"
 	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/safecast"
@@ -22,25 +30,25 @@ import (
 )
 
 type server struct {
-	tracer observability.LayerTracer
-	uc     productuc.Usecase
+	uc   productuc.Usecase
+	idem idempotency.Deps
 }
 
 // BindHandler は、商品詳細のハンドラを Echo に登録します。
-func BindHandler(e *echo.Echo, tf observability.TracerFactory, uc productuc.Usecase) {
+func BindHandler(e *echo.Echo, tf observability.TracerFactory, uc productuc.Usecase, idem idempotency.Deps) {
 	gen.RegisterHandlers(e, gen.NewStrictHandler(&server{
-		tracer: tf.Controller(),
-		uc:     uc,
-	}, nil))
+		uc:   uc,
+		idem: idem,
+	}, []gen.StrictMiddlewareFunc{
+		observabilitymw.StrictMiddleware[gen.StrictHandlerFunc](tf.Controller()),
+		idempotencymw.StrictMiddleware[gen.StrictHandlerFunc](),
+	}))
 }
 
 // GetProductsDetail は、指定された UUID に該当する商品の詳細情報を取得します。認証は任意です。
 // 既定では未存在・非公開はいずれもユースケースが NotFound を返し、404 で存在を秘匿します。
 // includeUnpublished の指定時のみ未公開も引けます。
 func (s *server) GetProductsDetail(ctx context.Context, request gen.GetProductsDetailRequestObject) (gen.GetProductsDetailResponseObject, error) {
-	ctx, endSpan := s.tracer.Start(ctx)
-	defer endSpan()
-
 	id := conv.UUID(request.ProductId)
 
 	dto, err := s.uc.GetProduct(ctx, ctxhelper.OptionalAuthn(ctx), productuc.GetProductParams{
@@ -65,9 +73,6 @@ func (s *server) PatchProductsDetail(
 	ctx context.Context,
 	request gen.PatchProductsDetailRequestObject,
 ) (gen.PatchProductsDetailResponseObject, error) {
-	ctx, endSpan := s.tracer.Start(ctx)
-	defer endSpan()
-
 	authn, err := ctxhelper.RequireAuthn(ctx)
 	if err != nil {
 		return nil, err
@@ -80,8 +85,8 @@ func (s *server) PatchProductsDetail(
 		Name:                  request.Body.Name,
 		Price:                 request.Body.Price,
 		Quantity:              ptr.Map(request.Body.Quantity, func(v int32) int { return int(v) }),
-		CategoryID:            conv.UUIDPtr(request.Body.CategoryId),
-		StatusID:              conv.UUIDPtr(request.Body.StatusId),
+		CategoryID:            ptr.Map(request.Body.CategoryId, conv.UUID),
+		StatusID:              ptr.Map(request.Body.StatusId, conv.UUID),
 		Description:           toPatchField(request.Body.Description),
 		StockWarningThreshold: toPatchFieldInt(request.Body.StockWarningThreshold),
 		PublishedAt:           toPatchField(request.Body.PublishedAt),
@@ -107,9 +112,6 @@ func (s *server) PatchProductsStock(
 	ctx context.Context,
 	request gen.PatchProductsStockRequestObject,
 ) (gen.PatchProductsStockResponseObject, error) {
-	ctx, endSpan := s.tracer.Start(ctx)
-	defer endSpan()
-
 	authn, err := ctxhelper.RequireAuthn(ctx)
 	if err != nil {
 		return nil, err
@@ -224,8 +226,66 @@ func toProductResponse(dto productuc.ProductView) (gen.ProductResponse, error) {
 			Id:   dto.CategoryID.ToPrimitive(),
 			Name: dto.CategoryName,
 		},
-		PublishedAt: dto.PublishedAt,
-		Images:      images,
-		Version:     version,
+		PublishedAt:    dto.PublishedAt,
+		DiscontinuedAt: dto.DiscontinuedAt,
+		Images:         images,
+		Version:        version,
 	}, nil
+}
+
+// PostProductsDiscontinue は、指定された UUID に該当する商品を廃番にします。admin のみ実行できます。
+// 進行中の購入が残っている場合はユースケースが Conflict を返し、409 になります。
+func (s *server) PostProductsDiscontinue(
+	ctx context.Context,
+	request gen.PostProductsDiscontinueRequestObject,
+) (gen.PostProductsDiscontinueResponseObject, error) {
+	authn, err := ctxhelper.RequireAuthn(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	rate, err := decimal.Parse(request.Body.CouponDiscountRate)
+	if err != nil {
+		return nil, xerrors.Join(apperror.ErrInvalidArgument, err)
+	}
+
+	view, _, err := idempotency.Run(ctx, s.idem, http.StatusOK, func(ctx context.Context) (productuc.DiscontinueProductView, error) {
+		return s.uc.DiscontinueProduct(ctx, &authn, conv.UUID(request.ProductId), productuc.DiscontinueProductParams{
+			CouponDiscountRate: rate,
+			CouponValidity:     time.Duration(request.Body.CouponValidityDays) * 24 * time.Hour,
+		})
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return gen.PostProductsDiscontinue200JSONResponse(gen.ProductDiscontinueResponse{
+		DiscontinuedAt:    view.DiscontinuedAt,
+		AffectedCartCount: view.AffectedCartCount,
+		AffectedUserCount: view.AffectedUserCount,
+		IssuedCouponCount: view.IssuedCouponCount,
+	}), nil
+}
+
+// GetProductsDiscontinueImpact は、廃番にした場合の影響の見積もりを返します。admin のみ実行できます。
+// 返す値の鮮度は openapi/paths/v1/products/productId/discontinue-impact.yaml の description を参照。
+func (s *server) GetProductsDiscontinueImpact(
+	ctx context.Context,
+	request gen.GetProductsDiscontinueImpactRequestObject,
+) (gen.GetProductsDiscontinueImpactResponseObject, error) {
+	authn, err := ctxhelper.RequireAuthn(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	view, err := s.uc.GetDiscontinueImpact(ctx, &authn, conv.UUID(request.ProductId))
+	if err != nil {
+		return nil, err
+	}
+
+	return gen.GetProductsDiscontinueImpact200JSONResponse(gen.ProductDiscontinueImpactResponse{
+		AffectedCartCount:       view.AffectedCartCount,
+		AffectedUserCount:       view.AffectedUserCount,
+		InProgressPurchaseCount: view.InProgressPurchaseCount,
+	}), nil
 }

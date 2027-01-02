@@ -21,7 +21,6 @@ Copilot may modify only:
 
 - `internal/`
 - `pkg/`
-- `database/dml/**`
 - `database/migrations/**` (new files only)
 - `openapi/**`
 
@@ -50,7 +49,6 @@ Unless explicitly instructed.
 ### 2. Database Changes
 
 - Create new migration file (never modify existing ones)
-- Update SQL in `database/dml/**`
 - Run: `make gen-query`
 - Update repository implementation
 
@@ -65,7 +63,6 @@ Unless explicitly instructed.
 Never edit:
 
 - `*.gen.go`
-- `*.sql.go`
 - `openapi.gen.yaml`
 
 Always regenerate instead.
@@ -79,9 +76,9 @@ Before writing tests:
 
 After implementation:
 
-    make fix
-    make lint
-    make test
+    make go-fix
+    make go-lint
+    make go-test
 
 New or modified packages must exceed 90% coverage.
 

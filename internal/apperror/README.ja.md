@@ -1,7 +1,5 @@
 # app error
 
-[English](README.md) | 日本語
-
 `apperror` パッケージは、層に依存しない「アプリケーション共通のエラー分類」を定義します。
 
 このパッケージは **Domain / Usecase / Controller / Infrastructure のすべての層から参照可能**であり、
@@ -147,11 +145,11 @@ if meta, ok := apperror.MetaFrom(err); ok { ... meta.Code() / meta.Message() / m
 
 ルール:
 
-- **`Meta` は HTTP ステータスを運びません。** ステータスはセンチネル分類のみで解決されます。ステータスを変えたい場合はセンチネルを変えてください。これにより [ADR-0047 (apperror-protocol-agnostic-errors)](../../docs/adr/0047-apperror-protocol-agnostic-errors.md) の決定は不変のまま保たれます（[ADR-0048 (error-metadata-code-message-details)](../../docs/adr/0048-error-metadata-code-message-details.md) 参照）。
+- **`Meta` は HTTP ステータスを運びません。** ステータスはセンチネル分類のみで解決されます。ステータスを変えたい場合はセンチネルを変えてください。これにより [ADR-0050 (apperror-protocol-agnostic-errors)](../../docs/adr/0050-apperror-protocol-agnostic-errors.md) の決定は不変のまま保たれます（[ADR-0051 (error-metadata-code-message-details)](../../docs/adr/0051-error-metadata-code-message-details.md) 参照）。
 - フィールドは非公開で、`Meta` の構築は `NewMeta(code, details...)` 経由のみです（`details` は防御的コピーされます）。全項目任意で、空の値は解決されたステータスに対する controller の既定 `code` / `message` にフォールバックします。
 - 利用者向け文言は明示的で grep 可能な `WithMessage` を通してのみ設定できます。文言の正は controller のカタログにあるため、**呼び出しは controller 層に限ります**。Domain / Usecase は `code` / `details` のみを設定してください。
 - `Details` の値は API レスポンスにそのまま公開されます。**公開して安全な識別子のみ**（例: 不正フィールド名）を入れ、理由文や入力値そのものを入れてはいけません。理由文はラップしたエラーメッセージ側に残し、ログ専用とします。
-- **`details` の露出はエンドポイントごとの opt-in かつ fail-closed。** ここで `details` を付与するのは必要条件だが十分条件ではありません。クライアントが受け取るのは、その operation が OpenAPI で `ErrorResponseWithDetails` スキーマを宣言している場合のみ。opt-in していない operation では controller の `errorhandler` が wire から `details` を落とします（ログには残る）。[ADR-0049 (error-details-opt-in-gate)](../../docs/adr/0049-error-details-opt-in-gate.md) を参照。
+- **`details` の露出はエンドポイントごとの opt-in かつ fail-closed。** ここで `details` を付与するのは必要条件だが十分条件ではありません。クライアントが受け取るのは、その operation が OpenAPI で `ErrorResponseWithDetails` スキーマを宣言している場合のみ。opt-in していない operation では controller の `errorhandler` が wire から `details` を落とします（ログには残る）。[ADR-0052 (error-details-opt-in-gate)](../../docs/adr/0052-error-details-opt-in-gate.md) を参照。
 - チェーン内で `WithMeta` が多重に付与された場合、**最も外側が勝ちます**（`MetaFrom` は `xerrors.As` を使用）。上位層が上書きしたい場合は意図的に再ラップしてください。
 - `WithMeta` は装飾であり分類ではありません。`xerrors.Is` / `IsAppError` はラップされたセンチネル（`xerrors.Join` の全枝を含む）をそのまま検知します。
 
@@ -245,6 +243,7 @@ flowchart TB
 | `ErrUnsupportedMediaType` | サポートされていない Content-Type / メディア形式 | 415 Unsupported Media Type |
 | `ErrPayloadTooLarge` | リクエストペイロードが許容サイズを超過 | 413 Payload Too Large |
 | `ErrTooManyRequests` | リクエスト過多（流量制限・外部 API のスロットリング応答の伝播など） | 429 Too Many Requests |
+| `ErrGone` | 対象が既に失われ、正本を取り直さない限り再要求しても回復しない（保持期間外の位置からの再開など） | 410 Gone |
 | `ErrCanceled` | クライアントがリクエストをキャンセル/切断 | 499 Client Closed Request |
 | `ErrInternal` | 想定外の内部エラー | 500 Internal Server Error |
 | `ErrUnimplemented` | 未実装 / 非サポート機能 | 501 Not Implemented |

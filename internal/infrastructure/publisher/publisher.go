@@ -8,6 +8,7 @@ import (
 	"go-boilerplate/internal/infrastructure/httpclient"
 	"go-boilerplate/internal/infrastructure/queue/sqs" // sample-api:line
 	"go-boilerplate/internal/observability"
+	otelhttpclient "go-boilerplate/internal/observability/httpclient" // sample-api:line
 	boundary "go-boilerplate/internal/usecase/boundary/publisher"
 	"go-boilerplate/pkg/xerrors"
 )
@@ -31,27 +32,27 @@ var ErrUnknownKind = xerrors.Wrap(apperror.ErrInvalidArgument, "unknown outbox p
 // 起動エラーにします（fail-closed）。
 // sample-api:replace-begin
 func New(
-	cfg *config.OutboxConfig,
-	epCfg *config.EndpointConfig,
+	cfg config.OutboxConfig,
+	epCfg config.EndpointConfig,
 	client httpclient.Client,
-	outbound *observability.OutboundHTTPClient,
+	outbound *otelhttpclient.OutboundHTTPClient,
 	tf observability.TracerFactory,
 ) (boundary.Publisher, error) {
 	// sample-api:replace-with
 	// = func New(
-	// = 	cfg *config.OutboxConfig,
-	// = 	epCfg *config.EndpointConfig,
+	// = 	cfg config.OutboxConfig,
+	// = 	epCfg config.EndpointConfig,
 	// = 	client httpclient.Client,
 	// = 	tf observability.TracerFactory,
 	// = ) (boundary.Publisher, error) {
 	// sample-api:replace-end
 	switch cfg.Publisher() {
 	case KindHTTP:
-		endpoint, err := NewEndpoint(epCfg)
+		target, err := newEndpoint(epCfg)
 		if err != nil {
 			return nil, err
 		}
-		return NewHTTP(endpoint, client, tf), nil
+		return newHTTP(target, client, tf), nil
 	// sample-api:begin
 	case KindSQS:
 		queueCfg, err := newQueueConfig(cfg)

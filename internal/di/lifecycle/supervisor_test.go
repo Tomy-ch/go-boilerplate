@@ -9,6 +9,7 @@ import (
 	"go.uber.org/mock/gomock"
 
 	mock_lifecycle "go-boilerplate/internal/di/lifecycle/mock"
+	"go-boilerplate/pkg/xerrors"
 )
 
 // captureHooks は、SupervisedRunner.Register が登録する start / stop 関数を
@@ -28,6 +29,55 @@ func captureHooks(t *testing.T, runner SupervisedRunner) (func(context.Context) 
 	return start, stop
 }
 
+func TestSupervisedRunner_Bind(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("Registrar を介さずに start と stop を取り出せる", func(t *testing.T) {
+			t.Parallel()
+
+			bodyDone := make(chan struct{})
+			start, stop := SupervisedRunner{Body: func(ctx context.Context) {
+				<-ctx.Done()
+				close(bodyDone)
+			}}.Bind()
+
+			require.NoError(t, start(context.Background()))
+			require.NoError(t, stop(context.Background()))
+			<-bodyDone
+		})
+
+		t.Run("Body が nil でも start と stop は成功する", func(t *testing.T) {
+			t.Parallel()
+
+			start, stop := SupervisedRunner{}.Bind()
+			require.NoError(t, start(context.Background()))
+			require.NoError(t, stop(context.Background()))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("OnStartAux が失敗したら Body を起動せずにそのエラーを返し、後の stop は期限が無くても戻る", func(t *testing.T) {
+			t.Parallel()
+
+			errAux := xerrors.New("aux failed")
+			bodyRan := false
+			start, stop := SupervisedRunner{
+				OnStartAux: func(context.Context) error { return errAux },
+				Body:       func(context.Context) { bodyRan = true },
+			}.Bind()
+
+			require.ErrorIs(t, start(context.Background()), errAux)
+			require.NoError(t, stop(context.Background()))
+			assert.False(t, bodyRan)
+		})
+	})
+}
+
 func TestSupervisedRunner_Register(t *testing.T) {
 	t.Parallel()
 
@@ -41,8 +91,11 @@ func TestSupervisedRunner_Register(t *testing.T) {
 			bodyCtxDone := make(chan struct{})
 			var bodyCtxErr error
 
+			type ctxKey struct{}
+			startCtx := context.WithValue(context.Background(), ctxKey{}, "start")
+
 			start, stop := captureHooks(t, SupervisedRunner{
-				OnStartAux: func() { auxStarted = true },
+				OnStartAux: func(ctx context.Context) error { auxStarted = ctx == startCtx; return nil },
 				Body: func(ctx context.Context) {
 					<-ctx.Done() // OnStop の cancel で解放される
 					bodyCtxErr = ctx.Err()
@@ -54,7 +107,7 @@ func TestSupervisedRunner_Register(t *testing.T) {
 			require.NotNil(t, start)
 			require.NotNil(t, stop)
 
-			require.NoError(t, start(context.Background()))
+			require.NoError(t, start(startCtx))
 			assert.True(t, auxStarted)
 
 			require.NoError(t, stop(context.Background()))
@@ -96,7 +149,7 @@ func TestSupervisedRunner_Register(t *testing.T) {
 			})
 
 			require.NoError(t, start(context.Background()))
-			<-bodyDone // Body は即時完了
+			<-bodyDone
 
 			require.NoError(t, stop(context.Background()))
 		})

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -30,12 +31,12 @@ func TestNewTimeLocation(t *testing.T) {
 		t.Run("無効なタイムゾーンの場合、エラーが返ること", func(t *testing.T) {
 			t.Parallel()
 
-			invalidCfg := MockConfigForTest(t)
-			invalidCfg.os.timezone = "Invalid/Timezone"
+			invalidCfg := MockConfigForTest(t, func(in *Loader) { in.OS.Timezone = "Invalid/Timezone" })
 			osCfg := NewOperatingSystemConfig(invalidCfg)
 
 			loc, err := NewTimeLocation(osCfg)
-			require.Error(t, err)
+			require.ErrorIs(t, err, ErrInvalidTimeZone)
+			assert.NotContains(t, fmt.Sprintf("%+v", err), "Invalid/Timezone")
 			assert.Nil(t, loc)
 		})
 	})

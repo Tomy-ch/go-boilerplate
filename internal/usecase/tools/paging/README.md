@@ -1,7 +1,5 @@
 # paging
 
-English | [日本語](README.ja.md)
-
 Provides common pagination value objects. Two strategies are offered as **equally valid application policies** (pagination is a Usecase-tier concern, not a domain rule):
 
 - **Offset-based (`Page`)** — converts 1-based page/perPage into limit/offset. Simple, allows random page access, but degrades on deep pages (large `OFFSET` scans).
@@ -66,7 +64,7 @@ limit := paging.NewLimit(req.Limit, topNLimitPolicy)
 ### Offset-based
 
 ```go
-pg, err := paging.NewPageFrom1Based(ptr.To(2), ptr.To(20))
+pg, err := paging.NewPageFrom1Based(new(2), new(20))
 // pg.Limit() == 20, pg.Offset() == 20
 ```
 

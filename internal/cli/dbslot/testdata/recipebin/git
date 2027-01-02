@@ -1,0 +1,4 @@
+#!/bin/sh
+# 呼び出しと、引き継いだ GIT_DIR を $STATE/calls へ記録する偽の git。
+{ printf 'git GIT_DIR=%s' "$GIT_DIR"; printf '[%s]' "$@"; printf '\036'; } >> "$STATE/calls"
+[ "$2" != --local-env-vars ] || echo GIT_DIR

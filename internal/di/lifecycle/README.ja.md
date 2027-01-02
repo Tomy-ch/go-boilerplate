@@ -1,7 +1,5 @@
 # lifecycle
 
-[English](README.md) | 日本語
-
 `internal/di/lifecycle` は、アプリケーションの起動 / 停止時に実行するフック（Start / Stop）を登録するための **DI 抽象化レイヤ**です。
 
 `fx.Lifecycle` をラップした `Registrar` インターフェースを提供し、アプリケーションコードが fx に直接依存しないようにします。
@@ -72,6 +70,7 @@ flowchart TB
 |---|---|
 |`lifecycle.go`|`Registrar` インターフェースと `NewLifecycleRegistrar` の実装|
 |`supervisor.go`|`SupervisedRunner` — detached background runner の共通プリミティブ|
+|`construction_cleanup.go`|構築に失敗したときに、登録済みの停止関数を呼ぶ|
 |`lifecycle_di.go`|`Module()` による DI 登録|
 |`mock/`|テスト用モック（mockgen 自動生成）|
 
@@ -87,10 +86,23 @@ lifecycle.SupervisedRunner{
 }.Register(reg)
 ```
 
-- **OnStart**: `OnStartAux`（あれば）を実行後、`Body` を goroutine で起動（ブロックしない）。
+- **OnStart**: `OnStartAux`（あれば）を実行後、`Body` を goroutine で起動（完了は待たない）。`OnStartAux` が失敗したら `Body` を起動せず、そのエラーを返す。開始に失敗した runner の停止は呼ばれないため、`OnStartAux` は、確保したものを解放してからエラーを返す。
 - **OnStop**: 実行 context をキャンセルし、停止 `ctx`（grace）の範囲で `Body` の完了を待ち、`OnStopAux` を実行。
 
 実行 context は `context.Background()` を `WithCancel` で派生させるため、`OnStart` 完了後に fx が起動 context をキャンセルしても goroutine は巻き込まれず、`OnStop` でのみキャンセルされます。この「Background 由来 + 停止時キャンセル」の型を 3 hook で揃えることで、停止シグナルが実行中の処理へ確実に伝播します。
+
+`Bind()` は同じ start / stop の組を登録せずに返します。複数の runner を 1 つの hook の中で順序付けて起動・停止する呼び出し側（`internal/di/server/hook` の serve lifecycle）向けで、`Register` は `Bind` に登録を足したものです。1 度の `Bind` は 1 つの実行 context を共有するため、`start` は 1 回だけ呼びます。
+
+## 構築に失敗したときの片付け
+
+`fx.New` は、何かを起動する前に、コンストラクタと `fx.Invoke` の関数を実行します。invoke が失敗すると app は一度も起動しないため、`fx` は `OnStop` フックを 1 つも呼ばず、確保済みのもの（DB の接続プール、OpenTelemetry の provider）が開いたまま残ります。
+
+`Module()` は、すべてのプロファイルでこの穴を塞ぎます。`fx.ErrorHook` を登録し、登録済みの停止関数を、登録の逆順に 1 回だけ呼びます。エントリポイントの側で行うことは無く、その後に app を止めても呼び直しません。停止関数のエラーはログに残し、呼び出し元には構築のエラーが返ります。
+
+- 呼ぶのは、**最初の `RegisterStart` より前**に登録された停止関数だけです。それより後のものは、対応する開始が済んでいることを前提にしていることがあります。`SupervisedRunner` の停止なら、起動していない `Body` を待ちます。invoke は module を並べた順に走るため、最初の開始を登録する module より後ろに並べた module は対象外です。
+- 対象は `fx.Invoke` の失敗で、その invoke が必要とするコンストラクタの失敗を含みます。停止関数が登録される前にコンストラクタが確保したものは解放できません（例: TracerProvider を作った後に MeterProvider が失敗した場合）。invoke より前の失敗（`fx.Provide` や `fx.Decorate` の適用、`fx.WithLogger` の logger の構築）では error hook が呼ばれないため、何も解放しません。
+- 停止関数は、10 秒か、それより短ければ `APP_SHUTDOWN_TIMEOUT` で終わる 1 つの context を分け合います。そのため、テレメトリの送信先が応答しないと、構築のエラーを返すまでにその時間までかかることがあり、停止シグナルを送っても短くなりません。それまでに送り切れなかったテレメトリは、最後のログも含めて失われることがあります。context を見ない停止関数は、途中で打ち切られません。
+- `Module()` が返す option は停止関数を覚えるため、`fx.App` ごとに作り直します。
 
 ## 利用箇所の例
 

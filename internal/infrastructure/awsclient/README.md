@@ -1,7 +1,5 @@
 # infrastructure/awsclient
 
-English | [日本語](README.ja.md)
-
 ## Role
 
 Builds the `aws.Config` that every AWS SDK v2 adapter in this repository starts from — currently the
@@ -46,7 +44,7 @@ answers both at once.
 The `HTTPClient` on `Config` is applied to **service API calls only**. Credential resolution runs on
 the SDK's own transport.
 
-The application's outbound client (`observability.OutboundHTTPClient`) refuses link-local
+The application's outbound client (`otelhttpclient.OutboundHTTPClient`) refuses link-local
 destinations unconditionally, so that an endpoint pointed at cloud metadata is denied at dial time.
 But EC2's IMDS (`169.254.169.254`) and ECS's task metadata (`169.254.170.2`) are link-local by
 definition. Sharing one client between the two purposes would leave exactly the most common
@@ -72,6 +70,25 @@ guarded transport would reach IMDS, STS, and SSO but never that path.
 The full reasoning, including why a link-local-permitting variant of the guard was rejected, is
 recorded in
 [ADR-0025 (egress-ssrf-guard)](../../../docs/adr/0025-egress-ssrf-guard.md#guarding-the-aws-credential-chain).
+
+## Errors carry fixed items only
+
+`SafeError(err)` replaces the text of an SDK error with these items, and leaves
+`errors.Is` and `errors.As` to the original:
+
+- service and operation, HTTP status, error code, request ID
+- the stage that failed, the number of attempts when all of them were used, and the kind of the transport failure
+
+The error code and the request ID are shown only when they have the shape of one (`SafeToken`), and as `invalid` otherwise.
+A request ID that the response does not carry is left out. The
+description that the service returned is not shown; look it up on the AWS side with the request ID.
+
+Every adapter passes the errors of the SDK through `SafeError` where it normalizes them.
+`TestAWSErrorsAreSanitized` in `internal/architest` fails for a package that uses `Resolve` without
+`SafeError` or without the contract test, `CheckErrorText` in `testkit/`.
+
+The SDK also writes warnings to standard error by itself. `Resolve` gives it a logger that keeps the
+wording of the warning, drops the values, and writes no debug output.
 
 ## Notes
 

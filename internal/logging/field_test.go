@@ -1,6 +1,8 @@
 package logging
 
 import (
+	"fmt"
+	"math"
 	"testing"
 	"time"
 
@@ -8,7 +10,35 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
 )
+
+const testKey = "key"
+
+// tracedError は、詳細の書式で決まった複数行を返すエラーです。
+type tracedError struct{}
+
+// Error は、要約を返します。
+func (tracedError) Error() string { return "要約" }
+
+// Format は、%+v のときだけスタックトレースを足して書き出します。
+func (e tracedError) Format(s fmt.State, verb rune) {
+	_, _ = fmt.Fprint(s, e.Error())
+	if verb == 'v' && s.Flag('+') {
+		_, _ = fmt.Fprint(s, "\nframe\n\t/path/to/file.go:10")
+	}
+}
+
+// writtenField は、core へ渡す直前の形に直した 1 項目を返します。
+func writtenField(t *testing.T, f *Field) zap.Field {
+	t.Helper()
+
+	got := newLogger(zap.NewNop(), nil).fieldsForWrite(t.Context(), []*Field{f})
+	require.Len(t, got, 1)
+
+	return got[0]
+}
 
 func TestString(t *testing.T) {
 	t.Parallel()
@@ -16,18 +46,10 @@ func TestString(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("string値を保持するFieldを生成する", func(t *testing.T) {
+		t.Run("文字列の項目を書く", func(t *testing.T) {
 			t.Parallel()
 
-			const expectedKey = "key"
-			expectedString := "string"
-			expected := &Field{
-				key:         expectedKey,
-				kind:        fieldString,
-				stringValue: expectedString,
-			}
-
-			assert.Equal(t, expected, String(expectedKey, expectedString))
+			assert.Equal(t, zap.String(testKey, "string"), writtenField(t, String(testKey, "string")))
 		})
 	})
 }
@@ -38,18 +60,16 @@ func TestStrings(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("[]string値を保持するFieldを生成する", func(t *testing.T) {
+		t.Run("文字列の配列の項目を書く", func(t *testing.T) {
 			t.Parallel()
 
-			const expectedKey = "key"
-			expectedStrings := []string{"one", "two", "three"}
-			expected := &Field{
-				key:          expectedKey,
-				kind:         fieldStrings,
-				stringsValue: expectedStrings,
-			}
+			assert.Equal(t, zap.Strings(testKey, []string{"one", "two"}), writtenField(t, Strings(testKey, []string{"one", "two"})))
+		})
 
-			assert.Equal(t, expected, Strings(expectedKey, expectedStrings))
+		t.Run("nilは空の配列の項目として書く", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, zap.Strings(testKey, nil), writtenField(t, Strings(testKey, nil)))
 		})
 	})
 }
@@ -60,18 +80,10 @@ func TestInt(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("int値を保持するFieldを生成する", func(t *testing.T) {
+		t.Run("整数の項目を書く", func(t *testing.T) {
 			t.Parallel()
 
-			const expectedKey = "key"
-			expectedInt := 42
-			expected := &Field{
-				key:      expectedKey,
-				kind:     fieldInt,
-				intValue: expectedInt,
-			}
-
-			assert.Equal(t, expected, Int(expectedKey, expectedInt))
+			assert.Equal(t, zap.Int(testKey, 42), writtenField(t, Int(testKey, 42)))
 		})
 	})
 }
@@ -82,18 +94,10 @@ func TestInt64(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("int64値を保持するFieldを生成する", func(t *testing.T) {
+		t.Run("64ビット整数の項目を書く", func(t *testing.T) {
 			t.Parallel()
 
-			const expectedKey = "key"
-			var expectedInt64 int64 = 4200000000
-			expected := &Field{
-				key:        expectedKey,
-				kind:       fieldInt64,
-				int64Value: expectedInt64,
-			}
-
-			assert.Equal(t, expected, Int64(expectedKey, expectedInt64))
+			assert.Equal(t, zap.Int64(testKey, math.MaxInt64), writtenField(t, Int64(testKey, math.MaxInt64)))
 		})
 	})
 }
@@ -104,18 +108,10 @@ func TestFloat64(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("float64値を保持するFieldを生成する", func(t *testing.T) {
+		t.Run("浮動小数点数の項目を書く", func(t *testing.T) {
 			t.Parallel()
 
-			const expectedKey = "key"
-			expectedFloat64 := 3.14159
-			expected := &Field{
-				key:          expectedKey,
-				kind:         fieldFloat64,
-				float64Value: expectedFloat64,
-			}
-
-			assert.Equal(t, expected, Float64(expectedKey, expectedFloat64))
+			assert.Equal(t, zap.Float64(testKey, 3.14), writtenField(t, Float64(testKey, 3.14)))
 		})
 	})
 }
@@ -126,18 +122,10 @@ func TestBool(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("bool値を保持するFieldを生成する", func(t *testing.T) {
+		t.Run("真偽値の項目を書く", func(t *testing.T) {
 			t.Parallel()
 
-			const expectedKey = "key"
-			expectedBool := true
-			expected := &Field{
-				key:       expectedKey,
-				kind:      fieldBool,
-				boolValue: expectedBool,
-			}
-
-			assert.Equal(t, expected, Bool(expectedKey, expectedBool))
+			assert.Equal(t, zap.Bool(testKey, true), writtenField(t, Bool(testKey, true)))
 		})
 	})
 }
@@ -148,18 +136,12 @@ func TestTime(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("RFC3339Nano文字列に変換したFieldを生成する", func(t *testing.T) {
+		t.Run("時刻をナノ秒までのRFC3339の文字列で書く", func(t *testing.T) {
 			t.Parallel()
 
-			const expectedKey = "key"
-			expectedTime := time.Date(2024, time.January, 2, 15, 4, 5, 0, time.UTC)
-			expected := &Field{
-				key:         expectedKey,
-				kind:        fieldString,
-				stringValue: expectedTime.Format(time.RFC3339Nano),
-			}
+			v := time.Date(2026, time.January, 2, 3, 4, 5, 678900000, time.UTC)
 
-			assert.Equal(t, expected, Time(expectedKey, expectedTime))
+			assert.Equal(t, zap.String(testKey, "2026-01-02T03:04:05.6789Z"), writtenField(t, Time(testKey, v)))
 		})
 	})
 }
@@ -170,18 +152,10 @@ func TestDurationMs(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("ミリ秒のfloat64に変換したFieldを生成する", func(t *testing.T) {
+		t.Run("時間間隔をミリ秒の浮動小数点数で書く", func(t *testing.T) {
 			t.Parallel()
 
-			const expectedKey = "key"
-			expectedDuration := 1500 * time.Millisecond
-			expected := &Field{
-				key:          expectedKey,
-				kind:         fieldFloat64,
-				float64Value: 1500.0,
-			}
-
-			assert.Equal(t, expected, DurationMs(expectedKey, expectedDuration))
+			assert.Equal(t, zap.Float64(testKey, 1.5), writtenField(t, DurationMs(testKey, 1500*time.Microsecond)))
 		})
 	})
 }
@@ -192,31 +166,18 @@ func TestError(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("error値を保持するFieldを生成する", func(t *testing.T) {
+		t.Run("エラーの項目を書く", func(t *testing.T) {
 			t.Parallel()
 
-			const expectedKey = "key"
-			expectedError := xerrors.New("something went wrong")
-			expected := &Field{
-				key:        expectedKey,
-				kind:       fieldError,
-				errorValue: expectedError,
-			}
+			err := xerrors.New("something went wrong")
 
-			assert.Equal(t, expected, Error(expectedKey, expectedError))
+			assert.Equal(t, zap.NamedError(testKey, err), writtenField(t, Error(testKey, err)))
 		})
 
-		t.Run("nilエラーの場合、errorValueがnilのFieldを生成する", func(t *testing.T) {
+		t.Run("nilのエラーは何も出力しない項目として書く", func(t *testing.T) {
 			t.Parallel()
 
-			const expectedKey = "key"
-			expected := &Field{
-				key:        expectedKey,
-				kind:       fieldError,
-				errorValue: nil,
-			}
-
-			assert.Equal(t, expected, Error(expectedKey, nil))
+			assert.Equal(t, zap.Field{Type: zapcore.SkipType}, writtenField(t, Error(testKey, nil)))
 		})
 	})
 }
@@ -227,31 +188,18 @@ func TestStacktrace(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("StackTraceを行配列として保持するFieldを生成する", func(t *testing.T) {
+		t.Run("スタックトレースを行の配列で書く", func(t *testing.T) {
 			t.Parallel()
 
-			const expectedKey = "key"
-			expectedError := xerrors.New("something went wrong")
-			expected := &Field{
-				key:          expectedKey,
-				kind:         fieldStrings,
-				stringsValue: SplitStackLines(xerrors.StackTrace(expectedError)),
-			}
+			want := zap.Strings(testKey, []string{"要約", "frame", "/path/to/file.go:10"})
 
-			assert.Equal(t, expected, Stacktrace(expectedKey, expectedError))
+			assert.Equal(t, want, writtenField(t, Stacktrace(testKey, tracedError{})))
 		})
 
-		t.Run("nilエラーの場合、空のFieldを生成する", func(t *testing.T) {
+		t.Run("nilのエラーは空の配列の項目として書く", func(t *testing.T) {
 			t.Parallel()
 
-			const expectedKey = "key"
-			expected := &Field{
-				key:          expectedKey,
-				kind:         fieldStrings,
-				stringsValue: nil,
-			}
-
-			assert.Equal(t, expected, Stacktrace(expectedKey, nil))
+			assert.Equal(t, zap.Strings(testKey, nil), writtenField(t, Stacktrace(testKey, nil)))
 		})
 	})
 }
@@ -317,18 +265,19 @@ func TestAny(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("任意型値を保持するFieldを生成する", func(t *testing.T) {
+		t.Run("値の型に合う項目を書く", func(t *testing.T) {
 			t.Parallel()
 
-			const expectedKey = "key"
-			expectedAny := map[string]int{"one": 1, "two": 2}
-			expected := &Field{
-				key:      expectedKey,
-				kind:     fieldAny,
-				anyValue: expectedAny,
-			}
+			v := map[string]int{"one": 1, "two": 2}
 
-			assert.Equal(t, expected, Any(expectedKey, expectedAny))
+			assert.Equal(t, zap.Any(testKey, v), writtenField(t, Any(testKey, v)))
+			assert.Equal(t, zap.String(testKey, "string"), writtenField(t, Any(testKey, "string")))
+		})
+
+		t.Run("nilはnullの項目として書く", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, zap.Any(testKey, nil), writtenField(t, Any(testKey, nil)))
 		})
 	})
 }

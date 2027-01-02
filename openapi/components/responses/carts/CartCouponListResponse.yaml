@@ -1,0 +1,18 @@
+type: object
+description: |
+  いまのカートに対して使えるクーポンの一覧。
+
+  **ロックを取らないため、返した値は返した瞬間から古くなります。** 確定時の値引き額は、
+  購入の要求で送られた明細と、その時点の商品の価格・クーポンの状態から計算し直すため、この一覧と
+  違う額になり得ます。値引きが 0 になる確定は 422 で拒みます。
+
+  母集団は保有一覧（`GET /v1/users/me/coupons`）と異なります。使用済み・失効済みと、
+  いまのカートでは値引きが 0 になるクーポンは並びません。
+required:
+  - coupons
+properties:
+  coupons:
+    type: array
+    description: 使えるクーポンと値引き額の配列。1 枚も使えない場合は空配列です。
+    items:
+      $ref: '../../schemas/carts/CartCouponResponse.yaml'

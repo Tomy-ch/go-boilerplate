@@ -1,0 +1,14 @@
+<module>/httpclient httpclient.breaker_state Gauge[int64] unit="" desc="circuit breaker の状態(0:closed 1:half-open 2:open)"
+  {downstream=STRING:"pay"} value=2
+<module>/httpclient httpclient.errors Sum[int64] monotonic=true CumulativeTemporality unit="" desc="失敗した外部 HTTP リクエスト数(理由別)"
+  {downstream=STRING:"pay" reason=STRING:"timeout"} value=1
+<module>/httpclient httpclient.in_flight Sum[int64] monotonic=false CumulativeTemporality unit="" desc="処理中(送信済み・未完了)のリクエスト数"
+  {downstream=STRING:"pay"} value=1
+<module>/httpclient httpclient.request_latency_ms Histogram[float64] CumulativeTemporality unit="ms" desc="リクエスト全体の所要時間(ミリ秒)"
+  {downstream=STRING:"pay"} count=1 bounds=[0 5 10 25 50 75 100 250 500 750 1000 2500 5000 7500 10000] sum=7.25 min=7.25 max=7.25 buckets=[0 0 1 0 0 0 0 0 0 0 0 0 0 0 0 0]
+<module>/httpclient httpclient.requests Sum[int64] monotonic=true CumulativeTemporality unit="" desc="完了した外部 HTTP リクエスト数(ステータスクラス別)"
+  {downstream=STRING:"mail" status_class=STRING:"2xx"} value=1
+  {downstream=STRING:"pay" status_class=STRING:"2xx"} value=2
+  {downstream=STRING:"pay" status_class=STRING:"5xx"} value=1
+<module>/httpclient httpclient.retries Sum[int64] monotonic=true CumulativeTemporality unit="" desc="リトライした回数"
+  {downstream=STRING:"pay"} value=1

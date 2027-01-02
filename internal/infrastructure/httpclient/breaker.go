@@ -14,8 +14,16 @@ const (
 	breakerOpen
 )
 
+const (
+	attemptSucceeded attemptOutcome = iota
+	attemptFailed
+	attemptIgnored
+)
+
 // breakerState は、circuit breaker の状態を表します。
 type breakerState int
+
+type attemptOutcome int
 
 // breaker は、Downstream ごとの circuit breaker です。
 type breaker struct {
@@ -26,12 +34,18 @@ type breaker struct {
 	// generation は状態遷移ごとに増加し、allow で発行したプローブ枠と record の整合を取るためのエポック識別子です。
 	generation uint64
 
-	requests int
-	failures int
+	window outcomeWindow
 
 	openedAt        time.Time
 	halfOpenProbes  int
 	halfOpenSuccess int
+}
+
+type outcomeWindow struct {
+	size     int
+	failed   []bool
+	next     int
+	failures int
 }
 
 // breakerManager は、Downstream ごとの breaker を保持します。
@@ -42,7 +56,8 @@ type breakerManager struct {
 
 // newBreaker は、closed 状態の breaker を生成します。
 func newBreaker(config BreakerConfig) *breaker {
-	return &breaker{config: config, state: breakerClosed}
+	config.HalfOpenProbes = max(1, config.HalfOpenProbes)
+	return &breaker{config: config, state: breakerClosed, window: newOutcomeWindow(config.MinRequests)}
 }
 
 // allow は、now 時点でリクエストを通してよいかと、その試行が属するエポックを返します。
@@ -71,35 +86,41 @@ func (b *breaker) allow(now time.Time) (bool, uint64) {
 	}
 }
 
-// record は、試行結果を記録し状態遷移を行います。success=false は downstream 起因の失敗です。
-func (b *breaker) record(success bool, now time.Time, generation uint64) {
+// record は、試行結果を記録し状態遷移を行います。
+func (b *breaker) record(outcome attemptOutcome, now time.Time, generation uint64) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
+	if generation != b.generation {
+		return
+	}
+
 	switch b.state {
 	case breakerHalfOpen:
-		// half-open は厳密にプローブ数で回復判定するため、別エポックの遅延結果を無視する。
-		if generation != b.generation {
-			return
-		}
-		if !success {
-			b.toOpen(now)
-			return
-		}
-		b.halfOpenSuccess++
-		if b.halfOpenSuccess >= b.config.HalfOpenProbes {
-			b.toClosed()
-		}
+		b.recordProbe(outcome, now)
 	case breakerClosed:
-		// closed の集計は状態遷移時にリセットされるため、競合した遅延 record も無害に計上できる。
-		b.requests++
-		if !success {
-			b.failures++
+		if outcome == attemptIgnored {
+			return
 		}
+		b.window.add(outcome == attemptFailed)
 		if b.shouldOpen() {
 			b.toOpen(now)
 		}
 	default: // breakerOpen（allow が遷移を司るため記録は無視）
+	}
+}
+
+func (b *breaker) recordProbe(outcome attemptOutcome, now time.Time) {
+	switch outcome {
+	case attemptIgnored:
+		b.halfOpenProbes--
+	case attemptFailed:
+		b.toOpen(now)
+	default: // attemptSucceeded
+		b.halfOpenSuccess++
+		if b.halfOpenSuccess >= b.config.HalfOpenProbes {
+			b.toClosed()
+		}
 	}
 }
 
@@ -111,11 +132,7 @@ func (b *breaker) currentState() breakerState {
 }
 
 func (b *breaker) shouldOpen() bool {
-	if b.requests < b.config.MinRequests {
-		return false
-	}
-	rate := float64(b.failures) / float64(b.requests)
-	return rate >= b.config.FailureThreshold
+	return b.window.full() && b.window.failureRate() >= b.config.FailureThreshold
 }
 
 func (b *breaker) toOpen(now time.Time) {
@@ -136,10 +153,40 @@ func (b *breaker) toHalfOpen() {
 func (b *breaker) toClosed() {
 	b.state = breakerClosed
 	b.generation++
-	b.requests = 0
-	b.failures = 0
+	b.window.reset()
 	b.halfOpenProbes = 0
 	b.halfOpenSuccess = 0
+}
+
+func newOutcomeWindow(size int) outcomeWindow {
+	return outcomeWindow{size: max(1, size)}
+}
+
+func (w *outcomeWindow) add(failed bool) {
+	if failed {
+		w.failures++
+	}
+	if !w.full() {
+		w.failed = append(w.failed, failed)
+		return
+	}
+	if w.failed[w.next] {
+		w.failures--
+	}
+	w.failed[w.next] = failed
+	w.next = (w.next + 1) % w.size
+}
+
+func (w *outcomeWindow) full() bool { return len(w.failed) >= w.size }
+
+func (w *outcomeWindow) failureRate() float64 {
+	return float64(w.failures) / float64(len(w.failed))
+}
+
+func (w *outcomeWindow) reset() {
+	w.failed = w.failed[:0]
+	w.next = 0
+	w.failures = 0
 }
 
 // newBreakerManager は、breakerManager を生成します。

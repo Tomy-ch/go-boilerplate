@@ -1,7 +1,5 @@
 # Job Controller Layer (`internal/controller/job`) Guide
 
-English | [日本語](README.ja.md)
-
 ## Role in This Project
 
 `internal/controller/job` is the **batch/job entry point (Controller layer)** that is invoked from the CLI (Cobra).
@@ -16,7 +14,7 @@ English | [日本語](README.ja.md)
 Delegate "business logic", "DB access", and "domain model operations" to Usecase / Domain / Infra, and keep the Controller thin.
 
 <!-- sample-api:begin -->
-The `usercount/`, `userpurge/` and `productimagegc/` directories are sample implementations. When building an actual service, use them as a reference and remove them if unnecessary.
+The `usercount/`, `userpurge/`, `productimagegc/` and `cartgc/` directories are sample implementations. When building an actual service, use them as a reference and remove them if unnecessary.
 
 <!-- sample-api:end -->
 
@@ -142,6 +140,8 @@ u.logging.Named(jobName).Info(
 
 For simple jobs, you may parse `args` directly.
 
+A job whose only flag is `--batch-size=N` calls `ParseBatchSize` (`flags.go`) instead of parsing it again.
+
 For complex jobs, it is recommended to use `flag` or `pflag`.
 
 ```mermaid
@@ -233,7 +233,7 @@ The following naming policy is stable.
 
 ### Don’t
 
-- Directly touch DB drivers or sqlc Querier in the Controller (Infra's responsibility)
+- Directly touch DB drivers or the generated DAO in the Controller (Infra's responsibility)
 - Call Repository directly in the Controller (do not skip Usecase)
 - Write logic for creating/persisting domain entities in the Controller
 - Directly touch OTel SDK (do not write sdktrace.NewTracerProvider() etc. in the Controller)
@@ -385,8 +385,9 @@ flowchart TB
 ### Role of module/job.go
 
 ```go
-func JobModule() fx.Option {
+func JobModule(grace hook.StopGrace) fx.Option {
     return fx.Module("job",
+        fx.Supply(fx.Annotate(grace, fx.As(new(hook.StopGrace)))),
         provideJobs(
             // Add job constructors here.
             idempotencygc.New,
@@ -394,6 +395,7 @@ func JobModule() fx.Option {
             usercount.New,      // sample-api:line
             userpurge.New,      // sample-api:line
             productimagegc.New, // sample-api:line
+            cartgc.New,         // sample-api:line
         ),
         fx.Provide(
             dijob.ProvideRunner,
@@ -444,6 +446,7 @@ Points:
 ### Rules for AI/Developers
 
 - When adding a Job, add it to `provideJobs(...)` in `module/job.go`
+- A job belonging to a mechanism that is wired into only some profiles registers itself from that mechanism's own module instead, so `module/job.go` keeps no dependency the shared job profile does not already have. `orphancleanup` is registered this way by `module/realtimecleanup.go`; the registration helper is the same `provideJobs(...)`
 - Do not bypass DI to instantiate with new
 - Always receive dependencies via constructor
 
@@ -452,9 +455,9 @@ Points:
 In this project, the Controller layer does not directly handle the OpenTelemetry SDK,
 but starts/ends spans via observability.LayerTracer.
 
-### 1. Starting and Ending a Span in the Controller Layer
+### 1. Starting and Ending a Span in a Job
 
-At the beginning of each handler, always write the following two lines.
+At the beginning of each job, always write the following two lines.
 
 ```go
 ctx, endSpan := s.tracer.Start(ctx)
@@ -468,7 +471,7 @@ defer endSpan()
 Points:
 
 - Controller only knows how to start/end spans, and does not touch OpenTelemetry SDK details.
-- Job Controller also starts a span in the same way. This allows CLI executions to be integrated into the same trace infrastructure as HTTP traces.
+- An HTTP operation gets its span from a middleware instead ([handler guide](../handler/README.md#observability)). A job has no generated handler to wrap, so it starts the span itself. This allows CLI executions to be integrated into the same trace infrastructure as HTTP traces.
 
 ### 2. DI of Tracer (observability.LayerTracer)
 

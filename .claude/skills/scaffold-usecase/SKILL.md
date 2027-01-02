@@ -1,12 +1,12 @@
 ---
 name: scaffold-usecase
 description: >-
-  Implement the usecase (Application Service) layer for one feature, driven by `docs/spec/<feature>/usecase.md`. The skill reads the spec + `internal/usecase/README.md` + `internal/usecase/boundary/README.md` + an existing usecase package as structural template, then invokes a test-perspective subagent to enumerate usecase-layer test viewpoints (workflow ordering, mock strategy for repository/boundary, transaction-boundary correctness, error propagation, DTO conversion) BEFORE writing code. Generates: Usecase interface with `//go:generate mockgen` directive, `usecase` struct with all dependencies injected, `New(...)` constructor, per-method body with tracer span / boundary calls / domain calls / repository calls / DTO mapping per the spec's Workflow section, DTO struct definitions, and a test file using gomock-based mocks for repository + boundaries with real domain entities. Runs `make gen-api` to regenerate the Usecase mock, then updates `internal/di/module/usecase.go` to register the new provider. Verifies with `make fix` + `make test`, target 100% coverage for the package. On failure leaves TODO + FB; no auto-rollback. Prerequisites: the domain layer's Repository interface + entity exist, and the boundary interfaces the spec depends on (clock, tx, security, etc.) are already defined under `internal/usecase/boundary/`. Standalone-callable; when chained from `scaffold-endpoint`, runs as the third scaffold step.
+  Implement the usecase (Application Service) layer for one feature, driven by `docs/spec/usecase/<pkgpath>.md` (`<pkgpath>` = the package path under `internal/usecase/`), and register its provider in the DI module. The spec is the single source of truth — it invents nothing the spec does not declare, and on failure leaves TODOs plus a summary rather than rolling back. Prerequisites: the domain layer's Repository interface + entity exist, and the boundary interfaces the spec depends on (clock, tx, security, ...) are defined under `internal/usecase/boundary/`. Use it once the domain layer for the feature is in place. Standalone-callable; the third scaffold step when chained from `scaffold-endpoint`. Do NOT use it to implement any other layer (`scaffold-domain` / `scaffold-infra-db` / `scaffold-controller`) or to write the spec itself (`new-spec-usecase`).
 ---
 
 # Scaffold Usecase
 
-Generate the application service (usecase) layer for a feature based on `docs/spec/<feature>/usecase.md`. Produces the interface, struct, constructor, methods with workflow body, DTOs, tests, and DI registration in a single pass.
+Generate the application service (usecase) layer for a feature based on `docs/spec/usecase/<pkgpath>.md`. Produces the interface, struct, constructor, methods with workflow body, DTOs, tests, and DI registration in a single pass.
 
 A Japanese reference translation of this skill is available at `SKILL.ja.md` in the same directory (not loaded as a skill; for human reference only).
 
@@ -26,7 +26,7 @@ Do NOT use this skill for:
 
 **Reads (always)**:
 
-- `docs/spec/<feature>/usecase.md` — single source of truth for what gets generated.
+- `docs/spec/usecase/<pkgpath>.md` — single source of truth for what gets generated.
 - `internal/usecase/README.md` — layer convention (Application Service Pattern, Tx boundary, Application Policy, etc.).
 - `internal/usecase/boundary/README.md` — boundary conventions.
 - `internal/usecase/<sibling>/<sibling>_usecase.go` — **secondary** reference (README has the canonical Implementation Example; existing code is observed but not authoritative).
@@ -38,12 +38,12 @@ Do NOT use this skill for:
 
 - `internal/usecase/<package>/<package>_usecase.go` — Usecase interface (with `//go:generate mockgen`) + struct + constructor + methods + DTOs
 - `internal/usecase/<package>/<package>_usecase_test.go` — gomock-based tests
-- `internal/di/module/usecase.go` — append `<package>.New` under `UsecaseModule`'s `fx.Provide(...)`
+- `internal/di/module/usecase.go` — append `<package>.New` under `UsecaseModule`'s `fx.Provide(...)`; when the constructor takes `Deps` (Step 4), add its `fx.In` struct and `provide<Package>Usecase`, and register that provider instead
+- `internal/di/module/usecase_test.go` — only when you added a provider: assert that neither `Deps` nor the built usecase has a zero field
 
 **Triggers (via `make`)**:
 
 - `make gen-api` — regenerates Usecase mock under `internal/usecase/<package>/mock/`
-- `make fix` + `make test` — final verification
 
 **Never touches**:
 
@@ -56,7 +56,7 @@ Do NOT use this skill for:
 
 The skill verifies before any write:
 
-1. `docs/spec/<feature>/usecase.md` exists and parses.
+1. `docs/spec/usecase/<pkgpath>.md` exists and parses.
 2. For every `calls:` reference in spec:
    - `<aggregate>.Repository.<Method>` → exists in domain Repository IF.
    - `<aggregate>.<BehaviorMethod>` or `<aggregate>.New` → exists in domain.
@@ -67,16 +67,16 @@ If any precondition fails, abort with a clear corrective pointer (`/scaffold-dom
 
 ## First Step: Resolve Spec Path
 
-This skill **MUST call `AskUserQuestion` immediately after invocation** (unless invoked from `scaffold-endpoint` with the feature name in context):
+This skill **MUST call `AskUserQuestion` immediately after invocation** (unless invoked from `scaffold-endpoint` with the package path in context):
 
-- Question: 「対象 feature 名 (kebab-case)」
-- Free-text. Resolves to `docs/spec/<feature>/usecase.md`.
+- Question: 「対象 usecase パッケージパス（`internal/usecase/` 以下。例: `address`, `product/ranking`, `user/search`）」
+- Free-text. Resolves to `docs/spec/usecase/<pkgpath>.md` — the spec tree mirrors the package tree, so the target package and the spec path are the same answer.
 
 Standalone alternative: `--spec=<path>`.
 
 ## Step 1. Read Spec + Reference Context
 
-1. Parse `usecase.md` YAML into inventory:
+1. Parse the usecase spec's YAML into inventory:
    - `interface`: package, name, methods (name + signature)
    - `dtos`: list of (name, fields)
    - `dependencies`: list of (name, type) — boundaries + Repository IFs
@@ -121,7 +121,8 @@ Order:
 
 1. `<package>_usecase.go` — interface (with `//go:generate mockgen`) + DTOs + struct + constructor + methods
 2. `<package>_usecase_test.go` — gomock tests using subagent viewpoints
-3. `internal/di/module/usecase.go` — append `<package>.New` under the `usecase` `fx.Provide(...)` list
+3. `internal/di/module/usecase.go` — append `<package>.New`, or `provide<Package>Usecase` when the constructor takes `Deps`, under the `usecase` `fx.Provide(...)` list
+4. `internal/di/module/usecase_test.go` — only when you added a provider
 
 Implementation file conventions:
 
@@ -131,6 +132,7 @@ Implementation file conventions:
 - DTOs as `type XxxDTO struct { ... }` from spec's DTOs
 - `type usecase struct { tracer observability.LayerTracer; <deps...> }` from spec's Dependencies
 - `func New(tf observability.TracerFactory, <deps...>) Usecase { return &usecase{tracer: tf.Usecase(), <init...>} }`
+  - Count the parameters, `tf` included. Past the limit `docs/rules.md` "Function Signature Rules" sets for a constructor, write `type Deps struct { <deps...>; Tracer observability.TracerFactory }` and `func New(deps Deps) Usecase` instead, as the usecase README "Naming / Structure" shows. A field left out of the provider still compiles and stays nil, which is why the provider needs its own test.
 - Each method body:
   - Open the tracer span at the top (`u.tracer.Start(ctx)` / `defer endSpan()`), per usecase README "Observability (Tracing)"
   - If `tx_required: true`, wrap the body in `u.txm.Do(ctx, func(ctx context.Context) error { ... })`
@@ -155,23 +157,30 @@ Processes the `//go:generate mockgen` directive in the new usecase file and prod
 
 ## Step 6. Verify
 
-```sh
-make fix
-make test
+Do not run tests or lint as a step of this skill: `AGENTS.md`, *Recommended Commands*, says when to run them locally. Formatting is left to `/commit` and CI. CI decides whether the tests pass and measures what they cover.
+
+Do confirm that what you wrote compiles, once, over the packages you touched. `go vet` also type-checks the test files. If either command fails, fix it before going on. If you cannot fix it within this skill's scope, report it and stop, without rolling back:
+
+```bash
+go build ./path/to/pkg/...
+go vet ./path/to/pkg/...
 ```
 
-Confirm `internal/usecase/<package>` coverage line. Target 100% per project convention. If below, identify untested error / branch paths and recommend test additions.
+The target is 100% per project convention. Read the generated code against its tests, and add a test for any error / branch path they miss.
 
-On failure: TODO + FB summary; no auto-rollback.
+If a test you ran locally fails: TODO + FB summary; no auto-rollback.
 
-> **DI verification (runtime):** `go build` / `make test` do NOT construct the Fx graph — a missing provider, an unregistered `New`, or a mismatched constructor signature only fails at **app startup**, not at compile/test time. After the DI registration (`fx.Provide(<package>.New)`), confirm the app actually boots: with `make serve` running, `air` rebuilds on save — verify the `api_server` logs reach `[Fx] RUNNING` ("http server started") with no Fx `provide` / `invoke` errors. Fresh-env caveat: the container builds in **vendor mode**, so run `make tidy-lib` (generates `vendor/`) first — otherwise it fails with `inconsistent vendoring` before Fx even runs.
+> **DI verification (runtime):** `go build` / `make go-test` do NOT construct the Fx graph — a missing provider, an unregistered `New`, or a mismatched constructor signature only fails at **app startup**, not at compile/test time. After the DI registration (`fx.Provide` of `<package>.New` or its provider), confirm the app actually boots: with `make dev-up` running, `air` rebuilds on save — verify the `api_server` logs reach `[Fx] RUNNING` ("http server started") with no Fx `provide` / `invoke` errors. Fresh-env caveat: the container builds in **vendor mode**, so run `make tidy-lib` (generates `vendor/`) first — otherwise it fails with `inconsistent vendoring` before Fx even runs.
 
 ## Step 7. Closing
 
 ```text
-<Package> usecase 層を生成しました。<N> ファイル作成 + DI 1 行追加、make test OK、coverage <X>%。
+<Package> usecase 層を生成しました。<N> ファイル作成 + DI 登録。
+コンパイルは確かめました。テストと lint は手元で走らせていません。合否と coverage は CI で確かめます。
 次は scaffold-controller で handler、または scaffold-endpoint で残層を続行できます。
 ```
+
+If you did run some of them locally, replace the sentence about tests and lint with the scope you ran and its result.
 
 Do NOT commit. Do NOT trigger the next scaffold skill.
 
@@ -179,7 +188,7 @@ Do NOT commit. Do NOT trigger the next scaffold skill.
 
 Per the "Exception: Skill Execution" clause:
 
-- Write scope: `internal/usecase/<package>/` (new directory) + `internal/di/module/usecase.go` (append 1 entry).
+- Write scope: `internal/usecase/<package>/` (new directory) + `internal/di/module/usecase.go` (the registration, plus the `fx.In` struct and provider when the constructor takes `Deps`) + `internal/di/module/usecase_test.go` (that provider's test).
 - Aborts if the package directory already exists.
 
 Remains protected:
@@ -218,8 +227,9 @@ Before reporting completion, confirm:
 - [ ] Plan displayed and confirmed via `AskUserQuestion`
 - [ ] Implementation file written with interface / DTOs / struct / constructor / methods
 - [ ] Test file written with gomock setup + subagent viewpoints
-- [ ] `internal/di/module/usecase.go` updated with new `fx.Provide`
+- [ ] `internal/di/module/usecase.go` updated with new `fx.Provide`; if a provider was added, a test locks its field mapping
 - [ ] `make gen-api` executed; mock file present
-- [ ] `make fix` + `make test` run; coverage reported (or failure surfaced with TODO + FB)
+- [ ] `go build` and `go vet` passed over the touched packages
+- [ ] Tests and lint not run as a step; the final summary says what was not run locally
 - [ ] No commits / pushes
 - [ ] Final summary in Japanese

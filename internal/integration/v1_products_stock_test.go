@@ -13,10 +13,10 @@ import (
 	domainproduct "go-boilerplate/internal/domain/product"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/boundary/auth"
+	"go-boilerplate/internal/usecase/idempotency"
 	productuc "go-boilerplate/internal/usecase/product"
 	mock_product "go-boilerplate/internal/usecase/product/mock"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 
@@ -40,15 +40,15 @@ func TestV1ProductsStock_Integration(t *testing.T) {
 		return productuc.ProductView{
 			ID:                    uuidtestkit.NewTestFromSalt(t, "integration_product_stock"),
 			Name:                  "商品",
-			Description:           ptr.To("説明"),
+			Description:           new("説明"),
 			Price:                 decimaltestkit.MustParse(t, "19.99"),
 			Quantity:              quantity,
-			StockWarningThreshold: ptr.To(10),
+			StockWarningThreshold: new(10),
 			StatusID:              uuidtestkit.NewTestFromSalt(t, "integration_stock_status"),
 			StatusName:            "在庫あり",
 			CategoryID:            uuidtestkit.NewTestFromSalt(t, "integration_stock_category"),
 			CategoryName:          "電子機器",
-			PublishedAt:           ptr.To(time.Date(2026, time.January, 2, 0, 0, 0, 0, time.UTC)),
+			PublishedAt:           new(time.Date(2026, time.January, 2, 0, 0, 0, 0, time.UTC)),
 			Images: []productuc.ProductImageItemView{
 				{Path: "products/integration_stock.png", DisplaySort: 1},
 			},
@@ -83,7 +83,7 @@ func TestV1ProductsStock_Integration(t *testing.T) {
 				},
 			)
 
-			productsdetail.BindHandler(e, tf, mockUC)
+			productsdetail.BindHandler(e, tf, mockUC, idempotency.Deps{})
 
 			headers := availableAdmin(t, e)
 			body := &productsdetailgen.PatchProductsStockJSONRequestBody{Delta: 50}
@@ -116,7 +116,7 @@ func TestV1ProductsStock_Integration(t *testing.T) {
 				},
 			)
 
-			productsdetail.BindHandler(e, tf, mockUC)
+			productsdetail.BindHandler(e, tf, mockUC, idempotency.Deps{})
 
 			headers := availableAdmin(t, e)
 			body := &productsdetailgen.PatchProductsStockJSONRequestBody{Delta: -10}
@@ -145,7 +145,7 @@ func TestV1ProductsStock_Integration(t *testing.T) {
 			mockUC := mock_product.NewMockUsecase(ctrl)
 			mockUC.EXPECT().UpdateProductStock(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
 
-			productsdetail.BindHandler(e, tf, mockUC)
+			productsdetail.BindHandler(e, tf, mockUC, idempotency.Deps{})
 
 			body := &productsdetailgen.PatchProductsStockJSONRequestBody{Delta: 10}
 			actual := StartServer(t, e).DoJSON(http.MethodPatch, productStockExistingPath, body, nil)
@@ -159,7 +159,7 @@ func TestV1ProductsStock_Integration(t *testing.T) {
 			UseAppErrorHandler(t, e)
 			mockUC := mock_product.NewMockUsecase(gomock.NewController(t))
 			mockUC.EXPECT().UpdateProductStock(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
-			productsdetail.BindHandler(e, observability.NewNoopTracerFactory(t), mockUC)
+			productsdetail.BindHandler(e, observability.NewNoopTracerFactory(t), mockUC, idempotency.Deps{})
 			headers := availableAdmin(t, e)
 			useOpenAPIValidation(t, e)
 
@@ -181,7 +181,7 @@ func TestV1ProductsStock_Integration(t *testing.T) {
 			mockUC.EXPECT().UpdateProductStock(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(productuc.ProductView{}, apperror.ErrPermissionDenied)
 
-			productsdetail.BindHandler(e, tf, mockUC)
+			productsdetail.BindHandler(e, tf, mockUC, idempotency.Deps{})
 
 			headers := MakeAvailableUserID(t, e, uuidtestkit.NewTestFromSalt(t, "integration_stock_member"))
 			body := &productsdetailgen.PatchProductsStockJSONRequestBody{Delta: 10}
@@ -201,7 +201,7 @@ func TestV1ProductsStock_Integration(t *testing.T) {
 			mockUC.EXPECT().UpdateProductStock(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(productuc.ProductView{}, apperror.ErrNotFound)
 
-			productsdetail.BindHandler(e, tf, mockUC)
+			productsdetail.BindHandler(e, tf, mockUC, idempotency.Deps{})
 
 			headers := availableAdmin(t, e)
 			body := &productsdetailgen.PatchProductsStockJSONRequestBody{Delta: 10}
@@ -221,7 +221,7 @@ func TestV1ProductsStock_Integration(t *testing.T) {
 			mockUC.EXPECT().UpdateProductStock(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(productuc.ProductView{}, apperror.ErrValidation)
 
-			productsdetail.BindHandler(e, tf, mockUC)
+			productsdetail.BindHandler(e, tf, mockUC, idempotency.Deps{})
 
 			headers := availableAdmin(t, e)
 			body := &productsdetailgen.PatchProductsStockJSONRequestBody{Delta: -1000}
@@ -241,7 +241,7 @@ func TestV1ProductsStock_Integration(t *testing.T) {
 			mockUC.EXPECT().UpdateProductStock(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(productuc.ProductView{}, domainproduct.ErrVersionConflict)
 
-			productsdetail.BindHandler(e, tf, mockUC)
+			productsdetail.BindHandler(e, tf, mockUC, idempotency.Deps{})
 
 			headers := availableAdmin(t, e)
 			body := &productsdetailgen.PatchProductsStockJSONRequestBody{Delta: 10}
@@ -261,7 +261,7 @@ func TestV1ProductsStock_Integration(t *testing.T) {
 			mockUC.EXPECT().UpdateProductStock(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(productuc.ProductView{}, apperror.ErrUnavailable)
 
-			productsdetail.BindHandler(e, tf, mockUC)
+			productsdetail.BindHandler(e, tf, mockUC, idempotency.Deps{})
 
 			headers := availableAdmin(t, e)
 			body := &productsdetailgen.PatchProductsStockJSONRequestBody{Delta: 10}

@@ -1,7 +1,5 @@
 # Usecase Layer (`internal/usecase`) Guide
 
-English | [日本語](README.ja.md)
-
 ## Role in Onion Architecture
 
 - Acts as an **application service layer** that orchestrates **procedures (workflows)** of use cases.
@@ -288,7 +286,7 @@ other.** This holds in both directions and is the same rule stated twice.
 
 - **Write** — infrastructure performs the write, then the usecase re-reads the affected aggregate
   through its Repository so the aggregate re-validates the result
-  ([ADR-0032 (lightweight-cqrs)](../../docs/adr/0032-lightweight-cqrs.md)).
+  ([ADR-0034 (lightweight-cqrs)](../../docs/adr/0034-lightweight-cqrs.md)).
 - **Read** — infrastructure applies the filter, then the usecase checks the returned entities
   against the domain predicate that defines the criterion. Infrastructure *executes* a criterion; it
   does not *author* one (see [`internal/domain/README.md`](../domain/README.md) § Query and
@@ -326,8 +324,8 @@ since that is the only place a reader can see what was left out.
 
 - Usecase should rely mostly on **standard library** (`context`, `time`, `errors`, `fmt` etc.).
 - ORM / SQL execution / HTTP clients / Echo / I/O frameworks must not be used.
-- Cross-cutting exception: `internal/logging.Logger` may be injected directly (constructor DI) without a dedicated boundary, like `internal/apperror`. It is a pure, mockable interface, and only background workers that need failure logging (e.g. the outbox relay's dead-message warning) use it. Prefer `metrics` / boundaries for everything else.
-- DTOs and types should remain inside the project. sqlc types, driver types, and OpenAPI generated types should be isolated to other layers.
+- Cross-cutting exception: `internal/logging.Logger` may be injected directly (constructor DI) without a dedicated boundary, like `internal/apperror`. It is a pure, mockable interface, and only code that continues after a failure without returning the error to its caller uses it, because nothing else would report that failure (e.g. the outbox relay's dead-message warning, or a reference amount omitted when its rate is unavailable). Prefer `metrics` / boundaries for everything else.
+- DTOs and types should remain inside the project. GORM Gen models, DAO types, driver types, and OpenAPI generated types should be isolated to other layers.
 - Tests should use minimal tools (`testify`, `mock`). Mocks are injected via interfaces.
 - If absolutely necessary, create a thin wrapper under `[pkg/](../../pkg/)`.
 
@@ -337,6 +335,90 @@ since that is the only place a reader can see what was left out.
 
 - Interface name should be unified as `Usecase` (e.g., `user.Usecase`).
 - Constructor should be named `New`, registered in `di/module/usecase.go`.
+- A constructor too long to list its dependencies (the limit is *Function Signature Rules* in [`docs/rules.md`](../../docs/rules.md#function-signature-rules)) takes them as one `Deps` struct, and `di/module/usecase.go` registers, in place of `New`, a provider that fills it:
+
+  ```go
+  // internal/usecase/<package>
+  type Deps struct {
+      Txm    tx.Manager
+      Clock  clock.Clock
+      Repo   <aggregate>.Repository
+      // ...
+      Tracer observability.TracerFactory
+  }
+
+  func New(deps Deps) Usecase {
+      return &usecase{
+          tracer: deps.Tracer.Usecase(),
+          txm:    deps.Txm,
+          clock:  deps.Clock,
+          repo:   deps.Repo,
+          // ...
+      }
+  }
+
+  // internal/di/module/usecase.go
+  type <package>UsecaseIn struct {
+      fx.In
+
+      Txm    tx.Manager
+      Clock  clock.Clock
+      Repo   <aggregate>.Repository
+      // ...
+      Tracer observability.TracerFactory
+  }
+
+  func provide<Package>Usecase(in <package>UsecaseIn) <package>.Usecase {
+      return <package>.New(<package>.Deps{
+          Txm:    in.Txm,
+          Clock:  in.Clock,
+          Repo:   in.Repo,
+          // ...
+          Tracer: in.Tracer,
+      })
+  }
+  ```
+
+  `fx.In` stays in `di/module`, so the usecase does not depend on the DI framework. The provider's test asserts that neither `Deps` nor the built usecase has a zero field.
+
+### `event/payload_parity.yaml` — the one non-Go file in a usecase package
+
+A package that publishes outbox events (`<aggregate>/event/`, holding the `Build*` that marshals each
+payload) also carries a `payload_parity.yaml` beside them. It is the only non-Go file this layer
+declares, so its presence is deliberate rather than a stray artifact.
+
+It states, per payload, whether that payload is a `snapshot` of its aggregate or a `notification`
+about it, and for a `snapshot` how every field of the source struct is treated:
+
+```yaml
+payloads:
+  <Go payload type name>:
+    kind: snapshot | notification
+    of: <domain package>.<aggregate struct>
+    fields:                     # snapshot only; a notification writes none
+      <aggregate field>: <payload JSON name>   # carried
+      <aggregate field>:
+        omit: <reason>                          # not carried; the reason is required
+```
+
+The declaration belongs to this layer because the wire format does: the event's *name* is domain
+vocabulary, its representation is not (`internal/domain/README.md` § Domain events). `TestOutboxPayloadParity`
+reconciles the declaration with the code, so adding a field to an aggregate fails until the payload's
+treatment of it is written down — see [ADR-0058](../../docs/adr/0058-outbox-payload-kinds-and-parity-declaration.md).
+
+Owning the wire format includes how a payload spells a time: **every time field in an
+`<aggregate>/event/` payload goes through [`tools/datetime`](tools/datetime/README.md)**, which
+spells the instant in UTC, so that the envelope's `occurredAt` and the payload's own fields read the
+same way inside one delivered frame. Format it in the builder instead and the offset becomes a
+function of the deployment's `TZ` — a subscriber's schema then passes or fails depending on where the
+API runs, which is not a property a published contract can have.
+
+`TestOutboxPayloadTimeUTC` fails an event package that formats a time itself, which is what leaves
+the helper as the only way through. It is a text scan for a `Format` call, so a payload that hands a
+`time.Time` straight to `json.Marshal` is outside what it can see — the envelope does exactly that
+and normalizes at its own `MarshalJSON` instead. The rule reaches this layer's outbound event
+payloads and nothing wider: a paging cursor is an opaque token parsed back by the deployment that
+issued it, and a structured log field answers to its own contract.
 
 ### Doc comments: interface vs implementation
 
@@ -353,9 +435,14 @@ each other.
   contract, still in application vocabulary: which collaborator carries a guarantee, why the
   transaction boundary sits where it does, what degrades instead of failing, why a conflict is not
   retryable.
-- **Never restate the interface doc verbatim.** A duplicate adds nothing and rots in two places. When
-  there is no concrete detail worth adding, **omit the implementation doc entirely** — the
-  implementation type is unexported, so `revive`'s `exported` rule does not require one.
+- **Never restate the interface doc verbatim, and never leave the implementation bare.** A copy adds
+  nothing and rots in two places; an omission is worse, because Go does not carry an interface's doc
+  to its implementations — a reader hovering the method body would see *less* than a reader at the
+  interface, and the guarantee becomes invisible exactly where someone is about to change the code
+  that produces it. State the same guarantee **through what produces it**: not `// Get は、対象を
+  1 件返します。無ければ NotFound を返します。` twice over, but which collaborator the not-found comes
+  from, or which of the branches decides it. When nothing concrete can be said that way, that is a
+  signal the implementation is a pass-through, not a licence to delete the doc.
 
 This interface-vs-implementation split is **not specific to this layer**. It applies wherever an
 interface and its unexported implementation live in the same package — `internal/logging`'s `Logger`
@@ -387,7 +474,7 @@ Forbidden types in parameters or return values:
 
 - `http.*`
 - `*echo.Context`
-- `sqlc` generated types
+- GORM Gen models and DAO types
 - `sql.Null*`
 - DB column names
 - OpenAPI generated types
@@ -481,11 +568,18 @@ Infrastructure access must go through:
 
 ## Testing Strategy
 
-Usecase tests must be **pure unit tests**.
+Usecase tests are unit tests. Choose the viewpoints by the contract the operation owns.
+An interactor coordinates application work. An event helper owns an event representation, not
+the workflow that publishes or consumes it. The [tools](tools/README.md#test-strategy) and
+[boundary](boundary/README.md#test-strategy) packages have their own strategies.
 
-External systems and Infrastructure must not be used.
+### Interactor orchestration
 
-### Test dependencies
+Apply the viewpoints below to interactor operations only. Assert collaborator calls or their
+order when the workflow makes them observable, and assert transaction behavior only when the
+operation owns that boundary. Do not bring in Infrastructure or external systems.
+
+#### Test dependencies
 
 |Dependency|Strategy|
 |---|---|
@@ -494,7 +588,7 @@ External systems and Infrastructure must not be used.
 |Boundary|mock|
 |Infrastructure|not used|
 
-### Testing goals
+#### Testing goals
 
 Verify:
 
@@ -503,7 +597,7 @@ Verify:
 - Error propagation
 - DTO composition
 
-### Domain should not be mocked
+#### Domain should not be mocked
 
 Domain contains **actual business rules**, so real implementation should be used.
 
@@ -512,7 +606,7 @@ userDomain, err := user.New(...)
 require.NoError(t, err)
 ```
 
-### Repository / Boundary should be mocked
+#### Repository / Boundary should be mocked
 
 Repositories and Boundaries are injected as interfaces.
 
@@ -523,7 +617,7 @@ userRepo := mock_user.NewMockRepository(ctrl)
 clock := mock_clock.NewMockClock(ctrl)
 ```
 
-### Test targets
+#### Test targets
 
 Normal cases:
 
@@ -539,7 +633,7 @@ Error cases:
 - Domain creation failure propagates
 - Empty / zero result handling
 
-### Test structure
+#### Test structure
 
 Tests should be divided into **success / failure cases**.
 
@@ -553,7 +647,7 @@ TestListUsers
   └ failure
 ```
 
-### Deterministic
+#### Deterministic
 
 Use fixed time values.
 
@@ -562,7 +656,7 @@ now := time.Date(2025, time.January, 1, 0, 0, 0, 0, time.Local)
 clock.EXPECT().Now().Return(now)
 ```
 
-### Fail Fast
+#### Fail Fast
 
 Prefer `require`.
 
@@ -571,7 +665,7 @@ require.NoError(t, err)
 require.Equal(t, expected, actual)
 ```
 
-### What not to test
+#### What not to test
 
 Do not test:
 
@@ -583,7 +677,7 @@ Do not test:
 
 These belong to **Infrastructure / Controller**.
 
-### Summary
+#### Summary
 
 ```txt
 Usecase
@@ -601,6 +695,23 @@ This allows fast and stable validation of:
 - Error propagation
 - DTO conversion
 
+### Event representation
+
+Exercise event helpers directly without repositories, boundary mocks, or transactions. What
+to observe depends on the part of the wire contract the operation owns.
+
+- **Build a payload.** Use a real aggregate when its state drives the payload. Observe the
+  public field names, values, and omissions that distinguish the supported states. Cover
+  reachable failures that the builder owns. Use [ADR-0058](../../docs/adr/0058-outbox-payload-kinds-and-parity-declaration.md)
+  to distinguish aggregate snapshots from bounded notifications and rely on the existing parity
+  check for declared snapshot field correspondence, not for the values or arithmetic of an
+  emitted payload.
+- **Read a payload.** Use inputs expressed in the public format, including ones the parser
+  rejects. A round trip through the builder alone cannot show that either side kept a public
+  field name. Assert the parser's decoding contract, not additional validation owned by consumers.
+- **Map an event type.** Assert the public identifier, including its version if the contract
+  defines one, and the rejection of unsupported input if the operation defines it.
+
 ## Do / Don’t
 
 ### Do
@@ -615,7 +726,7 @@ This allows fast and stable validation of:
 
 - Return Domain entities directly
 - Accept / return `http.Status` or `*echo.Context`
-- Use `sqlc` generated types
+- Use GORM Gen models or DAO types
 - Return OpenAPI generated types
 - Treat empty list as error
 - Call other Usecases directly
@@ -764,10 +875,14 @@ func New(
     }
 }
 
-func (u *usecase) ListUsersByKeyword(ctx context.Context, params *ListUsersByKeywordParams, page paging.Page) ([]UserView, error) {
+func (u *usecase) ListUsersByKeyword(ctx context.Context, params *ListUsersByKeywordParams, page *paging.Page) ([]UserView, error) {
     // Start and end the span
     ctx, endSpan := u.tracer.Start(ctx)
     defer endSpan()
+
+    if page == nil {
+        return nil, xerrors.Wrap(apperror.ErrInvalidArgument, "page must not be nil")
+    }
 
     var (
         us  user.Users

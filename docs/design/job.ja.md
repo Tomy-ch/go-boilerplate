@@ -1,7 +1,5 @@
 # Job サブシステム設計リファレンス
 
-[Job README（日本語）](../../internal/controller/job/README.ja.md) | English: [job.md](job.md)
-
 本書は job scaffold の **役割論・状態遷移・実装箇所・integrator が書く箇所・用語** を、実装を精査して 1 枚にまとめた参照資料です。概要は README、非同期の兄弟である worker は [worker.ja.md](worker.ja.md) を参照。
 
 ---
@@ -18,10 +16,10 @@ job は **HTTP handler・worker と同格の「command-in driving adapter」**�
 | **state**（`State`） | controller | 選択された実行（name / args / `done` チャネル）を保持し lifecycle hook へ受け渡す | ジョブ実行・引数解釈 |
 | **seam**（`Job`/`Runner`/`State`） | usecase/boundary | CLI ライフサイクルと業務ジョブの契約 | 実装 |
 | **Job**（業務処理） | integrator が実装（usecase を呼ぶ） | 1 回の実行の業務処理（**冪等推奨**） | ディスパッチ・lifecycle・停止 |
-| **DI / cli / cmd** | di / cli / cmd(main) | 実行ごとの `fx.App` 合成 / サブコマンド / timeout・graceful stop / detached goroutine / 停止要求 | 業務ロジック |
+| **DI / cli / cmd** | di / cli / cmd(main) | 実行ごとの `fx.App` 合成 / サブコマンド / timeout・graceful stop / detached goroutine | 業務ロジック |
 | **OperatingSystemConfig** | config | 構造化ジョブログ用の TZ | ジョブ挙動 |
 
-設計原則（不変）: **runner と state は seam（`job.Job` / `job.Runner` / `job.State`）のみに依存し実装を import しない。** 実行ごとに **新しい `fx.App` を構築**（常駐プロセスなし）し、ちょうど 1 件のジョブを実行して停止を要求する。worker と違い **broker・サーキットブレーカ・drain・health listener は無い** ——ジョブの失敗は CLI へ非ゼロ終了として返すだけ。
+設計原則（不変）: **runner と state は seam（`job.Job` / `job.Runner` / `job.State`）のみに依存し実装を import しない。** 実行ごとに **新しい `fx.App` を構築**（常駐プロセスなし）し、ちょうど 1 件のジョブを実行してアプリを止める。worker と違い **broker・サーキットブレーカ・drain・health listener は無い** ——ジョブの失敗は CLI へ非ゼロ終了として返すだけ。
 
 ---
 
@@ -33,21 +31,21 @@ job は **HTTP handler・worker と同格の「command-in driving adapter」**�
 stateDiagram-v2
     [*] --> Idle: RunJobWith(provide) → (StartFunc, StopFunc)
     Idle --> Started: start(ctx, name, args) — state.Set ＋ app.Start(ctx)
-    Started --> Running: RegisterJobHooks OnStart が runJobAndShutdown goroutine を起動
+    Started --> Running: RegisterJobHooks OnStart が runSelectedJob goroutine を起動
     Running --> Completed: runner.Run(name, args) → Job.Execute 復帰、結果を done へ送出
-    Running --> TimedOut: timeout>0 かつ waitCtx が先に完了（DeadlineExceeded / 親 Canceled）
+    Running --> Interrupted: waitCtx が先に完了（timeout>0 の DeadlineExceeded / SIGINT・SIGTERM の Canceled）
     Completed --> Stopping: gracefulStop → app.Stop（grace = APP_SHUTDOWN_TIMEOUT）
-    TimedOut --> Stopping: gracefulStop → app.Stop（grace = APP_SHUTDOWN_TIMEOUT）
-    Stopping --> Stopped: sd.Shutdown 要求 ＋ app.Stop 完了
-    Stopped --> [*]: runJob が err を返す（ジョブ結果 / waitCtx.Err()）
+    Interrupted --> Stopping: gracefulStop → app.Stop（grace = APP_SHUTDOWN_TIMEOUT）
+    Stopping --> Stopped: app.Stop 完了
+    Stopped --> [*]: runJob が err を返す（ジョブ結果 / waitCtx.Err() に、停止のエラーを合わせた物）
 
     note right of Running
-      ジョブは context.WithoutCancel(startCtx) の detached goroutine で走るため、
+      ジョブは context.Background() 由来の context を持つ detached goroutine で走るため、
       OnStart 完了でキャンセルされない。
-      done==nil（ジョブ未選択）→ "No job to run" ログ → shutdown。
+      done==nil（ジョブ未選択）→ "No job to run" をログに出して戻る。
     end note
-    note right of TimedOut
-      停止は期限切れの waitCtx ではなく専用 context を作り直し猶予を与える。
+    note right of Interrupted
+      停止は終了済みの waitCtx ではなく専用 context を作り直し猶予を与える。
     end note
 ```
 
@@ -111,14 +109,13 @@ flowchart TD
         %% sample-api:begin
         UC["usercount/: サンプル Job (sample-api)"]
         %% sample-api:end
-        GC["idempotencygc/: サンプル Job (冪等性 GC)"]
+        GC["idempotencygc/: Job (冪等性 GC)"]
     end
     subgraph seamL["internal/usecase/boundary/job  ＝ seam"]
         PORT["job.go: Job / Runner / State (port)"]
         MOCK["mock/: 生成モック"]
     end
     subgraph crossL["横断"]
-        SD["di/shutdowner: Shutdowner (app 停止要求)"]
         CFG["config: OperatingSystemConfig (TZ)"]
         LOG["logging: JobNameKey/JobArgsKey/JobResultKey/JobErrorKey"]
         OTEL["observability: TracerFactory / LayerTracer"]
@@ -137,7 +134,6 @@ flowchart TD
     UC --> PORT
     %% sample-api:end
     GC --> PORT
-    DIH --> SD
     DIH --> STATE
     RUN --> LOG
     %% sample-api:begin
@@ -148,9 +144,9 @@ flowchart TD
 
     classDef done fill:#e6ffed,stroke:#2da44e;
     %% sample-api:replace-begin
-    class CMD,CLI,DIJ,DIR,DIH,DIM,RUN,STATE,UC,GC,PORT,MOCK,SD,CFG,LOG,OTEL done;
+    class CMD,CLI,DIJ,DIR,DIH,DIM,RUN,STATE,UC,GC,PORT,MOCK,CFG,LOG,OTEL done;
     %% sample-api:replace-with
-    %% = class CMD,CLI,DIJ,DIR,DIH,DIM,RUN,STATE,GC,PORT,MOCK,SD,CFG,LOG,OTEL done;
+    %% = class CMD,CLI,DIJ,DIR,DIH,DIM,RUN,STATE,GC,PORT,MOCK,CFG,LOG,OTEL done;
     %% sample-api:replace-end
 ```
 
@@ -166,19 +162,24 @@ sequenceDiagram
     participant Hook as RegisterJobHooks (goroutine)
     participant Run as Runner (controller)
     participant J as Job (業務)
-    Cobra->>CLI: RunJobWith(ctx, name, args, timeout, provide)
+    Cobra->>CLI: RunJobWith(ctx, name, args, timeout, grace, provide)
     CLI->>DI: start(ctx, name, args)
     DI->>DI: state.Set(name, args, done) ＋ app.Start(ctx)
-    DI-->>Hook: OnStart 発火 → go runJobAndShutdown
+    DI-->>Hook: OnStart 発火 → go runSelectedJob
     Hook->>Hook: name,args,done := state.Snapshot()
-    Hook->>Run: runner.Run(WithoutCancel(ctx), name, args)
+    Hook->>Run: runner.Run(runCtx, name, args)
     Run->>J: Execute(ctx, args)  // span 開始, usecase 呼び出し
-    J-->>Run: nil / error
-    Run-->>Hook: result
-    Hook->>Hook: done <- result, close(done), sd.Shutdown()
-    CLI->>CLI: err := <-done（timeout 時は waitCtx.Done()）
-    CLI->>DI: gracefulStop → stop(ctx) ＝ app.Stop（≤ grace）
-    CLI-->>Cobra: return err（終了コード）
+    alt ジョブが終わる
+        J-->>Run: nil / error
+        Run-->>Hook: result
+        Hook-->>CLI: done <- result, then close(done)
+        CLI->>DI: gracefulStop → stop(ctx) ＝ app.Stop（≤ grace）
+    else タイムアウトかシグナルで、先に待機が終わる
+        CLI->>DI: gracefulStop → stop(ctx) ＝ app.Stop（≤ grace）
+        DI->>Hook: OnStop が runCtx をキャンセルし、ジョブを待つ（≤ grace）
+        Note over Hook,J: 戻ったジョブの結果も done へ送られるが、CLI は使わない
+    end
+    CLI-->>Cobra: return err（ジョブの結果か待機が終わった理由に、停止のエラーを合わせた物）
 ```
 
 ---
@@ -213,7 +214,7 @@ flowchart LR
 | ③ | `JobModule()` の `provideJobs(...)` に コンストラクタ追加 | `internal/di/module/job.go` | `provideWorkers` と同形 |
 | ④ | ジョブが必要とする追加依存の `fx.Provide`（usecase は提供済み） | `internal/di/module/` | 既存の usecase provider |
 
-> 実行は `<binary> job <name> [args...] [--timeout 30s]`。`cmd/job.go` が `args[0]` をジョブ名、`args[1:]` をジョブ引数へ振り分け済みで、ジョブごとの CLI 配線は不要。
+> 実行は `<binary> job <name> [args...] [--timeout 30s]`。名前以降の固有フラグをそのままジョブへ渡し、共通の `--timeout` を Cobra が処理します。`--` 以降はすべてジョブ引数です。`cmd/job.go` が `args[0]` をジョブ名、`args[1:]` をジョブ引数へ振り分け済みで、ジョブごとの CLI 配線は不要。
 
 ---
 
@@ -229,11 +230,10 @@ flowchart LR
 | **done チャネル** | hook がジョブ結果を送って close するバッファ付き（`chan error`, cap≥1）チャネル。読み手（hook）が所有。 |
 | **StartFunc / StopFunc** | `di.RunJob` が返す開始/停止のペア。`start` は `state.Set` ＋ `app.Start` 後に `done` を返す、`stop` は `app.Stop`。 |
 | **RunJobWith** | provider を差し替え可能にしてから `runJob`（timeout 分岐 ＋ graceful stop）へ委譲する `cli/job` のファサード。 |
-| **runJobAndShutdown** | `RegisterJobHooks` OnStart が起動する detached goroutine。state を Snapshot し、ジョブを実行、結果送出、停止を要求。 |
-| **context.WithoutCancel** | fx OnStart フック復帰でジョブの context がキャンセルされないようにする（ジョブは OnStart を超えて走る）。 |
-| **timeout（`--timeout`）** | 任意の CLI 期限。`>0` ならジョブ完了か期限の早い方を待ち、`≤0` なら無期限に待つ。 |
-| **gracefulStop / stopTimeout** | 完了・timeout 後、`app.Stop` に（期限切れでない）新規 context を与え、停止猶予（`APP_SHUTDOWN_TIMEOUT`、既定 65s）の範囲で後始末させる。 |
-| **Shutdowner** | ジョブ完了後に hook が呼ぶ fx の停止要求器。これでアプリが終了する。 |
+| **runSelectedJob** | `RegisterJobHooks` OnStart が起動する detached goroutine。state を Snapshot し、ジョブを実行し、結果を送って `done` を閉じる。 |
+| **run context** | `context.Background()` 由来で、ジョブは fx の OnStart フックを超えて走る。キャンセルするのは OnStop だけ。 |
+| **timeout（`--timeout`）** | 任意の CLI 期限。`>0` ならジョブ完了か期限の早い方を待ち、`≤0` なら期限なし。どちらの場合も SIGINT / SIGTERM で待機を終え、中断されたジョブは非ゼロで終了する。 |
+| **gracefulStop / stopTimeout** | 完了・timeout・シグナルの後、`app.Stop` に（期限切れでない）新規 context を与え、停止猶予（`APP_SHUTDOWN_TIMEOUT`、既定 65s）の範囲で後始末させる。 |
 | **provideJobs / `group:"jobs"`** | 全ジョブコンストラクタを `NewRunner` が食うスライスへ束ねる Fx 集約。 |
 | **ErrUnknownJob / ErrDuplicateJob** | ディスパッチ時の未知名エラー（available 一覧付き）／構築時の同名エラー。 |
 | **idempotencygc** | 失効した冪等性キーを掃除する同梱ジョブ（`--batch-size=N`）。[idempotency.ja.md](idempotency.ja.md) 参照。 |

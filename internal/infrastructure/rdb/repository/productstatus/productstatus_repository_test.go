@@ -6,6 +6,8 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/domain/product/status"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
@@ -79,8 +81,8 @@ func Test_repository_FindAll(t *testing.T) {
 			// エラーは返して再試行に委ねる（WithinTxE の doc 参照）。
 			txm.WithinTxE(func(ctx context.Context) error {
 				// product_statuses を参照する依存行（products など）ごと空にする（tx はロールバックされる）。
-				if _, execErr := driver.New(ctx, testDB).Exec(ctx, "TRUNCATE product_statuses CASCADE"); execErr != nil {
-					return execErr
+				if err := testkit.TruncateCascade(ctx, testDB, "product_statuses"); err != nil {
+					return err
 				}
 
 				actual, err := repo.FindAll(ctx)
@@ -115,11 +117,10 @@ func Test_repository_FindAll(t *testing.T) {
 				require.NoError(t, err)
 
 				// sort_key=0 は有効範囲(1..32767)外のため、ドメイン化に失敗する。
-				_, execErr := driver.New(ctx, testDB).Exec(ctx,
-					"INSERT INTO product_statuses (id, name, code, sort_key) VALUES ($1,$2,$3,$4)",
-					invalidID, "テスト無効ステータス", 99, 0,
-				)
-				require.NoError(t, execErr)
+				q := query.Use(driver.Gorm(ctx, testDB))
+				require.NoError(t, q.ProductStatus.WithContext(driver.WithQueryName(ctx, "product_status.test_insert_invalid")).
+					Omit(q.ProductStatus.CreatedAt, q.ProductStatus.UpdatedAt).
+					Create(&model.ProductStatus{ID: invalidID, Name: "テスト無効ステータス", Code: 99, SortKey: 0}))
 
 				actual, err := repo.FindAll(ctx)
 				assert.Nil(t, actual)
@@ -194,6 +195,8 @@ func Test_repository_FindByID(t *testing.T) {
 				require.NotNil(t, actual)
 				assert.Equal(t, inStockID, actual.ID())
 				assert.Equal(t, "在庫あり", actual.Name())
+				assert.Equal(t, 1, actual.Code())
+				assert.Equal(t, 5, actual.SortKey())
 			})
 		})
 	})
@@ -211,6 +214,19 @@ func Test_repository_FindByID(t *testing.T) {
 				assert.Nil(t, actual)
 				require.ErrorIs(t, err, apperror.ErrNotFound)
 			})
+		})
+
+		t.Run("キャンセル済みコンテキストではErrCanceledを返し、NotFoundにしない", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+
+			actual, err := repo.FindByID(ctx, uuidtestkit.NewTestFromSalt(t, "status_canceled"))
+
+			assert.Nil(t, actual)
+			require.ErrorIs(t, err, apperror.ErrCanceled)
+			require.NotErrorIs(t, err, apperror.ErrNotFound)
 		})
 	})
 }

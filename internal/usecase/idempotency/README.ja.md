@@ -1,7 +1,5 @@
 # 冪等性（Idempotency-Key）
 
-[English](README.md) | 日本語
-
 非冪等な書き込み（POST/PATCH/PUT）をクライアントの再送に対して安全にします。副作用は**高々1回**だけ実行され、再送には**同一の結果**を返します。
 
 ## 1. 概念 — なぜ tx だけでは不十分か
@@ -42,11 +40,13 @@ claim と業務書き込みは**同一 tx**（厳密整合）です。業務失�
 
 opt-in の2ステップ（未採用のエンドポイントは挙動不変）：
 
-1. **入り口 middleware** を handler の `NewStrictHandler` 第二引数へ差す：
+1. **入り口 middleware** を handler の `NewStrictHandler` 第二引数へ、観測のミドルウェアの後ろに差す：
 
    ```go
-   gen.RegisterHandlers(e, gen.NewStrictHandler(server,
-       []gen.StrictMiddlewareFunc{idempotencymw.StrictMiddleware[gen.StrictHandlerFunc]()}))
+   gen.RegisterHandlers(e, gen.NewStrictHandler(server, []gen.StrictMiddlewareFunc{
+       observabilitymw.StrictMiddleware[gen.StrictHandlerFunc](tf.Controller()),
+       idempotencymw.StrictMiddleware[gen.StrictHandlerFunc](),
+   }))
    ```
 
 2. **ユースケース呼び出しを `Run[T]` で包む**（成功ステータスを渡す）：
@@ -69,8 +69,9 @@ opt-in の2ステップ（未採用のエンドポイントは挙動不変）：
 
 - **`Idempotency-Key` ヘッダ**：非空 / ≤255 / 印字可能 ASCII（`0x21`–`0x7E`）。UUID 推奨・非必須。形式不正 → **400**。
 - **replay**：同キー・同リクエストの再送は最初の結果を返す。
-- **409**：そのキーは処理中（並行再送）→ 後で再試行。
-- **422**：同キーを*別*リクエストボディで使い回した。
+- **409**（`code`: `IDEMPOTENCY_KEY_IN_PROGRESS`）：そのキーは処理中（並行再送）→ 後で再試行。
+- **422**（`code`: `IDEMPOTENCY_KEY_REUSED`）：同キーを*別*の要求に使い回した → 新しいキーで送り直す。
+- `Run` はこの 2 つを `ErrKeyInProgress` / `ErrKeyReused`（それぞれ `apperror.ErrConflict` / `apperror.ErrValidation` を包む）で知らせます。コードと文言は controller の middleware（[`internal/controller/httpstack/idempotency`](../../controller/httpstack/idempotency/README.ja.md)）が付けます。利用者向け文言は controller に属するためです（`apperror.Meta.WithMessage`）。`businessFn` が返す業務エラーは自身のコードのままです。
 - 認証プリンシパル単位でスコープ（`UNIQUE (scope, idempotency_key)`）。他人のキーに衝突・覗きはできない。
 
 ## 5. (c) per-endpoint スコープ拡張（config フラグにはしない）
@@ -84,7 +85,7 @@ opt-in の2ステップ（未採用のエンドポイントは挙動不変）：
 - **メトリクス**: 冪等性の判定結果 / 内部失敗 / GC 削除カウンタは、HTTP ステータスからの推測ではなく usecase 境界で観測する（hit/miss/conflict は `Claim`/`Get`/`Complete` の結果を見ないと確定できないため）。
   - `Run[T]` は `Deps.Metrics`（`idempotency.Metrics`）へ計上する: `IncMiss`（新規 claim）/ `IncHit`（completed の replay）/ `IncConflict`（ロックタイムアウト・claimed のまま・claim 直後にエントリが消失）/ `IncFingerprintMismatch` / `IncClaimFailure`（`ErrLockTimeout` 以外の claim エラー）/ `IncCompleteFailure`。
   - `GCUsecase` は `GCMetrics` へ計上する: バッチ成功ごとに `IncExpiredCleanup(count)`、削除エラー時に `IncExpiredCleanupFailure()`。
-  - 配線済みの実装は `observability.NewIdempotencyMetrics`（`internal/di/module/usecase.go` で両 interface として提供）。OpenTelemetry カウンタ `idempotency.requests{operation_id,result}` / `idempotency.failures{operation_id,phase}`（per-request 失敗: `phase=claim/complete`）/ `idempotency.expired_cleanup{job}` / `idempotency.expired_cleanup_failure{job}`（GC バッチ失敗 — per-request の `failures` に畳まず GC 成功と同じく `job` ラベルで対称に保つ）を出力する。高カーディナリティ・秘匿値（Idempotency-Key・scope・fingerprint・PII・raw error）は**ラベルにしない**。空の `operation_id` は `unknown` に丸める。
+  - 配線済みの実装は `otelmetrics.NewIdempotencyMetrics`（`internal/di/module/usecase.go` で両 interface として提供）。OpenTelemetry カウンタ `idempotency.requests{operation_id,result}` / `idempotency.failures{operation_id,phase}`（per-request 失敗: `phase=claim/complete`）/ `idempotency.expired_cleanup{job}` / `idempotency.expired_cleanup_failure{job}`（GC バッチ失敗 — per-request の `failures` に畳まず GC 成功と同じく `job` ラベルで対称に保つ）を出力する。高カーディナリティ・秘匿値（Idempotency-Key・scope・fingerprint・PII・raw error）は**ラベルにしない**。空の `operation_id` は `unknown` に丸める。
   - `Deps.Metrics` も `GCMetrics` 引数も任意のまま: `nil` は **no-op**（観測性バックエンド無しでも `Run`/`GC` は動作する）。
 <!-- sample-api:replace-begin -->
 - **オペレーションごとに成功ステータスは1つ**: `Run[T]` は `successStatus` を1つ記録し、`PostUsers` は常に 201 を返す。成功ステータスが複数あり得る（例: 200 と 201）エンドポイントに `Run[T]` を採用する場合は、保存ステータスで分岐するようハンドラを拡張すること（現状の replay はハンドラ固定のレスポンス型で再描画する）。
@@ -103,7 +104,7 @@ opt-in の2ステップ（未採用のエンドポイントは挙動不変）：
 | 層 | パス |
 | --- | --- |
 | migration | `database/migrations/000001_create_idempotency_keys.*.sql` |
-| sqlc DML | `database/dml/system_cqrs/idempotency/` |
+| モデルと DAO | `internal/infrastructure/rdb/dao/gen/system/` |
 | boundary | `internal/usecase/boundary/idempotency/`（`Store`） |
 | infrastructure | `internal/infrastructure/rdb/system_cqrs/idempotency/` |
 | usecase | `internal/usecase/idempotency/`（`Run[T]`, `GCUsecase`） |

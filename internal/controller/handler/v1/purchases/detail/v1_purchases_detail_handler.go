@@ -1,5 +1,5 @@
-//go:generate oapi-codegen --include-tags=v1/purchases/detail --package=gen --generate=types -o ./gen/type.gen.go /app/openapi/openapi.gen.yaml
-//go:generate oapi-codegen --include-tags=v1/purchases/detail --package=gen --generate=echo5-server,strict-server -o ./gen/server.gen.go /app/openapi/openapi.gen.yaml
+//go:generate oapi-codegen --include-tags=v1/purchases/detail --package=gen --generate=types -o ./gen/type.gen.go ../../../../../../openapi/openapi.gen.yaml
+//go:generate oapi-codegen --include-tags=v1/purchases/detail --package=gen --generate=echo5-server,strict-server -o ./gen/server.gen.go ../../../../../../openapi/openapi.gen.yaml
 
 // Package detail は、GET /v1/purchases/{purchaseCode} エンドポイントに関連するハンドラを提供します。
 package detail
@@ -9,36 +9,56 @@ import (
 
 	"go-boilerplate/internal/controller/ctxhelper"
 	"go-boilerplate/internal/controller/handler/v1/purchases/detail/gen"
+	observabilitymw "go-boilerplate/internal/controller/httpstack/observability"
 	"go-boilerplate/internal/observability"
 	purchaseuc "go-boilerplate/internal/usecase/purchase"
+	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/safecast"
+	"go-boilerplate/pkg/uuid"
 	"go-boilerplate/pkg/xerrors"
 
 	"github.com/labstack/echo/v5"
 )
 
 type server struct {
-	tracer observability.LayerTracer
-	uc     purchaseuc.Usecase
+	uc purchaseuc.Usecase
 }
 
 // BindHandler は、購入詳細のハンドラを Echo に登録します。
 func BindHandler(e *echo.Echo, tf observability.TracerFactory, uc purchaseuc.Usecase) {
 	gen.RegisterHandlers(e, gen.NewStrictHandler(&server{
-		tracer: tf.Controller(),
-		uc:     uc,
-	}, nil))
+		uc: uc,
+	}, []gen.StrictMiddlewareFunc{
+		observabilitymw.StrictMiddleware[gen.StrictHandlerFunc](tf.Controller()),
+	}))
+}
+
+// toAppliedCouponResponse は、適用したクーポンを応答の語彙へ写します。未適用の場合は nil です。
+func toAppliedCouponResponse(v *purchaseuc.AppliedCouponView) *gen.AppliedCouponResponse {
+	if v == nil {
+		return nil
+	}
+
+	return &gen.AppliedCouponResponse{
+		Id: v.ID.ToPrimitive(),
+		Discount: gen.CouponDiscount{
+			Kind:      gen.CouponDiscountKind(v.DiscountKind),
+			Value:     v.DiscountValue.String(),
+			MaxAmount: v.DiscountMaxAmount,
+		},
+		Scope: gen.CouponScope{
+			Kind:     gen.CouponScopeKind(v.ScopeKind),
+			TargetId: ptr.Map(v.ScopeTargetID, uuid.UUID.ToPrimitive),
+		},
+	}
 }
 
 // GetPurchasesDetail は、本人の購入 1 件を明細込みで取得します。認証必須。404: 不存在 / 他人の購入
-// （理由は docs/spec/purchase/usecase.md § GET 詳細（購入詳細・集約跨ぎ QS）を参照）。
+// （理由は docs/spec/usecase/purchase.md § GET 詳細（購入詳細・集約跨ぎ QS）を参照）。
 func (s *server) GetPurchasesDetail(
 	ctx context.Context,
 	request gen.GetPurchasesDetailRequestObject,
 ) (gen.GetPurchasesDetailResponseObject, error) {
-	ctx, endSpan := s.tracer.Start(ctx)
-	defer endSpan()
-
 	authn, err := ctxhelper.RequireAuthn(ctx)
 	if err != nil {
 		return nil, err
@@ -82,6 +102,8 @@ func toPurchaseGetDetailResponse(v purchaseuc.PurchaseGetDetailView) (gen.Purcha
 			Name: v.StatusName,
 		},
 		SubtotalAmount: v.SubtotalAmount,
+		DiscountAmount: v.DiscountAmount,
+		AppliedCoupon:  toAppliedCouponResponse(v.AppliedCoupon),
 		TaxAmount:      v.TaxAmount,
 		ShippingFee:    v.ShippingFee,
 		TotalAmount:    v.TotalAmount,

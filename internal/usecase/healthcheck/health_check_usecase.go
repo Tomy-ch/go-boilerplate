@@ -18,21 +18,48 @@ const (
 	Degraded = "degraded"
 	// Ok は、すべて正常な状態を表します。
 	Ok = "ok"
-	// Unhealthy は、サービスが正常に応答できない状態を表します。
-	Unhealthy = "unhealthy"
 )
+
+// checkTimeout は、DB と、[Probe] の 1 つずつに与える検査の上限です。応答しない依存を待ち続けると、
+// 見に来た側は、エラーも縮退も受け取れないまま自分の待ち時間を使い切ります。
+const checkTimeout = 1 * time.Second
+
+// Probe は、readiness に加わる依存 1 つ分の到達性検査です。
+// 名前は /ready の応答にそのまま載るので、subsystem の名前（realtime 等）を与えます。
+//
+// ここに並ぶのは、落ちていても通常の HTTP 応答を続けられる依存だけで、その失敗は degraded であって
+// エラーではありません — エラーにすると、応答を続けられる instance の起動やデプロイまで失敗と判定されます。
+// 不可欠な依存は起動時の fail-fast が受け持ちます（README「Degradable dependencies」、
+// docs/design/realtime-delivery.md §2.6）。
+type Probe struct {
+	// Name は、応答に載せる依存の名前です。
+	Name string
+	// Check は、依存へ到達できるかを確かめます。nil を返せば健全です。
+	Check func(ctx context.Context) error
+}
+
+// DependencyStatus は、依存 1 つの状態です。
+type DependencyStatus struct {
+	// Name は、Probe に与えられた名前です。
+	Name string
+	// Status は、Ok か Degraded のどちらかです。
+	Status string
+}
 
 // DTO は、システムの健全性に関するデータ転送用のオブジェクトです。
 type DTO struct {
 	Status          string
 	ApplicationTime time.Time
 	DBHealthCheck   query.DBHealth
+	// Dependencies は、readiness に加わった依存の状態です。probe が 1 つも無ければ空です。
+	Dependencies []DependencyStatus
 }
 
 type usecase struct {
 	tracer       observability.LayerTracer
 	clock        clock.Clock
 	dbSystemCqrs query.DBSystemCqrs
+	probes       []Probe
 }
 
 // Usecase は、システムの健全性チェックに関するユースケースを定義します。
@@ -42,11 +69,13 @@ type Usecase interface {
 }
 
 // New は、システムの健全性チェックに関するユースケースを初期化します。
-func New(dbsq query.DBSystemCqrs, tf observability.TracerFactory, clock clock.Clock) Usecase {
+// probes は、Probe の検査です（空でも構いません）。
+func New(dbsq query.DBSystemCqrs, tf observability.TracerFactory, clock clock.Clock, probes []Probe) Usecase {
 	return &usecase{
 		tracer:       tf.Usecase(),
 		clock:        clock,
 		dbSystemCqrs: dbsq,
+		probes:       probes,
 	}
 }
 
@@ -55,14 +84,55 @@ func (u *usecase) CheckHealth(ctx context.Context) (*DTO, error) {
 	defer endSpan()
 
 	applTime := u.clock.Now()
-	dbHealth, err := u.dbSystemCqrs.CheckDBHealth(ctx)
+	dbHealth, err := u.checkDB(ctx)
 	if err != nil {
 		return nil, err
 	}
 
+	deps, status := u.checkDependencies(ctx)
+
 	return &DTO{
-		Status:          Ok,
+		Status:          status,
 		ApplicationTime: applTime,
 		DBHealthCheck:   dbHealth,
+		Dependencies:    deps,
 	}, nil
+}
+
+// checkDB は、DB の応答を checkTimeout を上限に確かめます。
+func (u *usecase) checkDB(ctx context.Context) (query.DBHealth, error) {
+	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
+	defer cancel()
+
+	return u.dbSystemCqrs.CheckDBHealth(ctx)
+}
+
+// checkDependencies は、各 probe を検査して状態の一覧と総合ステータスを返します。
+// 1 つでも落ちていれば degraded で、エラーにはしません（理由は Probe を参照）。
+func (u *usecase) checkDependencies(ctx context.Context) ([]DependencyStatus, string) {
+	if len(u.probes) == 0 {
+		return nil, Ok
+	}
+
+	deps := make([]DependencyStatus, 0, len(u.probes))
+	status := Ok
+	for _, p := range u.probes {
+		depStatus := Ok
+		if u.checkProbe(ctx, p) != nil {
+			depStatus = Degraded
+			status = Degraded
+		}
+
+		deps = append(deps, DependencyStatus{Name: p.Name, Status: depStatus})
+	}
+
+	return deps, status
+}
+
+// checkProbe は、1 つの probe を checkTimeout を上限に検査します。
+func (u *usecase) checkProbe(ctx context.Context, p Probe) error {
+	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
+	defer cancel()
+
+	return p.Check(ctx)
 }

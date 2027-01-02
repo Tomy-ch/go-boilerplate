@@ -16,7 +16,7 @@ commitlint:
 	msg="$$(mktemp tmp/commit-msg.XXXXXX)"; \
 	trap 'rm -f "$$msg"' EXIT; \
 	cp "$$src" "$$msg"; \
-	docker compose run --rm node_tool_runner make commitlint-ci COMMIT_MSG_FILE="$$msg"
+	$(call tool_run,node_tool_runner) make commitlint-ci COMMIT_MSG_FILE="$$msg"
 
 # -----CI内で実行するコマンド群-----
 commitlint-ci:

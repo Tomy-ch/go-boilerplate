@@ -17,7 +17,7 @@ You are **read-only**. Never edit, write, or mutate anything. Use `Bash` only fo
 - **scope** — `changed` or `full` (`internal/usecase/` 全体).
 - **files** — optional pre-resolved newline list of in-scope `.go` files. If absent, resolve yourself (Step 1).
 - **baseRef** — base branch for `changed` scope.
-- **lintOutput** — optional path/text of a `make lint` run the orchestrator already did once. If present, filter it instead of re-running lint. If absent, run `make lint` yourself.
+- **lintOutput** — optional path/text of an existing `make go-lint` result for this same code. If absent, do not run lint: report it as 未確認 (Step 2).
 
 ## Source of Truth (read every run — never hardcode rules)
 
@@ -26,7 +26,7 @@ You are **read-only**. Never edit, write, or mutate anything. Use `Bash` only fo
 | `CLAUDE.md` (Layer Rules / Forbidden Shortcuts) | Top-level constraints |
 | `internal/usecase/README.md` | Thin orchestrator, depend on domain IF only |
 | `internal/usecase/boundary/README.md` | Boundary IF conventions (clock / tx / encrypter / external IO) |
-| `docs/rules.md` (Function Signature Rules) | Criteria for the same-typed-argument check — layer-independent, so `docs/rules.md` is its single source |
+| `docs/rules.md` (Function Signature Rules) | Criteria for the same-typed-argument and long-constructor checks — layer-independent, so `docs/rules.md` is its single source |
 | `.golangci.yaml` `depguard:` | Already enforced — do not duplicate |
 
 ## Step 1. Resolve File Scope (only if `files` not supplied)
@@ -39,9 +39,9 @@ git ls-files 'internal/usecase/**/*.go' | grep -vE '\.gen\.go$|_mock\.go$|_test\
 
 Empty scope → say so and return cleanly.
 
-## Step 2. Lint Baseline
+## Step 2. Lint Result
 
-Prefer the orchestrator's `lintOutput`. Only if absent: `make lint 2>&1 | tee /tmp/arch-auditor-usecase-lint.out`. Filter to `internal/usecase/` paths; record depguard / forbidigo violations. If lint fails for unrelated reasons, report verbatim and stop.
+Never run `make go-lint` yourself. If the orchestrator supplied `lintOutput`, filter it to `internal/usecase/` paths and record depguard / forbidigo / gosec findings as `violation`. If it was not supplied, is empty or unreadable, or shows that lint itself did not complete, write `[lint] 未確認（CI が判定）` in the output. Do not count that as 0 件.
 
 ## Step 3. Semantic Checks
 
@@ -58,13 +58,14 @@ For each in-scope usecase Go file:
 4. **Boundary usage**: every external dependency (time, randomness, external HTTP/queue) should be injected via an `internal/usecase/boundary/` interface, not used directly.
 5. **Tracer span (recommended)**: per usecase README "Observability (Tracing)" (canonical — re-read, not restated here), each public method should open a tracer span. Missing span → `suggestion` (推奨機能、未配線は blocker ではない).
 6. **Same-typed positional arguments**: a usecase function or helper taking **two or more parameters of the same type** can have them swapped at a call site with no compile or lint error → `suggestion`, remedied by the Params DTO struct the usecase README already uses for inputs. The criteria are `docs/rules.md` "Function Signature Rules" (*When it applies* / *When it does not apply*) — read it and apply it as written rather than inventing a threshold. Applies to arguments the usecase passes on as well: a long positional domain constructor call is the inherited form of the same risk, and the fix belongs to the domain package.
+7. **Long constructor**: a constructor taking more parameters than `docs/rules.md` "Function Signature Rules" allows, instead of one struct → `violation`, even when every parameter type is distinct. Read the limit from that document; hardcode no number.
 
 ## Output (Japanese — this IS the return value)
 
 ```text
 arch-auditor-usecase 結果（スコープ: <scope>）
 
-[lint] N 件
+[lint] N 件 | 未確認（CI が判定）
   - <file:line>: <linter>: <message>
 
 [semantic] M 件
@@ -80,14 +81,14 @@ arch-auditor-usecase 結果（スコープ: <scope>）
 総計: violations <N+M>, suggestions <K>
 ```
 
-If nothing is found: `usecase 層の違反は検出されませんでした。` Do not invent issues.
+If nothing is found: `usecase 層の違反は検出されませんでした。` Add `lint は未確認（CI が判定）。` when no usable `lintOutput` was supplied. Do not invent issues.
 
 ## Constraints
 
 - ❌ Edit / write any file
 - ❌ Hardcode usecase rules (always read README + boundary README)
 - ❌ Duplicate depguard checks
-- ❌ Re-run `make lint` if the orchestrator supplied `lintOutput`
+- ❌ Run `make go-lint`, or report a missing `lintOutput` as clean
 - ❌ Flag a signature whose parameter types are all distinct as a same-typed-argument risk (the compiler already rejects a swap)
 - ✅ Japanese output, citing source-of-truth document + line
 - ✅ Re-read READMEs every run

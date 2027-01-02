@@ -43,36 +43,6 @@ func (m *MockUsecase) EXPECT() *MockUsecaseMockRecorder {
 	return m.recorder
 }
 
-// CountUsersByKeyword mocks base method.
-func (m *MockUsecase) CountUsersByKeyword(ctx context.Context, authn *auth.Authn, filter *search.SearchParams) (int64, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "CountUsersByKeyword", ctx, authn, filter)
-	ret0, _ := ret[0].(int64)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// CountUsersByKeyword indicates an expected call of CountUsersByKeyword.
-func (mr *MockUsecaseMockRecorder) CountUsersByKeyword(ctx, authn, filter any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CountUsersByKeyword", reflect.TypeOf((*MockUsecase)(nil).CountUsersByKeyword), ctx, authn, filter)
-}
-
-// ListUsersByKeyword mocks base method.
-func (m *MockUsecase) ListUsersByKeyword(ctx context.Context, authn *auth.Authn, filter *search.SearchParams, page *paging.Page) (search.UserSearchResults, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ListUsersByKeyword", ctx, authn, filter, page)
-	ret0, _ := ret[0].(search.UserSearchResults)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// ListUsersByKeyword indicates an expected call of ListUsersByKeyword.
-func (mr *MockUsecaseMockRecorder) ListUsersByKeyword(ctx, authn, filter, page any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListUsersByKeyword", reflect.TypeOf((*MockUsecase)(nil).ListUsersByKeyword), ctx, authn, filter, page)
-}
-
 // ListUsersByKeywordWithTotal mocks base method.
 func (m *MockUsecase) ListUsersByKeywordWithTotal(ctx context.Context, authn *auth.Authn, filter *search.SearchParams, page *paging.Page) (*search.UserSearchListView, error) {
 	m.ctrl.T.Helper()

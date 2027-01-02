@@ -17,6 +17,33 @@ import (
 // authIssuerEnvKey は、JWT の issuer を持つ環境変数のキーです。
 const authIssuerEnvKey = "AUTH_ISSUER"
 
+// Realtime Delivery の contract test が繋ぐ先（DynamoDB Local と GoAWS の既定値、およびその上書きキー）。
+// 解決規則と本番へ向け直す手順は NewRealtimeTestConnection に記します。
+const (
+	realtimeTestEndpointEnvKey    = "REALTIME_TEST_ENDPOINT"
+	realtimeTestPubSubEndpointKey = "REALTIME_TEST_PUBSUB_ENDPOINT"
+	realtimeTestRegionEnvKey      = "REALTIME_TEST_REGION"
+	realtimeTestAccessKeyEnvKey   = "REALTIME_TEST_ACCESS_KEY_ID"
+	realtimeTestSecretKeyEnvKey   = "REALTIME_TEST_SECRET_ACCESS_KEY"
+	defaultRealtimeTestEndpoint   = "http://localhost:8000"
+	defaultRealtimeTestPubSub     = "http://localhost:4100"
+	defaultRealtimeTestRegion     = "us-east-1"
+	defaultRealtimeTestCredential = "test"
+)
+
+// RealtimeTestConnection は、Realtime Delivery の contract test が使う接続先です。
+type RealtimeTestConnection struct {
+	// Endpoint は、DynamoDB 互換エンドポイントです。空なら SDK 既定の解決（本番 DynamoDB）です。
+	Endpoint string
+	// PubSubEndpoint は、SNS / SQS 互換エンドポイントです。空なら SDK 既定の解決（本番 SNS / SQS）です。
+	PubSubEndpoint string
+	// Region は、署名に用いるリージョンです。
+	Region string
+	// AccessKeyID / SecretAccessKey は、静的資格情報です。両方空なら SDK 既定の chain に委ねます。
+	AccessKeyID     string
+	SecretAccessKey string
+}
+
 // NewTestLocation は、テスト用のタイムゾーンロケーションを生成します。
 func NewTestLocation(t *testing.T) *time.Location {
 	t.Helper()
@@ -96,5 +123,30 @@ func repoRoot(t *testing.T) string {
 		parent := filepath.Dir(p)
 		require.NotEqual(t, parent, p, "リポジトリルート（go.mod）が見つかりません")
 		p = parent
+	}
+}
+
+// NewRealtimeTestConnection は、contract test の接続先を返します。既定は DynamoDB Local
+// （`http://localhost:8000`）と GoAWS（`http://localhost:4100`）で、静的資格情報はダミーです。
+// endpoint の 2 変数と資格情報の 2 変数を空文字で設定し REALTIME_TEST_REGION を与えると、
+// 同じテストが SDK 既定の chain で本番 AWS に対して走ります
+// （「未設定」と「空文字」を区別するため LookupEnv で読む）。
+func NewRealtimeTestConnection(t *testing.T) RealtimeTestConnection {
+	t.Helper()
+
+	lookup := func(key, fallback string) string {
+		if v, ok := os.LookupEnv(key); ok {
+			return v
+		}
+
+		return fallback
+	}
+
+	return RealtimeTestConnection{
+		Endpoint:        lookup(realtimeTestEndpointEnvKey, defaultRealtimeTestEndpoint),
+		PubSubEndpoint:  lookup(realtimeTestPubSubEndpointKey, defaultRealtimeTestPubSub),
+		Region:          lookup(realtimeTestRegionEnvKey, defaultRealtimeTestRegion),
+		AccessKeyID:     lookup(realtimeTestAccessKeyEnvKey, defaultRealtimeTestCredential),
+		SecretAccessKey: lookup(realtimeTestSecretKeyEnvKey, defaultRealtimeTestCredential),
 	}
 }

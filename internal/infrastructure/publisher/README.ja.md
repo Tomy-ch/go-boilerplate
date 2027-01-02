@@ -1,7 +1,5 @@
 # publisher
 
-[English](README.md) | 日本語
-
 `internal/infrastructure/publisher` は、**transactional outbox の publish 境界（`publisher.Publisher`）の実装を選ぶ唯一の場所**です。relay engine が claim した outbox メッセージを受信エンドポイントへ POST する HTTP 実装を同梱し、判別子 `OUTBOX_PUBLISHER` によって実装を選択します。
 
 ## アーキテクチャ上の位置づけ
@@ -29,12 +27,14 @@ Usecase 層の `publisher.Publisher` インターフェース（`internal/usecas
 各分岐が自分の設定だけを解決するので、キューへ publish するデプロイが `ENDPOINT_OUTBOX` を要求されることはなく、逆も同様です。どちらの解決も最初の publish 時ではなく relay 起動時に落とします。未設定のまま起動すると全メッセージが黙って dead 化するためです。
 
 <!-- sample-api:begin -->
-`http` 以外の唯一の分岐である `sqs` 分岐は、削除可能なサンプル群からの配線です（[ADR-0053 (broker-sdk-isolation-measured-as-coupling)](../../../docs/adr/0053-broker-sdk-isolation-measured-as-coupling.ja.md) を参照）。`make setup-remove-sample-api` の後は HTTP 分岐だけが残り、SQS adapter 自体は未配線の参照実装として残ります。
+`http` 以外の唯一の分岐である `sqs` 分岐は、削除可能なサンプル群からの配線です（[ADR-0056 (broker-sdk-isolation-measured-as-coupling)](../../../docs/adr/0056-broker-sdk-isolation-measured-as-coupling.ja.md) を参照）。`make setup-remove-sample-api` の後は HTTP 分岐だけが残り、SQS adapter 自体は未配線の参照実装として残ります。
 <!-- sample-api:end -->
 
 ## 設計方針
 
-- transport retry を無効化する（`MaxAttempts = 1`）: relay の poll ループ自体が at-least-once の retry 本体であるため、substrate 層 retry は二重になる（D10）。再送は relay の次 poll が担う。
+- transport retry を無効化する（`MaxAttempts = 1`）: relay の poll ループ自体が at-least-once の retry 本体であるため、substrate 層 retry は二重になる。再送は relay の次 poll が担う。
+- 非 2xx / transport 失敗は substrate が `apperror` sentinel へ写像し、adapter が relay の dead 判定に要る分類を付け足す: substrate 自身が再試行不可と判定した結果（429 を除く 4xx・追従しないリダイレクト・応答サイズ超過）は `ErrPermanent`、5xx / 429 / transport 失敗は `ErrRetryable`。判定はここにステータス表を写すのではなく `httpclient.RetryableOutcome` から取る。決定的失敗かどうかの一部は substrate 内部にあり、ステータスコードだけからは再現できないため。この判定と違う扱いをする結果が 1 つある: egress ガードが拒否した宛先（`httpclient.ErrDestinationBlocked`）は、呼び出しの中では再試行しないが、行は `ErrRetryable` とする。DNS の答えや設定は、行に触らずに直せるため（[ADR-0062](../../../docs/adr/0062-outbox-dead-on-permanent-error.ja.md)）。ctx キャンセルは配送の失敗ではなく停止なので分類しない。
+- publisher 実装が実際に配送できるチャネルだけを relay できる。この package の実装が `http` 以外のチャネル向けに結線された場合、`VerifyChannel` が relay の起動を失敗させ、運べない substrate へ行が渡らないようにする。`realtime` チャネルは代わりに `internal/infrastructure/realtime` が担い、DI モジュール（`OutboxRelayModule`）がチャネルごとに publisher モジュールを選び、未知のチャネルを拒否する。
 - 非冪等な POST だが、受信側 dedup のため `MessageID` を `Idempotency-Key` として載せ、`AllowRetry` は明示的に `false` とする。
 - trace 伝搬を無効化する（`PropagateTrace = false`）: emit 時に capture した `traceparent` をメッセージヘッダで明示伝搬するため、substrate の自動 inject は抑止する。
 - エンドポイント URL は config から一度解決して構築時に注入し、`Content-Type: application/json` とメッセージ自身のヘッダ（`traceparent` 等）を送る。

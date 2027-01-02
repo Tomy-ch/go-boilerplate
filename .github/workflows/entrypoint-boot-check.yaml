@@ -1,0 +1,341 @@
+name: Entrypoint Boot Check
+run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', github.event.pull_request.number, github.base_ref, github.event.action) || github.workflow }}
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/entrypoint-boot-check.yaml'
+      - 'scripts/app/app-boot-check/**'
+      - 'scripts/app/bounded-run/**'
+      - 'scripts/app/entrypoint-boot-check/**'
+      - 'scripts/app/relay-boot-check/**'
+      - 'cmd/**.go'
+      - 'internal/**.go'
+      - 'pkg/**.go'
+      - '*.go'
+      - 'env/.env.ci'
+      - 'env/.env'
+      - 'docker/database/sql/lib/prepare-database.sql'
+      - 'go.mod'
+      - 'go.sum'
+      - '.makefiles/**/*.mk'
+      - 'makefile'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  entrypoint-boot-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    env:
+      ENV: ci
+    services:
+      database:
+        image: postgres:18.4-trixie@sha256:a02db8cac496f15b094798a38254f14d6e00741f709360e5e00bb6668ea31636
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres-password
+          POSTGRES_DB: test
+          POSTGRES_INITDB_ARGS: "--encoding=UTF8"
+          TZ: Asia/Tokyo
+          PGTZ: Asia/Tokyo
+        ports:
+          - "5432:5432"
+        options: >-
+          --health-cmd="pg_isready -U postgres -d test"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+          --health-start-period=20s
+      dynamodb_local:
+        # DynamoDB Local, the Realtime Delivery store. Service-container defaults: README.md § Notes.
+        image: amazon/dynamodb-local:3.3.1@sha256:ff89bd48ff32cd8d9be5fee8873b65b8854dc408f1afe881be6eb00247bc0dab
+        ports:
+          - "8000:8000"
+        options: >-
+          --health-cmd="curl -s -o /dev/null http://localhost:8000"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+          --health-start-period=10s
+      goaws:
+        # SNS / SQS emulator for the Realtime Delivery fan-out. Service-container defaults: README.md § Notes.
+        image: admiralpiett/goaws:v0.5.4@sha256:18589afe16517751cc981354536c148854157a718bee9059494d6cdee3dc4e2d
+        ports:
+          - "4100:4100"
+        options: >-
+          --health-cmd="nc -z localhost 4100"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+          --health-start-period=5s
+
+    steps:
+      - name: Harden the runner
+        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
+        with:
+          egress-policy: block
+          dns-policy: allowed-domains-only
+          collect-process-info: false
+          enable-sudo: false
+          allowed-ips: |
+            127.0.0.100
+            172.18.0.0/16
+          allowed-domains: |
+            api.github.com
+            github.com
+            codeload.github.com
+            objects.githubusercontent.com
+            raw.githubusercontent.com
+            release-assets.githubusercontent.com
+            *.actions.githubusercontent.com
+            *.blob.core.windows.net
+            mise.jdx.dev
+            mise-versions.jdx.dev
+            mise.run
+            mise.en.dev
+            aquaproj.github.io
+            proxy.golang.org
+            sum.golang.org
+            index.golang.org
+            storage.googleapis.com
+            dl.google.com
+            go.dev
+            golang.org
+            nodejs.org
+            registry.npmjs.org
+            get.pnpm.io
+            astral.sh
+            pypi.org
+            files.pythonhosted.org
+            tuf-repo-cdn.sigstore.dev
+            rekor.sigstore.dev
+            fulcio.sigstore.dev
+            api.npmjs.org
+            api.osv.dev
+            npm.jsr.io
+            endevco.github.io
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_COMMITTER_EMAIL: ci@example.invalid
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Materialize ci env for embedding
+        run: make materialize-env
+
+      # The entrypoints connect with the application role of env/.env.ci, which the image does not create.
+      - name: Prepare the database roles
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.database.id }}
+        run: |
+          docker exec -i "${POSTGRES_CONTAINER}" psql -X -v ON_ERROR_STOP=1 -U postgres -d test \
+            < docker/database/sql/lib/prepare-database.sql
+
+      # Every other job prepares an empty database, where nothing is left to move or to reject. A rejected
+      # run is rolled back together with the statement that broke it.
+      - name: 'Check: the preparation moves old tables and rejects extra privileges'
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.database.id }}
+        run: |
+          set -euo pipefail
+          sql=docker/database/sql/lib/prepare-database.sql
+          admin() {
+            docker exec -i "${POSTGRES_CONTAINER}" psql -X -1 -v ON_ERROR_STOP=1 -U postgres -d test "$@"
+          }
+          rejects() {
+            local statement="$1" expected="$2" output
+            if output="$(admin -c "${statement}" -f - < "${sql}" 2>&1)"; then
+              echo "FAIL: the preparation accepted: ${statement}"
+              exit 1
+            fi
+            if ! grep -Fq "${expected}" <<< "${output}"; then
+              printf 'FAIL: unexpected error after: %s\n%s\n' "${statement}" "${output}"
+              exit 1
+            fi
+          }
+          rejects 'ALTER ROLE app CREATEDB' '属性か所属'
+          rejects 'GRANT app_owner TO app' '属性か所属'
+          rejects 'GRANT app_readwrite TO app WITH ADMIN TRUE' '属性か所属'
+          rejects 'GRANT USAGE ON SCHEMA public TO app' 'app_readwrite の外で'
+          rejects 'GRANT CREATE ON SCHEMA public TO PUBLIC' 'app_readwrite の外で'
+          rejects 'GRANT CREATE ON DATABASE test TO PUBLIC' 'app_readwrite の外で'
+          # ALTER TABLE needs the owner of the table. The owner of the schema can also drop it.
+          admin -c 'CREATE TABLE ownership_probe (id INT)' -f - \
+            -c 'SET ROLE app_owner' -c 'ALTER TABLE ownership_probe ADD COLUMN moved INT' \
+            -c 'RESET ROLE' -c 'DROP TABLE ownership_probe' < "${sql}"
+
+      # Variables of a job take precedence over env/.env.ci. With these logins closed, an entrypoint that
+      # does not connect as the application role fails to start. `docker exec` connects without a password.
+      - name: Close every login but the application role
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.database.id }}
+        run: |
+          docker exec "${POSTGRES_CONTAINER}" psql -X -v ON_ERROR_STOP=1 -U postgres -d test \
+            -c 'ALTER ROLE postgres PASSWORD NULL' \
+            -c 'ALTER ROLE app_owner NOLOGIN' -c 'ALTER ROLE app_test NOLOGIN'
+
+      # Built before the first check, so that a compile error is not reported as that check's failure.
+      - name: Build the application
+        id: build
+        run: |
+          go build -o "${RUNNER_TEMP}/bounded-run" ./scripts/app/bounded-run
+          go build -o "${RUNNER_TEMP}/app" ./cmd/
+
+      # Every check runs under `bounded-run`, which leaves nothing of its process group running. Do not use
+      # `timeout -s KILL` instead: on the ubuntu-26.04 runner it stopped only `go run`, and the application
+      # lived on.
+
+      # Why realtime-init must run before the server starts: README.md § Notes.
+      - name: 'Check: server becomes ready'
+        id: server
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 4
+        env:
+          PORT: 8080
+        run: |
+          set -euo pipefail
+          echo '== Initialize the Realtime Delivery store and topic'
+          "${RUNNER_TEMP}/bounded-run" 50s go run ./cmd/ realtime-init
+          echo '== Boot the server'
+          "${RUNNER_TEMP}/bounded-run" 170s go run ./scripts/app/app-boot-check
+
+      # The checks below run without the emulators, so that a connection to them added by mistake to
+      # another entrypoint's startup still fails. The server ran first, with only the database that the
+      # service creates, so that a wrong DB_NAME in env/.env.ci fails too.
+      - name: Stop the emulators and create a database for each remaining check
+        id: isolate
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 1
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.database.id }}
+          DYNAMODB_CONTAINER: ${{ job.services.dynamodb_local.id }}
+          GOAWS_CONTAINER: ${{ job.services.goaws.id }}
+        run: |
+          set -euo pipefail
+          docker stop --time 5 "${DYNAMODB_CONTAINER}" "${GOAWS_CONTAINER}"
+          for name in boot_job boot_worker boot_relay_realtime boot_relay_http; do
+            docker exec "${POSTGRES_CONTAINER}" createdb -U postgres "${name}"
+          done
+
+      - name: 'Check: cmd unit tests'
+        id: cmd-test
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 3
+        run: |
+          "${RUNNER_TEMP}/bounded-run" 170s go test ./cmd
+
+      - name: 'Check: job rejects an unknown job'
+        id: job
+        if: ${{ !cancelled() && steps.isolate.outcome == 'success' }}
+        timeout-minutes: 2
+        env:
+          DB_NAME: boot_job
+        run: |
+          "${RUNNER_TEMP}/bounded-run" 110s go run ./scripts/app/entrypoint-boot-check job
+
+      - name: 'Check: make worker rejects ARGS'
+        id: worker-args
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 1
+        run: |
+          set -euo pipefail
+          status=0
+          output="$("${RUNNER_TEMP}/bounded-run" 50s make -n -f .makefiles/app/worker.mk -o require-db-owner worker NAME=ci-worker ARGS=unused 2>&1)" || status=$?
+          printf '%s\n' "${output}"
+          # 2 is the status of a make error. A timeout ends with 124.
+          if [ "${status}" -ne 2 ]; then
+            echo "FAIL: make worker did not reject ARGS (exit status ${status})"
+            exit 1
+          fi
+          grep -Fq 'ARGS を外してください' <<< "${output}"
+
+      - name: 'Check: worker rejects an unknown worker'
+        id: worker
+        if: ${{ !cancelled() && steps.isolate.outcome == 'success' }}
+        timeout-minutes: 2
+        env:
+          DB_NAME: boot_worker
+        run: |
+          "${RUNNER_TEMP}/bounded-run" 110s go run ./scripts/app/entrypoint-boot-check worker
+
+      - name: 'Check: realtime relay starts and stops'
+        id: relay-realtime
+        if: ${{ !cancelled() && steps.isolate.outcome == 'success' }}
+        timeout-minutes: 4
+        env:
+          DB_NAME: boot_relay_realtime
+          ENDPOINT_OUTBOX: ''
+        run: |
+          "${RUNNER_TEMP}/bounded-run" 200s go run ./scripts/app/relay-boot-check "${RUNNER_TEMP}/app" realtime
+
+      - name: 'Check: http relay starts and stops'
+        id: relay-http
+        if: ${{ !cancelled() && steps.isolate.outcome == 'success' }}
+        timeout-minutes: 4
+        env:
+          DB_NAME: boot_relay_http
+          # The http publisher only parses this URL at construction; nothing dials it during boot.
+          ENDPOINT_OUTBOX: http://127.0.0.1:9/outbox
+        run: |
+          "${RUNNER_TEMP}/bounded-run" 200s go run ./scripts/app/relay-boot-check "${RUNNER_TEMP}/app" http
+
+      # `skipped` and an empty outcome count as failures, so a check that produced no result cannot
+      # leave the job green.
+      - name: Report the result of every check
+        if: ${{ !cancelled() }}
+        env:
+          RESULTS: |
+            server=${{ steps.server.outcome }}
+            isolate=${{ steps.isolate.outcome }}
+            cmd-test=${{ steps.cmd-test.outcome }}
+            job=${{ steps.job.outcome }}
+            worker-args=${{ steps.worker-args.outcome }}
+            worker=${{ steps.worker.outcome }}
+            relay-realtime=${{ steps.relay-realtime.outcome }}
+            relay-http=${{ steps.relay-http.outcome }}
+        run: |
+          set -euo pipefail
+          failed=0
+          printf '| Check | Result |\n| --- | --- |\n' >> "${GITHUB_STEP_SUMMARY}"
+          while IFS='=' read -r name outcome; do
+            [ -n "${name}" ] || continue
+            echo "${name}: ${outcome:-no result}"
+            echo "| ${name} | ${outcome:-no result} |" >> "${GITHUB_STEP_SUMMARY}"
+            [ "${outcome}" = success ] || failed=1
+          done <<< "${RESULTS}"
+          exit "${failed}"
+
+      - name: Check whether goaws crashed
+        if: failure()
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GOAWS_CONTAINER: ${{ job.services.goaws.id }}
+        run: |
+          set +e
+          timeout -k 5 30 docker logs "${GOAWS_CONTAINER}" 2>&1 | grep -a '^fatal error: concurrent map' | cat > /dev/null
+          codes=("${PIPESTATUS[@]}")
+          if [ "${codes[1]}" -eq 0 ]; then
+            echo "::error title=goaws crashed::The SNS / SQS emulator stopped on its own data race, which can fail this job whatever the change was. See .github/workflows/README.md, Notes."
+          elif [ "${codes[0]}" -ne 0 ] || [ "${codes[1]}" -ne 1 ]; then
+            echo "The goaws log could not be read, so whether goaws crashed is unknown."
+          else
+            echo "The goaws log shows no data race crash."
+          fi

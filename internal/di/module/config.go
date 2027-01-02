@@ -8,11 +8,9 @@ import (
 )
 
 // ConfigModule は、アプリケーションの設定をDI用に提供するfx.Moduleです。
-func ConfigModule() fx.Option {
+func ConfigModule(cfg config.Config) fx.Option {
 	return fx.Module("config",
-		fx.Provide(
-			config.SetUpConfig,
-		),
+		fx.Supply(cfg),
 		fx.Provide(
 			config.NewOperatingSystemConfig,
 			config.NewApplicationConfig,
@@ -28,7 +26,9 @@ func ConfigModule() fx.Option {
 			config.NewOutboxConfig,
 			config.NewAuthConfig,
 			config.NewObjectStorageConfig,
+			config.NewRealtimeConfig,
 			config.NewEndpointConfig,
+			config.NewLocalSignInConfig,
 		),
 		fx.Provide(
 			config.NewTimeLocation,

@@ -1,0 +1,224 @@
+name: Workflow SSOT Check
+run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', github.event.pull_request.number, github.base_ref, github.event.action) || github.workflow }}
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/*.yaml'
+      - '.github/workflows/*.yml'
+      - '.github/actions/**'
+      - '.github/actions-pin.toml'
+      - '.github/egress.toml'
+      - 'scripts/workflow/egress/**'
+      - 'scripts/toolchain/pin-actions/**'
+      - 'scripts/lib/command/**'
+      - 'scripts/lib/ghfiles/**'
+      - 'scripts/lib/pinlock/**'
+      - 'scripts/lib/pinselection/**'
+      - 'scripts/lib/workflow/**'
+      - 'scripts/lib/yamlblock/**'
+      - 'go.mod'
+      - 'go.sum'
+      - 'pkg/xerrors/**'
+      - '.makefiles/github/egress.mk'
+      - '.makefiles/github/pin.mk'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  workflow-ssot-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      pull-requests: write
+
+    steps:
+      - name: Harden the runner
+        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
+        with:
+          egress-policy: block
+          dns-policy: allowed-domains-only
+          collect-process-info: false
+          enable-sudo: false
+          allowed-ips: |
+            127.0.0.100
+          allowed-domains: |
+            api.github.com
+            github.com
+            codeload.github.com
+            objects.githubusercontent.com
+            raw.githubusercontent.com
+            release-assets.githubusercontent.com
+            *.actions.githubusercontent.com
+            *.blob.core.windows.net
+            mise.jdx.dev
+            mise-versions.jdx.dev
+            mise.run
+            mise.en.dev
+            aquaproj.github.io
+            proxy.golang.org
+            sum.golang.org
+            index.golang.org
+            storage.googleapis.com
+            dl.google.com
+            go.dev
+            golang.org
+            nodejs.org
+            registry.npmjs.org
+            get.pnpm.io
+            astral.sh
+            pypi.org
+            files.pythonhosted.org
+            tuf-repo-cdn.sigstore.dev
+            rekor.sigstore.dev
+            fulcio.sigstore.dev
+            api.npmjs.org
+            api.osv.dev
+            npm.jsr.io
+            endevco.github.io
+
+      - name: Checkout
+        timeout-minutes: 3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_COMMITTER_EMAIL: ci@example.invalid
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        id: setup
+        timeout-minutes: 3
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Check the egress steps match the SSOT
+        id: egress
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          set +e
+
+          make egress-check 2>&1 | tee /tmp/egress.log
+
+          code=${PIPESTATUS[0]}
+
+          if [ "$code" -eq 0 ]; then
+            echo "status=success" >> "$GITHUB_OUTPUT"
+            echo "title=## ✅ Egress: PASS" >> "$GITHUB_OUTPUT"
+          else
+            echo "status=failure" >> "$GITHUB_OUTPUT"
+            echo "title=## ❌ Egress: FAIL" >> "$GITHUB_OUTPUT"
+          fi
+
+          exit 0
+
+      - name: Comment egress result on PR
+        if: always() && github.event_name == 'pull_request'
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: ./.github/actions/upsert-pr-comment
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          marker: '<!-- egress-result -->'
+          status: ${{ steps.egress.outputs.status }}
+          title: "${{ steps.egress.outputs.title || '## ⚠️ Egress Check: CUT OFF (no result produced)' }}"
+          body-file: /tmp/egress.log
+          details-summary: 'egress log'
+
+      # Keep the checks below runnable after an earlier one fails or times out.
+      - name: Check actions are pinned
+        id: pin
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          set +e
+
+          make pin-actions-check 2>&1 | tee /tmp/pin-actions.log
+
+          code=${PIPESTATUS[0]}
+
+          if [ "$code" -eq 0 ]; then
+            echo "status=success" >> "$GITHUB_OUTPUT"
+            echo "title=## ✅ Pin actions: PASS" >> "$GITHUB_OUTPUT"
+          else
+            echo "status=failure" >> "$GITHUB_OUTPUT"
+            echo "title=## ❌ Pin actions: FAIL" >> "$GITHUB_OUTPUT"
+          fi
+
+          exit 0
+
+      - name: Comment pin-actions result on PR
+        if: always() && github.event_name == 'pull_request'
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: ./.github/actions/upsert-pr-comment
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          marker: '<!-- pin-actions-result -->'
+          status: ${{ steps.pin.outputs.status }}
+          title: "${{ steps.pin.outputs.title || '## ⚠️ Pin Actions Check: CUT OFF (no result produced)' }}"
+          body-file: /tmp/pin-actions.log
+          details-summary: 'pin-actions log'
+
+      - name: Check workflow images are pinned
+        id: pin-images
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          set +e
+
+          make pin-images-check 2>&1 | tee /tmp/workflow-pin-images.log
+
+          code=${PIPESTATUS[0]}
+
+          if [ "$code" -eq 0 ]; then
+            echo "status=success" >> "$GITHUB_OUTPUT"
+            echo "title=## ✅ Workflow images: PASS" >> "$GITHUB_OUTPUT"
+          else
+            echo "status=failure" >> "$GITHUB_OUTPUT"
+            echo "title=## ❌ Workflow images: FAIL" >> "$GITHUB_OUTPUT"
+          fi
+
+          exit 0
+
+      - name: Comment workflow image pin result on PR
+        if: always() && github.event_name == 'pull_request'
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: ./.github/actions/upsert-pr-comment
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          marker: '<!-- workflow-pin-images-result -->'
+          status: ${{ steps.pin-images.outputs.status }}
+          title: "${{ steps.pin-images.outputs.title || '## ⚠️ Workflow Image Pin Check: CUT OFF (no result produced)' }}"
+          body-file: /tmp/workflow-pin-images.log
+          details-summary: 'pin-images log'
+
+      - name: Fail unless every check passed
+        if: always()
+        shell: bash
+        env:
+          EGRESS: ${{ steps.egress.outputs.status || 'no result' }}
+          PIN_ACTIONS: ${{ steps.pin.outputs.status || 'no result' }}
+          PIN_IMAGES: ${{ steps.pin-images.outputs.status || 'no result' }}
+        run: |
+          {
+            echo '| Check | Result |'
+            echo '| --- | --- |'
+            echo "| egress | ${EGRESS} |"
+            echo "| pin-actions | ${PIN_ACTIONS} |"
+            echo "| pin-images | ${PIN_IMAGES} |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          [ "${EGRESS}" = success ] && [ "${PIN_ACTIONS}" = success ] && [ "${PIN_IMAGES}" = success ]

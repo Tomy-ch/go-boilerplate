@@ -1,7 +1,5 @@
 # worker
 
-English | [日本語](README.ja.md)
-
 Defines the seams (ports) for workers that consume a pull-ack class queue, plus
 a broker-agnostic message envelope. Both the engine (controller layer) and the
 broker adapter (infrastructure layer) depend on this boundary.
@@ -25,6 +23,7 @@ type Consumer interface {
 }
 
 // Handler runs the business processing for one message (must be idempotent).
+// The context passed to Handle stays valid while the engine drains and is cancelled at DrainTimeout.
 type Handler interface {
     Handle(ctx context.Context, m Message) error
 }
@@ -34,19 +33,14 @@ type FailureHandler interface {
     Fail(ctx context.Context, m Message, cause error) error
 }
 
-// State holds the selected worker name/args and the engine's done channel.
+// State holds the selected worker name and the engine's done channel.
 type State interface {
-    Set(name string, args []string, done chan error)
-    Snapshot() (name string, args []string, done chan error)
+    Set(name string, done chan error)
+    Snapshot() (name string, done chan error)
 }
 ```
 
-> **`State.args` is a reserved seam — not consumed by the worker engine today.** The CLI passes
-> `args` through `Set`, but the hook discards it on `Snapshot` and `engine.Run` takes only the worker
-> name. It is kept deliberately to mirror the sibling `job` boundary and as a forward seam for future
-> per-invocation parameters (e.g. shard / replay-offset / mode selection). Workers are currently
-> configured via env, not `args`; before relying on `args`, wire an actual consumer through to
-> `engine.Run` (and cover it with a test) rather than reading it off `Snapshot` alone.
+> The worker is selected by name and configured through environment variables.
 
 ## Why Abstract?
 
@@ -86,6 +80,6 @@ An adapter that can report depth (e.g. SQS) implements this capability and is pr
 
 ## Implementation
 
-- `internal/infrastructure/queue/sqs/` provides the concrete `Consumer` and `FailureHandler` (SQS adapter), plus the optional `QueueStatsProvider` via `NewQueueStatsProvider`.
-- `internal/controller/worker/` provides the concrete `State` and hosts the engine that drives these seams; `Worker` instances are assembled in `internal/di/module/worker.go`.
+- The broker adapter packages under `internal/infrastructure/queue/` provide the concrete `Consumer` and `FailureHandler`, plus the optional `QueueStatsProvider`.
+- `internal/controller/worker/` provides the concrete `State` and hosts the engine that drives these seams; each `Worker` is assembled and registered in its own file under `internal/di/module/`, which `WorkerModule` calls.
 - `internal/observability/metrics/queue/` is the Prometheus collector that scrapes `QueueStatsProvider`; targets are wired via the `worker.queue_stats_targets` DI group.

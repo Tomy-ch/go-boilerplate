@@ -12,10 +12,10 @@ import (
 )
 
 // MergeOnLogin は、引き継ぎ先のカートを先に確保してから、所有権を評価する前に両方をロックします
-// （ADR-0036 (ordered-pessimistic-row-locks)）。
+// （ADR-0039 (ordered-pessimistic-row-locks)）。
 //
 // 確保とロックはいずれも競合しない単一の呼び出しで行い、やり直しの機構をどこにも置きません。
-// 分割するとトランザクションごと中断するため、Repository の CreateOwnerIfAbsent と LockByIDs を
+// 分割するとトランザクションごと中断するため、Repository の EnsureOwnerCartID と LockByIDs を
 // 存在確認や 1 件ずつのロックへ置き換えてはなりません。
 func (u *usecase) MergeOnLogin(ctx context.Context, params MergeOnLoginParams) (MergeCartResult, error) {
 	ctx, endSpan := u.tracer.Start(ctx)
@@ -61,7 +61,7 @@ func (u *usecase) findGuestCartID(
 		return uuid.UUID{}, false, err
 	}
 
-	guest, ferr := u.cartRepo.FindBySessionToken(ctx, token)
+	guest, ferr := u.cartRepo.FindGuestCartRef(ctx, token)
 	if ferr != nil {
 		if xerrors.Is(ferr, apperror.ErrNotFound) {
 			return uuid.UUID{}, false, nil
@@ -91,11 +91,7 @@ func (u *usecase) ensureOwnerCartID(
 		return uuid.UUID{}, nerr
 	}
 
-	owner, cerr := u.cartRepo.CreateOwnerIfAbsent(ctx, candidate)
-	if cerr != nil {
-		return uuid.UUID{}, cerr
-	}
-	return owner.ID(), nil
+	return u.cartRepo.EnsureOwnerCartID(ctx, candidate)
 }
 
 // mergeInto は、ゲストカートの明細を引き継ぎ先へ取り込み、ゲストカートを破棄します。
@@ -109,6 +105,9 @@ func (u *usecase) ensureOwnerCartID(
 func (u *usecase) mergeInto(
 	ctx context.Context, owner, guest *cart.Cart, now time.Time,
 ) (MergeCartResult, error) {
+	if owner.IsExpired(now) {
+		owner.Clear()
+	}
 	result := owner.Merge(guest, now)
 	owner.Touch(now, cartTTL)
 

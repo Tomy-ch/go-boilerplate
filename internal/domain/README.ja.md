@@ -64,7 +64,7 @@ flowchart TB
   そちらへ置けないものは、**ドメイン語彙** [`internal/domain/lexicon`](lexicon/README.ja.md) に置く。
   ここは全ての domain パッケージが import してよい。配置は `pkg/` を先に判定し、入場基準は意図的に
   狭い。名前が入場時の問いを表している——これは業務の語か。その README を参照。
-  根拠: [ADR-0039 (domain-lexicon)](../../docs/adr/0039-domain-lexicon.md)。
+  根拠: [ADR-0042 (domain-lexicon)](../../docs/adr/0042-domain-lexicon.md)。
 
   集約を import してよいもう一つの場所は `internal/domain/service/**` であり、すべての Domain Service が
   そこに住む。専用の depguard ルールを持ち、domain 層の他の deny はすべて再掲されている。この規則は
@@ -407,6 +407,24 @@ return apperror.WithDetails(xerrors.Join(errs...), fields...)
 サーバ内部の不変条件（id・タイムスタンプ）は first-error return の
 まま — ユーザーが修正できる入力ではないため。
 
+**識別子を付けるのは、その値がどのリクエスト項目から来たかを知っている側**であり、
+違反を検出したコードとは限らない。繰り返し現れる形が 3 つある。
+
+- **集約が自分の属性を検証する場合。** リクエスト項目を知っているので、自分で識別子を付ける。
+  上で述べた一般的なケース。
+- **共有の値オブジェクトがエラーを起こす場合。** `money.NewPrice` のような集約をまたぐ語彙の型は
+  複数のリクエスト項目から到達され、自分がどの項目に使われているかを知り得ない。識別子は
+  呼び出し元 — その項目を読んだ Usecase — が持つ。
+- **別の集約がエラーを起こす場合。** 参照される集約（購入リクエストが名指しするクーポン）は
+  自分の不変条件しか見ておらず、自分がこのリクエストの `couponId` として名指しされていることを
+  知らない。同じ理由で、識別子は呼び出し元が付ける。
+
+再構築経路と共有されている validator について、ここで特別な扱いは要らない。不変条件を破った
+保存済みの行はデータ不整合であり、Repository が `apperror.ErrInternal` へ平坦化する —
+センチネルも `Meta` も一緒に落ちる — ので、リクエスト項目を名指しする `422` としてクライアントへ
+届くことはない。この平坦化は機構として効いており、置き場所はここではなく
+[`pgerror`](../infrastructure/rdb/pgerror/README.md) である。
+
 ### 不変条件（Domain Invariant）
 
 エンティティは **Invariantを常に満たす**。
@@ -486,20 +504,26 @@ flowchart TB
 **この原則から逸脱する状況は 2 つ**あり、その 2 つだけです。どちらも複数の集約に属する行を
 単一のトランザクションに入れるため、用いる前にそれぞれの基準に照らした正当化が必要です。
 その基準と、両者に先立つ既定とは、
-[ADR-0034 (commandservice-atomicity-criterion)](../../docs/adr/0034-commandservice-atomicity-criterion.ja.md) § 判定手順の
+[ADR-0036 (commandservice-atomicity-criterion)](../../docs/adr/0036-commandservice-atomicity-criterion.ja.md) § 判定手順の
 3 つの分岐です。
 
 - **陳腐化してはならないガード**（分岐 2）。操作が、それが許されるかを判断するために他の集約を
   読み、判定と commit の間に並行する書き込みがその条件を無効化し得る場合です。ガード行は条件を
   評価する前にロックし、commit まで保持します
-  （[ADR-0036 (ordered-pessimistic-row-locks)](../../docs/adr/0036-ordered-pessimistic-row-locks.ja.md)）。他の集約は観測する
+  （[ADR-0039 (ordered-pessimistic-row-locks)](../../docs/adr/0039-ordered-pessimistic-row-locks.ja.md)）。他の集約は観測する
   だけで変更せず、操作は通常の usecase のままです。
-- **原子的でなければならない複数集約書き込み**（分岐 3）。中間状態が観測されてはならないと要件が
+- **原子的でなければならない複数集約書き込み**（分岐 3a）。中間状態が観測されてはならないと要件が
   述べる場合で、書き込みは CommandService を通して 1 トランザクションで走ります
-  （[ADR-0032 (lightweight-cqrs)](../../docs/adr/0032-lightweight-cqrs.ja.md)）。
+  （[ADR-0034 (lightweight-cqrs)](../../docs/adr/0034-lightweight-cqrs.ja.md)）。
 
 それ以外はすべて分解します。単一集約への書き込みと、結果整合のカスケードです。この原則が例外なく
 記述しているのは、その分岐です。
+
+CommandService にはもう一つ、分岐 3b — 書き込む対象行が述語でしか名指しできない書き込み
+（[ADR-0037 (predicate-defined-set-writes-on-commandservice)](../../docs/adr/0037-predicate-defined-set-writes-on-commandservice.ja.md)）
+— を通る経路があります。これが上記 2 つに含まれないのは、何からも逸脱しないからです。この分岐が
+認める書き込みは単一の集約内に留まってもよいものです。**したがって CommandService が存在すること
+自体は、この原則から逸脱した証拠にはなりません** — その証拠になるのは分岐 3a です。
 
 > **Evans からの逸脱。** Evans は集約を *即時* 整合の境界とする — 1 トランザクションは 1 集約を
 > 変更し、その外側は後から調停される。このモデルは上記 2 つの状況でその境界を広げており、その
@@ -552,6 +576,27 @@ Order {
 > トランザクション境界が事故的に 1 つへ潰れる。拒否する代償は 1 回の引き直しで、得られるのは
 > コンパイラから見える境界である。上記の参照マスタ例外が、identity 以外の値が越える唯一の場所であり、
 > そこには変更を通す振る舞いが無い。
+
+#### サブエンティティのファイルをどこへ置くか
+
+サブエンティティは専用のパッケージを必要とせず、既定はルートの隣に置くファイルです
+（`cart/cart_item.go`）。値オブジェクト・定数・エラーが増えてルートのファイルを圧迫するように
+なったらパッケージを持たせてよいのですが、置き場は `<aggregate>/internal/<name>` に限ります。
+`internal/` は飾りではありません。Go は集約の外からその import を拒否するので、どの linter が
+どう設定されていようと、サブエンティティは自分のルート以外からは到達不能なままになります。
+
+入れ子になっているだけでは、サブエンティティにはなりません。`product/category` と
+`purchase/status` は親ディレクトリの下にありますが、いずれも別の集約です。それぞれが自身の
+Repository を持ち、それこそが所属を決める到達経路だからです。したがって `internal/` の下に無い
+入れ子のパッケージは別の集約として読まれ、それを親から import することは、本節が禁じる集約跨ぎの
+参照に当たります。
+
+**この規則がどこで検査されるか。** `golangci-lint` ではなく、`internal/architest` の
+`TestDomainAggregateImportIsolation` です。この規則は import の両端 — どの集約が import している
+のか、そして何を import しているのか — に依存しますが、`depguard` は import する側を `files`
+フィルタ越しにしか見られず、`allow` / `deny` のリストは import される側のパスだけを照合します。
+そのため `depguard` のルール 1 本では「どの集約も自分の `internal/` 配下は import してよく、他の
+集約のものは駄目」と述べることができません。規則をそれができるテストへ移したのはこのためです。
 
 ### 参照マスタ集約
 
@@ -644,7 +689,7 @@ Usecase のものである。
 どうかは決めない。表示のために作られ、返した瞬間に古くなり、どの不変条件も依存しない——そうした
 「拘束力を持たない」業務判断も、業務判断であることに変わりはなく、ドメインに属する。ある値が commit まで
 真であり続けなければならないかどうかはトランザクション境界の問いで、
-[ADR-0034](../../docs/adr/0034-commandservice-atomicity-criterion.ja.md) が答える。配置の問いではない。
+[ADR-0036](../../docs/adr/0036-commandservice-atomicity-criterion.ja.md) が答える。配置の問いではない。
 
 #### 別の集約に届かないことは、ドメインを出る理由にならない
 
@@ -745,7 +790,7 @@ QueryService か CommandService か——は
 パッケージだけを読んで答えられるか。答えられないなら作者性が出ていっている。
 
 同じ規律は書き込み側に既に課されている。CommandService が強制してよいのはドメインの不変条件から
-導出された条件だけである（[ADR-0032 (lightweight-cqrs)](../../docs/adr/0032-lightweight-cqrs.ja.md)）。読み取り側
+導出された条件だけである（[ADR-0034 (lightweight-cqrs)](../../docs/adr/0034-lightweight-cqrs.ja.md)）。読み取り側
 だけが例外である理由は無い。
 
 読み取り経路は集約を丸ごと迂回してよい。検索インデックスは正本の写像であり、ヒットした全件を
@@ -769,10 +814,11 @@ QueryService か CommandService か——は
 > 保つものも具体的である。基準をその場で評価する限り、Go の `&&` と `||` が述語を合成し、費用は
 > かからない。合成が欠けているのは、それが移動しなければならなかった場所だけである。変更を守る述語は
 > bool ではなく型付きのエラーを返し、そのエラーの identity から応答ステータスが導かれる
-> （[ADR-0047 (apperror-protocol-agnostic-errors)](../../docs/adr/0047-apperror-protocol-agnostic-errors.ja.md)）。合成された
+> （[ADR-0050 (apperror-protocol-agnostic-errors)](../../docs/adr/0050-apperror-protocol-agnostic-errors.ja.md)）。合成された
 > `isSatisfiedBy` はそれを「満たさない」へ潰してしまい、どこが落ちたかを取り戻そうとすれば
-> エラー返却を作り直すことになる。クエリは静的な SQL のままで、実スキーマに対して型検査された
-> 生成物であり続ける——基準から SQL への変換器はそれを終わらせる。
+> エラー返却を作り直すことになる。インフラ層は条件を生成された列の上に
+> 書くので、列と値の型はコンパイラが確かめ、書き方は検査が制限する——基準から SQL への汎用の変換器は、
+> その制限の中で作り、保守し続けなければならない。
 >
 > 具象化が値打ちを持つのは基準が動かなければならないときである。API の面が列挙していない絞り込みを
 > 呼び出し側が組み立てるとき、規則がテナントや契約で変わりデータとして運ばれる必要があるとき、
@@ -800,14 +846,14 @@ type Repository interface {
 internal/infrastructure/rdb/repository/<aggregate>/
 ```
 
-`sqlc` でドメインへマッピング。
+Repository の実装が、各行を Domain エンティティへ詰め替える。
 
 ### Repository に許容するメソッド
 
 - `FindByXXX` / `CountByXXX` — 同一性による取得、または集約自身の属性による絞り込み・一覧・件数
 - `LockByXXX` — 同じ読み取りを悲観ロック付きで行う。commit まで行を保持しなければならない呼び出し元の
   ため。ロックと、それが要求する順序は doc コメントに書く
-  （[ADR-0036 (ordered-pessimistic-row-locks)](../../docs/adr/0036-ordered-pessimistic-row-locks.ja.md)）
+  （[ADR-0039 (ordered-pessimistic-row-locks)](../../docs/adr/0039-ordered-pessimistic-row-locks.ja.md)）
 - `Create` / `Update` — 集約の永続化。論理削除は `deletedAt` を更新する `Update`
 - `Delete` / `Purge` — 物理削除。データが用途を越えて残る理由が無く、監査記録の義務も無い場合。
   履歴を保つ集約に足してはならない
@@ -1082,7 +1128,7 @@ require.ErrorIs(t, err, ErrInvalidUpdatedAt)
 
 - http.*
 - echo.*
-- sqlc型
+- GORM Gen のモデルと DAO の型
 - jsonタグ
 - setter
 - DB主導設計

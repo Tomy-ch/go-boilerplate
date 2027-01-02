@@ -16,6 +16,7 @@ import (
 	mock_sqs "go-boilerplate/internal/infrastructure/queue/sqs/mock"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/boundary/worker"
+	"go-boilerplate/pkg/xerrors"
 )
 
 func newConsumer(t *testing.T, api API) worker.Consumer {
@@ -26,6 +27,10 @@ func newConsumer(t *testing.T, api API) worker.Consumer {
 func newConsumerWithConfig(t *testing.T, api API, cfg Config) worker.Consumer {
 	t.Helper()
 	return NewConsumer(api, cfg, observability.NewNoopTracerFactory(t))
+}
+
+func stringAttribute(v string) types.MessageAttributeValue {
+	return types.MessageAttributeValue{DataType: aws.String("String"), StringValue: aws.String(v)}
 }
 
 func TestNewConsumer(t *testing.T) {
@@ -495,6 +500,44 @@ func Test_consumer_Extend(t *testing.T) {
 
 			require.NoError(t, err)
 		})
+
+		t.Run("端数のある延長は秒へ切り上げる", func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			api := mock_sqs.NewMockAPI(ctrl)
+			api.EXPECT().ChangeMessageVisibility(gomock.Any(), gomock.Any()).DoAndReturn(
+				func(_ context.Context, in *awssqs.ChangeMessageVisibilityInput, _ ...func(*awssqs.Options)) (*awssqs.ChangeMessageVisibilityOutput, error) {
+					assert.Equal(t, int32(2), in.VisibilityTimeout)
+					return &awssqs.ChangeMessageVisibilityOutput{}, nil
+				},
+			)
+
+			err := newConsumer(t, api).Extend(context.Background(), worker.Message{
+				Attributes: map[string]string{worker.AttrReceiptHandle: "rh1"},
+			}, 1500*time.Millisecond)
+
+			require.NoError(t, err)
+		})
+
+		t.Run("延長が負でも可視性を1秒にする", func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			api := mock_sqs.NewMockAPI(ctrl)
+			api.EXPECT().ChangeMessageVisibility(gomock.Any(), gomock.Any()).DoAndReturn(
+				func(_ context.Context, in *awssqs.ChangeMessageVisibilityInput, _ ...func(*awssqs.Options)) (*awssqs.ChangeMessageVisibilityOutput, error) {
+					assert.Equal(t, int32(1), in.VisibilityTimeout)
+					return &awssqs.ChangeMessageVisibilityOutput{}, nil
+				},
+			)
+
+			err := newConsumer(t, api).Extend(context.Background(), worker.Message{
+				Attributes: map[string]string{worker.AttrReceiptHandle: "rh1"},
+			}, -time.Second)
+
+			require.NoError(t, err)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -530,6 +573,70 @@ func Test_consumer_Extend(t *testing.T) {
 	})
 }
 
+func Test_consumer_changeVisibility(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("設定のキューのメッセージへ、渡した秒数をそのまま送る", func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			api := mock_sqs.NewMockAPI(ctrl)
+			api.EXPECT().ChangeMessageVisibility(gomock.Any(), gomock.Any()).DoAndReturn(
+				func(_ context.Context, in *awssqs.ChangeMessageVisibilityInput, _ ...func(*awssqs.Options)) (*awssqs.ChangeMessageVisibilityOutput, error) {
+					assert.Equal(t, "q", aws.ToString(in.QueueUrl))
+					assert.Equal(t, "rh1", aws.ToString(in.ReceiptHandle))
+					assert.Equal(t, int32(7), in.VisibilityTimeout)
+					return &awssqs.ChangeMessageVisibilityOutput{}, nil
+				},
+			)
+			c := &consumer{api: api, cfg: Config{QueueURL: "q"}}
+
+			err := c.changeVisibility(context.Background(), worker.Message{
+				Attributes: map[string]string{worker.AttrReceiptHandle: "rh1"},
+			}, 7)
+
+			require.NoError(t, err)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("API エラーは ErrUnavailable に正規化される", func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			api := mock_sqs.NewMockAPI(ctrl)
+			api.EXPECT().ChangeMessageVisibility(gomock.Any(), gomock.Any()).Return(nil, assert.AnError)
+			c := &consumer{api: api, cfg: Config{QueueURL: "q"}}
+
+			err := c.changeVisibility(context.Background(), worker.Message{
+				Attributes: map[string]string{worker.AttrReceiptHandle: "rh1"},
+			}, 7)
+
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+		})
+
+		t.Run("context.Canceled は ErrCanceled に正規化される", func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			api := mock_sqs.NewMockAPI(ctrl)
+			api.EXPECT().ChangeMessageVisibility(gomock.Any(), gomock.Any()).Return(nil, context.Canceled)
+			c := &consumer{api: api, cfg: Config{QueueURL: "q"}}
+
+			err := c.changeVisibility(context.Background(), worker.Message{
+				Attributes: map[string]string{worker.AttrReceiptHandle: "rh1"},
+			}, 7)
+
+			require.ErrorIs(t, err, apperror.ErrCanceled)
+		})
+	})
+}
+
 func Test_deadLetter_Fail(t *testing.T) {
 	t.Parallel()
 
@@ -554,6 +661,66 @@ func Test_deadLetter_Fail(t *testing.T) {
 			err := dl.Fail(context.Background(), worker.Message{Body: []byte("body")}, assert.AnError)
 
 			require.NoError(t, err)
+		})
+
+		t.Run("退避したメッセージを再受信しても本文とイベント種別と message_id と traceparent が残る", func(t *testing.T) {
+			t.Parallel()
+
+			api := mock_sqs.NewMockAPI(gomock.NewController(t))
+			sent := captureSendMessage(t, api)
+			received := toMessage(types.Message{
+				MessageId:     aws.String("broker-1"),
+				ReceiptHandle: aws.String("rh1"),
+				Body:          aws.String("body"),
+				MessageAttributes: map[string]types.MessageAttributeValue{
+					AttrMessageID:   {StringValue: aws.String("outbox-1")},
+					AttrEventType:   {StringValue: aws.String("resource.deleted.v1")},
+					attrTraceparent: {StringValue: aws.String("00-trace-span-01")},
+				},
+			})
+
+			err := NewDeadLetter(api, "dlq", observability.NewNoopTracerFactory(t)).
+				Fail(context.Background(), received, assert.AnError)
+			require.NoError(t, err)
+			require.NotNil(t, *sent)
+			assert.Equal(t, map[string]types.MessageAttributeValue{
+				AttrMessageID:     stringAttribute("outbox-1"),
+				AttrEventType:     stringAttribute("resource.deleted.v1"),
+				attrTraceparent:   stringAttribute("00-trace-span-01"),
+				attrFailureReason: stringAttribute("permanent"),
+			}, (*sent).MessageAttributes)
+
+			again := toMessage(types.Message{
+				MessageId:         aws.String("broker-2"),
+				ReceiptHandle:     aws.String("rh2"),
+				Body:              (*sent).MessageBody,
+				MessageAttributes: (*sent).MessageAttributes,
+			})
+			assert.Equal(t, []byte("body"), again.Body)
+			assert.Equal(t, map[string]string{
+				AttrMessageID:            "outbox-1",
+				AttrEventType:            "resource.deleted.v1",
+				attrTraceparent:          "00-trace-span-01",
+				attrFailureReason:        "permanent",
+				worker.AttrReceiptHandle: "rh2",
+			}, again.Attributes)
+		})
+
+		t.Run("失敗の原因の詳細を本文にも属性にも載せない", func(t *testing.T) {
+			t.Parallel()
+
+			api := mock_sqs.NewMockAPI(gomock.NewController(t))
+			sent := captureSendMessage(t, api)
+
+			err := NewDeadLetter(api, "dlq", observability.NewNoopTracerFactory(t)).
+				Fail(context.Background(), worker.Message{Body: []byte("body")}, xerrors.New("secret detail"))
+
+			require.NoError(t, err)
+			require.NotNil(t, *sent)
+			assert.Equal(t, "body", aws.ToString((*sent).MessageBody))
+			assert.Equal(t, map[string]types.MessageAttributeValue{
+				attrFailureReason: stringAttribute("permanent"),
+			}, (*sent).MessageAttributes)
 		})
 	})
 
@@ -584,6 +751,62 @@ func Test_deadLetter_Fail(t *testing.T) {
 			err := dl.Fail(context.Background(), worker.Message{Body: []byte("body")}, assert.AnError)
 
 			require.ErrorIs(t, err, apperror.ErrCanceled)
+		})
+	})
+}
+
+func Test_deadLetterAttributes(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("引き継ぐ属性を String 型で元の値のまま載せる", func(t *testing.T) {
+			t.Parallel()
+
+			got := deadLetterAttributes(worker.Message{ID: "broker-1", Attributes: map[string]string{
+				AttrMessageID:   "outbox-1",
+				AttrEventType:   "resource.deleted.v1",
+				attrTraceparent: "00-trace-span-01",
+			}})
+
+			assert.Equal(t, map[string]types.MessageAttributeValue{
+				AttrMessageID:     stringAttribute("outbox-1"),
+				AttrEventType:     stringAttribute("resource.deleted.v1"),
+				attrTraceparent:   stringAttribute("00-trace-span-01"),
+				attrFailureReason: stringAttribute("permanent"),
+			}, got)
+		})
+
+		t.Run("ReceiptHandle と引き継ぎ対象外の属性は載せない", func(t *testing.T) {
+			t.Parallel()
+
+			got := deadLetterAttributes(worker.Message{Attributes: map[string]string{
+				worker.AttrReceiptHandle: "rh1",
+				"x-unknown":              "v",
+			}})
+
+			assert.Equal(t, map[string]types.MessageAttributeValue{
+				attrFailureReason: stringAttribute("permanent"),
+			}, got)
+		})
+
+		t.Run("欠けた属性と空の属性は broker の ID などで補わず省く", func(t *testing.T) {
+			t.Parallel()
+
+			got := deadLetterAttributes(worker.Message{ID: "broker-1", Attributes: map[string]string{AttrEventType: ""}})
+
+			assert.Equal(t, map[string]types.MessageAttributeValue{
+				attrFailureReason: stringAttribute("permanent"),
+			}, got)
+		})
+
+		t.Run("受信属性に同名の失敗理由があっても permanent で上書きする", func(t *testing.T) {
+			t.Parallel()
+
+			got := deadLetterAttributes(worker.Message{Attributes: map[string]string{attrFailureReason: "spoofed"}})
+
+			assert.Equal(t, stringAttribute("permanent"), got[attrFailureReason])
 		})
 	})
 }

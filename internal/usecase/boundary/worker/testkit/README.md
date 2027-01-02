@@ -1,7 +1,5 @@
 # worker/testkit
 
-English | [日本語](README.ja.md)
-
 An in-memory test double for the `worker` seams (`Consumer` / `FailureHandler`),
 so the engine's receive → process → ack/nack invariants can be tested green
 without a real broker (a broker-agnostic 2nd implementation, no SDK dependency).
@@ -10,7 +8,8 @@ without a real broker (a broker-agnostic 2nd implementation, no SDK dependency).
 
 `NewFake() *Fake` implements both `worker.Consumer` and `worker.FailureHandler`.
 It holds an in-memory queue, in-flight set, and per-ID delivery counter, and
-records every Ack / Nack / Extend / Fail call for assertions.
+records every Ack / Nack / Extend / Fail call for assertions. Calls with a
+cancelled context return its error and record nothing.
 
 ### Seam methods (`Consumer` / `FailureHandler`)
 

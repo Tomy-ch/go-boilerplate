@@ -10,15 +10,14 @@ import (
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/controller/ctxhelper"
 	"go-boilerplate/internal/controller/handler/testkit/testassert"
+	"go-boilerplate/internal/controller/handler/testkit/testauth"
 	"go-boilerplate/internal/controller/handler/v1/products/lowstock/gen"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/boundary/auth"
 	productuc "go-boilerplate/internal/usecase/product"
 	mock_product "go-boilerplate/internal/usecase/product/mock"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/safecast"
-	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 
 	"github.com/labstack/echo/v5"
@@ -32,20 +31,7 @@ const targetPath = "/v1/products/low-stock"
 func newServer(t *testing.T) (*server, *mock_product.MockUsecase) {
 	t.Helper()
 	mockUC := mock_product.NewMockUsecase(gomock.NewController(t))
-	return &server{tracer: observability.NewMockControllerLayerTracer(t), uc: mockUC}, mockUC
-}
-
-// authnContext は、内部ユーザー ID を解決済みの認証コンテキストを返すテストヘルパーです。
-func authnContext(t *testing.T, userID uuid.UUID) context.Context {
-	t.Helper()
-	ctx := ctxhelper.WithAuthn(context.Background())
-	authn, err := auth.New("subject", "issuer", nil, nil)
-	require.NoError(t, err)
-
-	resolved, err := authn.WithUserID(userID)
-	require.NoError(t, err)
-	require.True(t, ctxhelper.SetAuthn(ctx, *resolved))
-	return ctx
+	return &server{uc: mockUC}, mockUC
 }
 
 func newProductView(t *testing.T, salt string) productuc.ProductView {
@@ -53,15 +39,15 @@ func newProductView(t *testing.T, salt string) productuc.ProductView {
 	return productuc.ProductView{
 		ID:                    uuidtestkit.NewTestFromSalt(t, salt),
 		Name:                  "商品-" + salt,
-		Description:           ptr.To("説明-" + salt),
+		Description:           new("説明-" + salt),
 		Price:                 decimaltestkit.MustParse(t, "19.99"),
 		Quantity:              3,
-		StockWarningThreshold: ptr.To(10),
+		StockWarningThreshold: new(10),
 		StatusID:              uuidtestkit.NewTestFromSalt(t, salt+"_status"),
 		StatusName:            "在庫あり",
 		CategoryID:            uuidtestkit.NewTestFromSalt(t, salt+"_category"),
 		CategoryName:          "電子機器",
-		PublishedAt:           ptr.To(time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)),
+		PublishedAt:           new(time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)),
 		Images: []productuc.ProductImageItemView{
 			{Path: "products/" + salt + ".png", DisplaySort: 1},
 		},
@@ -142,8 +128,8 @@ func Test_server_GetProductsLowStock(t *testing.T) {
 				Return(productuc.ProductLowStockListView{Items: []productuc.ProductView{lower, low}}, nil)
 
 			resp, err := s.GetProductsLowStock(
-				authnContext(t, uuidtestkit.NewTestFromSalt(t, "lowstock_h_user")),
-				gen.GetProductsLowStockRequestObject{Params: gen.GetProductsLowStockParams{Limit: ptr.To(20)}},
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "lowstock_h_user")),
+				gen.GetProductsLowStockRequestObject{Params: gen.GetProductsLowStockParams{Limit: new(20)}},
 			)
 			require.NoError(t, err)
 
@@ -160,12 +146,12 @@ func Test_server_GetProductsLowStock(t *testing.T) {
 			s, mockUC := newServer(t)
 			dto := newProductView(t, "lowstock_h_price")
 			dto.Price = decimaltestkit.MustParse(t, "0.125")
-			dto.StockWarningThreshold = ptr.To(5)
+			dto.StockWarningThreshold = new(5)
 			mockUC.EXPECT().ListLowStockProducts(gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(productuc.ProductLowStockListView{Items: []productuc.ProductView{dto}}, nil)
 
 			resp, err := s.GetProductsLowStock(
-				authnContext(t, uuidtestkit.NewTestFromSalt(t, "lowstock_h_price_user")),
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "lowstock_h_price_user")),
 				gen.GetProductsLowStockRequestObject{},
 			)
 			require.NoError(t, err)
@@ -194,11 +180,12 @@ func Test_server_GetProductsLowStock(t *testing.T) {
 					require.NoError(t, uerr)
 					assert.Equal(t, userID, uid)
 					return productuc.ProductLowStockListView{}, nil
-				})
+				},
+			)
 
 			_, err := s.GetProductsLowStock(
-				authnContext(t, userID),
-				gen.GetProductsLowStockRequestObject{Params: gen.GetProductsLowStockParams{Limit: ptr.To(7)}},
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", userID),
+				gen.GetProductsLowStockRequestObject{Params: gen.GetProductsLowStockParams{Limit: new(7)}},
 			)
 			require.NoError(t, err)
 			assert.Equal(t, 7, captured.Limit)
@@ -216,10 +203,11 @@ func Test_server_GetProductsLowStock(t *testing.T) {
 				) (productuc.ProductLowStockListView, error) {
 					captured = params
 					return productuc.ProductLowStockListView{}, nil
-				})
+				},
+			)
 
 			_, err := s.GetProductsLowStock(
-				authnContext(t, uuidtestkit.NewTestFromSalt(t, "lowstock_h_nolimit_user")),
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "lowstock_h_nolimit_user")),
 				gen.GetProductsLowStockRequestObject{Params: gen.GetProductsLowStockParams{}},
 			)
 			require.NoError(t, err)
@@ -234,7 +222,7 @@ func Test_server_GetProductsLowStock(t *testing.T) {
 				Return(productuc.ProductLowStockListView{}, nil)
 
 			resp, err := s.GetProductsLowStock(
-				authnContext(t, uuidtestkit.NewTestFromSalt(t, "lowstock_h_empty_user")),
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "lowstock_h_empty_user")),
 				gen.GetProductsLowStockRequestObject{},
 			)
 			require.NoError(t, err)
@@ -267,7 +255,7 @@ func Test_server_GetProductsLowStock(t *testing.T) {
 				Return(productuc.ProductLowStockListView{}, apperror.ErrPermissionDenied)
 
 			resp, err := s.GetProductsLowStock(
-				authnContext(t, uuidtestkit.NewTestFromSalt(t, "lowstock_h_forbidden_user")),
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "lowstock_h_forbidden_user")),
 				gen.GetProductsLowStockRequestObject{},
 			)
 			assert.Nil(t, resp)
@@ -289,7 +277,7 @@ func Test_limitParam(t *testing.T) {
 
 		t.Run("非nilの場合は指定値をそのまま返す", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, 42, limitParam(ptr.To(42)))
+			assert.Equal(t, 42, limitParam(new(42)))
 		})
 	})
 }
@@ -331,7 +319,7 @@ func Test_toProductResponse(t *testing.T) {
 			dto := newProductView(t, "lowstock_conv_boundary")
 			dto.Quantity = math.MaxInt32
 			dto.Version = math.MaxInt32
-			dto.StockWarningThreshold = ptr.To(math.MaxInt32)
+			dto.StockWarningThreshold = new(math.MaxInt32)
 
 			actual, err := toProductResponse(dto)
 			require.NoError(t, err)
@@ -357,7 +345,7 @@ func Test_toProductResponse(t *testing.T) {
 		t.Run("在庫警告閾値がint32の範囲を超える場合、オーバーフローとして返す", func(t *testing.T) {
 			t.Parallel()
 			dto := newProductView(t, "lowstock_conv_over_threshold")
-			dto.StockWarningThreshold = ptr.To(math.MaxInt32 + 1)
+			dto.StockWarningThreshold = new(math.MaxInt32 + 1)
 
 			_, err := toProductResponse(dto)
 			require.ErrorIs(t, err, safecast.ErrOverflow)

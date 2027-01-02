@@ -1,15 +1,35 @@
 ## integration ディレクトリ
 
-[English](README.md) | 日本語
-
 このディレクトリは **結合テスト (integration test)** をまとめるための場所です。  
 
 ユニットテストでは拾いきれない、Echo サーバを立ち上げて **実際の HTTP 通信経路** を通した検証を行います。
 
-このテストは **HTTP 境界**を対象とし、DB・SQL・Repository は使いません。唯一の意図的な例外が認証境界で、
-`jwt_auth_test.go` と `jwks_rotation_test.go` は実物の `internal/infrastructure/auth/jwt` を動かします。
-JWKS 解決を手組み mock で置くと provider と黙って乖離するためです。詳細は
+このテストは **HTTP 境界**を対象とし、DB・SQL・Repository は使いません。この節に挙げる例外は意図的なもので、
+以下の規則は、それ以外のすべてのテストに適用します。
+
+認証境界は例外の 1 つです。`jwt_auth_test.go` と `jwks_rotation_test.go` は実物の `internal/infrastructure/auth/jwt` を
+動かします。JWKS 解決を手組み mock で置くと provider と黙って乖離するためです。詳細は
 [`docs/design/auth.md`](../../docs/design/auth.ja.md) を参照してください。
+
+realtime の stream のテストは、保存先だけを差し替えて、実物の配信と失効のユースケースを動かします。開いている接続が
+閉じるかどうかは、これらを一緒に動かさないと現れないためです。HTTP の接続について検証するのであれば、worker の配信から
+始めてもかまいません。
+
+`v1_signins_test.go` にあるサインインの続きのテストは、provider と保存先だけを差し替えて、実物のサインインのユースケースを
+動かします。続きが 1 回しか使えないことは、複数のリクエストを通さないと現れないためです。
+
+<!-- sample-api:begin -->
+投稿のテスト `v1_inquiries_me_messages_db_test.go` は、自分で作って消すスキーマの中で、実物の DB まで経路の全部を
+動かします。確定・取り消し・再送・再試行が HTTP の応答と合うかどうかは、全部を一緒に動かさないと現れないためです。
+ここに置くのは、それらが合うことを確かめるテストだけです。Repository や SQL の振る舞いは、infrastructure のテストで
+確かめます。
+
+購入のテストの 1 つは、購入のユースケースはモックのまま、実物の checkout のユースケースと為替の gateway を、手元の HTTP
+サーバに向けて動かします。checkout が飲み込んだ失敗が外部 HTTP の計測に届くかどうかは、一緒に動かさないと現れないためです。
+
+問い合わせのテストの 1 つは、Repository だけを差し替えて、実物の問い合わせのユースケースを動かします。ページの取得の間に
+更新された行がまだ返るかどうかは、複数のリクエストを通さないと現れないためです。
+<!-- sample-api:end -->
 
 ## テスト戦略
 
@@ -66,7 +86,7 @@ flowchart TB
 
 ## なぜ Usecase を mock するのか
 
-integration テストでは **Usecase を mock 化**します。
+integration テストでは **Usecase を mock 化**します。例外は、このファイルの冒頭の説明にあります。
 
 理由は **レイヤ境界を守るため**です。
 
@@ -338,12 +358,11 @@ integration テストでは以下の原則を守ります。
 
 ### 1 DB / SQL / Repository を使用しない
 
-integration テストではいずれも使用しません。認証境界だけが文書化された例外です。
-本ファイル冒頭の注記を参照してください。
+integration テストではいずれも使用しません。文書化された例外は、本ファイル冒頭の注記にあります。
 
 ### 2 Usecase は mock する
 
-integration テストでは **Usecase を mock 化**します。
+integration テストでは **Usecase を mock 化**します。例外は、このファイルの冒頭の説明にあります。
 
 理由: `integration = HTTP boundary test` であるためです。
 

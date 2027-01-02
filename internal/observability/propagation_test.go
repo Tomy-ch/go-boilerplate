@@ -2,6 +2,7 @@ package observability
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -11,6 +12,47 @@ import (
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 )
+
+// replaceGlobalPropagator は、global の propagator をテストの間だけ差し替えます。
+func replaceGlobalPropagator(t *testing.T, propagator propagation.TextMapPropagator) {
+	t.Helper()
+
+	prev := otel.GetTextMapPropagator()
+	t.Cleanup(func() { otel.SetTextMapPropagator(prev) })
+
+	// OTel の既定値は、最初に差し替えた相手へ以後ずっと委譲する。先に何もしない propagator を据える。
+	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator())
+	otel.SetTextMapPropagator(propagator)
+}
+
+// newTestTraceState は、項目を 1 つ持つ tracestate を返します。
+func newTestTraceState(t *testing.T) trace.TraceState {
+	t.Helper()
+
+	state, err := trace.ParseTraceState("vendor=value")
+	require.NoError(t, err)
+
+	return state
+}
+
+func TestNewTextMapPropagator(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("TraceContextとBaggageの複合伝播器を構築する", func(t *testing.T) {
+			t.Parallel()
+
+			prop := NewTextMapPropagator()
+			require.NotNil(t, prop)
+
+			fields := prop.Fields()
+			assert.Contains(t, fields, "traceparent")
+			assert.Contains(t, fields, "baggage")
+		})
+	})
+}
 
 func Test_extractFromCarrier(t *testing.T) {
 	t.Parallel()
@@ -23,17 +65,14 @@ func Test_extractFromCarrier(t *testing.T) {
 		t.Run("attrs の traceparent から trace context を継続する", func(t *testing.T) {
 			t.Parallel()
 
-			sc := testSampledSpanContext(true)
-			traceID := sc.TraceID()
+			sc := testSampledSpanContext(true).WithTraceState(newTestTraceState(t))
 			// producer 側が attrs に traceparent を載せた状態を作る
 			carrier := propagation.MapCarrier{}
 			prop.Inject(trace.ContextWithSpanContext(context.Background(), sc), carrier)
 
 			got := extractFromCarrier(context.Background(), map[string]string(carrier), prop)
 
-			gsc := trace.SpanContextFromContext(got)
-			assert.True(t, gsc.HasTraceID())
-			assert.Equal(t, traceID, gsc.TraceID())
+			assert.Equal(t, sc, trace.SpanContextFromContext(got))
 		})
 	})
 
@@ -50,28 +89,6 @@ func Test_extractFromCarrier(t *testing.T) {
 	})
 }
 
-func Test_mapCarrier_Keys(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("キャリアが保持する全キーを返す", func(t *testing.T) {
-			t.Parallel()
-
-			c := mapCarrier{"traceparent": "v1", "tracestate": "v2"}
-
-			assert.ElementsMatch(t, []string{"traceparent", "tracestate"}, c.Keys())
-		})
-
-		t.Run("空のキャリアは空のキー集合を返す", func(t *testing.T) {
-			t.Parallel()
-
-			assert.Empty(t, mapCarrier{}.Keys())
-		})
-	})
-}
-
 func Test_injectToCarrier(t *testing.T) {
 	t.Parallel()
 
@@ -80,20 +97,31 @@ func Test_injectToCarrier(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("ctx の trace context を attrs へ traceparent として書き込む", func(t *testing.T) {
+		t.Run("採取する span の trace context を attrs へ書き込む", func(t *testing.T) {
 			t.Parallel()
 
-			sc := testSampledSpanContext(false)
-			traceID := sc.TraceID()
-			ctx := trace.ContextWithSpanContext(context.Background(), sc)
+			sc := testSampledSpanContext(false).WithTraceState(newTestTraceState(t))
 
 			attrs := map[string]string{}
-			injectToCarrier(ctx, attrs, prop)
+			injectToCarrier(trace.ContextWithSpanContext(context.Background(), sc), attrs, prop)
 
-			require.Contains(t, attrs, "traceparent")
-			// inject した attrs から復元すると同一 traceID に繋がる（往復確認）。
-			got := extractFromCarrier(context.Background(), attrs, prop)
-			assert.Equal(t, traceID, trace.SpanContextFromContext(got).TraceID())
+			assert.Equal(t, map[string]string{
+				"traceparent": "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01",
+				"tracestate":  "vendor=value",
+			}, attrs)
+		})
+
+		t.Run("採取しない span なら、採取しない印を書き込む", func(t *testing.T) {
+			t.Parallel()
+
+			sc := testSampledSpanContext(false).WithTraceFlags(0)
+
+			attrs := map[string]string{}
+			injectToCarrier(trace.ContextWithSpanContext(context.Background(), sc), attrs, prop)
+
+			assert.Equal(t, map[string]string{
+				"traceparent": "00-0123456789abcdef0123456789abcdef-0123456789abcdef-00",
+			}, attrs)
 		})
 	})
 
@@ -113,9 +141,7 @@ func TestExtractFromCarrier(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Run("グローバル伝播器で attrs の traceparent から trace を復元する", func(t *testing.T) {
 			// 公開関数は otel.GetTextMapPropagator() を参照するため、TraceContext を一時登録する。
-			prev := otel.GetTextMapPropagator()
-			otel.SetTextMapPropagator(propagation.TraceContext{})
-			t.Cleanup(func() { otel.SetTextMapPropagator(prev) })
+			replaceGlobalPropagator(t, propagation.TraceContext{})
 
 			sc := testSampledSpanContext(true)
 			traceID := sc.TraceID()
@@ -167,9 +193,7 @@ func TestInjectTraceContextToCarrier(t *testing.T) {
 		t.Run("グローバル伝播器に依らず TraceContext 限定で inject する", func(t *testing.T) {
 			// グローバル伝播器を Baggage 単独に差し替えても traceparent が書かれる。
 			// すなわち traceContextPropagator 固定で otel.GetTextMapPropagator を見ない。
-			prev := otel.GetTextMapPropagator()
-			otel.SetTextMapPropagator(propagation.Baggage{})
-			t.Cleanup(func() { otel.SetTextMapPropagator(prev) })
+			replaceGlobalPropagator(t, propagation.Baggage{})
 
 			sc := testSampledSpanContext(false)
 
@@ -182,7 +206,9 @@ func TestInjectTraceContextToCarrier(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Run("attrs が nil なら何もせずパニックしない", func(t *testing.T) {
-			assert.NotPanics(t, func() { InjectTraceContextToCarrier(newSampledContext(), nil) })
+			ctx := trace.ContextWithSpanContext(context.Background(), testSampledSpanContext(false))
+
+			assert.NotPanics(t, func() { InjectTraceContextToCarrier(ctx, nil) })
 		})
 	})
 }
@@ -196,54 +222,62 @@ func testSampledSpanContext(remote bool) trace.SpanContext {
 	})
 }
 
-func Test_mapCarrier_Get(t *testing.T) {
+func TestTraceContextFromCarrier(t *testing.T) {
 	t.Parallel()
+
+	const traceParent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("保持しているキーの値を返す", func(t *testing.T) {
+		t.Run("trace context の項目だけを取り出す", func(t *testing.T) {
 			t.Parallel()
 
-			c := mapCarrier{"traceparent": "v1", "tracestate": "v2"}
+			got := TraceContextFromCarrier(map[string]string{
+				"traceparent":     traceParent,
+				"tracestate":      "vendor=1",
+				"Idempotency-Key": "must-not-be-carried",
+			})
 
-			assert.Equal(t, "v1", c.Get("traceparent"))
-			assert.Equal(t, "v2", c.Get("tracestate"))
+			// 運ぶのは trace の再構成に要る分だけ。carrier を丸ごと持ち回ると、
+			// 無関係なヘッダまで EventLog の item に残ってしまう。
+			assert.Equal(t, map[string]string{"traceparent": traceParent, "tracestate": "vendor=1"}, got)
 		})
 
-		t.Run("未登録のキーは空文字を返す", func(t *testing.T) {
+		t.Run("取り出した carrier から SpanContext を復元できる", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Empty(t, mapCarrier{}.Get("traceparent"))
+			got := TraceContextFromCarrier(map[string]string{"traceparent": traceParent})
+			sc := trace.SpanContextFromContext(
+				extractFromCarrier(context.Background(), got, traceContextPropagator),
+			)
+
+			require.True(t, sc.IsValid())
+			assert.Equal(t, "4bf92f3577b34da6a3ce929d0e0e4736", sc.TraceID().String())
+		})
+
+		t.Run("長すぎる tracestate は運ばない", func(t *testing.T) {
+			t.Parallel()
+
+			// tracestate は client が任意に注入できる。上限を置かないと 1 event あたり
+			// 16 KiB 近くまで膨らみ、封筒の直列化上限の外側で item を太らせる。
+			long := strings.Repeat("a", maxTraceStateBytes+1)
+
+			got := TraceContextFromCarrier(map[string]string{"traceparent": traceParent, "tracestate": long})
+
+			assert.Equal(t, map[string]string{"traceparent": traceParent}, got)
 		})
 	})
-}
 
-func Test_mapCarrier_Set(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
+	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("キーと値を書き込む", func(t *testing.T) {
+		t.Run("trace context が無ければ nil を返す", func(t *testing.T) {
 			t.Parallel()
 
-			c := mapCarrier{}
-
-			c.Set("traceparent", "v1")
-
-			assert.Equal(t, "v1", c.Get("traceparent"))
-		})
-
-		t.Run("同じキーへの再設定は値を上書きする", func(t *testing.T) {
-			t.Parallel()
-
-			c := mapCarrier{"traceparent": "v1"}
-
-			c.Set("traceparent", "v2")
-
-			assert.Equal(t, "v2", c.Get("traceparent"))
-			assert.Len(t, c.Keys(), 1)
+			assert.Nil(t, TraceContextFromCarrier(nil))
+			assert.Nil(t, TraceContextFromCarrier(map[string]string{"Idempotency-Key": "k"}))
+			assert.Nil(t, TraceContextFromCarrier(map[string]string{"traceparent": ""}))
 		})
 	})
 }

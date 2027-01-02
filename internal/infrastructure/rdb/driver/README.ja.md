@@ -1,8 +1,6 @@
 # driver
 
-[English](README.md) | 日本語
-
-概要: **RDB（PostgreSQL / pgx）接続のための基盤ドライバレイヤー。接続管理・トランザクション境界・sqlc 実行アダプタを提供します。**
+概要: **RDB（PostgreSQL / pgx）接続のための基盤ドライバレイヤー。接続管理・トランザクション境界・トランザクションに従う `*gorm.DB` を提供します。**
 
 このパッケージは **Infrastructure 層の最下位に位置する DB アクセス基盤**です。
 
@@ -23,19 +21,11 @@ Driver は **RDB 接続の最下層アダプタ**です。
 
 - `pgxpool.Pool` をラップした **DatabaseDriver 抽象化**
 - **トランザクション管理 (`tx.Manager`)**
-- **pgx ベースの DBTX インターフェース提供（sqlc 互換）**
+- **context のトランザクションに従う `*gorm.DB` の提供（`Gorm`）**
 - **接続プール設定**
 - **DB 起動時の疎通確認 (fail fast)**
 
-これにより Repository 層は
-
-```mermaid
-flowchart TB
-    A["pgxpool.Pool"]
-    B["pgx.Tx"]
-```
-
-のどちらでも同じクエリコードを実行できます。
+これにより Repository 層は、トランザクションの中でも外でも同じクエリコードを実行できます。
 
 ## DB 初期化
 
@@ -47,8 +37,10 @@ func NewTracedDB(..., tracer pgx.QueryTracer) (DatabaseDriver, error) // クエ�
 ```
 
 `NewTracedDB` はアプリ本体（DI）が利用し、pgx クエリトレーサーを `poolCfg.ConnConfig.Tracer`
-に結線します。`NewDB`（トレーサーなし）は、クエリ計装が不要なツール経路（マイグレーション /
-シード等）のために残しています。
+に結線します。`NewDB`（トレーサーなし）は、クエリ計装が不要なツール経路（seed コマンドと
+テストキット）のために残しています。マイグレーションコマンドはこのプールを使いません。同じ接続 URL
+（`DSNWithTimeZone`）から、golang-migrate の pgx v5 ドライバーで専用の接続を開きます。DSN の組み立ては
+このパッケージが受け持ち、マイグレーション用の接続のライフサイクルはマイグレーションコマンドが受け持ちます。
 
 処理内容:
 
@@ -70,6 +62,35 @@ context を共有します）。さらに `pgxpool` はプール生成の直後�
 到達不能なのではなく順番待ちで予算を使い切ることがあります。この形の負荷では失敗を「DB が落ちている」と
 読まず、`DBCONN_MIN_CONNS` / `DB_PING_TIMEOUT` を環境ごとに調整してください（`env/README.md` 参照）。
 
+### クエリの実行計画
+
+`DB_EXPLAIN_ENABLED=true` を指定すると、そのインスタンスのプールを通る SQL の
+実行計画を記録します。GORM の `Preload` が別に発行する SQL も対象です。既定値は `false` です。
+
+本番で診断用インスタンスを起動するときは、`DB_EXPLAIN_UNTIL` に現在から1時間以内の
+RFC 3339 形式の終了時刻を指定します。期限がある場合、PostgreSQL は
+`DB_SLOW_QUERY_WARN_THRESHOLD` 以上の SQL の計画を記録します。閾値の既定値は
+`500ms` で、ミリ秒単位の正整数が必要です。計測負荷を抑えるため、計画ノード単位の
+時間計測は無効にします。期限後、プールは診断用の接続を貸し出さなくなります。
+すでに貸し出した接続で実行中の処理やトランザクションは、診断が有効なまま終わることがあります。
+期限を過ぎて再起動した場合は診断が無効な状態で起動します。
+`local`、`ci`、`test`、`dev`、`stg` で終了時刻を省略すると、所要時間にかかわらず計画を記録します。
+
+診断用の接続で [`auto_explain`](https://www.postgresql.org/docs/18/auto-explain.html) が
+事前にロードされるよう PostgreSQL を設定します。接続ロールには
+`auto_explain.log_min_duration`、`log_analyze`、`log_buffers`、`log_parameter_max_length`、
+`log_format`、`log_level` と、期限付きの接続では `log_timing` の設定権限も必要です。
+モジュールがロードされていない場合や PostgreSQL が設定を拒否した場合は、診断用接続の確立に失敗します。
+診断期間外の接続では、サーバー側の実行計画ログを既定で無効にしてください。
+
+PostgreSQL のサーバーログに JSON の計画、全体の実行時間、実測行数、バッファ使用量が出ます。
+トレースから探す場合、`trace_id` または `span_id` でアプリのクエリログを見つけ、
+`db_backend_pid` とクエリ終了時刻で同じ DB インスタンスのログを照合します。
+テキストログの場合、PostgreSQL の
+[`log_line_prefix`](https://www.postgresql.org/docs/18/runtime-config-logging.html#GUC-LOG-LINE-PREFIX) に
+PID と時刻を含めてください。バインドパラメーターの一覧を無効にしても計画に SQL テキストや
+述語の値が含まれる場合があるため、ログの閲覧権限を制限してください。
+
 ## DatabaseDriver
 
 `DatabaseDriver` は `pgxpool.Pool` を抽象化したインターフェースです。
@@ -79,6 +100,8 @@ context を共有します）。さらに `pgxpool` はプール生成の直後�
      DBTX
 
      Begin(ctx context.Context) (pgx.Tx, error)
+     Conn(ctx context.Context) (*sql.Conn, error)
+     GormPool() GormPool
      Ping(ctx context.Context) error
      Close() error
      Stats() *pgxpool.Stat
@@ -93,9 +116,17 @@ context を共有します）。さらに `pgxpool` はプール生成の直後�
 
 実装は `dbDriver` が提供します。
 
+`Conn` は、同じ pool の接続を 1 本、`*sql.Conn` として貸します。トランザクションマネージャは、この接続でトランザクションを
+開きます。裏にある `*sql.DB` は空きの接続を持ちません。そのため、接続の数を制限し数えるのは pool だけで、pool の制限時間と
+クエリトレーサーも効きます。`Close` は、先に新しい `Conn` を断り、貸した接続がすべて戻るのを待ちます。
+
+`GormPool` は、pool に 1 つだけある `*gorm.DB` を持ちます。その `*gorm.DB` はトランザクションのことを知らないので、取り出せるのは
+`Gorm(ctx, db)` だけです（「GORM」を参照）。
+
 ## DBTX
 
-`DBTX` は **sqlc が要求する最小インターフェース**です。
+`DBTX` は、pgx で SQL を実行するための最小のインターフェースです。`DatabaseDriver` は pool の上でこれを実装するので、その文が `ctx` の
+トランザクションに入ることはありません。DAO は、代わりに `Gorm(ctx, db)` を使います。
 
 ```go
  type DBTX interface {
@@ -105,33 +136,52 @@ context を共有します）。さらに `pgxpool` はプール生成の直後�
  }
 ```
 
-このインターフェースにより sqlc は
+## GORM
 
-```mermaid
-flowchart TB
-    A["pgxpool.Pool"]
-    B["pgx.Tx"]
-```
-
-のどちらでも同じクエリコードを実行できます。
-
-## トランザクション透過レイヤ
-
-`connection.go` の `New()` は **トランザクション透過アダプタ**です。
+`gorm.go` の `Gorm()` は、DAO に、`ctx` のトランザクションに従う接続を渡します。
 
 ```go
-func New(ctx context.Context, db DatabaseDriver) DBTX
+func Gorm(ctx context.Context, db DatabaseDriver) *gorm.DB
 ```
 
-挙動:
+- `tx.Manager.Do` の中では、いまの試行の `*sql.Tx` で文を実行します。どの文も、同じ接続・同じトランザクションです。
+  外では、文ごとに pool の接続を借り、文が終わると返します。
+- トランザクションが終わった後の文は、`sql.ErrTxDone` で失敗します。`ctx` も終わっていれば、`ctx` のエラーになります。pool の別の接続で実行し直すことはありません。
+- DAO のメソッドごとに呼び、結果を取っておかないでください。作ったときのトランザクションと context に結び付いています。
+- `*gorm.DB` は pool に 1 つで、すべての要求が共有します。`Gorm` がトランザクションを結び付けるのは写しです。
+- GORM は、書き込みのためのトランザクションも savepoint も作らず、自分では文を準備せず、エラーも変換しません。エラーは
+  `pgerror.NormalizeError` に渡してください。GORM のセッションが出す SQL のログは、引数を含むので捨てています。これらの文は、pool の
+  クエリトレーサーがログに残します。
+- 文を送る直前に `ctx` が終わると、pgx の `database/sql` 用ドライバーは `driver.ErrBadConn` を返します。これに `ctx` のエラーを重ねるので、
+  取り消された要求は「使えない」ではなく「取り消し」に分類されます。同時に接続が切れていた場合も同じです。
+- これらは既定の設定で、呼び出し側は GORM の API で外せます。次のものは呼ばないでください。`Begin`・`Transaction`・`Commit`・
+  `Rollback` は、トランザクションの開始と終了を `tx.Manager` が受け持つためです。`SavePoint`・`RollbackTo` は、savepoint を使わないためです。
+  `Connection` と `DB` は別の接続に届きます。`Session` は設定を上書き
+  できます。
+- 1 行を読むときは `Take` を使います。`Find` と `Scan` は、行が無くてもエラーを返しません。例外は、生成した DAO の `Select` に、
+  別の名前を付けた列（`As`）か、表の全部の列（`ALL`）があるときです。結合した表の列も一緒に読む場合などです。DAO の検査が `Take` と
+  `Find` を拒むので、`Scan` で並び（slice）に受け取り、空なら行が無いものとして扱ってください。
+  `Scan` は、`Take` と違って `LIMIT 1` を付けません。条件に合う行が 2 つ以上あり得るときは、並び順と `Limit(1)` を付けてください。
+- `Row` と `Rows` は使わないでください。開いたままの行が接続を持ち続け、同じトランザクションの次の文が失敗します。
+- トランザクションの中の問い合わせで、行を返す前に動く処理（引数の `driver.Valuer` やクエリトレーサーなど）が panic するか、
+  その goroutine を終わらせると、`*sql.Tx` が自分のロックを持ったままになります。ロールバックは待ち続け、接続も返りません。
+- 最後に渡した context が使われるので、問い合わせの名前はそこに付けます。生成した DAO では
+  `WithContext(driver.WithQueryName(ctx, "..."))` です。手で書いた SQL では、`Gorm` に渡す context に名前を
+  付けます。製品の DAO が `Raw` と `Exec` を呼べるのは、[固定の SQL](../README.ja.md#固定の-sql) の形だけで、ほかは DAO の検査が拒みます。
 
-```mermaid
-flowchart TB
-    HasTx["context に Tx がある"] --> ReturnTx["pgx.Tx を返す"]
-    NoTx["Tx がない"] --> ReturnDB["pgxpool.Pool（DatabaseDriver）を返す"]
+### ロックを待つ時間の上限
+
+```go
+func SetLocalLockTimeout(db *gorm.DB, d time.Duration) error
+func ResetLocalLockTimeout(db *gorm.DB) error
 ```
 
-これにより Repository 層は`DB`と`Tx`の違いを意識せずクエリを実行できます。
+- `SetLocalLockTimeout` は、文がロックを待つ時間の上限を、トランザクションが終わるまで変えます。`ResetLocalLockTimeout` は、それより前に、
+  接続を開いたときの値へ戻します。`DB_LOCK_TIMEOUT` の値で、0 ならサーバーの既定値です。
+- `Gorm` の結果を渡します。トランザクションの外では設定が効かないので、どちらも文を送らずにエラーを返します。
+- `d` は 1 から 2147483647 までの整数のミリ秒です。0 は、PostgreSQL では上限なしの意味になるので断ります。
+- `SET` は引数を受け取れないので、数は `set_config` の引数で送ります。3 番目の引数の `true` は、`SET LOCAL` と同じ意味です。
+  接続の設定を変える文はこのパッケージにだけ置き、設定の名前を受け取る関数ではなく、設定ごとの関数を足してください。
 
 ## トランザクション管理
 
@@ -152,7 +202,12 @@ err := tx.Do(ctx, func(ctx context.Context) error {
 5. 成功 → commit
 6. error → rollback
 
-- pgx.Tx を利用したトランザクション管理です。
+- トランザクションは `*sql.Tx` です。試行ごとに借りた 1 本の接続で開き、試行の終わりに接続を返します。
+- 1 つのトランザクションは、同時に 1 つの goroutine からだけ使ってください。次の文の前に行を閉じ、`fn` が戻る前にすべての文を
+  終えてください。
+- `fn` の中で panic を回収しないでください。panic が `fn` の外へ出れば、`Do` はロールバックします。`fn` が回収して nil を返すと、`Do` は
+  `COMMIT` を送るので、panic の前の書き込みが確定することがあります。問い合わせが行を返す前に panic したときは、`COMMIT` も `ROLLBACK` も
+  待ち続けます（「GORM」を参照）。
 
 これにより **ネストトランザクションを安全に扱うことができます。**
 
@@ -160,23 +215,17 @@ err := tx.Do(ctx, func(ctx context.Context) error {
 
 ### トランザクション cleanup タイムアウト
 
-rollback / commit 実行時は、リクエストの `context` がキャンセルされていても cleanup を必ず試行する必要があります。
+rollback は、リクエストの `context` がキャンセルされていても必ず試行する必要があります。
 
-そのため、以下のパターンを採用しています。
-
-```go
-context.WithTimeout(
-    context.WithoutCancel(ctx),
-    cleanupTimeout,
-)
-```
+そのため、トランザクションは `context.WithoutCancel(ctx)` で開き、rollback が `cleanupTimeout` を超えたら、タイマーが
+トランザクションを取り消します。
 
 #### なぜ `context.WithoutCancel(ctx)` を使うのか
 
 cleanup は **リクエストライフサイクルに依存してはいけません**。
 
 - リクエストがキャンセル（timeout / client 切断）された場合、元の `ctx` をそのまま使うと次が起きます:
-  - rollback / commit がキャンセルされる
+  - rollback がキャンセルされる
   - トランザクションが開いたまま残る
   - connection が pool へ返らない
 
@@ -187,10 +236,31 @@ cleanup は **リクエストライフサイクルに依存してはいけませ
 
 > cleanup は「成功させること」ではなく「安全に試みること」が重要です。
 
-#### cleanupTimeout について
+### キャンセルと COMMIT
 
-- rollback / commit に許可する最大時間
-- 現在は `5秒` に固定
+トランザクションは、リクエストのキャンセルを引き継ぎません。リクエストに従うのは次の時点だけです。
+
+|リクエストが終わった時点|結果|
+|---|---|
+|接続か `BEGIN` を待つ間|`fn` を実行せず、リクエストの側の理由を返す|
+|`fn` の実行中|その文は止まり、`COMMIT` を送らずに rollback する|
+|`fn` の後の確認より後|`COMMIT` は中断されず、実際の結果を返す|
+
+`Do` は、確定したかを判定できないとき `apperror.ErrOutcomeUnknown` を返します。`COMMIT` の応答が `commitTimeout` までに届かない、
+応答の前に接続が切れた、`COMMIT` が下に挙げるもの以外のエラーを返した、のいずれかです。再試行はしません。次のものは、確定していないと
+分かるので、結果不明ではありません。
+
+- `COMMIT` が返した `40001` と `40P01`。PostgreSQL は競合を、確定を記録する前に知らせるので、前の文が返した競合と同じように
+  再試行します
+- PostgreSQL が知らせた rollback（`pgx.ErrTxCommitRollback`）
+- 送っていないことが確かな `COMMIT`
+
+#### cleanupTimeout と commitTimeout について
+
+- `ROLLBACK` / `COMMIT` にかける最大時間。呼び出しの直前から数える
+- サーバーを待つ間に超えたときは、trace・ログ・クエリのメトリクスに、取り消しではなく期限切れとして残る
+- 現在はどちらも `5秒` に固定
+- `fn` が戻ったときに実行中だった文を待つ時間は含まない
 
 この値は **ビジネス設定ではなくインフラ保護のためのセーフティ値** です。
 
@@ -199,6 +269,7 @@ cleanup は **リクエストライフサイクルに依存してはいけませ
   - connection pool 枯渇
 - 短すぎると:
   - cleanup 未完了
+  - 結果不明で終わる commit が増える
 
 そのため、環境変数ではなく driver 内の定数として管理しています。
 
@@ -206,21 +277,21 @@ cleanup は **リクエストライフサイクルに依存してはいけませ
 
 トランザクションは`context.Context`に格納されます。そのため`ctx`を必ず下位レイヤに伝搬してください。
 
-### Repository は driver.New() を使用する
+### Repository は driver.Gorm() を使用する
 
 Repository 層では
 
 ```go
-driver.New(ctx, db)
+driver.Gorm(ctx, db)
 ```
 
-を利用して `DBTX` を取得します。
+を使用します。
 
 これにより`Tx`と`DB`を透過的に切り替えることができます。
 
 ## DSN ヘルパー（config.go）
 
-DB 接続用の DSN を組み立てるユーティリティです。
+DB 接続用の DSN を組み立てるユーティリティです。設定の値は、URL のそれぞれの部分で必要な文字をエスケープし、IPv6 のホストは括弧で囲みます。単独のホスト名でも IP アドレスでもない `DB_HOST` は、`internal/config` が断ります。
 
 |関数|説明|
 |---|---|
@@ -233,7 +304,7 @@ DB 接続用の DSN を組み立てるユーティリティです。
 ## NewTransactionManager
 
 ```go
-func NewTransactionManager(db DatabaseDriver, dbCfg *config.DatabaseConfig, logger logging.Logger, sleeper clock.Sleeper) tx.Manager
+func NewTransactionManager(db DatabaseDriver, dbCfg config.DatabaseConfig, logger logging.Logger, sleeper clock.Sleeper) tx.Manager
 ```
 
 Usecase 層の `tx.Manager`（`internal/usecase/boundary/tx`）を実装するコンストラクタです。
@@ -241,6 +312,7 @@ Usecase 層の `tx.Manager`（`internal/usecase/boundary/tx`）を実装する�
 有限回まで再試行します（`sleeper` で指数 backoff + full jitter, `pkg/retry`）。再試行回数と backoff は
 config（`DB_TX_MAX_RETRIES` / `DB_TX_RETRY_BASE_BACKOFF` / `DB_TX_RETRY_MAX_BACKOFF`）から取得し、
 0 以下の場合は組み込み既定値にフォールバックします。`fn` の冪等性契約は `tx` 境界 README を参照してください。
+この 2 つのコードは、`COMMIT` が返したときも再試行します。`COMMIT` のほかのエラーは再試行しません（「キャンセルと COMMIT」を参照）。
 
 ## クエリトレーサー（query_tracer.go）
 
@@ -250,15 +322,18 @@ span のために `otelpgx` を埋め込み、クエリログ（正常終了 Inf
 |型 / 関数|説明|
 |---|---|
 |`NewQueryTracer`|`pgx.QueryTracer` を生成（DB / Observability 設定、otelpgx トレーサー、`QueryRecorder`、Logger、LogFieldBuilder を受け取る）|
-|`queryTracer`|`*otelpgx.Tracer` を埋め込み、`TraceQueryStart` / `TraceQueryEnd` を上書きしてログとクエリメトリクスを付加|
+|`queryTracer`|`*otelpgx.Tracer` を埋め込み、`TraceQueryStart` / `TraceQueryEnd` を上書きしてログとクエリメトリクスを付加し、エラーを受け取るすべての口を上書きして文を組み直す|
 
 特徴：
 
 - `otelpgx` によるクエリごとの OpenTelemetry span（semconv の DB 属性付き、batch / copy も対象）
 - 正常終了時の**Info ログ**（latency 付き）
 - クエリ失敗時の**エラーログ**（`span.RecordError` に加えて）
+- span とログに出す前に、エラーの文を [`pgerror.SafeError`](../pgerror/README.ja.md) で組み直す（SQL の引数は入らない）
 - `DB_SLOW_QUERY_WARN_THRESHOLD` 超過時の**スロークエリ Warn ログ**
-- `OBS_MASKED_DB_QUERY_ARGS` によるクエリ引数のマスキング
+- `OBS_MASKED_DB_QUERY_ARGS` による、クエリログの引数の数の省略（引数の値は常に出さない）
+- `args_count` は、文の引数だけを数えます。`database/sql` が引数の前に付ける結果の形式の指定は除くので、その文の引数の数に
+  なります
 - `TraceQueryEnd` ごとに、注入された `QueryRecorder`（実装は `metrics` パッケージ）で**クエリメトリクス**を記録
 
 ## クエリメトリクス（query_metric.go）
@@ -270,16 +345,19 @@ span のために `otelpgx` を埋め込み、クエリログ（正常終了 Inf
 |型 / 関数|説明|
 |---|---|
 |`QueryRecorder`|クエリ終了ごとに、組み立てた `QueryAttrs` を 1 回受け取る interface|
-|`QueryAttrs`|低カーディナリティな観測属性（query name / operation / status / error class / duration）。SQL 本文・bind 値・PII は持たない|
-|`WithQueryName(ctx, name)`|メトリクスラベル用の安定名（例: `"user.find_by_id"`）を付与|
+|`QueryAttrs`|低カーディナリティな観測属性（query name / operation / status / error class / duration）。SQL 本文・bind 値は持たない。`QueryName` は渡された名前をそのまま持つため、秘匿情報や実行時の値を入れないことは名前を付ける側の責務|
+|`WithQueryName(ctx, name)`|`query_name` ラベルを明示する（例: `"user.find_by_id"`）。付けないと `unknown` になる|
 
 属性の導出方法：
 
-- `query_name`: `WithQueryName` から取得。未設定 / 空文字は `unknown`
-- `operation`: SQL の先頭トークンのみから分類 → `select` / `insert` / `update` / `delete` / `begin` / `commit` / `rollback` / `copy` / `other`（先頭コメントや `WITH` 句は `select` / `other` に丸める）
+- `query_name`: `WithQueryName` の名前 → `unknown` の順に決める。空文字は未設定として扱う。SQL の文字列から名前を読むことはない。`BEGIN` / `COMMIT` などの文は、context に名前が無ければ `unknown` のまま
+- `operation`: SQL の先頭トークンのみから分類 → `select` / `insert` / `update` / `delete` / `begin` / `commit` / `rollback` / `copy` / `other`（先頭コメントは読み飛ばし、`WITH` は `select` とする）
 - `status`: `success` / `error`。`pgx.ErrNoRows` は `success` 扱いで error には数えない
 - `error_class`: `pgerror` を用いて導出 → `constraint` / `timeout` / `retryable` / `connection` / `unknown`（`retryable` は `serialization_failure` (40001) / `deadlock_detected` (40P01)、すなわちリトライ可能なトランザクション競合）。`pgx.ErrNoRows` は `success` 扱いのため、ここには現れない
 
 Prometheus メトリクス定義（`rdb_query_duration_seconds` / `rdb_query_errors_total`）は
-`internal/infrastructure/rdb/metrics` にあります。Repository / QueryService は
-`driver.WithQueryName(ctx, "...")` で query name を設定するだけで、その他は透過的に計装されます。
+`internal/infrastructure/rdb/metrics` にあります。すべての問い合わせに
+`driver.WithQueryName(ctx, "...")` で名前を付けます。渡すのは固定の文字列だけです。名前はそのままラベルになるため、
+実行時の値を入れません。batch と copy は、このメトリクスには記録されません。
+
+名前の決め方は単体テストで、Prometheus まで届くことは生成クエリを流す実 DB のテストで確かめます。

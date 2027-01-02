@@ -7,7 +7,7 @@
 ## 使うとき
 
 - 既に実装が存在しコンパイルが通っている関数 / メソッドに対し、ユニットテストを追加するとき。
-- `make test` のカバレッジが 90 % を下回ったパッケージを埋めるとき。
+- `make go-test` のカバレッジが 90 % を下回ったパッケージを埋めるとき。
 - 手動編集で挙動が変わった関数について、既存テストが意図を反映しなくなったとき。
 - `scaffold-domain` / `scaffold-usecase` / `scaffold-controller` / `scaffold-infra-db` から chain される一段として（親が target + 観点を渡すので、First Step と Step 2 はスキップ）。
 
@@ -16,7 +16,7 @@
 - **HTTP 境界の統合テスト**（`internal/integration/` 配下）→ `scaffold-integration-test` を使う。本スキルは同一パッケージ内ユニットテスト専用。
 - 既存テストファイル全体の書き直し → 手で編集する。
 - 実装コードの生成 → 本スキルは test ファイルしか書かない。
-- 生成ファイル (`*.gen.go` / `*_mock.go` / `*.sql.go`) に対するテスト。
+- 生成ファイル (`*.gen.go` / `*_mock.go`) に対するテスト。
 
 ## 読む / 書く
 
@@ -41,15 +41,10 @@
 
 - 対象と同じ階層に 1 つの test ファイル `<subject>_test.go`（`<subject>` は元ファイルから拡張子を除いた basename）。既存ファイルがある場合は **末尾追記** モードに切り替え、事前に承認を取る。
 
-**`make` 経由で発火**:
-
-- `make fix`（生成 test ファイルの自動整形）
-- `make test`（生成テストの実行 + パッケージ全体カバレッジが落ちないことの確認）
-
 **触らない**:
 
 - 対象ソースファイル本体（`<subject>.go`）。
-- 生成成果物（`**/*.gen.go` / `*_mock.go` / `*.sql.go`）。
+- 生成成果物（`**/*.gen.go` / `*_mock.go`）。
 - `*/mock/` 配下（読むだけ）。
 - 他パッケージの test ファイル。
 
@@ -204,7 +199,7 @@ func Test<Subject>(t *testing.T) {
 - **意味的品質バー（`docs/testing-conventions.md` section 10）を満たす。** 生成する各ケースはその分岐*固有*の outcome を assert すること — エラー分岐は固有 sentinel を `require.ErrorIs`、成功 / 状態変更分岐は結果の値 / フィールド、境界は両側 — 分岐が実行されたことだけを示す空虚な `require.NoError` / `assert.NotNil` のみの本体にしない。 §10 のアンチパターン（弱いアサーション、ケース名の過剰約束、内部結合の脆さ、過剰モック、時刻リテラル漏れ、冗長コメント）を一切出力しない。 これは `test-review` がレビューする節と同一 — リストを本スキルに再掲せず runtime で読む。
 - **テストヘルパ**は package 内既存のもの（例: `newValidUser(t)`）を再利用。 未定義かつ同じ fixture を 3 回以上繰り返すならば、test ファイル末尾に `t.Helper()` 付きの unexported ヘルパを生成。
 - **`uuid.NewTestFromSalt(t, "<salt>")`** がテスト内で deterministic な UUID を取得する canonical 手段（`pkg/uuid`）。
-- **`ptr.To(...)` / `ptr.Copy(...)`** は nullable ポインタフィールドで利用（domain README の "Handling time and ID" / "Invariants" 節 参照）。
+- **`new(...)` / `ptr.Copy(...)`** は nullable ポインタフィールドで利用（domain README の "Handling time and ID" / "Invariants" 節 参照）。
 - **mock セットアップ**: 対象が DI 注入インタフェースを使う場合、対応する `mock.NewMock<Interface>(t)` を生成し、 `.EXPECT().<Method>(...).Return(...)` を対象の呼び出し順序通りに並べる。
 - **import**: 同一 package の sibling test と同じ構成に揃える。未使用 import は入れない。
 
@@ -212,19 +207,13 @@ test ファイル既存の場合は全書き換えしない — 末尾追記モ�
 
 ## Step 6. 検証
 
-順次:
+対象パッケージを一度ビルドする。整形は `/commit` と CI に委ねる。生成したテストのコンパイルと実行は CI が行う。カバレッジが下がらず、`docs/testing-conventions.md` の基準を満たすことを CI で確認する。
 
-1. `make fix` — 生成 test ファイルを整形。対象外ファイルが整形されたら diff を提示。
-2. `make test` — 生成テスト通過確認 + パッケージのカバレッジが下がっていないこと（`docs/testing-conventions.md` の新規 / 変更パッケージ 90 % 閾値）。
-3. **回帰の要となるケースはミューテーション検証する。** 特定の振る舞いを固定する／既知・直前修正のバグを守るために書いたケース（汎用カバレッジ目的でないもの）は、**subject** に退行を一時注入（条件反転・ガード削除・フィールド/引数すり替え）して当該テストだけ再実行し、**FAIL すること**を確認してから注入を戻す。注入下でも通るテストは何も守っていない＝アサーションを FAIL するまで強化する。これが本物の回帰テストとトートロジーの差。全ケースでなく回帰の要だけで行う。
+```bash
+go build ./path/to/pkg/...
+```
 
-`make test` 失敗時:
-
-- 生成 test ファイルはそのまま残す（user 検査用）。
-- 失敗テスト名 + assertion メッセージを提示。
-- 自動 rollback はしない。テスト修正か subject 修正かは user 判断。
-
-カバレッジが 90 % 未満に落ちた場合（テスト自体は通る場合も）は、不足観点を提示して再呼び出しを促す。
+対象コードとテストを照合する。回帰を防ぐケースごとに、どの変更で回帰が再発し、どの表明が失敗するか示す。失敗する表明がなければ補う。利用者が手元での確認を明示的に求めた場合は、該当テストだけを実行し結果を報告する。
 
 ## Chainability
 
@@ -252,7 +241,7 @@ chain モードでは以下をスキップ:
 - ❌ table-driven `for` ループ（禁止 — 常にケース毎の逐次 `t.Run` sibling で書く）。
 - ❌ 手書き mock（`<package>/mock/*_mock.go` を使う）。
 - ❌ subject ソースファイルの編集。
-- ❌ 生成物の編集（`*.gen.go` / `*_mock.go` / `*.sql.go`）。
+- ❌ 生成物の編集（`*.gen.go` / `*_mock.go`）。
 - ❌ `assert.ErrorIs` / `assert.NoError`（testifylint `require-error`）。
 - ❌ コメント付き `-race` 理由なしでの `t.Parallel()` 省略。
 - ❌ サブケースでの `t.Run` 省略。
@@ -267,7 +256,7 @@ chain モードでは以下をスキップ:
 - ✅ deterministic な fixture（固定 `baseTime`、`uuid.NewTestFromSalt(t, ...)`）。
 - ✅ 生成 test ファイル内ヘルパに `t.Helper()`。
 - ✅ section 10 の意味的品質バーを満たす（各ケースは分岐固有の outcome を assert・アンチパターンを出力しない）— `docs/testing-conventions.md` から読み、本スキルに再掲しない。
-- ✅ 回帰の要となるケースはミューテーション検証（subject に退行を注入→テストが FAIL することを確認→戻す）。注入下で緑のままのケースはガードでなくトートロジー。
+- ✅ 回帰を検出する表明をケースごとに確認する。
 
 ## チェックリスト
 
@@ -283,4 +272,4 @@ chain モードでは以下をスキップ:
 - [ ] エラー系は `require.*`、終端値は `assert.*`。
 - [ ] mock は `<package>/mock/` 由来のみ。手書き mock を追加していない。
 - [ ] subject ソースは編集していない。
-- [ ] `make fix` + `make test` が pass し、カバレッジが落ちていない。
+- [ ] テスト実行とカバレッジは CI に委ねた。

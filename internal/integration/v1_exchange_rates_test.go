@@ -35,6 +35,7 @@ func TestV1ExchangeRatesIntegration(t *testing.T) {
 				Convert(gomock.Any(), exchangerateuc.ConvertInput{Base: "USD", Quote: "JPY", Amount: decimaltestkit.MustParse(t, "100")}).
 				Return(&exchangerateuc.ConvertResult{Converted: decimal.FromInt(15050)}, nil)
 
+			useOpenAPIValidation(t, e)
 			exchangeratehandler.BindHandler(e, tf, mockUC)
 
 			actual := StartServer(t, e).DoJSON(
@@ -93,6 +94,36 @@ func TestV1ExchangeRatesIntegration(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("base が 4 文字なら、Usecase を呼ばずに 400 を返す", func(t *testing.T) {
+			t.Parallel()
+
+			e := echo.New()
+			UseAppErrorHandler(t, e)
+			useOpenAPIValidation(t, e)
+			exchangeratehandler.BindHandler(e, observability.NewNoopTracerFactory(t),
+				mock_exchangerate.NewMockUsecase(gomock.NewController(t)))
+
+			actual := StartServer(t, e).DoJSON(
+				http.MethodGet, "/v1/exchange-rates?base=USDX&quote=JPY&original=100", nil, nil,
+			)
+			AssertErrorResponse(t, actual, http.StatusBadRequest)
+		})
+
+		t.Run("quote が 4 文字なら、Usecase を呼ばずに 400 を返す", func(t *testing.T) {
+			t.Parallel()
+
+			e := echo.New()
+			UseAppErrorHandler(t, e)
+			useOpenAPIValidation(t, e)
+			exchangeratehandler.BindHandler(e, observability.NewNoopTracerFactory(t),
+				mock_exchangerate.NewMockUsecase(gomock.NewController(t)))
+
+			actual := StartServer(t, e).DoJSON(
+				http.MethodGet, "/v1/exchange-rates?base=USD&quote=JPYX&original=100", nil, nil,
+			)
+			AssertErrorResponse(t, actual, http.StatusBadRequest)
+		})
 
 		t.Run("GET /v1/exchange-rates が ErrUnavailable で 503 を返す", func(t *testing.T) {
 			t.Parallel()

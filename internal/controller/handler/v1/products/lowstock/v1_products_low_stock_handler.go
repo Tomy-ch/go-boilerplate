@@ -1,5 +1,5 @@
-//go:generate oapi-codegen --include-tags=v1/products/low-stock --package=gen --generate=types -o ./gen/type.gen.go /app/openapi/openapi.gen.yaml
-//go:generate oapi-codegen --include-tags=v1/products/low-stock --package=gen --generate=echo5-server,strict-server -o ./gen/server.gen.go /app/openapi/openapi.gen.yaml
+//go:generate oapi-codegen --include-tags=v1/products/low-stock --package=gen --generate=types -o ./gen/type.gen.go ../../../../../../openapi/openapi.gen.yaml
+//go:generate oapi-codegen --include-tags=v1/products/low-stock --package=gen --generate=echo5-server,strict-server -o ./gen/server.gen.go ../../../../../../openapi/openapi.gen.yaml
 
 // Package lowstock は、/v1/products/low-stock エンドポイントに関連するハンドラを提供します。
 package lowstock
@@ -9,6 +9,7 @@ import (
 
 	"go-boilerplate/internal/controller/ctxhelper"
 	"go-boilerplate/internal/controller/handler/v1/products/lowstock/gen"
+	observabilitymw "go-boilerplate/internal/controller/httpstack/observability"
 	"go-boilerplate/internal/observability"
 	productuc "go-boilerplate/internal/usecase/product"
 	"go-boilerplate/pkg/safecast"
@@ -18,25 +19,22 @@ import (
 )
 
 type server struct {
-	tracer observability.LayerTracer
-	uc     productuc.Usecase
+	uc productuc.Usecase
 }
 
 // BindHandler は、在庫僅少商品一覧のハンドラを Echo に登録します。
 func BindHandler(e *echo.Echo, tf observability.TracerFactory, uc productuc.Usecase) {
 	gen.RegisterHandlers(e, gen.NewStrictHandler(&server{
-		tracer: tf.Controller(),
-		uc:     uc,
-	}, nil))
+		uc: uc,
+	}, []gen.StrictMiddlewareFunc{
+		observabilitymw.StrictMiddleware[gen.StrictHandlerFunc](tf.Controller()),
+	}))
 }
 
 // GetProductsLowStock は、在庫が在庫警告閾値以下まで減った商品を在庫の少ない順に取得します。
 func (s *server) GetProductsLowStock(
 	ctx context.Context, request gen.GetProductsLowStockRequestObject,
 ) (gen.GetProductsLowStockResponseObject, error) {
-	ctx, endSpan := s.tracer.Start(ctx)
-	defer endSpan()
-
 	authn, err := ctxhelper.RequireAuthn(ctx)
 	if err != nil {
 		return nil, err
@@ -121,8 +119,9 @@ func toProductResponse(dto productuc.ProductView) (gen.ProductResponse, error) {
 			Id:   dto.CategoryID.ToPrimitive(),
 			Name: dto.CategoryName,
 		},
-		PublishedAt: dto.PublishedAt,
-		Images:      images,
-		Version:     version,
+		PublishedAt:    dto.PublishedAt,
+		DiscontinuedAt: dto.DiscontinuedAt,
+		Images:         images,
+		Version:        version,
 	}, nil
 }

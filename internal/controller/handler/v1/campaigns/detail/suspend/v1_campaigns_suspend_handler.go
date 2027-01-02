@@ -1,0 +1,111 @@
+//go:generate oapi-codegen --include-tags=v1/campaigns/detail/suspend --package=gen --generate=types -o ./gen/type.gen.go ../../../../../../../openapi/openapi.gen.yaml
+//go:generate oapi-codegen --include-tags=v1/campaigns/detail/suspend --package=gen --generate=echo5-server,strict-server -o ./gen/server.gen.go ../../../../../../../openapi/openapi.gen.yaml
+
+// Package suspend は、POST /v1/campaigns/{campaignId}/suspend エンドポイントに関連するハンドラを提供します。
+package suspend
+
+import (
+	"context"
+	"net/http"
+
+	"go-boilerplate/internal/controller/ctxhelper"
+	"go-boilerplate/internal/controller/handler/v1/campaigns/detail/suspend/gen"
+	idempotencymw "go-boilerplate/internal/controller/httpstack/idempotency"
+	observabilitymw "go-boilerplate/internal/controller/httpstack/observability"
+	"go-boilerplate/internal/observability"
+	campaignuc "go-boilerplate/internal/usecase/campaign"
+	"go-boilerplate/internal/usecase/idempotency"
+	"go-boilerplate/pkg/ptr"
+	"go-boilerplate/pkg/safecast"
+	"go-boilerplate/pkg/uuid"
+
+	"github.com/labstack/echo/v5"
+)
+
+type server struct {
+	uc   campaignuc.Usecase
+	idem idempotency.Deps
+}
+
+// BindHandler は、キャンペーン停止のハンドラを Echo に登録します。
+func BindHandler(
+	e *echo.Echo,
+	tf observability.TracerFactory,
+	uc campaignuc.Usecase,
+	idem idempotency.Deps,
+) {
+	gen.RegisterHandlers(e, gen.NewStrictHandler(&server{
+		uc:   uc,
+		idem: idem,
+	}, []gen.StrictMiddlewareFunc{
+		observabilitymw.StrictMiddleware[gen.StrictHandlerFunc](tf.Controller()),
+		idempotencymw.StrictMiddleware[gen.StrictHandlerFunc](),
+	}))
+}
+
+// PostCampaignsSuspend は、キャンペーンの受け取りを打ち切ります。
+func (s *server) PostCampaignsSuspend(
+	ctx context.Context, request gen.PostCampaignsSuspendRequestObject,
+) (gen.PostCampaignsSuspendResponseObject, error) {
+	authn, err := ctxhelper.RequireAuthn(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	id := uuid.FromPrimitive(request.CampaignId)
+
+	view, _, err := idempotency.Run(
+		ctx, s.idem, http.StatusOK, func(ctx context.Context) (campaignuc.CampaignView, error) {
+			return s.uc.SuspendCampaign(ctx, &authn, id)
+		},
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	res, err := toCampaignResponse(view)
+	if err != nil {
+		return nil, err
+	}
+
+	return gen.PostCampaignsSuspend200JSONResponse(res), nil
+}
+
+// toCampaignResponse は、停止したキャンペーンを応答の語彙へ写します。
+func toCampaignResponse(v campaignuc.CampaignView) (gen.CampaignResponse, error) {
+	totalLimit, err := safecast.IntToInt32(v.TotalLimit)
+	if err != nil {
+		return gen.CampaignResponse{}, err
+	}
+	perUserLimit, err := safecast.IntToInt32(v.PerUserLimit)
+	if err != nil {
+		return gen.CampaignResponse{}, err
+	}
+	issuedCount, err := safecast.IntToInt32(v.IssuedCount)
+	if err != nil {
+		return gen.CampaignResponse{}, err
+	}
+
+	return gen.CampaignResponse{
+		Id:   v.ID.ToPrimitive(),
+		Code: v.Code,
+		Discount: gen.CouponDiscount{
+			Kind:      gen.CouponDiscountKind(v.DiscountKind),
+			Value:     v.DiscountValue.String(),
+			MaxAmount: v.MaxAmount,
+		},
+		Scope: gen.CouponScope{
+			Kind:     gen.CouponScopeKind(v.ScopeKind),
+			TargetId: ptr.Map(v.ScopeTargetID, uuid.UUID.ToPrimitive),
+		},
+		MinPurchaseAmount: v.MinPurchaseAmount,
+		UsableFrom:        v.UsableFrom,
+		CouponExpiresAt:   v.CouponExpiresAt,
+		StartsAt:          v.StartsAt,
+		EndsAt:            v.EndsAt,
+		TotalLimit:        totalLimit,
+		PerUserLimit:      perUserLimit,
+		IssuedCount:       issuedCount,
+		SuspendedAt:       v.SuspendedAt,
+	}, nil
+}

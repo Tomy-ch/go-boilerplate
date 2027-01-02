@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	mock_lifecycle "go-boilerplate/internal/di/lifecycle/mock"
-	mock_observability "go-boilerplate/internal/observability/mock"
+	mock_provider "go-boilerplate/internal/observability/provider/mock"
 	"go-boilerplate/pkg/xerrors"
 
 	"github.com/stretchr/testify/require"
@@ -24,7 +24,7 @@ func TestRegisterObservabilityShutdownHooks(t *testing.T) {
 			ctrl := gomock.NewController(t)
 
 			reg := mock_lifecycle.NewMockRegistrar(ctrl)
-			shutdowner := mock_observability.NewMockProviderShutdowner(ctrl)
+			shutdowner := mock_provider.NewMockProviderShutdowner(ctrl)
 
 			var stopFn func(context.Context) error
 			dummy := func(context.Context) error { return nil }
@@ -52,7 +52,7 @@ func TestRegisterObservabilityShutdownHooks(t *testing.T) {
 			ctrl := gomock.NewController(t)
 
 			reg := mock_lifecycle.NewMockRegistrar(ctrl)
-			shutdowner := mock_observability.NewMockProviderShutdowner(ctrl)
+			shutdowner := mock_provider.NewMockProviderShutdowner(ctrl)
 
 			var stopFn func(context.Context) error
 			dummy := func(context.Context) error { return nil }

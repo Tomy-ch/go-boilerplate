@@ -69,7 +69,7 @@
 
 解析起点は常にリポジトリルート、言語は常に自動検出、検証ツールは `Read Grep Glob` 固定（read-only 保証）。
 
-`file` 粒度は1ファイル=1ユニット。生成物（`*.gen.*` / `*.sql.go` / `*_mock.go`）・生成物ディレクトリ
+`file` 粒度は1ファイル=1ユニット。生成物（`*.gen.*` / `*_mock.go`）・生成物ディレクトリ
 （`docs/portal` `docs/openapi` `docs/coverage` `docs/db-schema`）・無価値ファイル（LICENSE/lock/画像/dotfiles）は常に除外。
 指摘ゼロのユニットは `mod_<id>.md` に `問題なし` の1行が入り、再開時スキップ＝完了マーカーになる。
 

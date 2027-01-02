@@ -1,7 +1,5 @@
 # architest
 
-English | [日本語](README.ja.md)
-
 `internal/architest` holds **only tests**: machine-verified checks of cross-cutting invariants that no
 single package owns — layer dependency rules, and agreement between implementation, data and
 documentation across the repository. It contains no production code.
@@ -49,10 +47,39 @@ cross-cutting structure rules (`t.Parallel()`, subtest groups, assertions) still
 Allowlists are deliberately avoided: an allowlist is itself a drift source, so an exception is either
 expressed as a structural carve-out with a test pinning it, or it is a failure.
 
+A **complete declaration owned by the subject** is not an allowlist, and the difference is worth
+stating because the two look alike from here. An allowlist lives on the checking side and enumerates
+what the check agrees to ignore, so nothing fails when it goes stale. A declaration lives beside the
+code it describes, covers that code exhaustively *within the scope it declares* rather than by
+exception, and is itself checked in both directions — a stale entry and an unclassified one both
+fail. Read the scope, not the word: `payload_parity.yaml`'s `notification` kind declares that the
+payload does not track its aggregate, so nothing about that payload's own fields is checked. `payload_parity.yaml` next to each
+`Build*` is the current instance: it does not exempt a payload from the check, it is what the check
+reads to know what that payload promised.
+
 ## Notes
 
+- `TestMockConfigIsConfinedToTestSupport` and `TestEgressGuardBypassIsConfinedToTestSupport` tell test
+  support from production code by one structural sign: the file imports `testing`. A helper that tests of
+  other packages need therefore goes in a file that imports it, not in an exception to the check.
 - `depguard` forbids `go/ast` here, so detection is text scanning over gofmt-normalised sources.
   Assuming gofmt's output (indentation depth, `var (` blocks at column 0) is what makes that tractable.
+- `TestStrictMiddlewareRegistration` requires at least one generated strict handler, because the health
+  probes remain after sample removal. It does not require one that declares `Idempotency-Key`: every such
+  operation is a sample.
+- `TestRawSQLIsConfinedInTests` reads the table names from `database/migrations`, and reports any string literal in a
+  test where one of them follows `FROM`, `USING`, `JOIN`, `INTO`, `UPDATE` or `COPY`. That leaves out what a DAO
+  cannot express — DDL, `SET`, `TRUNCATE`, `LOCK TABLE`, `SELECT NOW()`, system tables, tables that a test creates —
+  without listing it. A `SELECT` statement that reads a system column such as `xmin` or `ctid` is left out as a whole,
+  together with the ordinary reads in it, unless it is a `SELECT INTO`. The column and the table have to be in the
+  same statement of the same literal. Tests that stay on raw SQL are excluded by location, and an excluded location
+  that no longer holds such SQL fails the check. SQL whose table name is put together at run time is not seen, and
+  neither is a constant of a production package that a test sends by name; the check of `fixed_sql.yaml` owns the
+  fixed SQL that production sends.
+- Helpers that several checks share for walking the tree and selecting files live in `walk_test.go`. The
+  starting directories, the selection and the handling of an empty result stay in each check, because they
+  differ on purpose. A check that outgrows one file keeps its contract test in `<contract>_test.go` and moves
+  its source parsing, with the tests for it, to `<contract>_parse_test.go`.
 - A check may legitimately match zero subjects — the code it scans may hold none. The scan-logic tests
   above are what keep a zero count from being indistinguishable from a broken scanner.
 - **A `require.NotEmpty` canary over the subject set is only safe when that set survives sample removal.**
@@ -61,3 +88,6 @@ expressed as a structural carve-out with a test pinning it, or it is a failure.
   permanently red. Decide it per check by asking whether the set is non-empty *after* removal, never by
   copying a canary from a sibling: the sets differ, and a canary that is correct for routes is wrong for
   request bodies. Where the set can legitimately empty, the companion scan-logic tests are the guard.
+  When the subject also leaves a textual trace, a canary can compare against that trace instead of a
+  fixed expectation: `TestOpenAPIResponseDeclaration` fails when `openapi/paths` mentions a shared
+  component yet no operation is detected as using it, and passes when both are empty.

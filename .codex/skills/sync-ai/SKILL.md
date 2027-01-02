@@ -1,7 +1,7 @@
 ---
 name: sync-ai
 description: >-
-  Reconcile a changed skill between this repository's Claude Code (`.claude/skills/`) and Codex (`.codex/skills/`) environments without blindly copying platform-specific instructions. Use after creating or materially updating a skill and when asked to synchronize, migrate, port, or compare a skill across Claude and Codex. Select one authoritative source direction, inspect the changed skill unit and its counterpart, then have the receiving environment's native `manage-skill` workflow adapt the intent, resources, and trigger description — handed over by running that environment's own CLI headlessly through the bundled handoff script, never by writing the other environment's skill directory directly. Do not use for ordinary documentation translation, implementation code synchronization, or automatic two-way merges.
+  Reconcile a changed skill between this repository's Claude Code (`.codex/skills/`) and Codex (`.codex/skills/`) environments without blindly copying platform-specific instructions — one authoritative source direction is chosen, and the receiving environment's own `manage-skill` adapts the intent rather than having its skill directory written directly. Use after creating or materially updating a skill, and when asked to synchronize, migrate, port, or compare a skill across Claude and Codex. Do NOT use it for ordinary documentation translation, implementation code synchronization, or automatic two-way merges.
 argument-hint: '[skill-name] [--from=claude|codex] [--to=claude|codex]'
 ---
 
@@ -34,7 +34,11 @@ find .claude/skills/<name> -type f | sort
 find .codex/skills/<name> -type f | sort
 ```
 
+<!-- doc-pair:replace-begin -->
 Treat `SKILL.md`, `SKILL.ja.md`, UI metadata, scripts, references, and assets as one unit.
+<!-- doc-pair:replace-with -->
+<!-- = Treat `SKILL.md`, UI metadata, scripts, references, and assets as one unit. -->
+<!-- doc-pair:replace-end -->
 Record only a temporary transfer note under `tmp/skills/sync-ai/`; do not create a durable third copy or
 a synchronization manifest.
 
@@ -123,7 +127,11 @@ Check Claude's own checklist items against the filesystem too, not merely agains
 properties that fail quietly are the ones a diff does not show: a newly created file appears in
 `git status` without its mode, so verify the executable bit on every bundled script with complete,
 non-truncated output (prefer `stat -f '%Sp %N' <file>` on BSD/macOS; otherwise read `ls -l` in
+<!-- doc-pair:replace-begin -->
 full), run `sh -n` over it, and confirm the `SKILL.md` / `SKILL.ja.md` heading counts still match.
+<!-- doc-pair:replace-with -->
+<!-- = full) and run `sh -n` over it. -->
+<!-- doc-pair:replace-end -->
 Claude reporting these checks as passed is precisely the claim this paragraph exists to distrust.
 
 ## Guardrails
@@ -131,7 +139,7 @@ Claude reporting these checks as passed is precisely the claim this paragraph ex
 - The source-side `manage-skill` starts synchronization; the receiver-side `manage-skill` is a
   child operation and must not start a second outbound synchronization.
 - Each side hands off to the other CLI headlessly through its own bundled script
-  (`scripts/handoff-to-claude.sh` here, `scripts/handoff-to-codex.sh` on the Claude side). Keeping the
+  (`scripts/handoff-to-claude.sh` here, `.claude/skills/sync-ai/scripts/handoff-to-codex.sh` on the Claude side). Keeping the
   posture in a script rather than in prose is what stops the two directions from drifting apart.
 - A headless receiver has no user. Never hand it a contract that depends on a question being asked,
   and never give it flags that would let it wait for an approval nobody can grant.

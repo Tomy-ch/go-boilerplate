@@ -41,7 +41,7 @@ full-apply   ──適用──▶  コード修正 + コミット
   切れていることがあるため、優先順は `mod_*.md` の `重大度` から都度再構成する。
 - **衝突は先勝**（先に処理した修正を優先、後発は再評価して保留 or 解消扱い）。
 - **同一 md 内の連動指摘**は公開 API 非破壊の範囲でまとめて 1 コミット。
-- **保護対象は変更しない**: 生成物（`*.gen.go` / `*.sql.go` / `*_mock.go` /
+- **保護対象は変更しない**: 生成物（`*.gen.go` / `*_mock.go` /
   `openapi.gen.yaml` / `docs/` 生成物）・`AGENTS.md`・deny 配下。生成物指摘は生成元修正か保留。
 - スコープ既定は CLAUDE.md の AI 改変範囲（`internal/` `pkg/` `database/` `openapi/`）。
   `cmd/` `scripts/` `internal/cli/` `internal/system/` を含めるにはユーザーの明示同意が要る。

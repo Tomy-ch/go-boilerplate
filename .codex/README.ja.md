@@ -20,6 +20,14 @@
 | `hooks.json` | プロジェクトのフックです。doc-router フックは `apply_patch` の対象パスを共通ルータへ渡し、それを統べる文書を名指させます。 |
 | `scaffold-spec/` | `new-spec-*`、`verify-spec`、`scaffold-*` スキルが実行時に読む spec 形式定義です。ここを更新すると、形式をスキルに重複させず共有形式を変更できます。 |
 
+## Graphify
+
+[graphify-code](skills/graphify-code/SKILL.md) に従って、グラフの選択、鮮度の確認、呼び出し元や影響範囲の探索を行います。問い合わせ用ラッパーは結果を直接表示します。検索語と、ローカルまたは共有グラフのパスを指定します。
+
+```bash
+sh .codex/scripts/make-ai.sh graphify-query Q="transaction boundary" GRAPH=graphify-out/shared/graph.json
+```
+
 ## 初回セットアップ
 
 個人用ツールのインストールと認証は、このリポジトリ外で行います。認証情報、トークン、利用者固有の MCP 設定をここへ commit しません。
@@ -27,10 +35,12 @@
 ```bash
 codex login
 gh auth login       # GitHub を使うスキルで必要
-mise install        # リポジトリで固定したツールチェーンを導入
+make install-tools  # リポジトリで固定したホスト用ツールを導入
 ```
 
 コンテナ化したツールやデータベースを使うワークフローには Docker が必要です。プロジェクトの検証コマンドは、リポジトリルートのドキュメントと `AGENTS.md` に従います。
+
+`sh .codex/scripts/install-locked.sh mise` も `make install-tools` を使い、[`mise.toml`](../mise.toml) のホスト用ツールを導入します。
 
 MCP サーバー、個人のモデル設定、アカウント固有の plugin は、利用者の Codex 設定に置きます。すべての信頼した clone が必要とし、かつ秘密情報やマシン固有の値を含まない場合に限り、プロジェクトレベルの integration を追加します。
 
@@ -38,10 +48,10 @@ MCP サーバー、個人のモデル設定、アカウント固有の plugin �
 
 本リポジトリは `graphify`（`/graphify`）を公式に推奨します。何をするツールかは [`.claude/README.md`](../.claude/README.md) を参照してください。user スコープ（`~/.codex/skills/graphify/`）へ入るため、信頼した clone には含まれません。
 
-Codex と Claude Code の両方を 1 つの bootstrap で導入し、バージョンは `mise.toml` の pin を読みます:
+Codex と Claude Code の両方を 1 つの bootstrap で導入し、バージョンは `python/graphify.in` の pin を読みます。
 
 ```bash
-bash .claude/scripts/bootstrap-external-skills.sh
+make graphify-install
 ```
 
 スクリプトが `.claude/` にあるのは、本リポジトリがエージェント用スクリプトをそこへ置いているだけの理由で、対象は全アシスタントです。運用上の注意（グラフの除外対象、ローカル完結のコマンドと LLM API を呼ぶコマンドの区別、uninstall の消し残り）は [`.claude/README.md`](../.claude/README.md) に、バージョン昇格の手続きは [`docs/design/security.md`](../docs/design/security.md) にあります。
@@ -51,6 +61,6 @@ bash .claude/scripts/bootstrap-external-skills.sh
 - **英語が正典です。** スキルと設定の本文は英語で記述します。実行時にユーザーへ見せる出力は、`AGENTS.md` に従い既定で日本語です。
 - **リポジトリのスキル作成・更新には `$manage-skill` を使います。** スキルは簡潔に保ち、決定的で再利用する処理は prompt に重複させず同梱スクリプトへ置きます。
 - **エージェントの役割は狭く、読み取り専用に保ちます。** 統合スキルがユーザー承認と書き込みを担当するため、委譲作業を安全に並列実行できます。
-- **スキルとエージェント役割は `.claude/` と 1:1 に対応し、`make md-skill-lint` がそれを強制します。** 検査するのは存在だけです（本文はコピーではなく意味ポートのため）。意図的に片側だけへ置くスキルの登録手順は [`scripts/README.md`](../scripts/README.md)（Skill Lint 節）にあります。
+- **スキルとエージェント役割は `.claude/` と 1:1 に対応し、`make md-skill-lint` がそれを強制します。** 検査するのは存在だけです（本文はコピーではなく意味ポートのため）。意図的に片側だけへ置くスキルの登録手順は [`scripts/lint/README.md`](../scripts/lint/README.md)（Skill Lint 節）にあります。
 - **利用可能なワークフローの確認には `$tool-map` を使います。** リポジトリローカルのスキル、エージェント役割、相互参照を一覧化します。
 - **個人設定をここへ置きません。** モデル設定、認証情報、個人用 MCP サーバー、その他のマシン固有の既定値は `~/.codex/` を使います。

@@ -1,0 +1,33 @@
+services:
+  api_server:
+    ports:
+      - target: 8443
+        host_ip: 127.0.0.1
+        protocol: tcp
+    environment:
+      LOCAL_SIGN_IN_ENABLED: "true"
+      LOCAL_SIGN_IN_CONTAINER_LISTEN: "true"
+      LOCAL_SIGN_IN_TLS_CERT: /run/local-sign-in/server.pem
+      LOCAL_SIGN_IN_TLS_KEY: /run/local-sign-in/server-key.pem
+      LOCAL_SIGN_IN_BFF_PUBLIC_KEY: /run/local-sign-in/bff-public.pem
+      LOCAL_SIGN_IN_FIXTURE_INPUT: "${GOBP_LOCAL_SIGN_IN_FIXTURE_INPUT:?local sign-in fixture input is required}"
+      LOCAL_SIGN_IN_MOCK_ISSUER_PORT: "${MOCK_AUTH_HOST_PORT:-2010}"
+    volumes:
+      - type: bind
+        source: ${LOCAL_SIGN_IN_CERT_FILE:?local sign-in server certificate is required}
+        target: /run/local-sign-in/server.pem
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${LOCAL_SIGN_IN_KEY_FILE:?local sign-in server private key is required}
+        target: /run/local-sign-in/server-key.pem
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${LOCAL_SIGN_IN_BFF_PUBLIC_FILE:?local sign-in BFF public key is required}
+        target: /run/local-sign-in/bff-public.pem
+        read_only: true
+        bind:
+          create_host_path: false

@@ -2,8 +2,11 @@ package hook
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"net/http"
+	"path/filepath"
+	"regexp"
 	"strconv"
 	"testing"
 	"time"
@@ -20,6 +23,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 )
+
+// namedFunc は、クロージャに付く .funcN か .N を除いた関数名を取り出します。.N は、クロージャの中へインライン化されたときに付きます。
+var namedFunc = regexp.MustCompile(`(\w+)(?:\.(?:func)?\d+)*$`)
 
 func TestRegisterHTTPServerHooks(t *testing.T) {
 	t.Parallel()
@@ -52,9 +58,33 @@ func TestRegisterHTTPServerHooks(t *testing.T) {
 
 	_, srv := newTestHTTPServer(t, srvCfg)
 
-	RegisterHTTPServerHooks(srv, mockReg, mockLogger, appCfg, secCfg, srvCfg, osCfg, &extension.AppliedServerExtends{})
-	assert.NotNil(t, startFn)
-	assert.NotNil(t, shutdownFn)
+	mockLogger.EXPECT().Named(serveLifecycleLoggerName).Return(mockLogger)
+	// 登録された stop を駆動すると HTTP shutdown まで進む。その経路のログは別テストが見る。
+	mockLogger.EXPECT().Named("server.Stop").Return(mockLogger).AnyTimes()
+	mockLogger.EXPECT().Info(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).AnyTimes()
+
+	drained := false
+	grace := &fakeGrace{calls: &callLog{}}
+	RegisterHTTPServerHooks(HTTPServerHooksIn{
+		Srv: srv, Reg: mockReg, Log: mockLogger, AppCfg: appCfg, SecCfg: secCfg, SrvCfg: srvCfg, OSCfg: osCfg,
+		Applied: &extension.AppliedServerExtends{},
+		Grace:   grace,
+		Startup: []StartupProbe{{Name: "store", Probe: func(context.Context) error { return errParticipant }}},
+		Drainers: []Drainer{{Name: "sse", Drain: func(context.Context) error {
+			drained = true
+
+			return nil
+		}}},
+	})
+	require.NotNil(t, startFn)
+	require.NotNil(t, shutdownFn)
+
+	// 登録されたのが参加者を含む serveLifecycle の start / stop であることを、到達確認の失敗と drain の実行で確かめる。
+	require.ErrorIs(t, startFn(t.Context()), errParticipant)
+	require.NoError(t, shutdownFn(t.Context()))
+	assert.True(t, drained)
+	require.Len(t, grace.notified, 1, "渡した通知先が起動の失敗を受け取る")
+	require.ErrorIs(t, grace.notified[0], errParticipant)
 }
 
 func Test_newStartServerFunc(t *testing.T) {
@@ -72,7 +102,6 @@ func Test_newStartServerFunc(t *testing.T) {
 			namedMock := mock_logging.NewMockLogger(ctrl)
 
 			mockLogger.EXPECT().Named("server.Start").Return(namedMock).AnyTimes()
-			namedMock.EXPECT().CallerSkip(serverCallerSkip).Return(namedMock).AnyTimes()
 			namedMock.EXPECT().
 				Info(gomock.Any(), "http started", gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 				Times(1)
@@ -80,12 +109,11 @@ func Test_newStartServerFunc(t *testing.T) {
 
 			port := freePort(t)
 
-			cfg := config.MockConfigForTest(t)
+			cfg := config.MockConfigForTest(t, func(in *config.Loader) { in.Server.Port = port })
 			appCfg := config.NewApplicationConfig(cfg)
 			secCfg := config.NewSecurityConfig(cfg)
 			srvCfg := config.NewServerConfig(cfg)
 			osCfg := config.NewOperatingSystemConfig(cfg)
-			srvCfg.SetServerPort(t, port)
 
 			e, srv := newTestHTTPServer(t, srvCfg)
 			e.GET("/ping", func(c *echo.Context) error { return c.NoContent(http.StatusNoContent) })
@@ -128,12 +156,11 @@ func Test_newStartServerFunc(t *testing.T) {
 				_ = ln.Close()
 			})
 
-			cfg := config.MockConfigForTest(t)
+			cfg := config.MockConfigForTest(t, func(in *config.Loader) { in.Server.Port = port })
 			appCfg := config.NewApplicationConfig(cfg)
 			secCfg := config.NewSecurityConfig(cfg)
 			srvCfg := config.NewServerConfig(cfg)
 			osCfg := config.NewOperatingSystemConfig(cfg)
-			srvCfg.SetServerPort(t, port)
 
 			_, srv := newTestHTTPServer(t, srvCfg)
 			fn := newStartServerFunc(srv, mockLogger, appCfg, secCfg, srvCfg, osCfg)
@@ -141,6 +168,27 @@ func Test_newStartServerFunc(t *testing.T) {
 			err = fn(context.Background())
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "failed to listen on port")
+		})
+
+		t.Run("context が終わっていれば、待ち受けを閉じてその理由を返すこと", func(t *testing.T) {
+			t.Parallel()
+
+			port := freePort(t)
+			cfg := config.MockConfigForTest(t, func(in *config.Loader) { in.Server.Port = port })
+			srvCfg := config.NewServerConfig(cfg)
+			_, srv := newTestHTTPServer(t, srvCfg)
+			fn := newStartServerFunc(
+				srv, mock_logging.NewMockLogger(gomock.NewController(t)), config.NewApplicationConfig(cfg),
+				config.NewSecurityConfig(cfg), srvCfg, config.NewOperatingSystemConfig(cfg),
+			)
+
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			require.ErrorIs(t, fn(ctx), context.Canceled)
+
+			ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", ":"+strconv.Itoa(port))
+			require.NoError(t, err)
+			require.NoError(t, ln.Close())
 		})
 	})
 }
@@ -186,14 +234,7 @@ func Test_serveHTTP(t *testing.T) {
 		t.Run("http.ErrServerClosed以外で終了するとErrorログを出す", func(t *testing.T) {
 			t.Parallel()
 
-			ctrl := gomock.NewController(t)
-			mockLogger := mock_logging.NewMockLogger(ctrl)
-			namedMock := mock_logging.NewMockLogger(ctrl)
-
-			mockLogger.EXPECT().Named("server.Start").Return(namedMock).Times(1)
-			namedMock.EXPECT().
-				Error(gomock.Any(), "failed to start http server", gomock.Any()).
-				Times(1)
+			logger, emitted := newCallerLogger(t)
 
 			cfg := config.MockConfigForTest(t)
 			srvCfg := config.NewServerConfig(cfg)
@@ -205,7 +246,10 @@ func Test_serveHTTP(t *testing.T) {
 			// 閉じた Listener を渡し、正常停止以外の終了を再現する。
 			require.NoError(t, ln.Close())
 
-			serveHTTP(context.Background(), srv, ln, mockLogger)
+			serveHTTP(context.Background(), srv, ln, logger)
+			assert.Equal(t, []string{
+				"error server.Start: failed to start http server (http_server_hook.go serveHTTP)",
+			}, emitted())
 		})
 	})
 }
@@ -222,7 +266,6 @@ func Test_newStopServerFunc(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			mockLogger := mock_logging.NewMockLogger(ctrl)
 			mockLogger.EXPECT().Named("server.Stop").Return(mockLogger).AnyTimes()
-			mockLogger.EXPECT().CallerSkip(serverCallerSkip).Return(mockLogger).AnyTimes()
 			mockLogger.EXPECT().Info(gomock.Any(), "http stopping", gomock.Any(), gomock.Any(), gomock.Any()).Times(1)
 
 			cfg := config.MockConfigForTest(t)
@@ -242,12 +285,7 @@ func Test_newStopServerFunc(t *testing.T) {
 		t.Run("処理中接続が残りShutdownがタイムアウトするとErrorログを出しエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
-			ctrl := gomock.NewController(t)
-			mockLogger := mock_logging.NewMockLogger(ctrl)
-			mockLogger.EXPECT().Named("server.Stop").Return(mockLogger).AnyTimes()
-			mockLogger.EXPECT().CallerSkip(serverCallerSkip).Return(mockLogger).AnyTimes()
-			mockLogger.EXPECT().Info(gomock.Any(), "http stopping", gomock.Any(), gomock.Any(), gomock.Any()).Times(1)
-			mockLogger.EXPECT().Error(gomock.Any(), "failed to shutdown http server", gomock.Any()).Times(1)
+			logger, emitted := newCallerLogger(t)
 
 			cfg := config.MockConfigForTest(t)
 			srvCfg := config.NewServerConfig(cfg)
@@ -271,7 +309,12 @@ func Test_newStopServerFunc(t *testing.T) {
 			t.Cleanup(func() { close(release) })
 
 			go func() {
-				req, rerr := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://"+ln.Addr().String()+"/block", nil)
+				req, rerr := http.NewRequestWithContext(
+					context.Background(),
+					http.MethodGet,
+					"http://"+ln.Addr().String()+"/block",
+					nil,
+				)
 				if rerr != nil {
 					return
 				}
@@ -285,8 +328,12 @@ func Test_newStopServerFunc(t *testing.T) {
 			// 既に期限の切れた context で Shutdown → 処理中接続が残り context error を返す
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 			defer cancel()
-			fn := newStopServerFunc(srv, mockLogger, osCfg)
+			fn := newStopServerFunc(srv, logger, osCfg)
 			require.Error(t, fn(ctx))
+			assert.Equal(t, []string{
+				"info server.Stop: http stopping (http_server_hook.go newStopServerFunc)",
+				"error server.Stop: failed to shutdown http server (http_server_hook.go newStopServerFunc)",
+			}, emitted())
 		})
 	})
 }
@@ -333,7 +380,7 @@ func Test_lifecycleEventFields(t *testing.T) {
 }
 
 // newTestHTTPServer は、テスト用の HTTP サーバーを Echo とともに構築します。
-func newTestHTTPServer(t *testing.T, srvCfg *config.ServerConfig) (*echo.Echo, *http.Server) {
+func newTestHTTPServer(t *testing.T, srvCfg config.ServerConfig) (*echo.Echo, *http.Server) {
 	t.Helper()
 	e := server.NewAppServer()
 	return e, server.NewHTTPServer(e, srvCfg)
@@ -349,4 +396,22 @@ func freePort(t *testing.T) int {
 	require.True(t, ok)
 	require.NoError(t, ln.Close())
 	return tcpAddr.Port
+}
+
+func newCallerLogger(t *testing.T) (logging.Logger, func() []string) {
+	t.Helper()
+	logger, logs := logging.NewObservedTestLoggerWithCaller(t)
+
+	return logger, func() []string {
+		emitted := make([]string, 0, logs.Len())
+		for _, e := range logs.All() {
+			name := namedFunc.FindStringSubmatch(e.Caller.Function)
+			require.NotNil(t, name, e.Caller.Function)
+			emitted = append(emitted, fmt.Sprintf(
+				"%s %s: %s (%s %s)", e.Level, e.LoggerName, e.Message, filepath.Base(e.Caller.File), name[1],
+			))
+		}
+
+		return emitted
+	}
 }

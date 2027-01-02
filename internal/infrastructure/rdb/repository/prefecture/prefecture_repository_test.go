@@ -6,6 +6,8 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/domain/prefecture"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/model"
+	"go-boilerplate/internal/infrastructure/rdb/dao/gen/app/query"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
@@ -80,6 +82,17 @@ func Test_repository_FindByName(t *testing.T) {
 				assert.Nil(t, actual)
 			})
 		})
+
+		t.Run("キャンセル済みコンテキストではErrCanceledへ正規化される", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+
+			actual, err := repo.FindByName(ctx, "東京都")
+			require.ErrorIs(t, err, apperror.ErrCanceled)
+			assert.Nil(t, actual)
+		})
 	})
 }
 
@@ -137,6 +150,19 @@ func Test_repository_FindByID(t *testing.T) {
 				require.ErrorIs(t, err, apperror.ErrNotFound)
 				assert.Nil(t, actual)
 			})
+		})
+
+		t.Run("キャンセル済みコンテキストではErrCanceledへ正規化される", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			tokyoID, err := uuid.Parse("101caa1e-84e7-4ceb-9108-50d40b6be1a3")
+			require.NoError(t, err)
+
+			actual, err := repo.FindByID(ctx, tokyoID)
+			require.ErrorIs(t, err, apperror.ErrCanceled)
+			assert.Nil(t, actual)
 		})
 	})
 }
@@ -198,10 +224,11 @@ func Test_repository_FindAll(t *testing.T) {
 			txm.WithinTx(func(ctx context.Context) {
 				// seed では code=1 / sort_key=1 で先頭に来る北海道の sort_key だけを最後尾へ動かす。
 				// code は動かさないため、並びが code に従っていればこの更新では何も変わらない。
-				_, execErr := driver.New(ctx, testDB).Exec(ctx,
-					"UPDATE prefectures SET sort_key = $1 WHERE id = $2", 999, hokkaidoID,
-				)
-				require.NoError(t, execErr)
+				q := query.Use(driver.Gorm(ctx, testDB))
+				_, err := q.Prefecture.WithContext(driver.WithQueryName(ctx, "prefecture.test_set_sort_key")).
+					Where(q.Prefecture.ID.Eq(hokkaidoID)).
+					UpdateSimple(q.Prefecture.SortKey.Value(999))
+				require.NoError(t, err)
 
 				actual, err := repo.FindAll(ctx)
 				require.NoError(t, err)
@@ -221,8 +248,8 @@ func Test_repository_FindAll(t *testing.T) {
 			// エラーは返して再試行に委ねる（WithinTxE の doc 参照）。
 			txm.WithinTxE(func(ctx context.Context) error {
 				// prefectures を参照する依存行（users など）ごと空にする（tx はロールバックされる）。
-				if _, execErr := driver.New(ctx, testDB).Exec(ctx, "TRUNCATE prefectures CASCADE"); execErr != nil {
-					return execErr
+				if err := testkit.TruncateCascade(ctx, testDB, "prefectures"); err != nil {
+					return err
 				}
 
 				actual, err := repo.FindAll(ctx)
@@ -257,11 +284,10 @@ func Test_repository_FindAll(t *testing.T) {
 				require.NoError(t, err)
 
 				// code=99 は都道府県コードの有効範囲(1..47)外のため、ドメイン化に失敗する。
-				_, execErr := driver.New(ctx, testDB).Exec(ctx,
-					"INSERT INTO prefectures (id, name, code, sort_key) VALUES ($1,$2,$3,$4)",
-					invalidID, "テスト無効県", 99, 99,
-				)
-				require.NoError(t, execErr)
+				q := query.Use(driver.Gorm(ctx, testDB))
+				require.NoError(t, q.Prefecture.WithContext(driver.WithQueryName(ctx, "prefecture.test_insert_invalid")).
+					Omit(q.Prefecture.CreatedAt, q.Prefecture.UpdatedAt).
+					Create(&model.Prefecture{ID: invalidID, Name: "テスト無効県", Code: 99, SortKey: 99}))
 
 				actual, err := repo.FindAll(ctx)
 				assert.Nil(t, actual)
@@ -299,10 +325,11 @@ func Test_repository_FindByIDs(t *testing.T) {
 			txm.WithinTx(func(ctx context.Context) {
 				// seed では東京(code=8) が大阪(code=27) より先に来る。東京の sort_key だけを後ろへ動かし、
 				// code を据え置くことで、並びが code に従っていればこの更新で何も変わらない状態を作る。
-				_, execErr := driver.New(ctx, testDB).Exec(ctx,
-					"UPDATE prefectures SET sort_key = $1 WHERE id = $2", 998, tokyoID,
-				)
-				require.NoError(t, execErr)
+				q := query.Use(driver.Gorm(ctx, testDB))
+				_, err := q.Prefecture.WithContext(driver.WithQueryName(ctx, "prefecture.test_set_sort_key")).
+					Where(q.Prefecture.ID.Eq(tokyoID)).
+					UpdateSimple(q.Prefecture.SortKey.Value(998))
+				require.NoError(t, err)
 
 				actual, err := repo.FindByIDs(ctx, []uuid.UUID{tokyoID, osakaID})
 				require.NoError(t, err)
@@ -354,6 +381,36 @@ func Test_repository_FindByIDs(t *testing.T) {
 				assert.Equal(t, expected, actual)
 			})
 		})
+
+		t.Run("ID一覧が空の場合、空の一覧を返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				actual, err := repo.FindByIDs(ctx, nil)
+				require.NoError(t, err)
+				assert.NotNil(t, actual)
+				assert.Empty(t, actual)
+			})
+		})
+
+		t.Run("重複したIDと存在しないIDが混ざると、存在する都道府県を1件ずつ表示順で返す", func(t *testing.T) {
+			t.Parallel()
+
+			tokyoID, err := uuid.Parse("101caa1e-84e7-4ceb-9108-50d40b6be1a3")
+			require.NoError(t, err)
+			osakaID, err := uuid.Parse("d647fc85-ff46-4530-88cb-198f4a68a9d7")
+			require.NoError(t, err)
+			unknownID, err := uuid.New()
+			require.NoError(t, err)
+
+			txm.WithinTx(func(ctx context.Context) {
+				actual, err := repo.FindByIDs(ctx, []uuid.UUID{osakaID, unknownID, tokyoID, osakaID})
+				require.NoError(t, err)
+				require.Len(t, actual, 2)
+				assert.Equal(t, tokyoID, actual[0].ID())
+				assert.Equal(t, osakaID, actual[1].ID())
+			})
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -381,17 +438,66 @@ func Test_repository_FindByIDs(t *testing.T) {
 				require.NoError(t, err)
 
 				// code=99 は都道府県コードの有効範囲(1..47)外のため、ドメイン化に失敗する。
-				_, execErr := driver.New(ctx, testDB).Exec(ctx,
-					"INSERT INTO prefectures (id, name, code, sort_key) VALUES ($1,$2,$3,$4)",
-					invalidID, "テスト無効県", 99, 98,
-				)
-				require.NoError(t, execErr)
+				q := query.Use(driver.Gorm(ctx, testDB))
+				require.NoError(t, q.Prefecture.WithContext(driver.WithQueryName(ctx, "prefecture.test_insert_invalid")).
+					Omit(q.Prefecture.CreatedAt, q.Prefecture.UpdatedAt).
+					Create(&model.Prefecture{ID: invalidID, Name: "テスト無効県", Code: 99, SortKey: 98}))
 
 				actual, err := repo.FindByIDs(ctx, []uuid.UUID{invalidID})
 				assert.Nil(t, actual)
 				require.ErrorIs(t, err, apperror.ErrInternal)
 				require.NotErrorIs(t, err, prefecture.ErrInvalidCode)
 			})
+		})
+	})
+}
+
+func Test_rowsToPrefectures(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("行の並びのままエンティティの一覧に変換する", func(t *testing.T) {
+			t.Parallel()
+
+			osakaID, err := uuid.New()
+			require.NoError(t, err)
+			tokyoID, err := uuid.New()
+			require.NoError(t, err)
+			osaka, err := prefecture.New(osakaID, "大阪府", 27)
+			require.NoError(t, err)
+			tokyo, err := prefecture.New(tokyoID, "東京都", 13)
+			require.NoError(t, err)
+
+			actual, err := rowsToPrefectures([]*model.Prefecture{
+				{ID: osakaID, Name: "大阪府", Code: 27},
+				{ID: tokyoID, Name: "東京都", Code: 13},
+			})
+
+			require.NoError(t, err)
+			assert.Equal(t, prefecture.Prefectures{osaka, tokyo}, actual)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("再構築できない行が混ざると、一覧を返さずErrInternalを返す", func(t *testing.T) {
+			t.Parallel()
+
+			validID, err := uuid.New()
+			require.NoError(t, err)
+			invalidID, err := uuid.New()
+			require.NoError(t, err)
+
+			actual, err := rowsToPrefectures([]*model.Prefecture{
+				{ID: validID, Name: "東京都", Code: 13},
+				{ID: invalidID, Name: "範囲外", Code: 99},
+			})
+
+			require.ErrorIs(t, err, apperror.ErrInternal)
+			assert.Nil(t, actual)
 		})
 	})
 }
@@ -408,7 +514,7 @@ func Test_rowToPrefecture(t *testing.T) {
 			id, err := uuid.New()
 			require.NoError(t, err)
 
-			entity, err := rowToPrefecture(id, "東京都", int16(13))
+			entity, err := rowToPrefecture(&model.Prefecture{ID: id, Name: "東京都", Code: 13})
 			require.NoError(t, err)
 			require.NotNil(t, entity)
 			assert.Equal(t, id, entity.ID())
@@ -427,7 +533,7 @@ func Test_rowToPrefecture(t *testing.T) {
 			require.NoError(t, err)
 
 			// code=0 は JIS 範囲(1〜47)外のため domain 構築が失敗する。
-			entity, err := rowToPrefecture(id, "東京都", int16(0))
+			entity, err := rowToPrefecture(&model.Prefecture{ID: id, Name: "東京都"})
 			require.Error(t, err)
 			require.Nil(t, entity)
 			require.ErrorIs(t, err, apperror.ErrInternal)

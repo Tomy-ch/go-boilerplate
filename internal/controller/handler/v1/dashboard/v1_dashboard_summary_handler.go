@@ -1,5 +1,5 @@
-//go:generate oapi-codegen --include-tags=v1/dashboard --package=gen --generate=types -o ./gen/type.gen.go /app/openapi/openapi.gen.yaml
-//go:generate oapi-codegen --include-tags=v1/dashboard --package=gen --generate=echo5-server,strict-server -o ./gen/server.gen.go /app/openapi/openapi.gen.yaml
+//go:generate oapi-codegen --include-tags=v1/dashboard --package=gen --generate=types -o ./gen/type.gen.go ../../../../../openapi/openapi.gen.yaml
+//go:generate oapi-codegen --include-tags=v1/dashboard --package=gen --generate=echo5-server,strict-server -o ./gen/server.gen.go ../../../../../openapi/openapi.gen.yaml
 
 // Package dashboard は、/v1/dashboard 配下のエンドポイントに関連するハンドラを提供します。
 package dashboard
@@ -9,6 +9,7 @@ import (
 
 	"go-boilerplate/internal/controller/ctxhelper"
 	"go-boilerplate/internal/controller/handler/v1/dashboard/gen"
+	observabilitymw "go-boilerplate/internal/controller/httpstack/observability"
 	"go-boilerplate/internal/observability"
 	dashboarduc "go-boilerplate/internal/usecase/dashboard"
 	"go-boilerplate/internal/usecase/tools/timewindow"
@@ -17,25 +18,22 @@ import (
 )
 
 type server struct {
-	tracer observability.LayerTracer
-	uc     dashboarduc.Usecase
+	uc dashboarduc.Usecase
 }
 
 // BindHandler は、admin ダッシュボード横断集計のハンドラを Echo に登録します。
 func BindHandler(e *echo.Echo, tf observability.TracerFactory, uc dashboarduc.Usecase) {
 	gen.RegisterHandlers(e, gen.NewStrictHandler(&server{
-		tracer: tf.Controller(),
-		uc:     uc,
-	}, nil))
+		uc: uc,
+	}, []gen.StrictMiddlewareFunc{
+		observabilitymw.StrictMiddleware[gen.StrictHandlerFunc](tf.Controller()),
+	}))
 }
 
 // GetDashboardSummary は、購入・商品を横断した admin ダッシュボード向けの集計を取得します。
 func (s *server) GetDashboardSummary(
 	ctx context.Context, request gen.GetDashboardSummaryRequestObject,
 ) (gen.GetDashboardSummaryResponseObject, error) {
-	ctx, endSpan := s.tracer.Start(ctx)
-	defer endSpan()
-
 	authn, err := ctxhelper.RequireAuthn(ctx)
 	if err != nil {
 		return nil, err

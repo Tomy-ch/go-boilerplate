@@ -14,6 +14,7 @@ get:
       description: 換算元の通貨コード
       schema:
         type: string
+        maxLength: 3
         example: USD
     - name: quote
       in: query
@@ -21,6 +22,7 @@ get:
       description: 換算先の通貨コード
       schema:
         type: string
+        maxLength: 3
         example: JPY
     - name: original
       in: query
@@ -30,7 +32,7 @@ get:
         JSON number は IEEE754 double として復元され精度を失うため、金額・レート経路では文字列で表現します。
       schema:
         type: string
-        # 未認証エンドポイントの DoS 対策として桁数を有界にする（根拠: docs/spec/exchange-rate/usecase.md）。
+        # 未認証エンドポイントの DoS 対策として桁数を有界にする（根拠: docs/spec/usecase/exchangerate.md）。
         maxLength: 40
         pattern: '^\d{1,20}(\.\d{1,18})?$'
         example: "100"

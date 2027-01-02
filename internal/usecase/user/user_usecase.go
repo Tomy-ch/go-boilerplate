@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"go-boilerplate/internal/apperror"
+	"go-boilerplate/internal/domain/coupon"
 	"go-boilerplate/internal/domain/prefecture"
 	"go-boilerplate/internal/domain/purchase"
 	"go-boilerplate/internal/domain/service/membership"
@@ -16,10 +17,12 @@ import (
 	authbd "go-boilerplate/internal/usecase/boundary/auth"
 	"go-boilerplate/internal/usecase/boundary/authz"
 	"go-boilerplate/internal/usecase/boundary/clock"
+	outboxbndry "go-boilerplate/internal/usecase/boundary/outbox"
 	"go-boilerplate/internal/usecase/boundary/tx"
 	"go-boilerplate/internal/usecase/outbox"
 	"go-boilerplate/internal/usecase/tools/paging"
 	"go-boilerplate/internal/usecase/user/event"
+	"go-boilerplate/internal/usecase/user/prefectures"
 	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 	"go-boilerplate/pkg/xerrors"
@@ -74,10 +77,15 @@ type UpdateProfileParams struct {
 }
 
 // CreateParamsDTO は、ユーザー作成に必要なパラメータを表します。
+// 内部ユーザー ID は登録時に採番するため受け取りません。呼出元が渡すのは、認証済みの主体を
+// 指す外部アイデンティティ（Issuer + Subject）と本人の属性だけです。
 type CreateParamsDTO struct {
 	UpdateProfileParams
 
-	UserID uuid.UUID
+	// Issuer は、認証したトークンの発行者です。
+	Issuer string
+	// Subject は、認証したトークンの主体です。
+	Subject string
 }
 
 // PatchParamsDTO は、ユーザー部分更新（PATCH）に必要なパラメータを表します。nil のフィールドは更新しません。
@@ -102,76 +110,72 @@ type usecase struct {
 	userLock     user.LockRepository
 	pftRepo      prefecture.Repository
 	purchaseRepo purchase.Repository
+	couponRepo   coupon.Repository
+	identities   authbd.IdentityRegistrar
 	emit         outbox.EmitUsecase
 }
 
 // Usecase は、ユーザーに関するユースケースを定義します。
 type Usecase interface {
-	// ListUsers は、認可を確認したうえでユーザー一覧を取得します。他ユーザーを列挙する操作のため
-	// admin ロールを持つ主体のみ許可し、拒否された場合は authz.ErrForbidden を返します。
-	ListUsers(ctx context.Context, authn *authbd.Authn, active *bool, page *paging.Page) ([]UserView, error)
 	// ListUsersWithTotal は、認可を確認したうえでユーザー一覧と総件数をまとめて取得します。
-	// 認可条件は ListUsers と同じく admin 限定です。
+	// admin ロールを持つ主体のみ許可し、拒否された場合は authz.ErrForbidden を返します。
 	ListUsersWithTotal(ctx context.Context, authn *authbd.Authn, active *bool, page *paging.Page) (*UserListView, error)
 	// ListUsersFeed は、認可を確認したうえで未削除ユーザーを作成日時の降順（cursor ページネーション）で
-	// 取得します。認可条件は ListUsers と同じく admin 限定です。
+	// 取得します。認可条件は ListUsersWithTotal と同じく admin 限定です。
 	ListUsersFeed(ctx context.Context, authn *authbd.Authn, cursor *paging.Cursor) (*UserFeedView, error)
-	// CreateUser は、ユーザーを作成します。
+	// CreateUser は、認証済みの主体を内部ユーザーとして登録します。ユーザーの作成・外部アイデンティティの
+	// 結び付け・ウェルカムクーポンの発行を単一トランザクションで行います。
+	// 既に登録済みの主体からの呼び出しは apperror.ErrConflict を返し、何も残しません。
 	CreateUser(ctx context.Context, dto *CreateParamsDTO) (UserView, error)
-	// CountUsers は、ユーザーの総件数を返します。件数のみを返し個々のユーザーを開示しないため、
-	// 認可を要求しません。
+	// CountUsers は、ユーザーの総件数を返します。認可を要求しません。
 	CountUsers(ctx context.Context, active *bool) (int64, error)
 	// GetUser は、認可を確認したうえで ID から単一ユーザーを取得します。
-	// 認可が拒否された場合は authz.ErrForbidden（apperror.ErrPermissionDenied をラップ）を返します。
+	// 認可が拒否された場合は authz.ErrForbidden を返します。
 	GetUser(ctx context.Context, authn *authbd.Authn, id uuid.UUID) (UserView, error)
 	// UpdateUser は、認可を確認したうえでユーザーのプロフィールを全更新します。
-	// 認可が拒否された場合は authz.ErrForbidden（apperror.ErrPermissionDenied をラップ）を返します。
+	// 認可が拒否された場合は authz.ErrForbidden を返します。
 	UpdateUser(ctx context.Context, authn *authbd.Authn, id uuid.UUID, dto *UpdateProfileParams) (UserView, error)
 	// UpdateUserPartially は、認可を確認したうえでユーザーを部分更新します。指定されたフィールドのみを
 	// 反映し、未指定 / null は据え置きます（値のクリアは非対応で、クリアには全更新の UpdateUser を使います）。
-	// 認可が拒否された場合は authz.ErrForbidden（apperror.ErrPermissionDenied をラップ）を返します。
+	// 認可が拒否された場合は authz.ErrForbidden を返します。
 	UpdateUserPartially(ctx context.Context, authn *authbd.Authn, id uuid.UUID, dto *PatchParamsDTO) (UserView, error)
 	// DeleteUser は、認可を確認したうえでユーザーを退会させます。ユーザーを論理削除し、
-	// 同一トランザクションで退会イベントを発行します（配信は非同期・結果整合。ADR-0054 (transactional-outbox)）。
+	// 同一トランザクションで退会イベントを発行します（配信は非同期・結果整合。ADR-0057 (transactional-outbox)）。
 	// 進行中の購入が残っている場合は apperror.ErrConflict を返し、退会させません。
-	// 認可が拒否された場合は authz.ErrForbidden（apperror.ErrPermissionDenied をラップ）を返します。
+	// 認可が拒否された場合は authz.ErrForbidden を返します。
 	DeleteUser(ctx context.Context, authn *authbd.Authn, id uuid.UUID) error
 }
 
-// New は、ユーザーに関するユースケースを初期化します。
-func New(
-	tf observability.TracerFactory,
-	txm tx.Manager,
-	clock clock.Clock,
-	authorizer authz.Authorizer,
-	userRepo user.Repository,
-	userLock user.LockRepository,
-	prefectureRepo prefecture.Repository,
-	purchaseRepo purchase.Repository,
-	emit outbox.EmitUsecase,
-) Usecase {
-	return &usecase{
-		tracer:       tf.Usecase(),
-		txm:          txm,
-		clock:        clock,
-		authorizer:   authorizer,
-		userRepo:     userRepo,
-		userLock:     userLock,
-		pftRepo:      prefectureRepo,
-		purchaseRepo: purchaseRepo,
-		emit:         emit,
-	}
+// Deps は、Usecase が必要とする依存です。
+type Deps struct {
+	Txm            tx.Manager
+	Clock          clock.Clock
+	Authorizer     authz.Authorizer
+	UserRepo       user.Repository
+	UserLock       user.LockRepository
+	PrefectureRepo prefecture.Repository
+	PurchaseRepo   purchase.Repository
+	CouponRepo     coupon.Repository
+	Identities     authbd.IdentityRegistrar
+	Emit           outbox.EmitUsecase
+	Tracer         observability.TracerFactory
 }
 
-func (u *usecase) ListUsers(ctx context.Context, authn *authbd.Authn, active *bool, page *paging.Page) ([]UserView, error) {
-	ctx, endSpan := u.tracer.Start(ctx)
-	defer endSpan()
-
-	if err := u.authorizeUserCollection(ctx, authn); err != nil {
-		return nil, err
+// New は、ユーザーに関するユースケースを初期化します。
+func New(deps Deps) Usecase {
+	return &usecase{
+		tracer:       deps.Tracer.Usecase(),
+		txm:          deps.Txm,
+		clock:        deps.Clock,
+		authorizer:   deps.Authorizer,
+		userRepo:     deps.UserRepo,
+		userLock:     deps.UserLock,
+		pftRepo:      deps.PrefectureRepo,
+		purchaseRepo: deps.PurchaseRepo,
+		couponRepo:   deps.CouponRepo,
+		identities:   deps.Identities,
+		emit:         deps.Emit,
 	}
-
-	return u.listUsers(ctx, active, page)
 }
 
 func (u *usecase) CreateUser(ctx context.Context, dto *CreateParamsDTO) (UserView, error) {
@@ -180,37 +184,53 @@ func (u *usecase) CreateUser(ctx context.Context, dto *CreateParamsDTO) (UserVie
 
 	now := u.clock.Now()
 
+	userID, err := uuid.New()
+	if err != nil {
+		return UserView{}, xerrors.Wrap(err, "failed to generate user id")
+	}
+
 	var (
 		userEntity *user.User
 		pftName    string
 	)
-	err := u.txm.Do(ctx, func(ctx context.Context) error {
+	err = u.txm.Do(ctx, func(ctx context.Context) error {
 		pftDomain, err := u.pftRepo.FindByName(ctx, dto.PrefectureName)
 		if err != nil {
 			return err
 		}
 		pftName = pftDomain.Name()
 
-		userEntity, err = user.New(dto.UserID, user.Attributes{
-			Profile: user.Profile{
-				FirstName:    dto.FirstName,
-				LastName:     dto.LastName,
-				Email:        dto.Email,
-				Phone:        dto.Phone,
-				PrefectureID: pftDomain.ID(),
-				City:         dto.City,
-				Street:       dto.Street,
-				Building:     dto.Building,
-				PostalCode:   dto.PostalCode,
-			},
-			CreatedAt: now,
-			UpdatedAt: now,
+		userEntity, err = user.New(userID, user.Attributes{
+			FirstName:    dto.FirstName,
+			LastName:     dto.LastName,
+			Email:        dto.Email,
+			Phone:        dto.Phone,
+			PrefectureID: pftDomain.ID(),
+			City:         dto.City,
+			Street:       dto.Street,
+			Building:     dto.Building,
+			PostalCode:   dto.PostalCode,
+			CreatedAt:    now,
+			UpdatedAt:    now,
 		})
 		if err != nil {
 			return err
 		}
 
-		return u.userRepo.Create(ctx, userEntity)
+		if err = u.userRepo.Create(ctx, userEntity); err != nil {
+			return err
+		}
+
+		if err = u.identities.Register(ctx, userID, dto.Issuer, dto.Subject); err != nil {
+			return err
+		}
+
+		welcome, err := newWelcomeCoupon(userID, now)
+		if err != nil {
+			return err
+		}
+
+		return u.couponRepo.Create(ctx, welcome)
 	})
 	if err != nil {
 		return UserView{}, err
@@ -318,18 +338,17 @@ func (u *usecase) UpdateUser(ctx context.Context, authn *authbd.Authn, id uuid.U
 		return UserView{}, err
 	}
 
-	now := u.clock.Now()
-
 	var (
 		userEntity *user.User
 		pftName    string
 	)
 	err := u.txm.Do(ctx, func(ctx context.Context) error {
 		var err error
-		userEntity, err = u.userRepo.FindByID(ctx, id)
+		userEntity, err = u.userLock.LockByID(ctx, id)
 		if err != nil {
 			return err
 		}
+		now := u.clock.Now()
 
 		pftDomain, err := u.pftRepo.FindByName(ctx, dto.PrefectureName)
 		if err != nil {
@@ -368,18 +387,17 @@ func (u *usecase) UpdateUserPartially(ctx context.Context, authn *authbd.Authn, 
 		return UserView{}, err
 	}
 
-	now := u.clock.Now()
-
 	var (
 		userEntity *user.User
 		pftName    string
 	)
 	err := u.txm.Do(ctx, func(ctx context.Context) error {
 		var err error
-		userEntity, err = u.userRepo.FindByID(ctx, id)
+		userEntity, err = u.userLock.LockByID(ctx, id)
 		if err != nil {
 			return err
 		}
+		now := u.clock.Now()
 
 		prefectureID := userEntity.PrefectureID()
 		pftDomain, err := u.resolvePatchPrefecture(ctx, dto.PrefectureName, prefectureID)
@@ -424,9 +442,6 @@ func (u *usecase) DeleteUser(ctx context.Context, authn *authbd.Authn, id uuid.U
 		return err
 	}
 
-	now := u.clock.Now()
-	// 論理削除と退会イベントの発行を単一 tx にまとめ、退会だけが成立してイベントが失われることを防ぐ。
-	// 退会を拒む条件（進行中の購入）も同じ tx で判定し、拒否時は論理削除もイベントも残さない。
 	return u.txm.Do(ctx, func(ctx context.Context) error {
 		// 進行中購入の判定より前に排他ロックを取ることが、購入作成（共有ロック）との直列化の成立条件。
 		// 判定より後だと「判定通過 → 購入の成立 → 退会の確定」の順序を止められない。
@@ -434,6 +449,7 @@ func (u *usecase) DeleteUser(ctx context.Context, authn *authbd.Authn, id uuid.U
 		if err != nil {
 			return err
 		}
+		now := u.clock.Now()
 
 		statuses, err := u.purchaseRepo.FindStatusesByUserID(ctx, id)
 		if err != nil {
@@ -459,6 +475,7 @@ func (u *usecase) DeleteUser(ctx context.Context, authn *authbd.Authn, id uuid.U
 			AggregateID:   id.String(),
 			EventType:     event.TypeWithdrawn,
 			Payload:       payload,
+			Channel:       outboxbndry.ChannelHTTP,
 		})
 		return err
 	})
@@ -488,10 +505,8 @@ func (u *usecase) authorizeUserAccess(ctx context.Context, authn *authbd.Authn, 
 	return u.authorizer.Authorize(ctx, authn, action, authz.NewResource("user", &id))
 }
 
-// authorizeUserCollection は、認証主体 authn がユーザーの列挙を行ってよいか判定します。
-// 所有者を持たないリソース（ownerID = nil）として問い合わせるため所有者フォールバックが成立せず、
-// admin ロールを持つ主体だけが許可されます。
-// authn が nil の場合は、認可判定以前に呼出元を特定できないため apperror.ErrUnauthenticated を返します。
+// authorizeUserCollection は、認証主体 authn がユーザーの列挙を行ってよいか判定します（admin のみ許可）。
+// authn が nil の場合は apperror.ErrUnauthenticated を返します。
 func (u *usecase) authorizeUserCollection(ctx context.Context, authn *authbd.Authn) error {
 	if authn == nil {
 		return apperror.ErrUnauthenticated
@@ -502,25 +517,7 @@ func (u *usecase) authorizeUserCollection(ctx context.Context, authn *authbd.Aut
 // toUserViews は、ユーザーエンティティ列を UserView の DTO 列へ変換します。
 // いずれかのユーザーが参照する都道府県を解決できない場合は参照整合性破れ（errOrphanPrefecture）を返します。
 func (u *usecase) toUserViews(ctx context.Context, us user.Users) ([]UserView, error) {
-	_, prefectureMap, err := observability.RunWithSpan(
-		ctx, u.tracer, "usecase", "user", "prefectureMap", func(ctx context.Context) (map[uuid.UUID]*prefecture.Prefecture, error) {
-			pids := make([]uuid.UUID, len(us))
-			for i, ue := range us {
-				pids[i] = ue.PrefectureID()
-			}
-
-			ps, pftErr := u.pftRepo.FindByIDs(ctx, pids)
-			if pftErr != nil {
-				return nil, pftErr
-			}
-
-			prefectureMap := make(map[uuid.UUID]*prefecture.Prefecture, len(ps))
-			for _, p := range ps {
-				prefectureMap[p.ID()] = p
-			}
-
-			return prefectureMap, nil
-		})
+	prefectureMap, err := prefectures.MapByUsers(ctx, u.tracer, u.pftRepo, us)
 	if err != nil {
 		return nil, err
 	}

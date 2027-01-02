@@ -18,7 +18,7 @@ const (
 	codeNotFound = "NOT_FOUND"
 	// codeMethodNotAllowed は、パスに対して許可されていないHTTPメソッドが使われた場合に使用されるエラーコードです。
 	codeMethodNotAllowed = "METHOD_NOT_ALLOWED"
-	// codeResourceConflict は、既に存在するリソースとの競合が発生した場合に使用されるエラーコードです。
+	// codeResourceConflict は、リソースの現在の状態と競合して操作を完了できない場合に使用されるエラーコードです。
 	codeResourceConflict = "RESOURCE_CONFLICT"
 	// codeValidationFailed は、入力値の検証に失敗した場合に使用されるエラーコードです。
 	codeValidationFailed = "VALIDATION_FAILED"
@@ -28,6 +28,8 @@ const (
 	codePayloadTooLarge = "PAYLOAD_TOO_LARGE"
 	// codeTooManyRequests は、リクエストが多すぎる場合に使用されるエラーコードです。
 	codeTooManyRequests = "TOO_MANY_REQUESTS"
+	// codeGone は、対象が既に失われ取り直しが必要な場合に使用されるエラーコードです。
+	codeGone = "GONE"
 	// codeClientClosedRequest は、クライアントがリクエストをキャンセル/切断した場合に使用されるエラーコードです。
 	codeClientClosedRequest = "CLIENT_CLOSED_REQUEST"
 	// codeInternalError は、サーバー内部で予期しないエラーが発生した場合に使用されるエラーコードです。
@@ -52,16 +54,18 @@ const (
 	errorMessageNotFound = "お探しの情報が見つかりませんでした。"
 	// errorMessageMethodNotAllowed は、パスに対して許可されていないHTTPメソッドが使われた場合のエラーメッセージです。
 	errorMessageMethodNotAllowed = "許可されていないリクエスト方法です。"
-	// errorMessageResourceConflict は、既に存在するリソースとの競合が発生した場合に使用されるエラーメッセージです。
-	errorMessageResourceConflict = "既に同じ情報が登録されています。"
+	// errorMessageResourceConflict は、リソースの現在の状態と競合して操作を完了できない場合に使用されるエラーメッセージです。
+	errorMessageResourceConflict = "現在の状態では、この操作を完了できません。最新の状態を確認してください。"
 	// errorMessageValidationFailed は、入力値の検証に失敗した場合のエラーメッセージです。
 	errorMessageValidationFailed = "入力内容の検証に失敗しました。修正して再度お試しください。"
 	// errorMessageUnsupportedMediaType は、サポートされていないファイル形式・Content-Type の場合のエラーメッセージです。
 	errorMessageUnsupportedMediaType = "サポートされていないファイル形式です。形式をご確認のうえ再度お試しください。"
 	// errorMessagePayloadTooLarge は、リクエストペイロードが許容サイズを超える場合のエラーメッセージです。
-	errorMessagePayloadTooLarge = "ファイルサイズが大きすぎます。上限を超えないファイルで再度お試しください。"
+	errorMessagePayloadTooLarge = "送信する内容が大きすぎます。サイズを小さくして再度お試しください。"
 	// errorMessageTooManyRequests は、リクエストが多すぎる場合に使用されるエラーメッセージです。
 	errorMessageTooManyRequests = "リクエストが多すぎます。しばらくしてから再度お試しください。"
+	// errorMessageGone は、対象が既に失われ取り直しが必要な場合のエラーメッセージです。
+	errorMessageGone = "この情報は利用できなくなりました。最新の状態を取得し直してください。"
 	// errorMessageClientClosedRequest は、クライアントがリクエストをキャンセル/切断した場合に使用されるエラーメッセージです。
 	errorMessageClientClosedRequest = "リクエストがキャンセルされました。"
 	// errorMessageInternalError は、サーバー内部で予期しないエラーが発生した場合に使用されるエラーメッセージです。
@@ -103,6 +107,11 @@ var errorMeta = map[int]httpErrorMeta{
 		Status:  http.StatusConflict,
 		Code:    codeResourceConflict,
 		Message: errorMessageResourceConflict,
+	},
+	http.StatusGone: {
+		Status:  http.StatusGone,
+		Code:    codeGone,
+		Message: errorMessageGone,
 	},
 	http.StatusUnprocessableEntity: {
 		Status:  http.StatusUnprocessableEntity,
@@ -165,31 +174,33 @@ func lookupErrorMetaByHTTPStatus(status int) httpErrorMeta {
 // 既知のエラー型に一致しない場合は 500 Internal Server Error のメタを返します。
 func lookupErrorMetaByAppError(err error) httpErrorMeta {
 	switch {
-	case xerrors.Is(err, apperror.ErrInvalidArgument): // 400
+	case xerrors.Is(err, apperror.ErrInvalidArgument):
 		return lookupErrorMetaByHTTPStatus(http.StatusBadRequest)
-	case xerrors.Is(err, apperror.ErrValidation): // 422
+	case xerrors.Is(err, apperror.ErrValidation):
 		return lookupErrorMetaByHTTPStatus(http.StatusUnprocessableEntity)
-	case xerrors.Is(err, apperror.ErrUnsupportedMediaType): // 415
+	case xerrors.Is(err, apperror.ErrUnsupportedMediaType):
 		return lookupErrorMetaByHTTPStatus(http.StatusUnsupportedMediaType)
-	case xerrors.Is(err, apperror.ErrPayloadTooLarge): // 413
+	case xerrors.Is(err, apperror.ErrPayloadTooLarge):
 		return lookupErrorMetaByHTTPStatus(http.StatusRequestEntityTooLarge)
-	case xerrors.Is(err, apperror.ErrUnauthenticated): // 401
+	case xerrors.Is(err, apperror.ErrUnauthenticated):
 		return lookupErrorMetaByHTTPStatus(http.StatusUnauthorized)
-	case xerrors.Is(err, apperror.ErrPermissionDenied): // 403
+	case xerrors.Is(err, apperror.ErrPermissionDenied):
 		return lookupErrorMetaByHTTPStatus(http.StatusForbidden)
-	case xerrors.Is(err, apperror.ErrNotFound): // 404
+	case xerrors.Is(err, apperror.ErrNotFound):
 		return lookupErrorMetaByHTTPStatus(http.StatusNotFound)
-	case xerrors.Is(err, apperror.ErrConflict): // 409
+	case xerrors.Is(err, apperror.ErrConflict):
 		return lookupErrorMetaByHTTPStatus(http.StatusConflict)
-	case xerrors.Is(err, apperror.ErrCanceled): // 499
+	case xerrors.Is(err, apperror.ErrGone):
+		return lookupErrorMetaByHTTPStatus(http.StatusGone)
+	case xerrors.Is(err, apperror.ErrCanceled):
 		return lookupErrorMetaByHTTPStatus(statusClientClosedRequest)
-	case xerrors.Is(err, apperror.ErrUnavailable): // 503
+	case xerrors.Is(err, apperror.ErrUnavailable):
 		return lookupErrorMetaByHTTPStatus(http.StatusServiceUnavailable)
-	case xerrors.Is(err, apperror.ErrUnimplemented): // 501
+	case xerrors.Is(err, apperror.ErrUnimplemented):
 		return lookupErrorMetaByHTTPStatus(http.StatusNotImplemented)
-	case xerrors.Is(err, apperror.ErrTooManyRequests): // 429
+	case xerrors.Is(err, apperror.ErrTooManyRequests):
 		return lookupErrorMetaByHTTPStatus(http.StatusTooManyRequests)
-	case xerrors.Is(err, apperror.ErrInternal): // 500
+	case xerrors.Is(err, apperror.ErrInternal):
 		return lookupErrorMetaByHTTPStatus(http.StatusInternalServerError)
 	default:
 		return lookupErrorMetaByHTTPStatus(http.StatusInternalServerError)

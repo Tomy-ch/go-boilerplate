@@ -7,7 +7,6 @@ import (
 	"go-boilerplate/internal/usecase/boundary/auth"
 	"go-boilerplate/internal/usecase/boundary/authz"
 	"go-boilerplate/internal/usecase/tools/paging"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/xerrors"
 )
 
@@ -56,7 +55,7 @@ func (u *usecase) ListLowStockProducts(
 		return ProductLowStockListView{}, err
 	}
 
-	limit := paging.NewLimit(ptr.To(params.Limit), lowStockLimitPolicy)
+	limit := paging.NewLimit(new(params.Limit), lowStockLimitPolicy)
 	products, err := u.repo.FindAllLowStock(ctx, limit.Value32())
 	if err != nil {
 		return ProductLowStockListView{}, err

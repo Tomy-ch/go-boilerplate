@@ -1,0 +1,45 @@
+{
+  "repository": "CompBaseline/go-boilerplate",
+  "scans": {
+    "OpenSSF Scorecard": {
+      "driver": "Scorecard",
+      "suffix": "\nClick Remediation section below to solve this issue",
+      "rules": {
+        "BranchProtectionID": {
+          "uri": "no file associated with this alert",
+          "message": "score is 3: branch protection is not maximal on development and all release branches:",
+          "branches": [
+            "release/v3.0.0",
+            "release/v2.3.0",
+            "release/v1.0.0",
+            "release/v0.32.1",
+            "release/v0.25.1"
+          ],
+          "warnings": [
+            "Warn: branch '{branch}' does not require approvers",
+            "Warn: 'last push approval' is disabled on branch '{branch}'",
+            "Warn: 'up-to-date branches' is disabled on branch '{branch}'"
+          ]
+        },
+        "CodeReviewID": {
+          "uri": "no file associated with this alert",
+          "messagePattern": "score is 0: Found 0/[1-9][0-9]* approved changesets -- score normalized to 0"
+        },
+        "CIIBestPracticesID": {
+          "uri": "no file associated with this alert",
+          "message": "score is 0: no effort to earn an OpenSSF best practices badge detected"
+        }
+      }
+    },
+    "Bearer Scan": {
+      "driver": "Bearer",
+      "rules": {
+        "go_gosec_leak_pprof_endpoint": {
+          "uri": "internal/cli/server/metrics.go",
+          "message": "Usage of active debug code (pprof enabled)",
+          "primaryLocationLineHash": "2df20a0401f6ba16da53038dd68118ad_0"
+        }
+      }
+    }
+  }
+}

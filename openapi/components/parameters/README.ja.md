@@ -1,7 +1,5 @@
 # OpenAPI パラメータ
 
-[English](README.md) | 日本語
-
 `openapi/components/parameters/` は、**再利用可能な OpenAPI パラメータ定義**を関心事ごとに整理して格納するディレクトリです。
 
 ## ディレクトリ構成
@@ -68,7 +66,7 @@ schema:
 
 クライアントがマスタ行を指すのに送る識別子は `code`——その行を入れた migration が固定した静的な別名です。
 どの UUID を持つかは migration が決めるので、アプリケーションコードがそれを抱えてはいけません
-（[ADR-0031](../../../docs/adr/0031-master-data-via-migration.md)）。同じ理屈が API 境界にも及びます。
+（[ADR-0032](../../../docs/adr/0032-master-data-via-migration.md)）。同じ理屈が API 境界にも及びます。
 `code` はクライアントが定数として持てますが、UUID は先にマスタのエンドポイントを叩いて解決する必要があり、
 かつ 1 件 36 文字なので複数値の絞り込みを表現するコストが高くなります。
 
@@ -77,7 +75,7 @@ schema:
 ### `code` は int16 の範囲で表す
 
 `type: integer` / `format: int32` / `minimum: 1` / `maximum: 32767`。OpenAPI に int16 が無いため範囲は
-境界値で表し、Go 側は `pkg/safecast` で絞り込みます。`SMALLINT` 列・sqlc が生成する `int16`・
+境界値で表し、Go 側は `pkg/safecast` で絞り込みます。`SMALLINT` 列・生成した model の `int16`・
 ドメインの `minCode` / `maxCode` と一致します。
 
 ## 使い方
@@ -96,7 +94,7 @@ parameters:
 |要素|規則|例|
 |---|---|---|
 <!-- sample-api:replace-begin -->
-|ディレクトリ|小文字・関心事別|`pagination/`, `search/`, `user/`|
+|ディレクトリ|小文字・関心事別|`pagination/`, `search/`, `stream/`, `user/`|
 |ファイル名|PascalCase + `Param`|`PageParam.yaml`, `UserIdParam.yaml`|
 <!-- sample-api:replace-with -->
 <!-- = |ディレクトリ|小文字・関心事別|`pagination/`, `<リソース>/`| -->
@@ -108,4 +106,5 @@ parameters:
 - `in: path` パラメータは必ず `required: true` を設定する
 - すべてのパラメータに `description` と `example` を記述し、ドキュメント品質を確保する
 - クエリパラメータには適宜 `minimum`, `maximum`, `default` を設定する
+- 操作が使うすべてのパラメータに上限を付ける: 文字列は `maxLength` か `enum`、整数は `maximum` か `format: int32` / `int64`、配列は `maxItems` と上限のある要素。真偽値に上限は要らない。ほかの型、配列の配列、`oneOf` / `anyOf` / `allOf`、`content` は使えない。守らなければ `internal/architest` の `TestOpenAPIParameterBounds` が失敗する
 - 再利用性を最大化するため、1ファイル = 1パラメータとする

@@ -66,7 +66,7 @@ Examples:
   [`internal/domain/lexicon`](lexicon/README.md), which every domain package may import. Placement is
   resolved `pkg/` first, and admission is deliberately narrow — the name states the question asked at
   the door: is this a word of the business? See its README.
-  Rationale: [ADR-0039 (domain-lexicon)](../../docs/adr/0039-domain-lexicon.md).
+  Rationale: [ADR-0042 (domain-lexicon)](../../docs/adr/0042-domain-lexicon.md).
 
   The other path that may import an aggregate is `internal/domain/service/**`, where every Domain
   Service lives; it has its own depguard rule that repeats every other domain deny. The rule permits
@@ -426,6 +426,24 @@ request property names; the reason text stays in the wrapped error message (log-
 Server-internal invariants (id, timestamps) keep first-error return —
 they are not user-correctable input.
 
+**The identifier is attached by whoever knows which request field the value came from**,
+which is not always the code that detects the violation. Three shapes recur:
+
+- **The aggregate validates its own attributes.** It knows the request field, so it attaches
+  the identifier itself. This is the common case above.
+- **A shared value object raises the error.** A cross-aggregate lexicon type such as
+  `money.NewPrice` is reached from several request fields and cannot know which one it is
+  serving, so the identifier belongs to its caller — the Usecase that read the field.
+- **Another aggregate raises the error.** A referenced aggregate (a coupon named by a purchase
+  request) sees only its own invariant, never that it is being named as this request's
+  `couponId`. Its caller attaches the identifier, for the same reason.
+
+A validator shared with the reconstruction path needs no special handling here: a stored row that
+violates an invariant is a data-integrity failure, and the Repository flattens it to
+`apperror.ErrInternal` — dropping the sentinel and the `Meta` with it — so it never reaches a client
+as a `422` naming a request field. That flatten is load-bearing and lives in
+[`pgerror`](../infrastructure/rdb/pgerror/README.md), not here.
+
 ### Invariants (Domain Invariant)
 
 Entities must **always satisfy invariants**.
@@ -505,20 +523,26 @@ Avoid:
 **Two named situations depart from the principle**, and only these two. Both put rows belonging to
 more than one aggregate inside a single transaction, and each has to be justified against its own
 criterion before it is used — the criterion, and the default that precedes both, are the three
-branches of [ADR-0034 (commandservice-atomicity-criterion)](../../docs/adr/0034-commandservice-atomicity-criterion.md) § Decision
+branches of [ADR-0036 (commandservice-atomicity-criterion)](../../docs/adr/0036-commandservice-atomicity-criterion.md) § Decision
 procedure:
 
 - **A guard that must not go stale** (branch 2). An operation reads another aggregate to decide
   whether it is permitted, and a concurrent write could invalidate that condition between the check
   and the commit. The guard row is locked before the condition is evaluated, and held to the commit
-  ([ADR-0036 (ordered-pessimistic-row-locks)](../../docs/adr/0036-ordered-pessimistic-row-locks.md)). The other aggregate is
+  ([ADR-0039 (ordered-pessimistic-row-locks)](../../docs/adr/0039-ordered-pessimistic-row-locks.md)). The other aggregate is
   observed, never mutated, and the operation stays a regular usecase.
-- **A multi-aggregate write that must be atomic** (branch 3). The requirements say an intermediate
+- **A multi-aggregate write that must be atomic** (branch 3a). The requirements say an intermediate
   state must never be observable, so the writes run in one transaction through a CommandService
-  ([ADR-0032 (lightweight-cqrs)](../../docs/adr/0032-lightweight-cqrs.md)).
+  ([ADR-0034 (lightweight-cqrs)](../../docs/adr/0034-lightweight-cqrs.md)).
 
 Everything else decomposes: a single-aggregate write plus an eventually consistent cascade, which is
 the branch this principle describes without exception.
+
+A CommandService is reached by one further branch — 3b, a write whose target rows are named only by a
+predicate ([ADR-0037 (predicate-defined-set-writes-on-commandservice)](../../docs/adr/0037-predicate-defined-set-writes-on-commandservice.md)).
+It is absent from the two above because it departs from nothing: the write it admits may stay inside a
+single aggregate. **Seeing a CommandService is therefore not evidence that this principle was
+departed from** — branch 3a is.
 
 > **Departure from Evans.** Evans makes the aggregate the boundary of *immediate* consistency — one
 > transaction changes one aggregate, and anything beyond it is reconciled afterwards. This model
@@ -577,6 +601,27 @@ and is never read to reach a decision. A mutable aggregate stays identity-only.
 > mutate through it, collapsing two transaction boundaries into one by accident; refusing it costs a
 > lookup and buys a boundary the compiler can see. The reference-master exception above is the single
 > place a non-identity value crosses, and it carries no behavior to mutate through.
+
+#### Where a sub-entity's files live
+
+A sub-entity needs no package of its own, and the default is a file beside the root
+(`cart/cart_item.go`). When one grows enough value objects, constants and errors that they crowd the
+root's files, it may take a package — but only at `<aggregate>/internal/<name>`. The `internal/`
+segment is not decoration: Go refuses an import of it from outside the aggregate, so the sub-entity
+stays unreachable to everyone but its own root no matter what any linter is configured to do.
+
+Nesting alone never makes something a sub-entity. `product/category` and `purchase/status` sit under
+a parent directory and are separate aggregates all the same — each has its own Repository, which is
+the access path that decides it. A nested package that is *not* under `internal/` is therefore read
+as another aggregate, and importing it from the parent is the cross-aggregate reference this section
+forbids.
+
+**Where this rule is checked.** `internal/architest`'s `TestDomainAggregateImportIsolation`, not
+`golangci-lint`. The rule depends on both endpoints of an import — which aggregate is importing, and
+what it imports — and `depguard` can only see the importing side through its `files` filter while its
+`allow` / `deny` lists match the imported path alone. A single `depguard` rule therefore cannot say
+"any aggregate may import its own `internal/` subtree and nothing else's", which is why the rule
+moved to a test that can.
 
 ### Reference master aggregates
 
@@ -679,7 +724,7 @@ or a presentation decision?** A business decision means it is a domain rule. Not
 produced for display, stale the moment it is returned, and depended on by no invariant — is still a
 business judgement, and still belongs in the domain. Whether a value must stay true until commit is a
 transaction-boundary question, answered by
-[ADR-0034](../../docs/adr/0034-commandservice-atomicity-criterion.md), not a placement question.
+[ADR-0036](../../docs/adr/0036-commandservice-atomicity-criterion.md), not a placement question.
 
 #### Not reaching another aggregate is not a reason to leave the domain
 
@@ -793,7 +838,7 @@ not. The check is one question — can the meaning of the term be answered by re
 package alone? If not, its authorship has left.
 
 The same discipline is already imposed on the write side, where a CommandService may only enforce
-conditions derived from domain invariants ([ADR-0032 (lightweight-cqrs)](../../docs/adr/0032-lightweight-cqrs.md)).
+conditions derived from domain invariants ([ADR-0034 (lightweight-cqrs)](../../docs/adr/0034-lightweight-cqrs.md)).
 There is no reason for the read side to be the exception.
 
 Read paths are free to skip the aggregate entirely — a search index is a projection of the system of
@@ -821,10 +866,11 @@ The domain's claim on a read path is the vocabulary of the question, not the sha
 > evaluated in place, at no cost, so composition is absent only where it would have had to travel.
 > Predicates that gate a change return a typed error rather than a bool, and the identity of that
 > error is what the response status is derived from
-> ([ADR-0047 (apperror-protocol-agnostic-errors)](../../docs/adr/0047-apperror-protocol-agnostic-errors.md)); a composed `isSatisfiedBy`
+> ([ADR-0050 (apperror-protocol-agnostic-errors)](../../docs/adr/0050-apperror-protocol-agnostic-errors.md)); a composed `isSatisfiedBy`
 > collapses that to "not satisfied", and recovering which part failed rebuilds the error return.
-> Queries stay static SQL, generated and type-checked against the real schema — a criterion-to-SQL
-> translator would end that.
+> Infrastructure writes each condition on the generated columns, so the compiler checks the column and the
+> value type, and a checker limits the form — a general criterion-to-SQL translator would have to be
+> built and kept inside those limits.
 >
 > Reification earns its place when a criterion has to move: when callers assemble filters the API
 > surface does not enumerate, when a rule varies by tenant or contract and has to be carried as data,
@@ -853,7 +899,7 @@ Implementation:
 internal/infrastructure/rdb/repository/<aggregate>/
 ```
 
-Mapping to Domain is done by `sqlc`.
+The Repository implementation maps each row to the Domain entity.
 
 ### Methods allowed in Repository
 
@@ -861,7 +907,7 @@ Mapping to Domain is done by `sqlc`.
   attributes
 - `LockByXXX` — the same read taken under a pessimistic lock, for a caller that must hold the row
   until commit. The lock and the ordering it requires are stated in the doc comment
-  ([ADR-0036 (ordered-pessimistic-row-locks)](../../docs/adr/0036-ordered-pessimistic-row-locks.md))
+  ([ADR-0039 (ordered-pessimistic-row-locks)](../../docs/adr/0039-ordered-pessimistic-row-locks.md))
 - `Create` / `Update` — aggregate persistence. A logical delete is an `Update` of `deletedAt`
 - `Delete` / `Purge` — physical removal, where the data has no reason to outlive its use and no
   audit trail is owed. Do not add one to an aggregate that keeps history
@@ -1143,7 +1189,7 @@ Forbidden:
 
 - http.*
 - echo.*
-- sqlc types
+- GORM Gen models and DAO types
 - json tags
 - setter
 - DB-driven design

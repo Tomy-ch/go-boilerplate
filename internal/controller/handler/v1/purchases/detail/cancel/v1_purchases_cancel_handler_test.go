@@ -9,6 +9,7 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/controller/ctxhelper"
+	"go-boilerplate/internal/controller/handler/testkit/testauth"
 	"go-boilerplate/internal/controller/handler/v1/purchases/detail/cancel/gen"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/boundary/auth"
@@ -16,7 +17,6 @@ import (
 	mock_purchaseuc "go-boilerplate/internal/usecase/purchase/mock"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
 	"go-boilerplate/pkg/safecast"
-	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 
 	"github.com/labstack/echo/v5"
@@ -24,19 +24,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 )
-
-// authnContext は、内部ユーザー ID を解決済みの認証コンテキストを返すテストヘルパーです。
-func authnContext(t *testing.T, userID uuid.UUID) context.Context {
-	t.Helper()
-	ctx := ctxhelper.WithAuthn(context.Background())
-	authn, err := auth.New("subject", "issuer", nil, nil)
-	require.NoError(t, err)
-
-	resolved, err := authn.WithUserID(userID)
-	require.NoError(t, err)
-	require.True(t, ctxhelper.SetAuthn(ctx, *resolved))
-	return ctx
-}
 
 // cancelViewFixture は、キャンセル後の購入ビューを生成するテストヘルパーです。
 func cancelViewFixture(t *testing.T) purchaseuc.CancelPurchaseView {
@@ -86,7 +73,7 @@ func Test_server_PatchPurchasesCancel(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_purchaseuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			userID := uuidtestkit.NewTestFromSalt(t, "hc_user")
 			const purchaseCode = "hc-code"
@@ -98,9 +85,12 @@ func Test_server_PatchPurchasesCancel(t *testing.T) {
 					return view, nil
 				})
 
-			resp, err := s.PatchPurchasesCancel(authnContext(t, userID), gen.PatchPurchasesCancelRequestObject{
-				PurchaseCode: purchaseCode,
-			})
+			resp, err := s.PatchPurchasesCancel(
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", userID),
+				gen.PatchPurchasesCancelRequestObject{
+					PurchaseCode: purchaseCode,
+				},
+			)
 			require.NoError(t, err)
 
 			r, ok := resp.(gen.PatchPurchasesCancel200JSONResponse)
@@ -120,7 +110,7 @@ func Test_server_PatchPurchasesCancel(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_purchaseuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			_, err := s.PatchPurchasesCancel(context.Background(), gen.PatchPurchasesCancelRequestObject{
 				PurchaseCode: "hc-noauth",
@@ -133,15 +123,18 @@ func Test_server_PatchPurchasesCancel(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_purchaseuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			uc.EXPECT().CancelPurchase(gomock.Any(), gomock.Any()).
 				Return(purchaseuc.CancelPurchaseView{}, apperror.ErrNotFound)
 
 			userID := uuidtestkit.NewTestFromSalt(t, "hc_user_err")
-			_, err := s.PatchPurchasesCancel(authnContext(t, userID), gen.PatchPurchasesCancelRequestObject{
-				PurchaseCode: "hc-purchase-err",
-			})
+			_, err := s.PatchPurchasesCancel(
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", userID),
+				gen.PatchPurchasesCancelRequestObject{
+					PurchaseCode: "hc-purchase-err",
+				},
+			)
 			require.ErrorIs(t, err, apperror.ErrNotFound)
 		})
 
@@ -150,7 +143,7 @@ func Test_server_PatchPurchasesCancel(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_purchaseuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			// WithUserID を呼ばず内部 UserID を未解決のまま載せる。
 			ctx := ctxhelper.WithAuthn(context.Background())
@@ -169,16 +162,19 @@ func Test_server_PatchPurchasesCancel(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_purchaseuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc}
+			s := &server{uc: uc}
 
 			view := cancelViewFixture(t)
 			view.Details[0].Quantity = math.MaxInt32 + 1
 			uc.EXPECT().CancelPurchase(gomock.Any(), gomock.Any()).Return(view, nil)
 
 			userID := uuidtestkit.NewTestFromSalt(t, "hc_user_overflow")
-			_, err := s.PatchPurchasesCancel(authnContext(t, userID), gen.PatchPurchasesCancelRequestObject{
-				PurchaseCode: "hc-purchase-overflow",
-			})
+			_, err := s.PatchPurchasesCancel(
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", userID),
+				gen.PatchPurchasesCancelRequestObject{
+					PurchaseCode: "hc-purchase-overflow",
+				},
+			)
 			require.ErrorIs(t, err, safecast.ErrOverflow)
 		})
 	})

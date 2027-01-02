@@ -1,7 +1,5 @@
 # Documentation
 
-English | [日本語](./ja/index.ja.md)
-
 This directory contains documentation related to the architecture and development of this project.
 
 These documents explain the **design philosophy, architectural rules, and development workflows** adopted in this project.
@@ -96,13 +94,14 @@ flowchart TB
     OpenAPI --> Gen["Code generation"] --> Handler["Handler implementation"] --> Usecase["Usecase implementation"]
 ```
 
-### SQL-first Data Access
+### SQL-defined Schema, Generated Data Access
 
-Data access is designed around **SQL rather than ORM**.
+The schema is defined only by **SQL migrations**. Models and a typed DAO are generated from the migrated
+database, and queries are written in Go with that DAO.
 
 ```mermaid
 flowchart TB
-    SQL --> Sqlc["sqlc"] --> Code["Type-safe Go code"]
+    Migration["SQL migrations"] --> Gen["GORM Gen"] --> DAO["Models and typed DAO"] --> Query["Queries in Go"]
 ```
 
 ### Structural Safety

@@ -18,7 +18,7 @@ ZIZMOR_TARGET := .
 # -q: ファイルごとの INFO 行を落とし、所見だけを残す。
 ZIZMOR_FLAGS := -q --no-progress
 
-# high のみをゲート対象にする方針は hook と CI で共通。この変数がその単一の出所であり、
+# high のみをゲート対象にする方針は手元と CI で共通。この変数がその単一の出所であり、
 # medium 以下は SARIF から code scanning へ流れるので落とさなくても見失わない。
 ZIZMOR_GATE_SEVERITY := high
 
@@ -26,12 +26,12 @@ ZIZMOR_GATE_SEVERITY := high
 # zizmor 固有のコード（所見ありの 14 など）は失われる。ここを呼ぶ側は二値で判定すること。
 
 # -----ホストで直接実行するコマンド群-----
-# --offline: hook をネットワークと GH_TOKEN から切り離す。オンライン監査（impostor-commit
-# 等）は GitHub API を引くため hook では走らないが、run: の式展開を見る template-injection は
+# --offline: 手元の実行をネットワークと GH_TOKEN から切り離す。オンライン監査（impostor-commit
+# 等）は GitHub API を引くためここでは走らないが、run: の式展開を見る template-injection は
 # オフライン監査なのでここで捕まる。オンライン監査は CI 側の actions-zizmor-gate-ci が担う。
 #
 # 未インストール時は解決に失敗して素の `zizmor` へ落ちる。そのままでは shell の
-# command not found になり、フックの落ちた理由が読み取れないので導線を出す。
+# command not found になり、落ちた理由が読み取れないので導線を出す。
 actions-zizmor:
 	@command -v $(ZIZMOR) >/dev/null 2>&1 || { \
 		echo "❌ zizmor が見つかりません。\`make install-tools\` を実行してください。"; \

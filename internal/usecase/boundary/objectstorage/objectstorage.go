@@ -20,6 +20,8 @@ type Storage interface {
 	Put(ctx context.Context, obj PutObject) (Path, error)
 	// List は、query に一致するオブジェクトを 1 ページ分列挙します。
 	// 続きがある場合は ListResult.NextCursor が非空になり、それを次の ListQuery.Cursor に渡すと続きを取得できます。
+	// 更新時刻の分からないオブジェクトがあるか、続きの有無か続きの位置がはっきりしない場合はエラーを返します。
+	// ストアが続きの有無も位置も示さない場合は、最終ページとみなします。
 	List(ctx context.Context, query ListQuery) (ListResult, error)
 	// Delete は、keys のオブジェクトをまとめて削除します。keys が空の場合は何もしません。
 	// 存在しないキーはエラーにならず、同じ keys で再実行しても結果は変わりません。

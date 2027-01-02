@@ -11,14 +11,14 @@ import (
 // ErrInvalidEndpoint は、outbox publish 先エンドポイントの設定が不正であることを示すエラーです。
 var ErrInvalidEndpoint = xerrors.Wrap(apperror.ErrInvalidArgument, "invalid outbox endpoint")
 
-// NewEndpoint は、config からメッセージ送信先エンドポイント URL を解決して返します。
+// newEndpoint は、config からメッセージ送信先エンドポイント URL を解決して返します。
 // 空・不正な URL は relay 起動時点で弾きます（理由は README.md の Choosing an implementation）。
-func NewEndpoint(epCfg *config.EndpointConfig) (Endpoint, error) {
+func newEndpoint(epCfg config.EndpointConfig) (endpoint, error) {
 	return parseEndpoint(epCfg.Outbox())
 }
 
-// parseEndpoint は、エンドポイント文字列を検証して Endpoint へ変換します。
-func parseEndpoint(raw string) (Endpoint, error) {
+// parseEndpoint は、エンドポイント文字列を検証して endpoint へ変換します。
+func parseEndpoint(raw string) (endpoint, error) {
 	if raw == "" {
 		return "", xerrors.Wrap(ErrInvalidEndpoint, "ENDPOINT_OUTBOX must not be empty")
 	}
@@ -37,5 +37,5 @@ func parseEndpoint(raw string) (Endpoint, error) {
 		return "", xerrors.Wrap(ErrInvalidEndpoint, "ENDPOINT_OUTBOX must include a hostname")
 	}
 
-	return Endpoint(raw), nil
+	return endpoint(raw), nil
 }

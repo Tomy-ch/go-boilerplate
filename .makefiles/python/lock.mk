@@ -6,7 +6,7 @@
 
 # -----Dockerコンテナ内で実行するコマンド群-----
 py-lock:
-	@docker compose run --rm python_tool_runner make py-lock-ci
+	@$(call tool_run,python_tool_runner) make py-lock-ci
 
 # -----CI内で実行するコマンド群-----
 # 解決は宣言している Python ランタイムに対して行う。走らせた環境の Python に任せると、

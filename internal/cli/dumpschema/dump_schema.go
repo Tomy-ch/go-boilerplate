@@ -36,9 +36,8 @@ var (
 
 // Generator は、スキーマダンプと整形に必要な依存と設定を保持します。
 type Generator struct {
-	logger          logging.Logger
-	callerSkipCount int
-	permission      os.FileMode
+	logger     logging.Logger
+	permission os.FileMode
 
 	workDir       string
 	schemaRelPath string
@@ -53,19 +52,18 @@ type Generator struct {
 // NewGenerator は、dump-schema 用のジェネレーターインスタンスを生成します。
 func NewGenerator(logger logging.Logger, workDir string) *Generator {
 	return &Generator{
-		logger:          logger,
-		callerSkipCount: 1,
-		permission:      schemaFilePerm,
-		workDir:         workDir,
-		schemaRelPath:   "database/gen/schema.gen.sql",
-		dumpCommand:     dumpCommand,
-		dumpArgs:        dumpSubArgs,
-		fs:              fs.OS{},
-		runner:          exec.OS{},
+		logger:        logger,
+		permission:    schemaFilePerm,
+		workDir:       workDir,
+		schemaRelPath: "database/gen/schema.gen.sql",
+		dumpCommand:   dumpCommand,
+		dumpArgs:      dumpSubArgs,
+		fs:            fs.OS{},
+		runner:        exec.OS{},
 	}
 }
 
-// RunDump は、DSN 解決・スキーマダンプ・整形を行い、schema.gen.sql を sqlc が読み込める形で書き出します。
+// RunDump は、DSN 解決・スキーマダンプ・整形を行い、整形した DDL を schema.gen.sql へ書き出します。
 // loadDSN は (パスワード非含有 DSN, パスワード) を返します。
 func (g *Generator) RunDump(ctx context.Context, loadDSN func() (string, string, error)) error {
 	dbURL, password, err := loadDSN()
@@ -75,18 +73,17 @@ func (g *Generator) RunDump(ctx context.Context, loadDSN func() (string, string,
 	return g.dumpSchema(ctx, dbURL, password)
 }
 
-// dumpSchema は、ダンプコマンドを実行してスキーマのDDLを取得し、sqlc 向けに整形して schema.gen.sql として保存します。
 func (g *Generator) dumpSchema(ctx context.Context, dbURL, password string) error {
 	args := append([]string{dbURL}, g.dumpArgs...)
 	env := []string{"PGPASSWORD=" + password}
 
-	g.logger.CallerSkip(g.callerSkipCount).Named(dumpSchemaLoggerName).Info(ctx, "start pg_dump schema",
+	g.logger.Named(dumpSchemaLoggerName).Info(ctx, "start pg_dump schema",
 		logging.String("out", g.schemaRelPath),
 	)
 
 	out, err := g.runner.Output(ctx, g.workDir, env, g.dumpCommand, args)
 	if err != nil {
-		g.logger.CallerSkip(g.callerSkipCount).Named(dumpSchemaLoggerName).Warn(ctx, "pg_dump failed",
+		g.logger.Named(dumpSchemaLoggerName).Warn(ctx, "pg_dump failed",
 			logging.String("out", g.schemaRelPath),
 			logging.Error(logging.ErrorKey, err),
 		)
@@ -98,15 +95,13 @@ func (g *Generator) dumpSchema(ctx context.Context, dbURL, password string) erro
 		return xerrors.Wrap(err, "failed to write schema file")
 	}
 
-	g.logger.CallerSkip(g.callerSkipCount).Named(dumpSchemaLoggerName).Info(ctx, "pg_dump schema completed",
+	g.logger.Named(dumpSchemaLoggerName).Info(ctx, "pg_dump schema completed",
 		logging.String("out", g.schemaRelPath),
 	)
 
 	return nil
 }
 
-// sanitizeSchema は、pg_dump 出力を sqlc 向けに整形して返します。
-// trimPrefixes 一致のメタ行に加え、空行（空白のみ・元から空）も除去します（空行除去まで含むのは意図的）。
 func sanitizeSchema(raw []byte) []byte {
 	lines := strings.Split(string(raw), "\n")
 	out := make([]string, 0, len(lines))

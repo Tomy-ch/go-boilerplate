@@ -1,7 +1,7 @@
 //go:generate mockgen -source=$GOFILE -destination=mock/mock_$GOFILE.gen.go -package=mock_$GOPACKAGE
 
 // Package query は、購入の読み取り専用クエリ（QueryService）のインターフェースと読み取りモデルを提供します。
-// 購入と商品は独立集約であり、明細に商品名を含む集約跨ぎの read 投影のため QueryService として定義します（ADR-0032 (lightweight-cqrs)）。
+// 購入と商品は独立集約であり、明細に商品名を含む集約跨ぎの read 投影のため QueryService として定義します（ADR-0034 (lightweight-cqrs)）。
 package query
 
 import (
@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"go-boilerplate/internal/domain/lexicon/money"
+	"go-boilerplate/pkg/decimal"
 	"go-boilerplate/pkg/uuid"
 )
 
@@ -30,6 +31,8 @@ type PurchaseDetailReadModel struct {
 	StatusCode     int
 	StatusName     string
 	SubtotalAmount int64
+	DiscountAmount int64
+	AppliedCoupon  *AppliedCouponReadModel
 	TaxAmount      int64
 	ShippingFee    int64
 	TotalAmount    int64
@@ -37,6 +40,18 @@ type PurchaseDetailReadModel struct {
 	OrderedAt      time.Time
 	PaidAt         *time.Time
 	CanceledAt     *time.Time
+}
+
+// AppliedCouponReadModel は、購入に適用したクーポンの読み取りモデルです。
+// 商品名と同じく結合で解決した現在値です（docs/spec/usecase/purchase.md の GET 詳細）。
+type AppliedCouponReadModel struct {
+	ID            uuid.UUID
+	DiscountKind  int
+	DiscountValue decimal.Decimal
+	// DiscountMaxAmount は、1 回に引ける額の上限（USD セント）です。上限が無い場合は nil です。
+	DiscountMaxAmount *int64
+	ScopeKind         int
+	ScopeTargetID     *uuid.UUID
 }
 
 // PurchaseDetailItem は、購入明細 1 件の読み取りモデルです。ProductName は購入時点ではなく現在の商品名、

@@ -1,13 +1,11 @@
 # go-boilerplate
 
-![Go Version](https://img.shields.io/github/go-mod/go-version/Tomy-ch/go-boilerplate)
-![License](https://img.shields.io/github/license/Tomy-ch/go-boilerplate)
-
-日本語 | [English](README.md)
+![Go Version](https://img.shields.io/github/go-mod/go-version/CompBaseline/go-boilerplate)
+![License](https://img.shields.io/github/license/CompBaseline/go-boilerplate)
 
 **Golang × Echo × OpenAPI × PostgreSQL × オニオンアーキテクチャ** で構築したバックエンド基盤プロジェクトです。
 
-広く使われる OSS — `uber/fx`（DI）・`sqlc`（型安全 SQL）・`golang-migrate`（マイグレーション）・
+広く使われる OSS — `uber/fx`（DI）・GORM Gen（型付きのクエリ）・`golang-migrate`（マイグレーション）・
 `oapi-codegen`（OpenAPI コード生成）・OpenTelemetry — を統合し、**契約駆動・型安全・レイヤード**な
 バックエンドに、本番運用で必要となる関心事（バックグラウンド処理・信頼性・可観測性）をあらかじめ配線しています。
 
@@ -79,7 +77,7 @@ bind-mount 性能はいずれも POSIX シェルと Linux パスに依存しま�
 まっさらな環境（mise 未導入）からの手順です。
 
 ```bash
-git clone https://github.com/Tomy-ch/go-boilerplate.git
+git clone https://github.com/CompBaseline/go-boilerplate.git
 cd go-boilerplate
 
 # 1. mise を導入し（https://mise.jdx.dev/getting-started.html）、シェルで有効化する。
@@ -93,9 +91,11 @@ make install-tools
 make activate-tools
 
 # 3. ローカル起動（API + PostgreSQL + otel-lgtm）と DB 初期化。
+make vendor-sync
+make infra-up
+make db-init
 make serve
 make tools
-make db-init
 ```
 
 `make serve` は API を <http://localhost:8080>、Grafana を <http://localhost:3000> で起動します。
@@ -104,13 +104,11 @@ make db-init
 全ターゲットは [.makefiles/README.md](.makefiles/README.md) にあります。worker / relay / job の
 起動口はそれぞれ `make worker`・`make outbox-relay`・`make job` です。
 
-> **`mise` がツール & ランタイムのバージョンの単一の真実源（SSOT）です。** すべてのバージョン
-> （Go・`golangci-lint`・`sqlc`・`oapi-codegen`・`mockgen`・`lefthook` …）は [`mise.toml`](mise.toml)
-> に固定され、Dockerfile・ローカルインストーラ・CI はいずれも同じファイルから `mise install <tool>`
-> で導入します。そのためローカルと CI が一致します。`make sync-versions` がこれを `go.mod` と
-> Dockerfile の `FROM` 行へ反映します。PyPI で公開されているツールだけは例外で、
-> [`python/`](python/README.ja.md) で宣言しハッシュ付きで固定します。バージョンの pin だけでは
-> 依存が固定されないためです。
+> **mise でツールとランタイムのバージョンを固定します。** `mise install` は [`mise.toml`](mise.toml) の
+> ホスト用ツールを導入します。Docker と CI は `tool` 環境を選び、[`mise.tool.toml`](mise.tool.toml) の
+> 追加ツールも読み込みます。両方のツールを導入する場合は `mise --env tool install` を使います。
+> `make sync-versions` は `mise.toml` のランタイム版を `go.mod` と Dockerfile の `FROM` 行へ反映します。
+> PyPI のツールは [`python/`](python/README.ja.md) で宣言し、推移依存もハッシュ付きで固定します。
 
 ## API の例
 
@@ -159,16 +157,16 @@ GitHub の *Use this template* でリポジトリを作成し、自分のもの�
 
 | ステップ | コマンド | 補足 |
 | --- | --- | --- |
-| 生成 | `make gen` | OpenAPI → サーバコード / モック、SQL → 型安全な Go、続いてドキュメント。生成ファイルは手編集せず、CI が再生成して差分で落とします。 |
-| 自動修正 | `make fix` | Go の整形と lint 自動修正。Markdown / SQL は `make md-fix` / `make sql-fix`。 |
-| 静的解析 | `make lint` | golangci-lint。レイヤ境界をビルドエラーにする depguard ルールを含みます。 |
-| テスト | `make test` | カバレッジ付きの Go テスト。先に `make db-init` が必要です（マイグレーション**とシード**を前提とします）。 |
+| 生成 | `make gen` | OpenAPI → サーバコード / モック、マイグレーション適用後のスキーマ → model と DAO、続いてドキュメント。生成ファイルは手編集せず、CI が再生成して差分で落とします。 |
+| 自動修正 | `make go-fix` | Go の整形と lint 自動修正。Markdown / SQL は `make md-fix` / `make sql-fix`。 |
+| 静的解析 | `make go-lint` | golangci-lint。レイヤ境界をビルドエラーにする depguard ルールを含みます。 |
+| テスト | `make go-test` | カバレッジ付きの Go テスト。先に `make db-init` が必要です（マイグレーション**とシード**を前提とします）。 |
 
 レビューに頼らず機械的に検査されるもの:
 
 - **レイヤ境界** — depguard が禁止インポートを弾き、`internal/architest` が構造上の規則を通常のテストとして表明します
-- **契約優先** — 入力は OpenAPI 定義と SQL ファイルであり、コミットされた生成物が再生成結果と食い違えば CI が落ちます
-- **コミットの衛生** — lefthook が `pre-commit` / `commit-msg` / `pre-push` でゲートを走らせ、ローカルでどこまで走らせるかは開いている worktree の数から決まります。繰り延べたものは CI で同一に再実行されます（[負荷帯域](.makefiles/README.ja.md)）
+- **契約優先** — 入力は OpenAPI 定義と SQL マイグレーションであり、コミットされた生成物が再生成結果と食い違えば CI が落ちます
+- **コミットの衛生** — lefthook が止めるのは、push の後では直すのが手遅れになるもの（コミットメッセージ、秘密情報、固定していない action、通信制限の無いジョブ）だけです。ほかの検査はすべて CI で走ります（[ADR-0093](docs/adr/0093-local-hooks-irreversible-only.ja.md)）
 
 規約: [docs/development-flow.md](docs/development-flow.md) ·
 [docs/testing-conventions.md](docs/testing-conventions.md) ·
@@ -245,7 +243,7 @@ model）と `CommandService`（読み込み・変更・保存の形では表現�
 
 読み側と書き側が非対称なのも意図的で、ドメインへの矢印が片方にしか無いのはそのためです。`QueryService`
 は DTO を返しドメイン型に一切触れませんが、`CommandService` は決定済みの集約を受け取ります。3 者の
-判別基準は [ADR-0032 (lightweight-cqrs)](docs/adr/0032-lightweight-cqrs.md) にあります。
+判別基準は [ADR-0034 (lightweight-cqrs)](docs/adr/0034-lightweight-cqrs.md) にあります。
 
 レイヤ境界は CI（`golangci-lint` depguard）で強制されており、ドキュメント上の約束事に留まりません。
 詳細: [docs/architecture.md](docs/architecture.md) / [docs/rules.md](docs/rules.md)。
@@ -287,14 +285,14 @@ model）と `CommandService`（読み込み・変更・保存の形では表現�
 ### 契約・データ・ツール
 
 - [openapi/README.md](openapi/README.md) — API 契約（OpenAPI ファースト）
-- [database/README.md](database/README.md) — マイグレーション & SQL（sqlc）
+- [database/README.md](database/README.md) — マイグレーション・シードデータ・運用 SQL・スキーマダンプ
 - [storage/README.md](storage/README.md) — オブジェクトストレージのシード内容（ディレクトリ構造 = キー構造）
 - [env/README.md](env/README.md) — 環境変数（環境別にバイナリ埋め込み）
 - [.makefiles/README.md](.makefiles/README.md) — すべての `make` ターゲット
 - [docker/README.md](docker/README.md) — イメージ・compose プロファイル・単一コンテナ運用
 - [scripts/README.md](scripts/README.md) — ユーティリティスクリプトとリポジトリのゲート（コード生成・ドキュメント・バージョニング・供給網ピン・セットアップ）
 - [python/README.md](python/README.md) — PyPI 公開の CLI ツール。宣言とハッシュ固定
-- [docs-viewer/README.md](docs-viewer/README.md) — ドキュメントポータルのフロントエンド（生成された `docs/portal/docs.json` を描画）
+- [docs/maintenance/portal-manifest.md](docs/maintenance/portal-manifest.md) — ドキュメントポータルのナビゲーションと静的目次
 - [.github/workflows/README.md](.github/workflows/README.md) — CI ワークフローとリポジトリのセキュリティ統制の目録
 
 ## ディレクトリ構成
@@ -305,7 +303,7 @@ model）と `CommandService`（読み込み・変更・保存の形では表現�
 - `internal/` — アプリケーション本体。オニオンの層で配置する。層とその依存方向は自身の README が述べる
 - `pkg/` — このアプリケーションの存在を知らないユーティリティ。だからフレームワーク非依存で再利用できる
 - `openapi/` — API 契約。これを提供するコードより先に書く
-- `database/` — マイグレーションと、コード生成が読む SQL
+- `database/` — マイグレーション・シードデータ・運用 SQL と、スキーマダンプ
 - `storage/` — バケットへ投入するオブジェクト。ディレクトリ構造がそのままキー構造になる
 - `env/` — 環境ごとの変数。バイナリへ埋め込まれる
 - `docker/` — イメージまたはサービスごとに 1 ディレクトリ
@@ -316,8 +314,8 @@ model）と `CommandService`（読み込み・変更・保存の形では表現�
 - `.agents/` — すべての AI ツールが共有する機械可読の成果物。どのアシスタントにも所有させない
 - `.claude/` / `.codex/` — それぞれ 1 つのアシスタント向けの設定
 
-`docs-viewer/` / `python/` は独自のツールチェーンを持つ補助プロジェクトで、
-順にドキュメントポータルのフロントエンド・ハッシュ固定した PyPI 製 CLI である。開発用 OIDC
+`python/` はハッシュ固定した PyPI 製 CLI を管理する、独自のツールチェーンを持つ補助プロジェクトである。
+開発用 OIDC
 プロバイダはここに含まれない——compose が digest 固定した上流イメージを引き、設定は
 `docker/mock-auth-server/config.json` が持つ。
 
@@ -333,7 +331,7 @@ model）と `CommandService`（読み込み・変更・保存の形では表現�
 | オブジェクトストレージ | S3 互換（AWS SDK v2・ローカルは Garage） |
 | メッセージキュー | SQS 互換（AWS SDK v2・ローカルは ElasticMQ） |
 | 認証 | JWT / JWKS 検証（golang-jwt・go-jose） |
-| クエリ | sqlc |
+| クエリ | GORM Gen（型付きの DAO） |
 | マイグレーション | golang-migrate |
 | ロギング | zap（otelzap 経由で OpenTelemetry へ） |
 | 可観測性 | OpenTelemetry（OTLP）/ Prometheus |
@@ -512,13 +510,11 @@ read-only のエンドポイントスキャナです。依存としてではな�
 基準に選定しています。メンテナは依存更新・セキュリティ修正・アーキテクチャ改善を提供する場合が
 ありますが、Issue 応答期限・バグ修正の保証・長期メンテナンスの確約は**保証しません**。
 
-### このリポジトリのブランチ規則の例外
+### GitHub のブランチ保護
 
-テンプレートは `.github/settings/branch-protection.json` で CODEOWNERS レビューと 7 件の required
-status check を宣言しています。本リポジトリでは単独メンテナ向けに、承認数・最終 push 後の承認・
-未解決レビューのスレッド解消を必須にせず、rebase merge も許可しています。一方で 7 件の status check
-と CODEOWNERS レビューは必須です。これはこのリポジトリ固有の運用状態であり、派生先への推奨では
-ありません。セットアップ時に README を書き換える際、この小節を置き換えるか削除してください。
+テンプレートはリリースと環境ブランチに CODEOWNERS レビューと `ci-gate` を宣言します。
+単独メンテナでの設定と、GitHub が適用しているルールの確認方法は
+[リポジトリ設定](.github/settings/README.ja.md)を参照してください。
 
 <!-- boilerplate-only:begin -->
 今後のリリース予定: フロントエンド / インフラ / 可観測性の各ボイラープレート —

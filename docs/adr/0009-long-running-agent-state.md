@@ -25,8 +25,14 @@ revise, delete, or revert a control, while a run log can only be re-read.
 
 The repository keeps only the loop's **configuration** — schemas, thresholds, exclusion lists —
 which is edited deliberately and reviewed like any other committed file. Locally produced
-observation is buffered in the skill-owned, ignored `tmp/` artifact and sent to its issue at session
-end, so ordinary development never dirties the working tree.
+observation is buffered in the clone's git common directory, separated by session, and sent to its
+issue after the window closes. Every worktree of a clone shares that directory, so a session that
+starts in one checkout and works in another leaves one record, and retiring a worktree loses none. It
+is outside every working tree, so ordinary development never dirties one.
+
+A client whose sandbox cannot write to that directory stages its marks in the checkout's ignored
+`tmp/`, and the next run outside the sandbox moves them. Until they are moved, retiring that worktree
+loses them.
 
 ## Consequences
 

@@ -48,18 +48,19 @@ The substrate enforces four resilience mechanisms:
 
 **Retry policy.** Idempotent methods (GET, PUT, DELETE) are always retry-safe. Non-idempotent
 methods (POST, PATCH) are retried only when the caller sets `AllowRetry` and provides a
-non-empty `IdempotencyKey`, which the substrate forwards as an `Idempotency-Key` header so
-the downstream can deduplicate. Retryable outcomes are: 5xx responses, 429, and transport
-failures (network errors). Non-retryable outcomes are: 4xx (except 429), 2xx, and context
-cancellation. Backoff is exponential with full jitter, bounded by `MaxBackoff`, and the
-substrate honours a `Retry-After` header when present.
+non-empty `IdempotencyKey`, which the substrate forwards as an `Idempotency-Key` header so the
+downstream can deduplicate. Retryable outcomes are: 5xx responses, 429, and transport failures
+(network errors) other than a destination refused by the egress guard
+([ADR-0025](0025-egress-ssrf-guard.md)). Non-retryable outcomes are: that refusal, 4xx (except
+429), 2xx, and context cancellation. Backoff is exponential with full jitter, bounded by
+`MaxBackoff`, and the substrate honours a `Retry-After` header when present.
 
 **Retry budget.** A per-downstream token-bucket caps the fraction of requests that may be
 retries (default: 10%, `RetryBudgetRatio`). When the budget is exhausted the substrate
 returns the last response without further retry, preventing retry amplification under load.
 
 **Circuit breaker.** A per-downstream state machine (closed / half-open / open) tracks the
-failure ratio over the last `MinRequests` (default: 20) samples. When the failure rate exceeds
+failure ratio over the last `MinRequests` (default: 20) samples. When the failure rate reaches
 `FailureThreshold` (default: 0.5) the breaker opens and subsequent requests fail fast with
 `ErrUnavailable` for `OpenDuration` (default: 5 s). After that it enters half-open and allows
 `HalfOpenProbes` (default: 3) probe requests to test recovery.
@@ -75,8 +76,23 @@ and aggregated by `Registry`; unregistered downstreams fall back to `DefaultProf
 
 Transport events and non-2xx responses are normalised to `apperror` sentinels
 (`ErrUnavailable`, `ErrCanceled`, `ErrInvalidArgument`, etc.) before being returned to
-callers, which branch on sentinels only. `net/http` types are not exposed in the substrate's
-public API.
+callers, which branch on sentinels rather than on status codes. `net/http` types are not
+exposed in the substrate's public API.
+
+**The retry verdict is the one exception, and the substrate exports it rather than leaving it to
+be re-derived.** A caller that must tell a permanent failure from a transient one — the outbox
+relay deciding whether a row is dead-lettered
+([ADR-0062](0062-outbox-dead-on-permanent-error.md)) is the case this repository has — cannot
+get that from the sentinels alone. An outcome the substrate knows to be deterministic keeps the
+sentinel its HTTP meaning demands, so a response exceeding `MaxResponseBytes` arrives as
+`ErrUnavailable` beside the 503s that *should* be retried, and an unfollowed redirect does the
+same. `RetryableOutcome` is therefore public: it is the single place that distinction lives. The
+outbox publisher departs from it for one outcome, a destination the egress guard refused, which
+it sends again later ([ADR-0062](0062-outbox-dead-on-permanent-error.md)). This does not re-open
+status interpretation to callers — the verdict is a boolean and the status stays inside — and
+the alternative is worse than the exception, because a caller rebuilding the status table would
+be maintaining a second copy of a rule that is incomplete without what the substrate knows about
+its own failures.
 
 ## Consequences
 
@@ -140,9 +156,11 @@ with this project's goal of running with minimal external dependencies
 ## Notes
 
 - Substrate implementation: `internal/infrastructure/httpclient/`.
-- Transport (instrumentation + SSRF guard): `internal/observability/http_client_transport.go`
+- Transport (instrumentation + SSRF guard): `internal/observability/httpclient/`
   — see [ADR-0025](0025-egress-ssrf-guard.md).
 - DI registration: `internal/di/module/httpclient.go`.
 - Example consumer that disables transport retry in favour of relay-level at-least-once:
   `internal/infrastructure/publisher/http_publisher.go`.
+- Exported retry verdict: `RetryableOutcome` in `internal/infrastructure/httpclient/retry.go`;
+  its only consumer is `internal/infrastructure/publisher/classify.go`.
 - source: `internal/infrastructure/httpclient/README.md`.

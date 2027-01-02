@@ -9,23 +9,25 @@ Implements the `worker.Consumer` and `worker.FailureHandler` ports (consuming si
 This is a **reference implementation** that demonstrates the seam works with a second
 implementation (besides the in-memory fake) — proving the abstraction is not fake-shaped.
 
-## Wiring and dependency isolation (E3)
+## Wiring and dependency isolation
+
+This is how the package keeps knowledge of a concrete broker confined (worker invariant [E3](../../../../docs/design/worker.md#5-worker-invariants)).
 
 Wiring this package links `aws-sdk-go-v2/service/sqs` into the binary. Because `serve` /
 `worker` / `outbox-relay` are subcommands of a **single** binary, linkage cannot be scoped to
 the role that consumes a queue — so isolation is defined over **coupling** instead: SQS is named
 only here and in the wiring that selects this package. Any wiring from the sample set therefore
 carries a `sample-api` marker.
-See [ADR-0053 (broker-sdk-isolation-measured-as-coupling)](../../../../docs/adr/0053-broker-sdk-isolation-measured-as-coupling.md).
+See [ADR-0056 (broker-sdk-isolation-measured-as-coupling)](../../../../docs/adr/0056-broker-sdk-isolation-measured-as-coupling.md).
 
 To use it in production, an integrator wires `NewConsumer` / `NewDeadLetter` into a
 `worker.Worker` registered in `WorkerModule`, and selects `NewPublisher` as the outbox
 publish target.
 
-Isolation is observable in the link graph: `github.com/aws/aws-sdk-go-v2/service/sqs` enters
-`go list -deps ./cmd/` only when wiring that selects this package is present. The SDK core and
-`service/s3` are linked regardless, via the object-storage adapter.
-While this repository is distributed as a boilerplate, that condition is checked by running the sample removal and comparing the result — recorded in [`docs/get-started/boilerplate-only-conventions.md`](../../../../docs/get-started/boilerplate-only-conventions.md). <!-- boilerplate-only:line -->
+`TestBrokerSDKIsConfined` in `internal/architest` checks this for imports: in production Go code
+under `cmd`, `internal` and `pkg`, only `internal/infrastructure/publisher` and `internal/di/module`
+may import this package. The link graph cannot show it, because
+`internal/infrastructure/realtime/aws` uses `service/sqs` as well.
 
 ## Publishing side
 
@@ -47,8 +49,10 @@ row that produced the body.
 SQS accepts at most ten message attributes, and the two reserved ones occupy two of them. A message that
 would exceed the limit is rejected before the send with `ErrTooManyAttributes` rather than trimmed:
 which headers survived a trim would follow Go's map iteration order, so a lost `traceparent` would
-be neither reproducible nor visible. The relay records the error on the outbox row and the message
-goes dead once it runs out of attempts, which is the correct end for a payload no queue will take.
+be neither reproducible nor visible. A message with no event type is rejected before the send too, with
+`ErrMissingEventType`. The stored row decides both outcomes, so a resend cannot change them: both errors
+carry `apperror.ErrPermanent`, and the relay records the reason and marks the row `dead` on the first
+failure ([ADR-0062](../../../../docs/adr/0062-outbox-dead-on-permanent-error.md)).
 The limit is SQS's own, so it stays here — `publisher.Message` carries no attribute count.
 
 `NewClient` builds the client; swapping endpoint and credentials is enough to target ElasticMQ,
@@ -79,7 +83,7 @@ them to a `worker.Worker` registered in `WorkerModule`.
 | `Nack` | `ChangeMessageVisibility(0)` (immediate redelivery, no delay) |
 | `NackWithBackoff(ctx, m, d)` | `ChangeMessageVisibility(d)` (redelivery after at least `d`; sub-second `d` is rounded up with a 1s floor via `visibilitySeconds`, so a positive `d` never collapses to immediate. `d<=0` is equivalent to `Nack`) |
 | `Extend` | `ChangeMessageVisibility(d)` (same `visibilitySeconds` rounding) |
-| `FailureHandler.Fail` | `SendMessage` to the DLQ with a `failure_reason="permanent"` attribute. The `cause` detail is intentionally **not** included (PII/internal-detail leak guard); it is logged engine-side instead. |
+| `FailureHandler.Fail` | `SendMessage` to the DLQ with a `failure_reason="permanent"` attribute and the forwarded attributes (see *Dead-letter / redrive*). The `cause` detail is intentionally **not** included (PII/internal-detail leak guard); it is logged engine-side instead. |
 | `QueueStatsProvider.QueueStats` | `GetQueueAttributes` for the source queue (and the DLQ when `DLQURL` is set). `ApproximateNumberOfMessages` → `Visible`, `ApproximateNumberOfMessagesNotVisible` → `InFlight`, `ApproximateNumberOfMessagesDelayed` → `Delayed`. Missing / unparseable attributes are treated as `0`. |
 
 ## Queue depth / DLQ (optional capability)
@@ -99,8 +103,20 @@ message id into metric labels.
 The app-level dead-letter path is `worker.FailureHandler` (the `NewDeadLetter` handler here, which
 `SendMessage`s to a DLQ). Alternatively, rely on the SQS **redrive policy**
 (`maxReceiveCount` → DLQ) configured in **IaC**; in that mode do not wire `NewDeadLetter` and let
-the app only monitor `ReceiveCount` (see worker invariant A7). Redrive policy is infrastructure
-configuration, not application code.
+the app only monitor `ReceiveCount` and warn at or above the threshold (worker invariant [A7](../../../../docs/design/worker.md#5-worker-invariants)). Redrive policy is infrastructure
+configuration, not application code. If the source queue has no redrive policy, it can redeliver permanent failures repeatedly.
+Configure one even when `NewDeadLetter` is wired: the body, the forwarded attributes and the added
+`failure_reason` count toward the message size limit together. When they exceed it, the DLQ refuses the
+message, which stays unacked and is redelivered until the redrive policy moves it.
+
+`NewDeadLetter` forwards `event_type`, `message_id`, and `traceparent` with their received values. An
+attribute that is missing or empty on the received message stays absent: the broker's own message ID
+never stands in for `message_id`. No other received attribute is forwarded.
+
+When you move a message back to the source queue, send these attributes with it. A consumer selects its
+messages by `event_type`, so a message sent back without it can be acknowledged without being processed.
+If a dead-lettered message has no `event_type`, establish the original event type before you add one;
+the DLQ can hold more than one kind of event.
 
 ## Config
 
@@ -111,3 +127,13 @@ queue `QueueStatsProvider` reads the backlog from. Leaving it empty means both a
 `FailureHandler` at all and let the broker's redrive policy handle poison messages. Wiring
 `NewDeadLetter` with an empty URL is the one combination to avoid — every send fails, and the engine
 does not ack a message whose dead-lettering failed, so it comes back on every redelivery.
+
+`Config.Validate` rejects values SQS cannot honour, and the wiring calls it before building the
+client so a bad value fails startup. `WaitTimeSeconds` must be 0–20 and `VisibilityTimeout` 0–43200;
+`0` is omitted from the request, which leaves the value to the queue's own setting. A positive extend
+interval must be shorter than a non-zero `VisibilityTimeout`, and the interval plus the extension it
+requests must stay under 12 hours, because SQS counts that limit from the receive.
+
+The check covers only what the first extension needs, ignoring dispatch and network delay. With
+`VisibilityTimeout` at `0` the queue's own timeout is unknown here, so compare it with the extend
+interval when deploying.

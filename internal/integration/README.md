@@ -1,15 +1,36 @@
 ## integration Directory
 
-English | [日本語](README.ja.md)
-
 This directory is a place to organize **integration tests**.
 
 It starts an Echo server and verifies through the **actual HTTP communication path**, which cannot be fully covered by unit tests.
 
-These tests target the **HTTP boundary**: no DB, no SQL, no Repository. The one deliberate exception is the
-authentication boundary — `jwt_auth_test.go` and `jwks_rotation_test.go` drive the real
+These tests target the **HTTP boundary**: no DB, no SQL, no Repository. The exceptions in this section
+are deliberate, and the rules below apply to every other test.
+
+The authentication boundary is one: `jwt_auth_test.go` and `jwks_rotation_test.go` drive the real
 `internal/infrastructure/auth/jwt` implementation, because a hand-rolled mock of JWKS resolution would
 drift in silence. See [`docs/design/auth.md`](../../docs/design/auth.md).
+
+The realtime stream tests run the real delivery and revocation usecases over substituted stores,
+because whether an open connection closes shows only when these run together. Such a test may start
+from a worker delivery, as long as it asserts on the HTTP connection.
+
+The sign-in continuation test in `v1_signins_test.go` runs the real sign-in usecase over a substituted
+provider and store, because whether a continuation works only once shows only across several requests.
+
+<!-- sample-api:begin -->
+The posting test `v1_inquiries_me_messages_db_test.go` runs the whole path down to a real database, in a
+schema that it creates and drops itself. Whether a commit, a rollback, a replay and a retry agree with
+the HTTP response shows only when everything runs together. A test belongs here only when it asserts
+that agreement; how a Repository or its SQL behaves stays in the infrastructure tests.
+
+One purchase test runs the real checkout usecase and exchange-rate gateway against a local HTTP server,
+while the purchase usecase stays mocked, because whether a failure that checkout absorbs still reaches
+the outbound HTTP metrics shows only when these run together.
+
+One inquiry test runs the real inquiry usecase over a substituted repository, because whether a row
+updated between two page requests is still returned shows only across several requests.
+<!-- sample-api:end -->
 
 ## Test Strategy
 
@@ -66,7 +87,7 @@ This policy provides the following benefits.
 
 ## Why Usecase is mocked
 
-In integration tests, **Usecase is mocked**.
+In integration tests, **Usecase is mocked**. The exceptions are in the notes at the top of this file.
 
 The reason is **to preserve layer boundaries**.
 
@@ -346,12 +367,11 @@ Integration tests follow the following principles.
 
 ### 1 Do not use DB / SQL / Repository
 
-Integration tests use none of them. The authentication boundary is the documented exception — see the
-note at the top of this file.
+Integration tests use none of them. The documented exceptions are in the notes at the top of this file.
 
 ### 2 Mock Usecase
 
-In integration tests, **Usecase is mocked**.
+In integration tests, **Usecase is mocked**. The exceptions are in the notes at the top of this file.
 
 Reason: because `integration = HTTP boundary test`.
 

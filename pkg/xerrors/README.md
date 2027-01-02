@@ -1,7 +1,5 @@
 # xerrors
 
-English | [日本語](README.ja.md)
-
 Wraps `github.com/cockroachdb/errors` to provide error operations with stack traces.
 
 ## Wraps
@@ -28,6 +26,10 @@ Wraps `github.com/cockroachdb/errors` to provide error operations with stack tra
   - Exception: if the underlying error may carry sensitive data (e.g. a URL with query / userinfo),
     do not `Join` it — redact the message first and `Wrap(sentinel, <redacted string>)` so the raw
     error never propagates.
+  - When a caller still has to classify the underlying error (e.g. a tx retry predicate that checks the SQLSTATE of a `*pgconn.PgError`), the exception above does not fit.
+    Use `Join(sentinel, <sanitized error>)` instead, where the sanitized error rebuilds its text from safe items and delegates `Is` and `As` to the underlying error.
+    It must not expose the underlying error through `Unwrap`, `Cause` or a formatter, because detailed output such as `%+v` can follow them and print it.
+    Code can still reach the underlying error through `As`; only the displayed text is protected.
   - Caveat (load-bearing flatten): `Wrap(sentinel, err.Error())` deliberately drops the underlying
     type from the chain, so a downstream `Is` / `As` can no longer reach it. Before converting an
     existing normalizer from `Wrap` to `Join`, check every predicate that inspects the result — if one

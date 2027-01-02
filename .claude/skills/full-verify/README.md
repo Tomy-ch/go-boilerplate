@@ -7,8 +7,6 @@ For any repository, **the skill itself detects and adapts to** the language, str
 of design documents. It is not specific to this repository — the goal is that it can be copied to a
 different repository and launched without edits.
 
-See [README.ja.md](README.ja.md) for the Japanese version.
-
 - **Changes no code.** No deletion, permission changes, or external transmission either. Only reading
   and Markdown generation under `tmp/skills/reviews/`.
 - The output Markdown is written via shell redirection. The verifying `claude -p` is granted no write
@@ -113,7 +111,7 @@ tmux attach -t full-verify   # check progress
 - `file`: **one leaf file = one unit**. Reads one file at a time and emits `mod_<id>.md`. Suited to
   large repositories where tokens are the bottleneck (even if stopped midway, `_progress.md` shows
   the remaining amount, and re-submission continues only the incomplete part). Generated artifacts
-  (`*.gen.*` / `*.sql.go` / `*_mock.go`) are always excluded. Use `--include-tests` to target tests
+  (`*.gen.*` / `*_mock.go`) are always excluded. Use `--include-tests` to target tests
   too. A unit with zero findings gets a single line `問題なし` in `mod_<id>.md`, which is itself a
   completion marker.
 

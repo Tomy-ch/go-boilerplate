@@ -1,43 +1,72 @@
 # server hook
 
-[English](README.md) | 日本語
-
 `internal/di/server/hook` は、アプリケーションサーバーのライフサイクルに結び付く **各種フックを登録する**パッケージです。
 
 ## フック一覧
 
 |関数|Start|Stop|説明|
 |---|---|---|---|
-|`RegisterHTTPServerHooks`|Echo サーバー起動|Graceful Shutdown|HTTP サーバーのライフサイクル管理|
+|`RegisterHTTPServerHooks`|startup probe → provisioner → runner → Echo サーバーの listen|drainer → runner 停止 → provisioner の teardown → Graceful Shutdown|serve インスタンスのライフサイクル。HTTP と登録された全 participant を 1 つの固定順で扱う|
 |`RegisterDBCloseHooks`|—|DB 接続クローズ|シャットダウン時に DB コネクションを安全に閉じる|
-|`RegisterObservabilityShutdownHooks`|—|TracerProvider / MeterProvider のシャットダウン|シャットダウン時に OpenTelemetry プロバイダを flush して解放する|
+|`RegisterObservabilityShutdownHooks`|—|TracerProvider / MeterProvider / LoggerProvider のシャットダウン|シャットダウン時に OpenTelemetry プロバイダを flush して解放する|
 
 ## フロー
 
 ```mermaid
 flowchart TB
     subgraph "Start フック"
-        HTTP["Echo サーバー起動（goroutine）"]
+        Probe["startup probe"] --> Provision["provisioner"] --> RunStart["runner 起動"] --> HTTP["Echo サーバー起動（goroutine）"]
     end
 
     subgraph "Stop フック"
-        Shutdown["srv.Shutdown()"]
+        Drain["drainer"] --> RunStop["runner 停止"] --> Teardown["provisioner の teardown"] --> Shutdown["srv.Shutdown()"]
         DBClose["db.Close()"]
         O11yShutdown["tp.Shutdown() / mp.Shutdown()"]
     end
 
-    HTTP --> Shutdown
+    HTTP --> Drain
     DBClose
     O11yShutdown
 ```
 
 ## RegisterHTTPServerHooks
 
-HTTP サーバーの起動・停止を `lifecycle.Registrar` に登録します。
+serve インスタンスの起動・停止を `lifecycle.Registrar` に登録します。start 関数 1 つと stop 関数 1 つなので、
+participant がいくつ結線されようと、fx がそれらをどの順で集めようと、以下の順序が保たれます（fx は `OnStop`
+フックを登録の逆順で走らせますが、それは shutdown 前の drain という要件が乗れる契約ではありません）。
 
-- **Start**: リスナを開き（bind 失敗は起動を中断）、goroutine で待ち受けを開始し、起動ログにポート / allowed_origins / CIDR / モードを出力
-- **Stop**: `srv.Shutdown(ctx)` で Graceful Shutdown
+- **Start**: すべての `StartupProbe`（失敗は起動を中断 — ランタイムが欠かせない依存は fail fast する。
+  `docs/design/realtime-delivery.ja.md` §2.6）→ すべての `Provisioner.Provision` → すべての `Runner` の起動 →
+  `StopGrace.StopRequested` を確かめる → リスナを開き（bind 失敗は起動を中断）、goroutine で待ち受けを開始し、起動ログにポート / allowed_origins /
+  CIDR / モードを出力。途中で失敗した場合は、まず `StopGrace.Fail` に知らせ、それから、そこまでに
+  起動した runner の停止と provisioner の teardown を逆順で行う。起動の失敗と巻き戻しの失敗は、すべてまとめて返す。
+- **起動中に停止を求められたとき**: `StopRequested` が理由を返したら、リスナを開かず、participant を同じ順で
+  巻き戻す。巻き戻しに失敗が無ければ、その理由をそのまま返すので、呼び出し側は起動の失敗と区別できる。ただし fx の
+  ログには起動の失敗として出る。確かめるのは 1 回だけで、その後に求められた停止は、稼働中のサーバーの停止として扱う。
+  HTTP サーバーが接続を受け付けていないので、drainer は走らない。
+- **巻き戻しの期限**: 巻き戻しは起動用の context を使い、独自の期限を付けない。停止の猶予が尽きると、
+  `StopGrace` を実装する側（`internal/cli/stopgrace`）がその context を終わらせるので、続く fx の巻き戻しにも
+  同じ上限が掛かる。知らせるのはこの起動フックだけなので、失敗し得る `OnStart` フックを serve のグラフに足すときは、
+  そのフックも知らせる必要がある。context が終わった後と猶予が尽きた後は、次の participant を起動しない。
+- **Stop**: すべての `Drainer.Drain`（長命なレスポンスを閉じ、新規を拒否する）→ runner の停止（逆順）→
+  `Provisioner.Teardown`（逆順）→ `srv.Shutdown(ctx)` で Graceful Shutdown。participant の失敗はログに出して
+  シーケンスを続行し（途中で止めるとリソースが残る）、失敗は返り値のエラーに束ねる。
+- **停止の途中に届いたリクエスト**: リスナは `srv.Shutdown` まで開いているので、participant が止まるまでの間も、
+  通常のリクエストは受け付ける。新規を拒否するのは drainer だけで、対象は長命な接続に限る。`Shutdown` は、処理中の
+  リクエストを停止用の context の残りの間だけ待つので、それより長いものはプロセスの終了で途中で切れる。
 - `extension.AppliedServerExtends` を受け取ることで、サーバー拡張が適用された後に登録されることを保証
+
+### participant（`participant.go`）
+
+participant は通常の fx value group の値（`,soft` ではない — これらの型は他に誰も消費しないので、soft group では空のままになる）なので、1 つも存在しない graph は HTTP のみのサーバーとまったく同じ挙動に
+なります。Realtime の DI モジュールは、結線されたときにこれらを提供します。
+
+|group|型|走るタイミング|
+|---|---|---|
+|`serve.startup`|`StartupProbe{Name, Probe}`|何かが作られる前|
+|`serve.provisioners`|`Provisioner{Name, Provision, Teardown}`|probe の後。停止時と起動失敗時には逆順で teardown|
+|`serve.runners`|`Runner{Name, Runner lifecycle.SupervisedRunner}`|provisioning と listen の間。`SupervisedRunner.Bind` で一度だけ束ね、順序はオーケストレータが持つ|
+|`serve.drainers`|`Drainer{Name, Drain}`|停止時の最初。runner の cancel より前、`Shutdown` より前|
 
 ## RegisterDBCloseHooks
 
@@ -47,11 +76,11 @@ HTTP サーバーの起動・停止を `lifecycle.Registrar` に登録します�
 
 ## RegisterObservabilityShutdownHooks
 
-OpenTelemetry の `TracerProvider` / `MeterProvider` のシャットダウンフックを登録します。
+OpenTelemetry の `TracerProvider` / `MeterProvider` / `LoggerProvider` のシャットダウンフックを登録します。
 
-- **Stop**: `observability.ProviderShutdowner.Shutdown()` を呼び出し、バッファされた span / metric を flush して `TracerProvider` / `MeterProvider` を解放
-- 構築（`observability.NewTracerProvider` / `NewMeterProvider`）はライフサイクル非依存で行われ、シャットダウン登録はこの hook が担う。これにより `observability` パッケージは `di/lifecycle` への依存を持たない
-- 両プロバイダの `Shutdown` を束ねた otel 非依存ハンドル `observability.ProviderShutdowner` を受け取ることで、otel SDK 型を di 層へ漏らさない
+- **Stop**: `provider.ProviderShutdowner.Shutdown()` を呼び出し、バッファされた span / metric / log を flush して各プロバイダを解放
+- 構築（`provider.NewTracerProvider` / `NewMeterProvider` / `NewLoggerProvider`）はライフサイクル非依存で行われ、シャットダウン登録はこの hook が担う。これにより `observability/provider` パッケージは `di/lifecycle` への依存を持たない
+- 3 つのプロバイダの `Shutdown` を束ねた otel 非依存ハンドル `provider.ProviderShutdowner` を受け取ることで、otel SDK 型を di 層へ漏らさない
 
 ## DI 登録例
 
@@ -67,11 +96,13 @@ fx.Invoke(
 
 フックは fx を起動せず、**登録されたクロージャを捕捉して呼び出す**形でテストする。`lifecycle.Registrar` のモックが `RegisterStart` / `RegisterStop` の引数を記録し（`gomock.AssignableToTypeOf`）、テストはその関数を直接駆動する。これにより「登録」と「挙動」が別々の契約として保たれ、配線からフックが黙って落ちた場合は、本体が動いていても登録側のテストで落ちる。
 
-ロガーは生成された `logging.Logger` のモックを使い、`Named(...)` / `CallerSkip(...)` の連鎖を期待値として置く。ログの同定情報（名前・メッセージ）は付随的な出力ではなく検証対象の契約とする。
+ロガーは生成された `logging.Logger` のモックを使い、`Named(...)` の呼び出しを期待値として置く。ログの同定情報（名前・メッセージ）は付随的な出力ではなく検証対象の契約とする。caller は観測用の Logger で別に検証し、どのログも、出した関数を指すことを確かめる。
 
-`RegisterHTTPServerHooks` には 3 つの経路があり、失敗の向きが異なるためそれぞれ独立したケースが要る。
+`serveLifecycle`（`RegisterHTTPServerHooks` の背後にいるオーケストレータ）は、記録用の participant と HTTP の start / stop の fake 関数でテストする。両側の正常経路の順序、participant がゼロの場合（HTTP のみ）、そして失敗の向きごと —— probe の失敗では何も作られない、provisioner の失敗では作られた分が teardown される、runner の起動失敗では起動済みの runner が止まり teardown される、listen の失敗では runner が止まり teardown される、停止時は participant の失敗をログに出して束ね `Shutdown` を飛ばさない。最も重要な検証は、`Shutdown` が呼ばれる前に `Drain` が完了していることである。
 
-1. **bind 失敗による起動中断** — start 関数が `listen` のエラーを返すこと。自前のリスナで先にポートを占有して再現する。fx へ伝播するサーバーエラーはこれだけであり、中途半端に起動したプロセスが healthy として扱われるのを止めているのがこの経路。
+HTTP 側（`newStartServerFunc` / `newStopServerFunc`）には 3 つの経路があり、失敗の向きが異なるためそれぞれ独立したケースが要る。
+
+1. **bind 失敗による起動中断** — start 関数が `listen` のエラーを返すこと。自前のリスナで先にポートを占有して再現する。起動の context が終わっている場合も起動を中断する。何も受け付けないうちにリスナを閉じる。起動中に fx へ伝播する、HTTP サーバー自身のエラーはこの 2 つだけであり、中途半端に起動したプロセスが healthy として扱われるのを止めているのがこの経路。
 2. **graceful shutdown** — 処理中の接続が無ければ stop 関数が nil を返すこと、`Shutdown` が context の期限内に drain しきれない場合はエラーを返し **かつ** エラーログを出すこと。後者はハンドラを処理中に保持したまま期限の迫った context を渡して再現する。
 3. **`Serve` の異常終了はログのみ** — `serveHTTP` は goroutine で走るため、その失敗は start のエラーとしては表出しない。正常停止（`http.ErrServerClosed`）ではログを出さず、それ以外の終了ではエラーログを出すことを検証する。後者は閉じたリスナを渡して再現する。
 

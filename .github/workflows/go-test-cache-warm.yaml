@@ -1,0 +1,140 @@
+name: Go Test Cache Warm
+
+# Compile what go-test compiles and save it for the pull requests that target this branch.
+# Which runs save, and why only these: .github/workflows/README.md, Cache safety.
+on:
+  push:
+    branches:
+      - release/*
+      - epic/*
+
+permissions:
+  contents: read
+
+concurrency:
+  group: Go Test Cache Warm-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  go-test-cache-warm:
+    # Deleting a branch is a push too, and that run would check out the default branch.
+    if: ${{ !github.event.deleted }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ENV: ci
+      DB: test
+    steps:
+      - name: Harden the runner
+        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
+        with:
+          egress-policy: block
+          dns-policy: allowed-domains-only
+          collect-process-info: false
+          enable-sudo: false
+          allowed-ips: |
+            127.0.0.100
+          allowed-domains: |
+            api.github.com
+            github.com
+            codeload.github.com
+            objects.githubusercontent.com
+            raw.githubusercontent.com
+            release-assets.githubusercontent.com
+            *.actions.githubusercontent.com
+            *.blob.core.windows.net
+            mise.jdx.dev
+            mise-versions.jdx.dev
+            mise.run
+            mise.en.dev
+            aquaproj.github.io
+            proxy.golang.org
+            sum.golang.org
+            index.golang.org
+            storage.googleapis.com
+            dl.google.com
+            go.dev
+            golang.org
+            nodejs.org
+            registry.npmjs.org
+            get.pnpm.io
+            astral.sh
+            pypi.org
+            files.pythonhosted.org
+            tuf-repo-cdn.sigstore.dev
+            rekor.sigstore.dev
+            fulcio.sigstore.dev
+            api.npmjs.org
+            api.osv.dev
+            npm.jsr.io
+            endevco.github.io
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_COMMITTER_EMAIL: ci@example.invalid
+        with:
+          persist-credentials: false
+
+      # The date limits saving to once a day. The branch is part of the key because a lookup also
+      # finds entries of the default branch, which would stop every other branch from saving.
+      - name: Resolve the cache key
+        id: key
+        env:
+          PREFIX: go-test-${{ runner.os }}-${{ runner.arch }}-${{ github.ref_name }}-${{ hashFiles('go.mod', 'go.sum') }}-
+        run: |
+          echo "prefix=${PREFIX}" >> "$GITHUB_OUTPUT"
+          echo "key=${PREFIX}$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
+
+      - name: Look for today's entry
+        id: today
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ steps.key.outputs.key }}
+          lookup-only: true
+
+      - name: Setup Go
+        if: steps.today.outputs.cache-hit != 'true'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      # Only an entry with the same dependencies: an older one would carry its modules along forever.
+      - name: Restore the previous entry
+        id: previous
+        if: steps.today.outputs.cache-hit != 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ steps.key.outputs.key }}
+          restore-keys: ${{ steps.key.outputs.prefix }}
+
+      - name: Discard an incomplete restore
+        if: steps.today.outputs.cache-hit != 'true' && steps.previous.outputs.cache-matched-key == ''
+        run: go clean -cache -modcache
+
+      # go-test embeds the same file, so without this step the packages above it would not match.
+      - name: Materialize ci env for embedding
+        if: steps.today.outputs.cache-hit != 'true'
+        run: make materialize-env
+
+      - name: Compile the tests without running them
+        if: steps.today.outputs.cache-hit != 'true'
+        run: make go-test-warm-ci
+
+      - name: Save the entry
+        if: steps.today.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ steps.key.outputs.key }}

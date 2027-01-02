@@ -11,8 +11,8 @@ import (
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/controller/ctxhelper"
 	"go-boilerplate/internal/controller/error/response"
-	"go-boilerplate/internal/controller/error/response/gen"
 	"go-boilerplate/internal/controller/handler/testkit/testspan"
+	"go-boilerplate/internal/controller/httpstack/redaction"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/pkg/xerrors"
 
@@ -61,7 +61,7 @@ func TestNew(t *testing.T) {
 			obsCfg := config.NewObservabilityConfig(config.MockConfigForTest(t))
 			lf := logging.NewTestLogFieldBuilder(t)
 
-			New(e, Policies{Detail: stubDetailPolicy{allow: true}, Allow: stubAllowPolicy{}}, z, lf, obsCfg)
+			New(e, NewPolicies(stubDetailPolicy{allow: true}, stubAllowPolicy{}, redaction.Redactor{}), z, lf, obsCfg)
 			require.NotNil(t, e.HTTPErrorHandler)
 
 			// echo 既定ハンドラは apperror を解釈しないため、ErrNotFound を 404 へ写像することで
@@ -76,7 +76,7 @@ func TestNew(t *testing.T) {
 	})
 }
 
-func TestNewHTTPErrorHandler(t *testing.T) {
+func Test_newHTTPErrorHandler(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
@@ -87,7 +87,7 @@ func TestNewHTTPErrorHandler(t *testing.T) {
 			z := logging.NewTestLogger(t)
 			obsCfg := config.NewObservabilityConfig(config.MockConfigForTest(t))
 			lf := logging.NewTestLogFieldBuilder(t)
-			handler := NewHTTPErrorHandler(Policies{Detail: stubDetailPolicy{allow: true}, Allow: stubAllowPolicy{}}, z, lf, obsCfg)
+			handler := newHTTPErrorHandler(NewPolicies(stubDetailPolicy{allow: true}, stubAllowPolicy{}, redaction.Redactor{}), z, lf, obsCfg)
 
 			e := echo.New()
 			ctx := context.Background()
@@ -116,138 +116,6 @@ func TestNewHTTPErrorHandler(t *testing.T) {
 	})
 }
 
-func Test_responseCommitted(t *testing.T) {
-	t.Parallel()
-
-	newCtx := func() *echo.Context {
-		e := echo.New()
-		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/committed", nil)
-		return e.NewContext(req, httptest.NewRecorder())
-	}
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("未送出のレスポンスはfalseを返す", func(t *testing.T) {
-			t.Parallel()
-
-			assert.False(t, responseCommitted(newCtx()))
-		})
-
-		t.Run("送出済みのレスポンスはtrueを返す", func(t *testing.T) {
-			t.Parallel()
-
-			c := newCtx()
-			c.Response().WriteHeader(http.StatusOK)
-
-			assert.True(t, responseCommitted(c))
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("Echoのレスポンスへ辿れない場合は未送出として扱う", func(t *testing.T) {
-			t.Parallel()
-
-			c := newCtx()
-			c.SetResponse(httptest.NewRecorder())
-
-			assert.False(t, responseCommitted(c))
-		})
-	})
-}
-
-func Test_writeErrorResponse(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("HTTPErrorResponseがステータスとJSONボディとして書き出される", func(t *testing.T) {
-			t.Parallel()
-
-			e := echo.New()
-			ctx := context.Background()
-			req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/err", nil)
-			rec := httptest.NewRecorder()
-			c := e.NewContext(req, rec)
-
-			he := &response.HTTPErrorResponse{
-				ErrorResponseWithDetails: gen.ErrorResponseWithDetails{
-					Code:      "E_TEST",
-					Message:   "test message",
-					RequestId: "req-xyz",
-				},
-				HTTPStatus: http.StatusTeapot,
-			}
-
-			err := writeErrorResponse(c, he, true)
-			require.NoError(t, err)
-
-			assert.Equal(t, he.HTTPStatus, rec.Code)
-
-			var got map[string]any
-			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
-
-			assert.Equal(t, he.Code, got["code"])
-			assert.Equal(t, he.Message, got["message"])
-			assert.Equal(t, he.RequestId, got["requestId"])
-		})
-
-		t.Run("exposeDetailsがtrueの場合、detailsがwireに含まれる", func(t *testing.T) {
-			t.Parallel()
-
-			e := echo.New()
-			req := httptest.NewRequestWithContext(context.Background(), http.MethodPut, "/err", nil)
-			rec := httptest.NewRecorder()
-			c := e.NewContext(req, rec)
-
-			he := &response.HTTPErrorResponse{
-				ErrorResponseWithDetails: gen.ErrorResponseWithDetails{
-					Code: "E_TEST", Message: "m", RequestId: "r", Details: new([]string{"firstName"}),
-				},
-				HTTPStatus: http.StatusUnprocessableEntity,
-			}
-
-			require.NoError(t, writeErrorResponse(c, he, true))
-
-			var got map[string]any
-			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
-			assert.Equal(t, []any{"firstName"}, got["details"])
-			// resp 本体の details は温存され、ログ経路で使える
-			require.NotNil(t, he.Details)
-			assert.Equal(t, []string{"firstName"}, *he.Details)
-		})
-
-		t.Run("exposeDetailsがfalseの場合、wireからdetailsが落ちるがresp本体には残る", func(t *testing.T) {
-			t.Parallel()
-
-			e := echo.New()
-			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/err", nil)
-			rec := httptest.NewRecorder()
-			c := e.NewContext(req, rec)
-
-			he := &response.HTTPErrorResponse{
-				ErrorResponseWithDetails: gen.ErrorResponseWithDetails{
-					Code: "E_TEST", Message: "m", RequestId: "r", Details: new([]string{"firstName"}),
-				},
-				HTTPStatus: http.StatusUnprocessableEntity,
-			}
-
-			require.NoError(t, writeErrorResponse(c, he, false))
-
-			var got map[string]any
-			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
-			_, hasDetails := got["details"]
-			assert.False(t, hasDetails)
-			// wire だけ落とし、resp 本体(ログ用)は温存する
-			require.NotNil(t, he.Details)
-			assert.Equal(t, []string{"firstName"}, *he.Details)
-		})
-	})
-}
-
 func Test_handleHTTPError(t *testing.T) {
 	t.Parallel()
 
@@ -271,10 +139,37 @@ func Test_handleHTTPError(t *testing.T) {
 			c, end := testspan.StartTestSpanForEcho(t, c)
 			defer end()
 
-			handleHTTPError(c, Policies{Detail: stubDetailPolicy{allow: true}, Allow: stubAllowPolicy{}}, logger, lf, obsCfg, xerrors.New("boom"))
+			handleHTTPError(
+				c, NewPolicies(stubDetailPolicy{allow: true}, stubAllowPolicy{}, redaction.Redactor{}), logger, lf, obsCfg, xerrors.New("boom"),
+			)
 
 			assert.Equal(t, http.StatusInternalServerError, rec.Code)
 			assert.Equal(t, 1, observed.FilterMessage("errorhandler.server_error").Len())
+		})
+
+		t.Run("Policiesのredactがエラーログに届きqueryの資格情報が秘匿される", func(t *testing.T) {
+			t.Parallel()
+
+			logger, observed := logging.NewObservedTestLogger(t)
+
+			e := echo.New()
+			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/streams/s?ticket=raw-secret", nil)
+			rec := httptest.NewRecorder()
+			c := e.NewContext(req, rec)
+			c, end := testspan.StartTestSpanForEcho(t, c)
+			defer end()
+
+			handleHTTPError(
+				c, NewPolicies(stubDetailPolicy{allow: true}, stubAllowPolicy{}, redaction.New([]string{"ticket"})),
+				logger, lf, obsCfg, xerrors.New("boom"),
+			)
+
+			entries := observed.FilterMessage("errorhandler.server_error").All()
+			require.Len(t, entries, 1)
+			raw, err := json.Marshal(entries[0].ContextMap())
+			require.NoError(t, err)
+			assert.NotContains(t, string(raw), "raw-secret")
+			assert.Equal(t, "/v1/streams/s?ticket="+redaction.RedactedValue, entries[0].ContextMap()[logging.URIKey])
 		})
 
 		t.Run("405はAllowPolicyが解決した許可メソッドをAllowヘッダーとして返す", func(t *testing.T) {
@@ -291,7 +186,7 @@ func Test_handleHTTPError(t *testing.T) {
 
 			handleHTTPError(
 				c,
-				Policies{Detail: stubDetailPolicy{allow: true}, Allow: stubAllowPolicy{allow: "OPTIONS, GET"}},
+				NewPolicies(stubDetailPolicy{allow: true}, stubAllowPolicy{allow: "OPTIONS, GET"}, redaction.Redactor{}),
 				logger,
 				lf,
 				obsCfg,
@@ -317,7 +212,7 @@ func Test_handleHTTPError(t *testing.T) {
 
 			handleHTTPError(
 				c,
-				Policies{Detail: stubDetailPolicy{allow: true}, Allow: stubAllowPolicy{allow: "OPTIONS, GET"}},
+				NewPolicies(stubDetailPolicy{allow: true}, stubAllowPolicy{allow: "OPTIONS, GET"}, redaction.Redactor{}),
 				logger,
 				lf,
 				obsCfg,
@@ -344,7 +239,7 @@ func Test_handleHTTPError(t *testing.T) {
 
 			handleHTTPError(
 				c,
-				Policies{Detail: stubDetailPolicy{allow: true}, Allow: stubAllowPolicy{allow: "OPTIONS, GET"}},
+				NewPolicies(stubDetailPolicy{allow: true}, stubAllowPolicy{allow: "OPTIONS, GET"}, redaction.Redactor{}),
 				logger,
 				lf,
 				obsCfg,
@@ -368,7 +263,7 @@ func Test_handleHTTPError(t *testing.T) {
 
 			handleHTTPError(
 				c,
-				Policies{Detail: stubDetailPolicy{allow: true}, Allow: stubAllowPolicy{allow: "OPTIONS, GET"}},
+				NewPolicies(stubDetailPolicy{allow: true}, stubAllowPolicy{allow: "OPTIONS, GET"}, redaction.Redactor{}),
 				logger,
 				lf,
 				obsCfg,
@@ -392,7 +287,7 @@ func Test_handleHTTPError(t *testing.T) {
 			defer end()
 
 			metaErr := apperror.WithDetails(xerrors.Wrap(apperror.ErrValidation, "invalid"), "firstName")
-			handleHTTPError(c, Policies{Detail: stubDetailPolicy{allow: false}, Allow: stubAllowPolicy{}}, logger, lf, obsCfg, metaErr)
+			handleHTTPError(c, NewPolicies(stubDetailPolicy{allow: false}, stubAllowPolicy{}, redaction.Redactor{}), logger, lf, obsCfg, metaErr)
 
 			assert.Equal(t, http.StatusUnprocessableEntity, rec.Code)
 			var got map[string]any
@@ -418,7 +313,7 @@ func Test_handleHTTPError(t *testing.T) {
 			defer end()
 
 			metaErr := apperror.WithDetails(xerrors.Wrap(apperror.ErrValidation, "invalid"), "firstName")
-			handleHTTPError(c, Policies{Detail: stubDetailPolicy{allow: true}, Allow: stubAllowPolicy{}}, logger, lf, obsCfg, metaErr)
+			handleHTTPError(c, NewPolicies(stubDetailPolicy{allow: true}, stubAllowPolicy{}, redaction.Redactor{}), logger, lf, obsCfg, metaErr)
 
 			assert.Equal(t, http.StatusUnprocessableEntity, rec.Code)
 			var got map[string]any
@@ -426,10 +321,10 @@ func Test_handleHTTPError(t *testing.T) {
 			assert.Equal(t, []any{"firstName"}, got["details"])
 		})
 
-		t.Run("二重呼び出しでもレスポンスボディは1つだけ書かれる", func(t *testing.T) {
+		t.Run("二重呼び出しでもレスポンスボディもエラーログも1つだけ書かれる", func(t *testing.T) {
 			t.Parallel()
 
-			logger := logging.NewTestLogger(t)
+			logger, observed := logging.NewObservedTestLogger(t)
 
 			e := echo.New()
 			ctx := context.Background()
@@ -439,9 +334,12 @@ func Test_handleHTTPError(t *testing.T) {
 			c, end := testspan.StartTestSpanForEcho(t, c)
 			defer end()
 
-			// 2 回目は ctxhelper.GetErrorHandledFromEcho ガードで抑止されるため、ボディは二重に書かれない。
-			handleHTTPError(c, Policies{Detail: stubDetailPolicy{allow: true}, Allow: stubAllowPolicy{}}, logger, lf, obsCfg, xerrors.New("boom"))
-			handleHTTPError(c, Policies{Detail: stubDetailPolicy{allow: true}, Allow: stubAllowPolicy{}}, logger, lf, obsCfg, xerrors.New("boom"))
+			handleHTTPError(
+				c, NewPolicies(stubDetailPolicy{allow: true}, stubAllowPolicy{}, redaction.Redactor{}), logger, lf, obsCfg, xerrors.New("boom"),
+			)
+			handleHTTPError(
+				c, NewPolicies(stubDetailPolicy{allow: true}, stubAllowPolicy{}, redaction.Redactor{}), logger, lf, obsCfg, xerrors.New("boom"),
+			)
 
 			assert.Equal(t, http.StatusInternalServerError, rec.Code)
 
@@ -449,6 +347,7 @@ func Test_handleHTTPError(t *testing.T) {
 			var first map[string]any
 			require.NoError(t, dec.Decode(&first))
 			assert.False(t, dec.More())
+			assert.Equal(t, 1, observed.FilterMessage("errorhandler.server_error").Len())
 		})
 
 		t.Run("リカバリ済みパニックの場合、500レスポンスは書かれるがログ出力は抑止される", func(t *testing.T) {
@@ -464,7 +363,9 @@ func Test_handleHTTPError(t *testing.T) {
 			defer end()
 			ctxhelper.SetRecoveredToEcho(c, true)
 
-			handleHTTPError(c, Policies{Detail: stubDetailPolicy{allow: true}, Allow: stubAllowPolicy{}}, logger, lf, obsCfg, xerrors.New("boom"))
+			handleHTTPError(
+				c, NewPolicies(stubDetailPolicy{allow: true}, stubAllowPolicy{}, redaction.Redactor{}), logger, lf, obsCfg, xerrors.New("boom"),
+			)
 
 			assert.Equal(t, http.StatusInternalServerError, rec.Code)
 			var got map[string]any
@@ -477,7 +378,7 @@ func Test_handleHTTPError(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("書き込み失敗時もエラーログ出力と500セットが行われる", func(t *testing.T) {
+		t.Run("書き込み失敗時もqueryを秘匿したエラーログ出力と500セットが行われる", func(t *testing.T) {
 			t.Parallel()
 
 			logger, observed := logging.NewObservedTestLogger(t)
@@ -486,15 +387,27 @@ func Test_handleHTTPError(t *testing.T) {
 
 			e := echo.New()
 			ctx := context.Background()
-			req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/h2", nil)
+			req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/h2?ticket=raw-secret", nil)
 			c := e.NewContext(req, bw)
 			c, end := testspan.StartTestSpanForEcho(t, c)
 			defer end()
 
-			handleHTTPError(c, Policies{Detail: stubDetailPolicy{allow: true}, Allow: stubAllowPolicy{}}, logger, lf, obsCfg, xerrors.New("boom2"))
+			handleHTTPError(
+				c,
+				NewPolicies(stubDetailPolicy{allow: true}, stubAllowPolicy{}, redaction.New([]string{"ticket"})),
+				logger,
+				lf,
+				obsCfg,
+				xerrors.New("boom2"),
+			)
 
 			assert.Equal(t, []int{http.StatusInternalServerError}, bw.wroteHeaders)
-			assert.Equal(t, 1, observed.FilterMessage("failed to write error response").Len())
+			entries := observed.FilterMessage("failed to write error response").All()
+			require.Len(t, entries, 1)
+			raw, err := json.Marshal(entries[0].ContextMap())
+			require.NoError(t, err)
+			assert.NotContains(t, string(raw), "raw-secret")
+			assert.Equal(t, "/h2?ticket="+redaction.RedactedValue, entries[0].ContextMap()[logging.URIKey])
 		})
 
 		t.Run("書き込み失敗時にレスポンスへ辿れず未commit扱いの場合、JSON送出の422に続けてフォールバックの500が書かれる", func(t *testing.T) {
@@ -513,7 +426,7 @@ func Test_handleHTTPError(t *testing.T) {
 
 			handleHTTPError(
 				c,
-				Policies{Detail: stubDetailPolicy{allow: true}, Allow: stubAllowPolicy{}},
+				NewPolicies(stubDetailPolicy{allow: true}, stubAllowPolicy{}, redaction.Redactor{}),
 				logger,
 				lf,
 				obsCfg,
@@ -527,434 +440,23 @@ func Test_handleHTTPError(t *testing.T) {
 	})
 }
 
-func Test_normalizeHTTPError(t *testing.T) {
+func TestNewPolicies(t *testing.T) {
 	t.Parallel()
-
-	expectedDetails := "expected details"
-	expectedRequestID := "expected request ID"
-	expectedInternal := xerrors.Wrap(apperror.ErrValidation, "expected internal error")
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("AppErrorを直接渡した場合は対応するレスポンスを返す", func(t *testing.T) {
+		t.Run("detailとallowとredactの3つを保持したPoliciesを返す", func(t *testing.T) {
 			t.Parallel()
+			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/streams/s", nil)
 
-			expected := response.NewHTTPErrorFromAppError(expectedInternal)
-			expected.RequestId = expectedRequestID
-
-			actual := normalizeHTTPError(expectedInternal, expectedRequestID)
-
-			assert.Equal(t, http.StatusUnprocessableEntity, actual.HTTPStatus)
-			assert.Equal(t, expected, actual)
-		})
-
-		t.Run("Meta付きAppErrorを渡した場合はDetailsが反映される", func(t *testing.T) {
-			t.Parallel()
-
-			joined := xerrors.Join(
-				xerrors.Wrap(apperror.ErrValidation, "first name failed"),
-				xerrors.Wrap(apperror.ErrValidation, "email failed"),
+			p := NewPolicies(
+				stubDetailPolicy{allow: true}, stubAllowPolicy{allow: "OPTIONS, GET"}, redaction.New([]string{"ticket"}),
 			)
-			metaErr := apperror.WithDetails(joined, "firstName", "email")
 
-			expected := response.NewHTTPErrorFromAppError(metaErr)
-			expected.RequestId = expectedRequestID
-
-			actual := normalizeHTTPError(metaErr, expectedRequestID)
-
-			assert.Equal(t, http.StatusUnprocessableEntity, actual.HTTPStatus)
-			require.NotNil(t, actual.Details)
-			assert.Equal(t, []string{"firstName", "email"}, *actual.Details)
-			assert.Equal(t, expected, actual)
-		})
-
-		t.Run("HTTPErrorResponseでステータスがエラー範囲外ならInternalを真として再正規化される", func(t *testing.T) {
-			t.Parallel()
-
-			expected := response.NewHTTPErrorFromAppError(
-				expectedInternal,
-				expectedDetails,
-			)
-			expected.RequestId = expectedRequestID
-
-			unknownError := *expected
-			unknownError.HTTPStatus = http.StatusContinue
-			actual := normalizeHTTPError(&unknownError, expectedRequestID)
-
-			assert.Equal(t, expected, actual)
-		})
-
-		t.Run("ステータスがエラー範囲外でDetailsがnilの場合、Internal由来のDetailsが温存される", func(t *testing.T) {
-			t.Parallel()
-
-			internalErr := apperror.WithDetails(xerrors.Wrap(apperror.ErrValidation, "invalid"), "firstName")
-			unknownError := &response.HTTPErrorResponse{
-				ErrorResponseWithDetails: gen.ErrorResponseWithDetails{
-					Code:    "E_RAW",
-					Message: "raw message",
-				},
-				HTTPStatus: http.StatusContinue,
-				Internal:   internalErr,
-			}
-
-			expected := response.NewHTTPErrorFromAppError(internalErr)
-			expected.RequestId = expectedRequestID
-
-			actual := normalizeHTTPError(unknownError, expectedRequestID)
-
-			assert.Equal(t, http.StatusUnprocessableEntity, actual.HTTPStatus)
-			require.NotNil(t, actual.Details)
-			assert.Equal(t, []string{"firstName"}, *actual.Details)
-			assert.Equal(t, expected, actual)
-		})
-
-		t.Run("response.HTTPErrorResponseを渡した場合_ステータスがエラー範囲ならそのまま返る", func(t *testing.T) {
-			t.Parallel()
-
-			he := &response.HTTPErrorResponse{
-				ErrorResponseWithDetails: gen.ErrorResponseWithDetails{
-					Code:      "E_ERR",
-					Message:   "err",
-					Details:   nil,
-					RequestId: "",
-				},
-				HTTPStatus: http.StatusBadRequest,
-				Internal:   xerrors.New("inner"),
-			}
-
-			actual := normalizeHTTPError(he, expectedRequestID)
-
-			// エラー範囲ステータスなら Code/Message/HTTPStatus は維持され、
-			// RequestId は引数の値で確かに上書きされること（"" → expectedRequestID）を検証する。
-			assert.Equal(t, expectedRequestID, actual.RequestId)
-			assert.Equal(t, "E_ERR", actual.Code)
-			assert.Equal(t, "err", actual.Message)
-			assert.Equal(t, http.StatusBadRequest, actual.HTTPStatus)
-		})
-
-		t.Run("echo.HTTPErrorのエラー範囲はステータスに基づくレスポンスを返しInternalに文脈を保持する", func(t *testing.T) {
-			t.Parallel()
-
-			// Internal が nil の echo.HTTPError でも、文脈付き Internal が保持されること（回帰テスト）。
-			echoErr := &echo.HTTPError{Code: http.StatusForbidden}
-
-			expected := response.NewHTTPErrorFromStatus(echoErr.Code, nil)
-
-			actual := normalizeHTTPError(echoErr, expectedRequestID)
-
-			assert.Equal(t, http.StatusForbidden, actual.HTTPStatus)
-			assert.Equal(t, expected.Code, actual.Code)
-			assert.Equal(t, expected.Message, actual.Message)
-			assert.Equal(t, expectedRequestID, actual.RequestId)
-			require.Error(t, actual.Internal)
-			assert.Contains(t, actual.Internal.Error(), "echo HTTP error")
-		})
-
-		t.Run("echo.HTTPErrorの非エラー範囲は内部エラーとして扱われる", func(t *testing.T) {
-			t.Parallel()
-
-			echoErr := &echo.HTTPError{Code: http.StatusContinue}
-
-			expected := response.NewHTTPErrorFromStatus(echoErr.Code, nil)
-			expected.RequestId = expectedRequestID
-			expected.Internal = echoErr
-
-			actual := normalizeHTTPError(echoErr, expectedRequestID)
-
-			assert.Equal(t, http.StatusInternalServerError, actual.HTTPStatus)
-			assert.Equal(t, expected, actual)
-		})
-
-		t.Run("nilエラーは内部サーバーエラーを返す", func(t *testing.T) {
-			t.Parallel()
-
-			actual := normalizeHTTPError(nil, expectedRequestID)
-			expected := response.NewHTTPErrorFromAppError(nil)
-			expected.RequestId = expectedRequestID
-
-			assert.Equal(t, http.StatusInternalServerError, actual.HTTPStatus)
-			assert.Equal(t, expected, actual)
-		})
-
-		t.Run("ドメイン語彙に該当しない素のエラーは内部サーバーエラー(500)を返す", func(t *testing.T) {
-			t.Parallel()
-
-			rawErr := xerrors.New("boom")
-
-			actual := normalizeHTTPError(rawErr, expectedRequestID)
-
-			assert.Equal(t, http.StatusInternalServerError, actual.HTTPStatus)
-			assert.Equal(t, expectedRequestID, actual.RequestId)
-		})
-
-		t.Run("echo.HTTPErrorが通常エラーを内包する場合_statusベースで返却されInternalは非nilになる", func(t *testing.T) {
-			t.Parallel()
-
-			inner := xerrors.New("boom")
-			echoErr := echo.NewHTTPError(http.StatusForbidden, "").Wrap(inner)
-
-			actual := normalizeHTTPError(echoErr, expectedRequestID)
-			expected := response.NewHTTPErrorFromStatus(http.StatusForbidden, nil)
-			expected.RequestId = expectedRequestID
-
-			assert.Equal(t, expected.HTTPStatus, actual.HTTPStatus)
-			assert.Equal(t, expected.RequestId, actual.RequestId)
-			require.Error(t, actual.Internal)
-		})
-	})
-}
-
-func Test_logHTTPError(t *testing.T) {
-	t.Parallel()
-
-	cfg := config.MockConfigForTest(t)
-	obsCfg := config.NewObservabilityConfig(cfg)
-	lf := logging.NewTestLogFieldBuilder(t)
-
-	newEchoCtx := func(t *testing.T) (*echo.Context, func()) {
-		t.Helper()
-		e := echo.New()
-		ctx := context.Background()
-		req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/p", nil)
-		req.RemoteAddr = "9.8.7.6:1234"
-		rec := httptest.NewRecorder()
-		c := e.NewContext(req, rec)
-		return testspan.StartTestSpanForEcho(t, c)
-	}
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("監視対象外のステータスコードはログ出力されない", func(t *testing.T) {
-			t.Parallel()
-
-			logger, observed := logging.NewObservedTestLogger(t)
-			c, end := newEchoCtx(t)
-			defer end()
-
-			he := &response.HTTPErrorResponse{
-				ErrorResponseWithDetails: gen.ErrorResponseWithDetails{
-					Code:      "C302",
-					Message:   "M302",
-					RequestId: "r302",
-				},
-				HTTPStatus: http.StatusFound,
-			}
-
-			logHTTPError(c, logger, lf, obsCfg, he)
-
-			assert.Equal(t, 0, observed.Len())
-		})
-
-		t.Run("500以上はErrorログとして出力される", func(t *testing.T) {
-			t.Parallel()
-
-			logger, observed := logging.NewObservedTestLogger(t)
-			c, end := newEchoCtx(t)
-			defer end()
-
-			he := &response.HTTPErrorResponse{
-				ErrorResponseWithDetails: gen.ErrorResponseWithDetails{
-					Code:      "C500",
-					Message:   "M500",
-					RequestId: "r500",
-				},
-				HTTPStatus: http.StatusInternalServerError,
-			}
-
-			logHTTPError(c, logger, lf, obsCfg, he)
-
-			entries := observed.FilterMessage("errorhandler.server_error").All()
-			require.Len(t, entries, 1)
-			assert.Equal(t, 0, observed.FilterMessage("errorhandler.client_error").Len())
-			assert.Equal(t, logging.EventTypeError, entries[0].ContextMap()[logging.EventTypeKey])
-		})
-
-		t.Run("500を超えるステータスもErrorログとして出力される", func(t *testing.T) {
-			t.Parallel()
-
-			logger, observed := logging.NewObservedTestLogger(t)
-			c, end := newEchoCtx(t)
-			defer end()
-
-			he := &response.HTTPErrorResponse{
-				ErrorResponseWithDetails: gen.ErrorResponseWithDetails{
-					Code:      "C503",
-					Message:   "M503",
-					RequestId: "r503",
-				},
-				HTTPStatus: http.StatusServiceUnavailable,
-			}
-
-			logHTTPError(c, logger, lf, obsCfg, he)
-
-			assert.Equal(t, 1, observed.FilterMessage("errorhandler.server_error").Len())
-			assert.Equal(t, 0, observed.FilterMessage("errorhandler.client_error").Len())
-		})
-
-		t.Run("400〜499はWarnログとして出力される", func(t *testing.T) {
-			t.Parallel()
-
-			logger, observed := logging.NewObservedTestLogger(t)
-			c, end := newEchoCtx(t)
-			defer end()
-
-			he := &response.HTTPErrorResponse{
-				ErrorResponseWithDetails: gen.ErrorResponseWithDetails{
-					Code:      "C404",
-					Message:   "M404",
-					RequestId: "r404",
-				},
-				HTTPStatus: http.StatusNotFound,
-			}
-
-			logHTTPError(c, logger, lf, obsCfg, he)
-
-			entries := observed.FilterMessage("errorhandler.client_error").All()
-			require.Len(t, entries, 1)
-			assert.Equal(t, 0, observed.FilterMessage("errorhandler.server_error").Len())
-			assert.Equal(t, logging.EventTypeError, entries[0].ContextMap()[logging.EventTypeKey])
-		})
-	})
-}
-
-func Test_isErrorStatus(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("下限境界の400はtrueを返す", func(t *testing.T) {
-			t.Parallel()
-			assert.True(t, isErrorStatus(400))
-		})
-
-		t.Run("上限境界の599はtrueを返す", func(t *testing.T) {
-			t.Parallel()
-			assert.True(t, isErrorStatus(599))
-		})
-
-		t.Run("400未満の399はfalseを返す", func(t *testing.T) {
-			t.Parallel()
-			assert.False(t, isErrorStatus(399))
-		})
-
-		t.Run("上限超過の600はfalseを返す", func(t *testing.T) {
-			t.Parallel()
-			assert.False(t, isErrorStatus(600))
-		})
-	})
-}
-
-func Test_httpErrorField(t *testing.T) {
-	t.Parallel()
-
-	lf := logging.NewTestLogFieldBuilder(t)
-
-	newEchoCtx := func(t *testing.T) *echo.Context {
-		t.Helper()
-		e := echo.New()
-		ctx := context.Background()
-		req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/p", nil)
-		rec := httptest.NewRecorder()
-		return e.NewContext(req, rec)
-	}
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("DetailsとInternalがnilの場合、基本フィールドが含まれる", func(t *testing.T) {
-			t.Parallel()
-
-			c := newEchoCtx(t)
-			he := &response.HTTPErrorResponse{
-				ErrorResponseWithDetails: gen.ErrorResponseWithDetails{
-					Code:      "E_TEST",
-					Message:   "m",
-					RequestId: "rid",
-				},
-				HTTPStatus: http.StatusBadRequest,
-			}
-
-			fields := httpErrorField(c, lf, he)
-
-			assert.GreaterOrEqual(t, len(fields), 4)
-			assert.Contains(t, fields, logging.Int(logging.StatusKey, he.HTTPStatus))
-			assert.Contains(t, fields, logging.String(logging.ErrorCodeKey, he.Code))
-			assert.Contains(t, fields, logging.String(logging.ErrorMessageKey, he.Message))
-			assert.Contains(t, fields, logging.String(logging.RequestIDKey, he.RequestId))
-		})
-
-		t.Run("DetailsとInternalがある場合、内部情報フィールドが含まれる", func(t *testing.T) {
-			t.Parallel()
-
-			c := newEchoCtx(t)
-			details := []string{"d1", "d2"}
-			internalErr := xerrors.New("internal err")
-			he := &response.HTTPErrorResponse{
-				ErrorResponseWithDetails: gen.ErrorResponseWithDetails{
-					Code:      "E_INT",
-					Message:   "m2",
-					Details:   &details,
-					RequestId: "rid2",
-				},
-				HTTPStatus: http.StatusInternalServerError,
-				Internal:   internalErr,
-			}
-
-			fields := httpErrorField(c, lf, he)
-
-			assert.Contains(t, fields, logging.Strings(logging.ErrorDetailsKey, details))
-			assert.Contains(t, fields, logging.String(logging.InternalErrorKey, he.Internal.Error()))
-			assert.Contains(t, fields, logging.Stacktrace(logging.InternalStackTraceKey, he.Internal))
-		})
-
-		t.Run("Detailsのみがある場合、detailsフィールドが追加されInternal系フィールドは追加されない", func(t *testing.T) {
-			t.Parallel()
-
-			c := newEchoCtx(t)
-			details := []string{"d1", "d2"}
-			he := &response.HTTPErrorResponse{
-				ErrorResponseWithDetails: gen.ErrorResponseWithDetails{
-					Code:      "E_DETAILS",
-					Message:   "m3",
-					RequestId: "rid3",
-				},
-				HTTPStatus: http.StatusBadRequest,
-			}
-
-			baseline := httpErrorField(c, lf, he)
-			he.Details = &details
-
-			fields := httpErrorField(c, lf, he)
-
-			assert.Contains(t, fields, logging.Strings(logging.ErrorDetailsKey, details))
-			assert.Len(t, fields, len(baseline)+1)
-		})
-
-		t.Run("Internalのみがある場合、内部エラーとスタックトレースのフィールドが追加されDetailsフィールドは追加されない", func(t *testing.T) {
-			t.Parallel()
-
-			c := newEchoCtx(t)
-			internalErr := xerrors.New("internal err")
-			he := &response.HTTPErrorResponse{
-				ErrorResponseWithDetails: gen.ErrorResponseWithDetails{
-					Code:      "E_INTERNAL",
-					Message:   "m4",
-					RequestId: "rid4",
-				},
-				HTTPStatus: http.StatusInternalServerError,
-			}
-
-			baseline := httpErrorField(c, lf, he)
-			he.Internal = internalErr
-
-			fields := httpErrorField(c, lf, he)
-
-			assert.Contains(t, fields, logging.String(logging.InternalErrorKey, internalErr.Error()))
-			assert.Contains(t, fields, logging.Stacktrace(logging.InternalStackTraceKey, internalErr))
-			assert.Len(t, fields, len(baseline)+2)
+			assert.True(t, p.detail.Allows(req))
+			assert.Equal(t, "OPTIONS, GET", p.allow.Allow(req))
+			assert.Equal(t, "/v1/streams/s?ticket="+redaction.RedactedValue, p.redact.URI("/v1/streams/s?ticket=raw"))
 		})
 	})
 }

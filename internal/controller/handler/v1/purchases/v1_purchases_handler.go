@@ -1,5 +1,5 @@
-//go:generate oapi-codegen --include-tags=v1/purchases --package=gen --generate=types -o ./gen/type.gen.go /app/openapi/openapi.gen.yaml
-//go:generate oapi-codegen --include-tags=v1/purchases --package=gen --generate=echo5-server,strict-server -o ./gen/server.gen.go /app/openapi/openapi.gen.yaml
+//go:generate oapi-codegen --include-tags=v1/purchases --package=gen --generate=types -o ./gen/type.gen.go ../../../../../openapi/openapi.gen.yaml
+//go:generate oapi-codegen --include-tags=v1/purchases --package=gen --generate=echo5-server,strict-server -o ./gen/server.gen.go ../../../../../openapi/openapi.gen.yaml
 
 // Package purchases は、/v1/purchases エンドポイントに関連するハンドラを提供します。
 package purchases
@@ -12,6 +12,7 @@ import (
 	"go-boilerplate/internal/controller/ctxhelper"
 	"go-boilerplate/internal/controller/handler/v1/purchases/gen"
 	idempotencymw "go-boilerplate/internal/controller/httpstack/idempotency"
+	observabilitymw "go-boilerplate/internal/controller/httpstack/observability"
 	"go-boilerplate/internal/observability"
 	checkoutuc "go-boilerplate/internal/usecase/checkout"
 	"go-boilerplate/internal/usecase/idempotency"
@@ -20,19 +21,19 @@ import (
 	"go-boilerplate/internal/usecase/tools/timewindow"
 	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/safecast"
+	"go-boilerplate/pkg/uuid"
 	"go-boilerplate/pkg/xerrors"
 
 	"github.com/labstack/echo/v5"
 )
 
 type server struct {
-	tracer   observability.LayerTracer
 	uc       purchaseuc.Usecase
 	checkout checkoutuc.Usecase
 	idem     idempotency.Deps
 }
 
-// BindHandler は、購入の一覧取得・作成のハンドラを Echo に登録します。作成には冪等ミドルウェアを併用します。
+// BindHandler は、購入の一覧取得・作成のハンドラを Echo に登録します。
 func BindHandler(
 	e *echo.Echo,
 	tf observability.TracerFactory,
@@ -41,19 +42,18 @@ func BindHandler(
 	idem idempotency.Deps,
 ) {
 	gen.RegisterHandlers(e, gen.NewStrictHandler(&server{
-		tracer:   tf.Controller(),
 		uc:       uc,
 		checkout: checkout,
 		idem:     idem,
-	}, []gen.StrictMiddlewareFunc{idempotencymw.StrictMiddleware[gen.StrictHandlerFunc]()}))
+	}, []gen.StrictMiddlewareFunc{
+		observabilitymw.StrictMiddleware[gen.StrictHandlerFunc](tf.Controller()),
+		idempotencymw.StrictMiddleware[gen.StrictHandlerFunc](),
+	}))
 }
 
 // GetPurchases は、購入履歴を注文日時降順（cursor ページネーション）で取得します。認証必須です。
 // includeOtherUsers の指定時のみ他ユーザーの購入を含みます。
 func (s *server) GetPurchases(ctx context.Context, request gen.GetPurchasesRequestObject) (gen.GetPurchasesResponseObject, error) {
-	ctx, endSpan := s.tracer.Start(ctx)
-	defer endSpan()
-
 	authn, err := ctxhelper.RequireAuthn(ctx)
 	if err != nil {
 		return nil, err
@@ -81,6 +81,7 @@ func (s *server) GetPurchases(ctx context.Context, request gen.GetPurchasesReque
 		Cursor:            cursor,
 		Window:            window,
 		StatusCodes:       statusCodes,
+		ProductID:         ptr.Map(request.Params.ProductId, conv.UUID),
 		IncludeOtherUsers: ptr.Deref(request.Params.IncludeOtherUsers, false),
 	})
 	if err != nil {
@@ -118,9 +119,6 @@ func toPurchaseSummaryResponse(v purchaseuc.PurchaseSummaryView) gen.PurchaseSum
 // PostPurchases は、明細から購入を作成します。認証必須で、同一 Idempotency-Key の再送には
 // 最初の結果を再生して返します。
 func (s *server) PostPurchases(ctx context.Context, request gen.PostPurchasesRequestObject) (gen.PostPurchasesResponseObject, error) {
-	ctx, endSpan := s.tracer.Start(ctx)
-	defer endSpan()
-
 	userID, err := ctxhelper.RequireUserID(ctx)
 	if err != nil {
 		return nil, err
@@ -140,12 +138,14 @@ func (s *server) PostPurchases(ctx context.Context, request gen.PostPurchasesReq
 		displayCurrency = &s
 	}
 
-	view, _, err := idempotency.Run(ctx, s.idem, http.StatusCreated, func(ctx context.Context) (checkoutuc.PurchaseView, error) {
-		return s.checkout.CreatePurchase(ctx, checkoutuc.CreatePurchaseParams{
-			UserID:          userID,
-			Details:         details,
-			DisplayCurrency: displayCurrency,
-		})
+	view, err := s.checkout.CreatePurchase(ctx, checkoutuc.CreatePurchaseParams{
+		UserID:          userID,
+		Details:         details,
+		DisplayCurrency: displayCurrency,
+		CouponID:        ptr.Map(request.Body.CouponId, conv.UUID),
+	}, func(ctx context.Context, fn func(context.Context) (checkoutuc.PurchaseView, error)) (checkoutuc.PurchaseView, error) {
+		res, _, rerr := idempotency.Run(ctx, s.idem, http.StatusCreated, fn)
+		return res, rerr
 	})
 	if err != nil {
 		return nil, err
@@ -156,6 +156,26 @@ func (s *server) PostPurchases(ctx context.Context, request gen.PostPurchasesReq
 		return nil, err
 	}
 	return gen.PostPurchases201JSONResponse(res), nil
+}
+
+// toAppliedCouponResponse は、適用したクーポンを応答の語彙へ写します。未適用の場合は nil です。
+func toAppliedCouponResponse(v *purchaseuc.AppliedCouponView) *gen.AppliedCouponResponse {
+	if v == nil {
+		return nil
+	}
+
+	return &gen.AppliedCouponResponse{
+		Id: v.ID.ToPrimitive(),
+		Discount: gen.CouponDiscount{
+			Kind:      gen.CouponDiscountKind(v.DiscountKind),
+			Value:     v.DiscountValue.String(),
+			MaxAmount: v.DiscountMaxAmount,
+		},
+		Scope: gen.CouponScope{
+			Kind:     gen.CouponScopeKind(v.ScopeKind),
+			TargetId: ptr.Map(v.ScopeTargetID, uuid.UUID.ToPrimitive),
+		},
+	}
 }
 
 // toPurchaseResponse は、ユースケースの DTO を HTTP レスポンスへ変換します。
@@ -179,6 +199,8 @@ func toPurchaseResponse(v purchaseuc.PurchaseView, ref *checkoutuc.ReferenceAmou
 		UserId:          v.UserID.ToPrimitive(),
 		StatusId:        v.StatusID.ToPrimitive(),
 		SubtotalAmount:  int64(v.SubtotalAmount),
+		DiscountAmount:  int64(v.DiscountAmount),
+		AppliedCoupon:   toAppliedCouponResponse(v.AppliedCoupon),
 		TaxAmount:       int64(v.TaxAmount),
 		ShippingFee:     int64(v.ShippingFee),
 		TotalAmount:     int64(v.TotalAmount),

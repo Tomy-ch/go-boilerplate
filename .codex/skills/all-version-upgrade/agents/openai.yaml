@@ -1,0 +1,3 @@
+interface:
+  display_name: "All Version Upgrade"
+  short_description: "Plan repository-wide version updates"

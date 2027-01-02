@@ -58,7 +58,7 @@ func (u *usecase) CreateProduct(ctx context.Context, authn *auth.Authn, params C
 	}
 	productPrice, err := money.NewPrice(price)
 	if err != nil {
-		return ProductView{}, err
+		return ProductView{}, apperror.WithDetails(err, product.FieldPrice)
 	}
 
 	id, err := uuid.New()
@@ -77,6 +77,11 @@ func (u *usecase) CreateProduct(ctx context.Context, authn *auth.Authn, params C
 			return err
 		}
 
+		now := u.clock.Now()
+		if err = ensureImagesReferenceable(images, nil, now); err != nil {
+			return err
+		}
+
 		entity, err = product.New(id, product.Attributes{
 			Name:                  params.Name,
 			Description:           params.Description,
@@ -87,7 +92,7 @@ func (u *usecase) CreateProduct(ctx context.Context, authn *auth.Authn, params C
 			Category:              categoryRef,
 			PublishedAt:           params.PublishedAt,
 			Images:                images,
-		}, u.clock.Now())
+		}, now)
 		if err != nil {
 			return err
 		}

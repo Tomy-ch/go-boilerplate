@@ -14,6 +14,7 @@ type DBSystemCqrs interface {
 }
 
 // DBHealth は、データベースの健全性情報を表します。
+// Latency は、確認にかかった時間です。接続を待つ時間も入ります。
 type DBHealth struct {
 	Ready       bool
 	RespondedAt time.Time

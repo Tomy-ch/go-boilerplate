@@ -1,5 +1,5 @@
-//go:generate oapi-codegen --include-tags=v1/products --package=gen --generate=types -o ./gen/type.gen.go /app/openapi/openapi.gen.yaml
-//go:generate oapi-codegen --include-tags=v1/products --package=gen --generate=echo5-server,strict-server -o ./gen/server.gen.go /app/openapi/openapi.gen.yaml
+//go:generate oapi-codegen --include-tags=v1/products --package=gen --generate=types -o ./gen/type.gen.go ../../../../../openapi/openapi.gen.yaml
+//go:generate oapi-codegen --include-tags=v1/products --package=gen --generate=echo5-server,strict-server -o ./gen/server.gen.go ../../../../../openapi/openapi.gen.yaml
 
 // Package products は、/v1/products エンドポイントに関連するハンドラを提供します。
 package products
@@ -10,6 +10,7 @@ import (
 	"go-boilerplate/internal/controller/conv"
 	"go-boilerplate/internal/controller/ctxhelper"
 	"go-boilerplate/internal/controller/handler/v1/products/gen"
+	observabilitymw "go-boilerplate/internal/controller/httpstack/observability"
 	"go-boilerplate/internal/observability"
 	productuc "go-boilerplate/internal/usecase/product"
 	"go-boilerplate/internal/usecase/tools/paging"
@@ -23,24 +24,21 @@ import (
 const sortPublishedAtAsc = "publishedAt"
 
 type server struct {
-	tracer observability.LayerTracer
-	uc     productuc.Usecase
+	uc productuc.Usecase
 }
 
 // BindHandler は、商品一覧のハンドラを Echo に登録します。
 func BindHandler(e *echo.Echo, tf observability.TracerFactory, uc productuc.Usecase) {
 	gen.RegisterHandlers(e, gen.NewStrictHandler(&server{
-		tracer: tf.Controller(),
-		uc:     uc,
-	}, nil))
+		uc: uc,
+	}, []gen.StrictMiddlewareFunc{
+		observabilitymw.StrictMiddleware[gen.StrictHandlerFunc](tf.Controller()),
+	}))
 }
 
 // GetProducts は、商品を cursor ページネーションで取得します。認証は任意です。
 // includeUnpublished の指定時のみ未公開を含みます。
 func (s *server) GetProducts(ctx context.Context, request gen.GetProductsRequestObject) (gen.GetProductsResponseObject, error) {
-	ctx, endSpan := s.tracer.Start(ctx)
-	defer endSpan()
-
 	cursor, err := paging.NewCursor(request.Params.After, request.Params.First)
 	if err != nil {
 		return nil, err
@@ -57,17 +55,16 @@ func (s *server) GetProducts(ctx context.Context, request gen.GetProductsRequest
 	}
 
 	list, err := s.uc.ListProducts(ctx, ctxhelper.OptionalAuthn(ctx), productuc.ListProductsParams{
-		SearchFilter: productuc.SearchFilter{
-			CategoryID:    conv.UUIDPtr(request.Params.CategoryId),
-			StatusID:      conv.UUIDPtr(request.Params.StatusId),
-			CategoryCodes: categoryCodes,
-			StatusCodes:   statusCodes,
-			Keyword:       request.Params.Keyword,
-			MinPrice:      request.Params.MinPrice,
-			MaxPrice:      request.Params.MaxPrice,
-			MinQuantity:   request.Params.MinQuantity,
-			MaxQuantity:   request.Params.MaxQuantity,
-		},
+		CategoryID:         ptr.Map(request.Params.CategoryId, conv.UUID),
+		StatusID:           ptr.Map(request.Params.StatusId, conv.UUID),
+		CategoryCodes:      categoryCodes,
+		StatusCodes:        statusCodes,
+		Keyword:            request.Params.Keyword,
+		MinPrice:           request.Params.MinPrice,
+		MaxPrice:           request.Params.MaxPrice,
+		MinQuantity:        request.Params.MinQuantity,
+		MaxQuantity:        request.Params.MaxQuantity,
+		Discontinued:       request.Params.Discontinued,
 		Cursor:             cursor,
 		Ascending:          isAscending(request.Params.Sort),
 		IncludeUnpublished: ptr.Deref(request.Params.IncludeUnpublished, false),
@@ -135,9 +132,10 @@ func toProductResponse(dto productuc.ProductView) (gen.ProductResponse, error) {
 			Id:   dto.CategoryID.ToPrimitive(),
 			Name: dto.CategoryName,
 		},
-		PublishedAt: dto.PublishedAt,
-		Images:      images,
-		Version:     version,
+		PublishedAt:    dto.PublishedAt,
+		DiscontinuedAt: dto.DiscontinuedAt,
+		Images:         images,
+		Version:        version,
 	}, nil
 }
 

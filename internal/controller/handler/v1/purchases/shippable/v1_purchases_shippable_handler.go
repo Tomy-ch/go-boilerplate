@@ -1,5 +1,5 @@
-//go:generate oapi-codegen --include-tags=v1/purchases/shippable --package=gen --generate=types -o ./gen/type.gen.go /app/openapi/openapi.gen.yaml
-//go:generate oapi-codegen --include-tags=v1/purchases/shippable --package=gen --generate=echo5-server,strict-server -o ./gen/server.gen.go /app/openapi/openapi.gen.yaml
+//go:generate oapi-codegen --include-tags=v1/purchases/shippable --package=gen --generate=types -o ./gen/type.gen.go ../../../../../../openapi/openapi.gen.yaml
+//go:generate oapi-codegen --include-tags=v1/purchases/shippable --package=gen --generate=echo5-server,strict-server -o ./gen/server.gen.go ../../../../../../openapi/openapi.gen.yaml
 
 // Package shippable は、GET /v1/purchases/shippable エンドポイントに関連するハンドラを提供します。
 package shippable
@@ -9,6 +9,7 @@ import (
 
 	"go-boilerplate/internal/controller/ctxhelper"
 	"go-boilerplate/internal/controller/handler/v1/purchases/shippable/gen"
+	observabilitymw "go-boilerplate/internal/controller/httpstack/observability"
 	"go-boilerplate/internal/observability"
 	purchaseuc "go-boilerplate/internal/usecase/purchase"
 
@@ -16,25 +17,22 @@ import (
 )
 
 type server struct {
-	tracer observability.LayerTracer
-	uc     purchaseuc.Usecase
+	uc purchaseuc.Usecase
 }
 
 // BindHandler は、発送待ち購入のまとめ発送一覧のハンドラを Echo に登録します。
 func BindHandler(e *echo.Echo, tf observability.TracerFactory, uc purchaseuc.Usecase) {
 	gen.RegisterHandlers(e, gen.NewStrictHandler(&server{
-		tracer: tf.Controller(),
-		uc:     uc,
-	}, nil))
+		uc: uc,
+	}, []gen.StrictMiddlewareFunc{
+		observabilitymw.StrictMiddleware[gen.StrictHandlerFunc](tf.Controller()),
+	}))
 }
 
 // GetPurchasesShippable は、発送可能な購入を、まとめて発送してよい組に分けて取得します。
 func (s *server) GetPurchasesShippable(
 	ctx context.Context, request gen.GetPurchasesShippableRequestObject,
 ) (gen.GetPurchasesShippableResponseObject, error) {
-	ctx, endSpan := s.tracer.Start(ctx)
-	defer endSpan()
-
 	authn, err := ctxhelper.RequireAuthn(ctx)
 	if err != nil {
 		return nil, err

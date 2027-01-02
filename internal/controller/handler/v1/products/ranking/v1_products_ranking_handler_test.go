@@ -12,7 +12,6 @@ import (
 	rankinguc "go-boilerplate/internal/usecase/product/ranking"
 	mock_ranking "go-boilerplate/internal/usecase/product/ranking/mock"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
-	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 
 	"github.com/labstack/echo/v5"
@@ -29,7 +28,7 @@ const (
 func newServer(t *testing.T) (*server, *mock_ranking.MockUsecase) {
 	t.Helper()
 	mockUC := mock_ranking.NewMockUsecase(gomock.NewController(t))
-	return &server{tracer: observability.NewMockControllerLayerTracer(t), uc: mockUC}, mockUC
+	return &server{uc: mockUC}, mockUC
 }
 
 func TestBindHandler(t *testing.T) {
@@ -77,7 +76,7 @@ func Test_server_GetProductsRankingQuantity(t *testing.T) {
 			}, nil)
 
 			resp, err := s.GetProductsRankingQuantity(context.Background(), gen.GetProductsRankingQuantityRequestObject{
-				Params: gen.GetProductsRankingQuantityParams{Limit: ptr.To(10)},
+				Params: gen.GetProductsRankingQuantityParams{Limit: new(10)},
 			})
 			require.NoError(t, err)
 
@@ -100,7 +99,8 @@ func Test_server_GetProductsRankingQuantity(t *testing.T) {
 					assert.Nil(t, params.Window.Before())
 					assert.Equal(t, 0, params.Limit)
 					return rankinguc.QuantityRankingView{Rankings: []rankinguc.QuantityRankingItemView{}}, nil
-				})
+				},
+			)
 
 			resp, err := s.GetProductsRankingQuantity(context.Background(), gen.GetProductsRankingQuantityRequestObject{
 				Params: gen.GetProductsRankingQuantityParams{},
@@ -125,7 +125,8 @@ func Test_server_GetProductsRankingQuantity(t *testing.T) {
 					assert.Equal(t, after, *params.Window.After())
 					assert.Equal(t, before, *params.Window.Before())
 					return rankinguc.QuantityRankingView{Rankings: []rankinguc.QuantityRankingItemView{}}, nil
-				})
+				},
+			)
 
 			_, err := s.GetProductsRankingQuantity(context.Background(), gen.GetProductsRankingQuantityRequestObject{
 				Params: gen.GetProductsRankingQuantityParams{OrderedAfter: &after, OrderedBefore: &before},
@@ -190,7 +191,7 @@ func Test_server_GetProductsRankingAmount(t *testing.T) {
 			}, nil)
 
 			resp, err := s.GetProductsRankingAmount(context.Background(), gen.GetProductsRankingAmountRequestObject{
-				Params: gen.GetProductsRankingAmountParams{Limit: ptr.To(10)},
+				Params: gen.GetProductsRankingAmountParams{Limit: new(10)},
 			})
 			require.NoError(t, err)
 
@@ -213,7 +214,8 @@ func Test_server_GetProductsRankingAmount(t *testing.T) {
 					assert.Nil(t, params.Window.Before())
 					assert.Equal(t, 0, params.Limit)
 					return rankinguc.AmountRankingView{Rankings: []rankinguc.AmountRankingItemView{}}, nil
-				})
+				},
+			)
 
 			_, err := s.GetProductsRankingAmount(context.Background(), gen.GetProductsRankingAmountRequestObject{
 				Params: gen.GetProductsRankingAmountParams{},
@@ -233,7 +235,8 @@ func Test_server_GetProductsRankingAmount(t *testing.T) {
 					assert.Equal(t, after, *params.Window.After())
 					assert.Equal(t, before, *params.Window.Before())
 					return rankinguc.AmountRankingView{Rankings: []rankinguc.AmountRankingItemView{}}, nil
-				})
+				},
+			)
 
 			_, err := s.GetProductsRankingAmount(context.Background(), gen.GetProductsRankingAmountRequestObject{
 				Params: gen.GetProductsRankingAmountParams{OrderedAfter: &after, OrderedBefore: &before},
@@ -326,7 +329,7 @@ func Test_limitParam(t *testing.T) {
 
 		t.Run("指定時はその値を返す", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, 25, limitParam(ptr.To(25)))
+			assert.Equal(t, 25, limitParam(new(25)))
 		})
 	})
 }

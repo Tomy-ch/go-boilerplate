@@ -2,7 +2,6 @@ package architest
 
 import (
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -42,7 +41,7 @@ var envValueFiles = []string{envLocalFile, "env/.env.ci", "env/.env.dast", "env/
 var targetStatusCodesPolicy = []statusCodeTier{
 	{files: []string{"env/.env", "env/.env.ci", "env/.env.dast"}},
 	{files: []string{"env/.env.dev", "env/.env.stg"}, excluded: []string{"429"}},
-	{files: []string{"env/.env.prd"}, excluded: []string{"403", "404", "405"}},
+	{files: []string{"env/.env.prd"}, excluded: []string{"403", "404", "405", "410"}},
 }
 
 // statusCodeTier は、OBS_TARGET_STATUS_CODES の環境別ポリシーにおける 1 段を表します。
@@ -304,13 +303,4 @@ func readRepoFile(t *testing.T, root, file string) string {
 	b, err := pkgfs.OS{}.ReadFile(filepath.Join(root, filepath.FromSlash(file)))
 	require.NoErrorf(t, err, "%s を読めない", file)
 	return string(b)
-}
-
-// moduleRoot は、本テストファイル位置（internal/architest）から辿ったモジュールルートを返します。
-func moduleRoot(t *testing.T) string {
-	t.Helper()
-
-	_, thisFile, _, ok := runtime.Caller(0)
-	require.True(t, ok)
-	return filepath.Join(filepath.Dir(thisFile), "..", "..")
 }

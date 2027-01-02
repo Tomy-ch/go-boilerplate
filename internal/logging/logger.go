@@ -7,17 +7,17 @@ package logging
 
 import (
 	"context"
+	"slices"
 
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 )
 
-// traceFieldCount は、injectTrace が先頭へ注入する trace_id / span_id の 2 フィールド分。
-// 注入後スライスの容量見積もりに使う。
-const traceFieldCount = 2
+// contextFieldCount は、ctx から足す項目（trace_id、span_id、ctx）の最大の数。
+const contextFieldCount = 3
 
-// LogCore は、Logger に追加で Tee できるログ core の型です。
-type LogCore = zapcore.Core
+// ownCallerSkip は、出力メソッド自身のフレーム数。出力メソッドと zap の Check の間に関数を挟むと、この数もずれる。
+const ownCallerSkip = 1
 
 // TraceExtractor は、ctx から trace_id / span_id を抽出する関数です。ok=false のとき
 // trace 情報を注入しません（logging を trace 実装から独立させ、循環参照を避けるための抽象）。
@@ -38,6 +38,8 @@ type Logger interface {
 	// Named は、新しい名前付きの Logger を返す。
 	Named(name string) Logger
 	// CallerSkip は、既存のスキップ数へ skip を加算した新しい Logger を返す。
+	// 既定の caller は出力メソッドを呼んだ行であり、skip には利用側の包みの段数だけを渡す。
+	// 自動の stacktrace も同じ段数だけ先頭を飛ばす。
 	// 絶対値の設定ではないため、CallerSkip 済みの Logger へ重ねて呼ぶと積み上がる。
 	CallerSkip(skip int) Logger
 }
@@ -45,58 +47,18 @@ type Logger interface {
 type logger struct {
 	log     *zap.Logger
 	extract TraceExtractor
+	passCtx bool
 }
 
-// levelGatedCore は、埋め込み core を最小レベル min で絞り込む zapcore.Core ラッパーです。
-type levelGatedCore struct {
-	zapcore.Core
-
-	min zapcore.Level
-}
-
-// WithCore は、既存 Logger に追加のログ core を、元 Logger と同じ最小レベルでゲートして
-// Tee した新しい Logger を返します。core が nil の場合、および l が本パッケージの具象型でない
-// 場合（テスト用 fake 等）は Tee できないため、元の Logger をそのまま返します。
-func WithCore(l Logger, core LogCore) Logger {
-	if core == nil {
-		return l
-	}
-	base, ok := l.(*logger)
-	if !ok {
-		return l
-	}
-	gated := levelGatedCore{Core: core, min: base.log.Level()}
-
-	return &logger{
-		log: base.log.WithOptions(zap.WrapCore(func(c zapcore.Core) zapcore.Core {
-			return zapcore.NewTee(c, gated)
-		})),
-		extract: base.extract,
-	}
-}
-
-// Enabled は、min 以上かつ埋め込み core が有効なレベルのみ true を返します。
-func (c levelGatedCore) Enabled(level zapcore.Level) bool {
-	return level >= c.min && c.Core.Enabled(level)
-}
-
-// Check は、レベルが有効なときのみ自身を CheckedEntry に追加します。
-func (c levelGatedCore) Check(ent zapcore.Entry, ce *zapcore.CheckedEntry) *zapcore.CheckedEntry {
-	if c.Enabled(ent.Level) {
-		return ce.AddCore(ent, c)
-	}
-	return ce
-}
-
-// With は、フィールドを付与しつつゲートを維持した core を返します。
-func (c levelGatedCore) With(fields []zapcore.Field) zapcore.Core {
-	return levelGatedCore{Core: c.Core.With(fields), min: c.min}
+func newLogger(log *zap.Logger, extract TraceExtractor) *logger {
+	return &logger{log: log.WithOptions(zap.AddCallerSkip(ownCallerSkip)), extract: extract}
 }
 
 func (l *logger) Named(name string) Logger {
 	return &logger{
 		log:     l.log.Named(name),
 		extract: l.extract,
+		passCtx: l.passCtx,
 	}
 }
 
@@ -104,77 +66,54 @@ func (l *logger) CallerSkip(skip int) Logger {
 	return &logger{
 		log:     l.log.WithOptions(zap.AddCallerSkip(skip)),
 		extract: l.extract,
+		passCtx: l.passCtx,
 	}
 }
 
 func (l *logger) Debug(ctx context.Context, msg string, fields ...*Field) {
 	if ce := l.log.Check(zapcore.DebugLevel, msg); ce != nil {
-		ce.Write(l.convertFields(l.injectTrace(ctx, fields))...)
+		ce.Write(l.fieldsForWrite(ctx, fields)...)
 	}
 }
 
 func (l *logger) Info(ctx context.Context, msg string, fields ...*Field) {
 	if ce := l.log.Check(zapcore.InfoLevel, msg); ce != nil {
-		ce.Write(l.convertFields(l.injectTrace(ctx, fields))...)
+		ce.Write(l.fieldsForWrite(ctx, fields)...)
 	}
 }
 
 func (l *logger) Warn(ctx context.Context, msg string, fields ...*Field) {
 	if ce := l.log.Check(zapcore.WarnLevel, msg); ce != nil {
-		ce.Write(l.convertFields(l.injectTrace(ctx, fields))...)
+		ce.Write(l.fieldsForWrite(ctx, fields)...)
 	}
 }
 
 func (l *logger) Error(ctx context.Context, msg string, fields ...*Field) {
 	if ce := l.log.Check(zapcore.ErrorLevel, msg); ce != nil {
-		ce.Write(l.convertFields(l.injectTrace(ctx, fields))...)
+		ce.Write(l.fieldsForWrite(ctx, fields)...)
 	}
 }
 
-// injectTrace は、TraceExtractor が trace を返す場合に trace_id / span_id を
-// フィールド先頭へ注入する。extractor 未注入（nil）や span 無効時は fields をそのまま返す。
-func (l *logger) injectTrace(ctx context.Context, fields []*Field) []*Field {
-	if l.extract == nil {
-		return fields
-	}
-	traceID, spanID, ok := l.extract(ctx)
-	if !ok {
-		return fields
-	}
-
-	out := make([]*Field, 0, len(fields)+traceFieldCount)
-	out = append(out, String(TraceIDKey, traceID), String(SpanIDKey, spanID))
-	return append(out, fields...)
-}
-
-// convertFields は Field のスライスを zap.Field のスライスに変換する。
-func (l *logger) convertFields(fs []*Field) []zap.Field {
-	zfs := make([]zap.Field, 0, len(fs))
-
-	for _, f := range fs {
-		switch f.kind {
-		case fieldString:
-			zfs = append(zfs, zap.String(f.key, f.stringValue))
-		case fieldStrings:
-			zfs = append(zfs, zap.Strings(f.key, f.stringsValue))
-		case fieldInt:
-			zfs = append(zfs, zap.Int(f.key, f.intValue))
-		case fieldInt64:
-			zfs = append(zfs, zap.Int64(f.key, f.int64Value))
-		case fieldFloat64:
-			zfs = append(zfs, zap.Float64(f.key, f.float64Value))
-		case fieldBool:
-			zfs = append(zfs, zap.Bool(f.key, f.boolValue))
-		case fieldError:
-			zfs = append(zfs, zap.NamedError(f.key, f.errorValue))
-		case fieldAny:
-			zfs = append(zfs, zap.Any(f.key, f.anyValue))
-		default:
-			// fieldUnknown（ゼロ値）や将来追加され case 漏れした kind が
-			// 到達する位置。バグ検知の余地を残しつつ zap.Any で安全に出力する。
-			zfs = append(zfs, zap.Any(f.key, f.anyValue))
+// fieldsForWrite は、core へ渡す項目を組み立てる。
+// otelzap は項目の値のうち最後の context.Context を使うため、呼び出しの ctx は fields より後ろに置く。
+func (l *logger) fieldsForWrite(ctx context.Context, fields []*Field) []zap.Field {
+	zfs := make([]zap.Field, 0, len(fields)+contextFieldCount)
+	if l.extract != nil {
+		if traceID, spanID, ok := l.extract(ctx); ok {
+			zfs = append(zfs, zap.String(TraceIDKey, traceID), zap.String(SpanIDKey, spanID))
 		}
 	}
+	for _, f := range fields {
+		zf := f.zf
+		if zf.Type == zapcore.UnknownType {
+			zf = zap.Any(zf.Key, zf.Interface)
+		}
+		zfs = append(zfs, zf)
+	}
+	if l.passCtx {
+		zfs = append(zfs, zap.Field{Type: zapcore.SkipType, Interface: ctx})
+	}
 
-	return zfs
+	// 項目を足す core があるため、余りの容量を core の間で共有させない。
+	return slices.Clip(zfs)
 }

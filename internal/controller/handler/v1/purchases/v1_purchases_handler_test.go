@@ -9,9 +9,14 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/controller/ctxhelper"
+	"go-boilerplate/internal/controller/handler/testkit/testauth"
 	"go-boilerplate/internal/controller/handler/v1/purchases/gen"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/boundary/auth"
+	clocktest "go-boilerplate/internal/usecase/boundary/clock/testkit"
+	idempotencybndry "go-boilerplate/internal/usecase/boundary/idempotency"
+	mock_idempotency "go-boilerplate/internal/usecase/boundary/idempotency/mock"
+	mock_tx "go-boilerplate/internal/usecase/boundary/tx/mock"
 	checkoutuc "go-boilerplate/internal/usecase/checkout"
 	mock_checkoutuc "go-boilerplate/internal/usecase/checkout/mock"
 	"go-boilerplate/internal/usecase/idempotency"
@@ -19,7 +24,6 @@ import (
 	mock_purchaseuc "go-boilerplate/internal/usecase/purchase/mock"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
 	"go-boilerplate/pkg/safecast"
-	"go-boilerplate/pkg/uuid"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 	"go-boilerplate/pkg/xerrors"
 
@@ -44,19 +48,6 @@ func newTestPurchaseView(t *testing.T) purchaseuc.PurchaseView {
 		},
 		OrderedAt: time.Date(2026, time.July, 23, 0, 0, 0, 0, time.UTC),
 	}
-}
-
-// authnContext は、内部ユーザー ID を解決済みの認証コンテキストを返すテストヘルパーです。
-func authnContext(t *testing.T, userID uuid.UUID) context.Context {
-	t.Helper()
-	ctx := ctxhelper.WithAuthn(context.Background())
-	authn, err := auth.New("subject", "issuer", nil, nil)
-	require.NoError(t, err)
-
-	resolved, err := authn.WithUserID(userID)
-	require.NoError(t, err)
-	require.True(t, ctxhelper.SetAuthn(ctx, *resolved))
-	return ctx
 }
 
 func TestBindHandler(t *testing.T) {
@@ -90,22 +81,23 @@ func Test_server_PostPurchases(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			checkout := mock_checkoutuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), checkout: checkout, idem: idempotency.Deps{}}
+			s := &server{checkout: checkout, idem: idempotency.Deps{}}
 
 			userID := uuidtestkit.NewTestFromSalt(t, "h_user")
 			productID := uuidtestkit.NewTestFromSalt(t, "h_prod")
 			view := checkoutuc.PurchaseView{Purchase: newTestPurchaseView(t)}
-			checkout.EXPECT().CreatePurchase(gomock.Any(), gomock.Any()).
-				DoAndReturn(func(_ context.Context, params checkoutuc.CreatePurchaseParams) (checkoutuc.PurchaseView, error) {
+			checkout.EXPECT().CreatePurchase(gomock.Any(), gomock.Any(), gomock.Any()).
+				DoAndReturn(func(_ context.Context, params checkoutuc.CreatePurchaseParams, _ checkoutuc.RunOnce) (checkoutuc.PurchaseView, error) {
 					assert.Equal(t, userID, params.UserID)
 					require.Len(t, params.Details, 1)
 					assert.Equal(t, productID, params.Details[0].ProductID)
 					assert.Equal(t, 2, params.Details[0].Quantity)
 					assert.Nil(t, params.DisplayCurrency)
+					assert.Nil(t, params.CouponID)
 					return view, nil
 				})
 
-			resp, err := s.PostPurchases(authnContext(t, userID), gen.PostPurchasesRequestObject{
+			resp, err := s.PostPurchases(testauth.MakeResolvedAuthn(context.Background(), t, "subject", userID), gen.PostPurchasesRequestObject{
 				Params: gen.PostPurchasesParams{},
 				Body: &gen.PurchasesPostRequest{
 					Details: []gen.PurchaseDetailInput{{ProductId: productID.ToPrimitive(), Quantity: 2}},
@@ -128,7 +120,7 @@ func Test_server_PostPurchases(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			checkout := mock_checkoutuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), checkout: checkout, idem: idempotency.Deps{}}
+			s := &server{checkout: checkout, idem: idempotency.Deps{}}
 
 			userID := uuidtestkit.NewTestFromSalt(t, "h_user_dc")
 			productID := uuidtestkit.NewTestFromSalt(t, "h_prod_dc")
@@ -141,15 +133,15 @@ func Test_server_PostPurchases(t *testing.T) {
 					RateDate: "2026-07-21",
 				},
 			}
-			checkout.EXPECT().CreatePurchase(gomock.Any(), gomock.Any()).
-				DoAndReturn(func(_ context.Context, params checkoutuc.CreatePurchaseParams) (checkoutuc.PurchaseView, error) {
+			checkout.EXPECT().CreatePurchase(gomock.Any(), gomock.Any(), gomock.Any()).
+				DoAndReturn(func(_ context.Context, params checkoutuc.CreatePurchaseParams, _ checkoutuc.RunOnce) (checkoutuc.PurchaseView, error) {
 					require.NotNil(t, params.DisplayCurrency)
 					assert.Equal(t, "JPY", *params.DisplayCurrency)
 					return view, nil
 				})
 
 			jpy := gen.PostPurchasesParamsDisplayCurrency("JPY")
-			resp, err := s.PostPurchases(authnContext(t, userID), gen.PostPurchasesRequestObject{
+			resp, err := s.PostPurchases(testauth.MakeResolvedAuthn(context.Background(), t, "subject", userID), gen.PostPurchasesRequestObject{
 				Params: gen.PostPurchasesParams{DisplayCurrency: &jpy},
 				Body: &gen.PurchasesPostRequest{
 					Details: []gen.PurchaseDetailInput{{ProductId: productID.ToPrimitive(), Quantity: 2}},
@@ -162,6 +154,76 @@ func Test_server_PostPurchases(t *testing.T) {
 			require.NotNil(t, r.ReferenceAmount)
 			assert.Equal(t, int64(26475), r.ReferenceAmount.Amount)
 		})
+
+		t.Run("couponId指定時はUsecaseへ渡す", func(t *testing.T) {
+			t.Parallel()
+
+			checkout := mock_checkoutuc.NewMockUsecase(gomock.NewController(t))
+			s := &server{checkout: checkout, idem: idempotency.Deps{}}
+
+			userID := uuidtestkit.NewTestFromSalt(t, "h_user_coupon")
+			productID := uuidtestkit.NewTestFromSalt(t, "h_prod_coupon")
+			couponID := uuidtestkit.NewTestFromSalt(t, "h_coupon")
+			primitive := couponID.ToPrimitive()
+			checkout.EXPECT().CreatePurchase(gomock.Any(), gomock.Any(), gomock.Any()).
+				DoAndReturn(func(_ context.Context, params checkoutuc.CreatePurchaseParams, _ checkoutuc.RunOnce) (checkoutuc.PurchaseView, error) {
+					require.NotNil(t, params.CouponID)
+					assert.Equal(t, couponID, *params.CouponID)
+					return checkoutuc.PurchaseView{Purchase: newTestPurchaseView(t)}, nil
+				})
+
+			_, err := s.PostPurchases(testauth.MakeResolvedAuthn(context.Background(), t, "subject", userID), gen.PostPurchasesRequestObject{
+				Body: &gen.PurchasesPostRequest{
+					Details:  []gen.PurchaseDetailInput{{ProductId: productID.ToPrimitive(), Quantity: 2}},
+					CouponId: &primitive,
+				},
+			})
+			require.NoError(t, err)
+		})
+
+		t.Run("Usecaseへ渡す実行関数は、Idempotency-Keyのclaimと201の保存で処理を挟む", func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			view := checkoutuc.PurchaseView{Purchase: newTestPurchaseView(t)}
+			checkout := mock_checkoutuc.NewMockUsecase(ctrl)
+			checkout.EXPECT().CreatePurchase(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+				func(ctx context.Context, _ checkoutuc.CreatePurchaseParams, runOnce checkoutuc.RunOnce) (checkoutuc.PurchaseView, error) {
+					return runOnce(ctx, func(context.Context) (checkoutuc.PurchaseView, error) { return view, nil })
+				},
+			)
+			store := mock_idempotency.NewMockStore(ctrl)
+			txm := mock_tx.NewMockManager(ctrl)
+			txm.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(
+				func(ctx context.Context, fn func(context.Context) error) error { return fn(ctx) },
+			)
+			store.EXPECT().Claim(gomock.Any(), gomock.Any()).Return(true, nil)
+			store.EXPECT().Complete(gomock.Any(), gomock.Any()).DoAndReturn(
+				func(_ context.Context, params idempotencybndry.CompleteParams) error {
+					assert.Equal(t, int32(http.StatusCreated), params.ResponseStatus)
+					return nil
+				},
+			)
+			s := &server{
+				checkout: checkout,
+				idem: idempotency.Deps{
+					Txm: txm, Store: store, Clock: clocktest.NewMockClock(t, time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)),
+				},
+			}
+
+			ctx := idempotency.WithRequest(
+				testauth.MakeResolvedAuthn(context.Background(), t, "subject", uuidtestkit.NewTestFromSalt(t, "h_user_idem")),
+				idempotency.Request{Scope: "scope", Key: "key"},
+			)
+			resp, err := s.PostPurchases(ctx, gen.PostPurchasesRequestObject{
+				Body: &gen.PurchasesPostRequest{Details: []gen.PurchaseDetailInput{}},
+			})
+			require.NoError(t, err)
+
+			r, ok := resp.(gen.PostPurchases201JSONResponse)
+			require.True(t, ok)
+			assert.Equal(t, view.Purchase.Code, r.Code)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -172,7 +234,7 @@ func Test_server_PostPurchases(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			checkout := mock_checkoutuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), checkout: checkout, idem: idempotency.Deps{}}
+			s := &server{checkout: checkout, idem: idempotency.Deps{}}
 
 			_, err := s.PostPurchases(context.Background(), gen.PostPurchasesRequestObject{
 				Body: &gen.PurchasesPostRequest{Details: []gen.PurchaseDetailInput{}},
@@ -185,9 +247,8 @@ func Test_server_PostPurchases(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			uc := mock_purchaseuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), uc: uc, idem: idempotency.Deps{}}
+			s := &server{uc: uc, idem: idempotency.Deps{}}
 
-			// WithUserID を呼ばず内部 UserID を未解決のまま載せる。
 			ctx := ctxhelper.WithAuthn(context.Background())
 			authn, err := auth.New("subject", "issuer", nil, nil)
 			require.NoError(t, err)
@@ -204,15 +265,15 @@ func Test_server_PostPurchases(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			checkout := mock_checkoutuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), checkout: checkout, idem: idempotency.Deps{}}
+			s := &server{checkout: checkout, idem: idempotency.Deps{}}
 
 			wantErr := xerrors.Wrap(apperror.ErrConflict, "insufficient stock")
-			checkout.EXPECT().CreatePurchase(gomock.Any(), gomock.Any()).
+			checkout.EXPECT().CreatePurchase(gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(checkoutuc.PurchaseView{}, wantErr)
 
 			userID := uuidtestkit.NewTestFromSalt(t, "h_user_err")
 			productID := uuidtestkit.NewTestFromSalt(t, "h_prod_err")
-			_, err := s.PostPurchases(authnContext(t, userID), gen.PostPurchasesRequestObject{
+			_, err := s.PostPurchases(testauth.MakeResolvedAuthn(context.Background(), t, "subject", userID), gen.PostPurchasesRequestObject{
 				Body: &gen.PurchasesPostRequest{
 					Details: []gen.PurchaseDetailInput{{ProductId: productID.ToPrimitive(), Quantity: 2}},
 				},
@@ -225,16 +286,16 @@ func Test_server_PostPurchases(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			checkout := mock_checkoutuc.NewMockUsecase(ctrl)
-			s := &server{tracer: observability.NewMockControllerLayerTracer(t), checkout: checkout, idem: idempotency.Deps{}}
+			s := &server{checkout: checkout, idem: idempotency.Deps{}}
 
 			purchaseView := newTestPurchaseView(t)
 			purchaseView.Details[0].Quantity = math.MaxInt32 + 1
-			checkout.EXPECT().CreatePurchase(gomock.Any(), gomock.Any()).
+			checkout.EXPECT().CreatePurchase(gomock.Any(), gomock.Any(), gomock.Any()).
 				Return(checkoutuc.PurchaseView{Purchase: purchaseView}, nil)
 
 			userID := uuidtestkit.NewTestFromSalt(t, "h_user_overflow")
 			productID := uuidtestkit.NewTestFromSalt(t, "h_prod_overflow")
-			_, err := s.PostPurchases(authnContext(t, userID), gen.PostPurchasesRequestObject{
+			_, err := s.PostPurchases(testauth.MakeResolvedAuthn(context.Background(), t, "subject", userID), gen.PostPurchasesRequestObject{
 				Body: &gen.PurchasesPostRequest{
 					Details: []gen.PurchaseDetailInput{{ProductId: productID.ToPrimitive(), Quantity: 2}},
 				},
@@ -343,7 +404,7 @@ func Test_toPurchaseSummaryResponse(t *testing.T) {
 				Code:          "summary-code",
 				TotalAmount:   176500,
 				StatusID:      statusID,
-				StatusCode:    7, // 支払い済みの業務キー（値そのものは infra の統合テストがドメイン定数と突き合わせる）
+				StatusCode:    7,
 				StatusName:    "支払い済み",
 				FirstItemName: "ワイヤレスイヤホン",
 				ItemCount:     3,
@@ -354,10 +415,66 @@ func Test_toPurchaseSummaryResponse(t *testing.T) {
 			assert.Equal(t, int64(176500), actual.TotalAmount)
 			assert.Equal(t, statusID.ToPrimitive(), actual.Status.Id)
 			assert.Equal(t, "支払い済み", actual.Status.Name)
-			assert.EqualValues(t, 7, actual.Status.Code) // 支払い済みの業務キー
+			assert.EqualValues(t, 7, actual.Status.Code)
 			assert.Equal(t, "ワイヤレスイヤホン", actual.FirstItemName)
 			assert.EqualValues(t, 3, actual.ItemCount)
 			assert.Equal(t, orderedAt, actual.OrderedAt)
+		})
+	})
+}
+
+func Test_toAppliedCouponResponse(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("値引きと適用範囲を2軸のまま写す", func(t *testing.T) {
+			t.Parallel()
+
+			target := uuidtestkit.NewTestFromSalt(t, "applied_category")
+			view := &purchaseuc.AppliedCouponView{
+				ID:                uuidtestkit.NewTestFromSalt(t, "applied_coupon"),
+				DiscountKind:      "rate",
+				DiscountValue:     decimaltestkit.MustParse(t, "0.10"),
+				DiscountMaxAmount: new(int64(2000)),
+				ScopeKind:         "category",
+				ScopeTargetID:     &target,
+			}
+
+			got := toAppliedCouponResponse(view)
+
+			require.NotNil(t, got)
+			assert.Equal(t, view.ID.ToPrimitive(), got.Id)
+			assert.Equal(t, gen.CouponDiscountKind("rate"), got.Discount.Kind)
+			assert.Equal(t, "0.1", got.Discount.Value)
+			assert.Equal(t, new(int64(2000)), got.Discount.MaxAmount)
+			assert.Equal(t, gen.CouponScopeKind("category"), got.Scope.Kind)
+			require.NotNil(t, got.Scope.TargetId)
+			assert.Equal(t, target.ToPrimitive(), *got.Scope.TargetId)
+		})
+
+		t.Run("上限の無い値引きと全体の適用範囲は、上限と対象IDをnilで返す", func(t *testing.T) {
+			t.Parallel()
+
+			view := &purchaseuc.AppliedCouponView{
+				ID:            uuidtestkit.NewTestFromSalt(t, "applied_all"),
+				DiscountKind:  "flat",
+				DiscountValue: decimaltestkit.MustParse(t, "5"),
+				ScopeKind:     "all",
+			}
+
+			got := toAppliedCouponResponse(view)
+
+			require.NotNil(t, got)
+			assert.Nil(t, got.Discount.MaxAmount)
+			assert.Nil(t, got.Scope.TargetId)
+		})
+
+		t.Run("未適用の場合はnilを返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Nil(t, toAppliedCouponResponse(nil))
 		})
 	})
 }

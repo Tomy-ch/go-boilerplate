@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"go-boilerplate/internal/apperror"
+	domaincoupon "go-boilerplate/internal/domain/coupon"
+	mock_coupon "go-boilerplate/internal/domain/coupon/mock"
 	"go-boilerplate/internal/domain/prefecture"
 	mock_prefecture "go-boilerplate/internal/domain/prefecture/mock"
 	mock_purchase "go-boilerplate/internal/domain/purchase/mock"
@@ -13,6 +15,7 @@ import (
 	mock_user "go-boilerplate/internal/domain/user/mock"
 	"go-boilerplate/internal/observability"
 	authbd "go-boilerplate/internal/usecase/boundary/auth"
+	mock_auth "go-boilerplate/internal/usecase/boundary/auth/mock"
 	"go-boilerplate/internal/usecase/boundary/authz"
 	mock_authz "go-boilerplate/internal/usecase/boundary/authz/mock"
 	clocktest "go-boilerplate/internal/usecase/boundary/clock/testkit"
@@ -43,6 +46,8 @@ func TestNew(t *testing.T) {
 		userLock := mock_user.NewMockLockRepository(ctrl)
 		pftRepo := mock_prefecture.NewMockRepository(ctrl)
 		purchaseRepo := mock_purchase.NewMockRepository(ctrl)
+		couponRepo := mock_coupon.NewMockRepository(ctrl)
+		identities := mock_auth.NewMockIdentityRegistrar(ctrl)
 		emit := mock_outbox.NewMockEmitUsecase(ctrl)
 
 		expected := &usecase{
@@ -54,202 +59,25 @@ func TestNew(t *testing.T) {
 			userLock:     userLock,
 			pftRepo:      pftRepo,
 			purchaseRepo: purchaseRepo,
+			couponRepo:   couponRepo,
+			identities:   identities,
 			emit:         emit,
 		}
-		actual := New(tf, mockTxManager, clock, authorizer, userRepo, userLock, pftRepo, purchaseRepo, emit)
+		actual := New(Deps{
+			Txm:            mockTxManager,
+			Clock:          clock,
+			Authorizer:     authorizer,
+			UserRepo:       userRepo,
+			UserLock:       userLock,
+			PrefectureRepo: pftRepo,
+			PurchaseRepo:   purchaseRepo,
+			CouponRepo:     couponRepo,
+			Identities:     identities,
+			Emit:           emit,
+			Tracer:         tf,
+		})
 
 		assert.Equal(t, expected, actual)
-	})
-}
-
-func Test_usecase_ListUsers(t *testing.T) {
-	t.Parallel()
-
-	ctx := context.Background()
-	lt := observability.NewMockUsecaseLayerTracer(t)
-	now := time.Date(2025, time.January, 1, 0, 0, 0, 0, time.UTC)
-
-	prefectureID := uuidtestkit.NewTestFromSalt(t, "prefecture_domain")
-
-	userDomain, err := user.New(uuidtestkit.NewTestFromSalt(t, "user_domain"), user.Attributes{
-		Profile: user.Profile{
-			FirstName:    "first_name",
-			LastName:     "last_name",
-			Email:        "user@example.com",
-			Phone:        "phone_number",
-			PrefectureID: prefectureID,
-			City:         "city_name",
-			Street:       "town_address",
-			PostalCode:   "150-0001",
-		},
-		CreatedAt: now,
-		UpdatedAt: now,
-	})
-	require.NoError(t, err)
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		page := 1
-		perPage := 100
-		p, err := paging.NewPageFrom1Based(&page, &perPage)
-		require.NoError(t, err)
-
-		prefectureDomain, err := prefecture.New(
-			prefectureID,
-			"prefecture_name",
-			1,
-		)
-		require.NoError(t, err)
-
-		expected := []UserView{
-			{
-				ID:             userDomain.ID(),
-				FirstName:      userDomain.FirstName(),
-				LastName:       userDomain.LastName(),
-				PostalCode:     userDomain.PostalCode(),
-				PrefectureName: prefectureDomain.Name(),
-				City:           userDomain.City(),
-				Street:         userDomain.Street(),
-				Building:       userDomain.Building(),
-				Email:          userDomain.Email(),
-				Phone:          userDomain.Phone(),
-			},
-		}
-
-		t.Run("activeがnilの場合、全件取得が実行されユーザー情報がリストで取得できる", func(t *testing.T) {
-			t.Parallel()
-			ctrl := gomock.NewController(t)
-
-			userRepo := mock_user.NewMockRepository(ctrl)
-			userRepo.EXPECT().FindByActive(gomock.Any(), nil, p.Limit32(), p.Offset32()).Return(user.Users{userDomain}, nil)
-			pftRepo := mock_prefecture.NewMockRepository(ctrl)
-			pftRepo.EXPECT().FindByIDs(gomock.Any(), []uuid.UUID{prefectureID}).Return(prefecture.Prefectures{prefectureDomain}, nil)
-			uc := &usecase{
-				authorizer: newAllowAuthorizer(ctrl),
-				tracer:     lt,
-				userRepo:   userRepo,
-				pftRepo:    pftRepo,
-			}
-
-			actual, err := uc.ListUsers(ctx, newTestAuthn(t), nil, p)
-			require.NoError(t, err)
-			assert.Equal(t, expected, actual)
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("ユーザー取得時にエラーが発生した場合、エラーが返される", func(t *testing.T) {
-			t.Parallel()
-			ctrl := gomock.NewController(t)
-
-			expectedErr := testkit.ExpectedDBError()
-
-			page := 1
-			perPage := 100
-			p, actualErr := paging.NewPageFrom1Based(&page, &perPage)
-			require.NoError(t, actualErr)
-
-			repo := mock_user.NewMockRepository(ctrl)
-			repo.EXPECT().FindByActive(gomock.Any(), nil, p.Limit32(), p.Offset32()).Return(nil, expectedErr)
-			uc := &usecase{
-				authorizer: newAllowAuthorizer(ctrl),
-				tracer:     lt,
-				userRepo:   repo,
-			}
-
-			actual, actualErr := uc.ListUsers(ctx, newTestAuthn(t), nil, p)
-			require.Nil(t, actual)
-			require.ErrorIs(t, actualErr, expectedErr)
-		})
-
-		t.Run("都道府県取得時にエラーが発生した場合、エラーが返される", func(t *testing.T) {
-			t.Parallel()
-
-			expectedErr := testkit.ExpectedDBError()
-
-			page := 1
-			perPage := 100
-			p, actualErr := paging.NewPageFrom1Based(&page, &perPage)
-			require.NoError(t, actualErr)
-
-			ctrl := gomock.NewController(t)
-			lt := observability.NewMockUsecaseLayerTracer(t)
-			userRepo := mock_user.NewMockRepository(ctrl)
-			userRepo.EXPECT().FindByActive(gomock.Any(), nil, p.Limit32(), p.Offset32()).Return(user.Users{userDomain}, nil)
-			pftRepo := mock_prefecture.NewMockRepository(ctrl)
-			pftRepo.EXPECT().FindByIDs(gomock.Any(), []uuid.UUID{prefectureID}).Return(nil, expectedErr)
-			uc := &usecase{
-				authorizer: newAllowAuthorizer(ctrl),
-				tracer:     lt,
-				userRepo:   userRepo,
-				pftRepo:    pftRepo,
-			}
-
-			actual, err := uc.ListUsers(ctx, newTestAuthn(t), nil, p)
-			require.Nil(t, actual)
-			require.ErrorIs(t, err, expectedErr)
-		})
-
-		t.Run("ユーザーの都道府県が解決できない場合、ErrInternal が返される", func(t *testing.T) {
-			t.Parallel()
-
-			page := 1
-			perPage := 100
-			p, err := paging.NewPageFrom1Based(&page, &perPage)
-			require.NoError(t, err)
-
-			ctrl := gomock.NewController(t)
-			lt := observability.NewMockUsecaseLayerTracer(t)
-			userRepo := mock_user.NewMockRepository(ctrl)
-			userRepo.EXPECT().FindByActive(gomock.Any(), nil, p.Limit32(), p.Offset32()).Return(user.Users{userDomain}, nil)
-			pftRepo := mock_prefecture.NewMockRepository(ctrl)
-			pftRepo.EXPECT().FindByIDs(gomock.Any(), []uuid.UUID{prefectureID}).Return(prefecture.Prefectures{}, nil)
-			uc := &usecase{
-				authorizer: newAllowAuthorizer(ctrl),
-				tracer:     lt,
-				userRepo:   userRepo,
-				pftRepo:    pftRepo,
-			}
-
-			actual, err := uc.ListUsers(ctx, newTestAuthn(t), nil, p)
-			require.Nil(t, actual)
-			require.ErrorIs(t, err, apperror.ErrInternal)
-		})
-
-		t.Run("page が nil の場合、ErrInvalidArgument が返される", func(t *testing.T) {
-			t.Parallel()
-
-			ctrl := gomock.NewController(t)
-			uc := &usecase{tracer: lt, authorizer: newAllowAuthorizer(ctrl)}
-			actual, err := uc.ListUsers(ctx, newTestAuthn(t), nil, nil)
-			require.Nil(t, actual)
-			require.ErrorIs(t, err, apperror.ErrInvalidArgument)
-		})
-
-		t.Run("認可が拒否される場合、ErrForbidden が返りリポジトリへ到達しない", func(t *testing.T) {
-			t.Parallel()
-			ctrl := gomock.NewController(t)
-
-			page := 1
-			perPage := 100
-			p, err := paging.NewPageFrom1Based(&page, &perPage)
-			require.NoError(t, err)
-
-			// userRepo は EXPECT を持たないため、認可より先にリポジトリを呼ぶ実装に戻ると失敗する。
-			uc := &usecase{
-				tracer:     lt,
-				authorizer: newDenyAuthorizer(ctrl),
-				userRepo:   mock_user.NewMockRepository(ctrl),
-				pftRepo:    mock_prefecture.NewMockRepository(ctrl),
-			}
-
-			actual, err := uc.ListUsers(ctx, newTestAuthn(t), nil, p)
-			require.Nil(t, actual)
-			require.ErrorIs(t, err, authz.ErrForbidden)
-		})
 	})
 }
 
@@ -264,18 +92,16 @@ func Test_usecase_CreateUser(t *testing.T) {
 	prefectureID := uuidtestkit.NewTestFromSalt(t, "prefecture_domain")
 
 	userDomain, err := user.New(uuidtestkit.NewTestFromSalt(t, "user_domain"), user.Attributes{
-		Profile: user.Profile{
-			FirstName:    "first_name",
-			LastName:     "last_name",
-			Email:        "user@example.com",
-			Phone:        "phone_number",
-			PrefectureID: prefectureID,
-			City:         "city_name",
-			Street:       "town_address",
-			PostalCode:   "150-0001",
-		},
-		CreatedAt: now,
-		UpdatedAt: now,
+		FirstName:    "first_name",
+		LastName:     "last_name",
+		Email:        "user@example.com",
+		Phone:        "phone_number",
+		PrefectureID: prefectureID,
+		City:         "city_name",
+		Street:       "town_address",
+		PostalCode:   "150-0001",
+		CreatedAt:    now,
+		UpdatedAt:    now,
 	})
 	require.NoError(t, err)
 
@@ -296,8 +122,9 @@ func Test_usecase_CreateUser(t *testing.T) {
 			ctrl := gomock.NewController(t)
 
 			createDTO := newCreateDTO(userDomain, prefectureName)
+			// ID はユースケースが採番するため、期待値は Create が受け取った実物から取る。
+			var issuedUserID uuid.UUID
 			expected := UserView{
-				ID:             createDTO.UserID,
 				FirstName:      createDTO.FirstName,
 				LastName:       createDTO.LastName,
 				Email:          createDTO.Email,
@@ -312,6 +139,8 @@ func Test_usecase_CreateUser(t *testing.T) {
 			clock := clocktest.NewMockClockOnce(t, now)
 			userRepo := mock_user.NewMockRepository(ctrl)
 			pftRepo := mock_prefecture.NewMockRepository(ctrl)
+			couponRepo := mock_coupon.NewMockRepository(ctrl)
+			identities := mock_auth.NewMockIdentityRegistrar(ctrl)
 
 			gomock.InOrder(
 				pftRepo.EXPECT().FindByName(
@@ -320,7 +149,8 @@ func Test_usecase_CreateUser(t *testing.T) {
 				).Return(pftDomain, nil),
 				userRepo.EXPECT().Create(gomock.Any(), gomock.Any()).DoAndReturn(
 					func(_ context.Context, u *user.User) error {
-						assert.Equal(t, createDTO.UserID, u.ID())
+						assert.False(t, u.ID().IsNil())
+						issuedUserID = u.ID()
 						assert.Equal(t, createDTO.FirstName, u.FirstName())
 						assert.Equal(t, createDTO.LastName, u.LastName())
 						assert.Equal(t, createDTO.Email, u.Email())
@@ -336,18 +166,39 @@ func Test_usecase_CreateUser(t *testing.T) {
 						return nil
 					},
 				),
+				identities.EXPECT().Register(gomock.Any(), gomock.Any(), createDTO.Issuer, createDTO.Subject).DoAndReturn(
+					func(_ context.Context, id uuid.UUID, _, _ string) error {
+						// 結び付ける先は、いま作ったユーザーそのものでなければならない。
+						assert.Equal(t, issuedUserID, id)
+						return nil
+					},
+				),
+				couponRepo.EXPECT().Create(gomock.Any(), gomock.Any()).DoAndReturn(
+					func(_ context.Context, c *domaincoupon.Coupon) error {
+						// このユースケースが担うのは受給者と発行日時を渡すところまで。
+						// 値引き・適用範囲・有効期限の中身は newWelcomeCoupon の契約で、
+						// welcome_coupon_test.go が別に固定している。
+						assert.Equal(t, issuedUserID, c.UserID())
+						assert.Equal(t, now, c.IssuedAt())
+						return nil
+					},
+				),
 			)
 
 			uc := &usecase{
-				tracer:   lt,
-				txm:      mockTxManager,
-				clock:    clock,
-				userRepo: userRepo,
-				pftRepo:  pftRepo,
+				tracer:     lt,
+				txm:        mockTxManager,
+				clock:      clock,
+				userRepo:   userRepo,
+				pftRepo:    pftRepo,
+				couponRepo: couponRepo,
+				identities: identities,
 			}
 
 			actual, err := uc.CreateUser(ctx, createDTO)
 			require.NoError(t, err)
+
+			expected.ID = issuedUserID
 			assert.Equal(t, expected, actual)
 		})
 	})
@@ -408,30 +259,43 @@ func Test_usecase_CreateUser(t *testing.T) {
 			require.ErrorIs(t, err, user.ErrInvalidFirstName)
 		})
 
-		t.Run("UserIDがゼロ値でドメイン生成に失敗した場合、ErrInvalidIDが返される", func(t *testing.T) {
+		t.Run("既に登録済みの主体からの2回目は、Conflictが返りクーポンも発行されない", func(t *testing.T) {
 			t.Parallel()
 			ctrl := gomock.NewController(t)
 
 			createDTO := newCreateDTO(userDomain, prefectureName)
-			createDTO.UserID = uuid.UUID{} // 呼出元の配線ミス等でゼロ UUID が渡ると New が ErrInvalidID を返す
 
 			clock := clocktest.NewMockClockOnce(t, now)
+			userRepo := mock_user.NewMockRepository(ctrl)
+			userRepo.EXPECT().Create(
+				gomock.Any(),
+				gomock.AssignableToTypeOf(userDomain),
+			).Return(nil)
 			pftRepo := mock_prefecture.NewMockRepository(ctrl)
 			pftRepo.EXPECT().FindByName(
 				gomock.Any(),
 				prefectureName,
 			).Return(pftDomain, nil)
+			// クーポンの発行までは到達しない（couponRepo に EXPECT を置かないことで固定する）。
+			identities := mock_auth.NewMockIdentityRegistrar(ctrl)
+			identities.EXPECT().Register(
+				gomock.Any(), gomock.Any(), createDTO.Issuer, createDTO.Subject,
+			).Return(apperror.ErrConflict)
+			couponRepo := mock_coupon.NewMockRepository(ctrl)
 
 			uc := &usecase{
-				tracer:  lt,
-				txm:     mockTxManager,
-				clock:   clock,
-				pftRepo: pftRepo,
+				tracer:     lt,
+				txm:        mockTxManager,
+				clock:      clock,
+				userRepo:   userRepo,
+				pftRepo:    pftRepo,
+				couponRepo: couponRepo,
+				identities: identities,
 			}
 
 			actual, err := uc.CreateUser(ctx, createDTO)
 			assert.Equal(t, UserView{}, actual)
-			require.ErrorIs(t, err, user.ErrInvalidID)
+			require.ErrorIs(t, err, apperror.ErrConflict)
 		})
 
 		t.Run("ユーザー作成に失敗した場合、エラーが返される", func(t *testing.T) {
@@ -460,6 +324,45 @@ func Test_usecase_CreateUser(t *testing.T) {
 				clock:    clock,
 				userRepo: userRepo,
 				pftRepo:  pftRepo,
+			}
+
+			actual, err := uc.CreateUser(ctx, createDTO)
+			assert.Equal(t, UserView{}, actual)
+			require.ErrorIs(t, err, expectedErr)
+		})
+
+		t.Run("ウェルカムクーポンの発行に失敗した場合、エラーが返される", func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+
+			expectedErr := testkit.ExpectedDBError()
+
+			createDTO := newCreateDTO(userDomain, prefectureName)
+
+			clock := clocktest.NewMockClockOnce(t, now)
+			userRepo := mock_user.NewMockRepository(ctrl)
+			userRepo.EXPECT().Create(
+				gomock.Any(),
+				gomock.AssignableToTypeOf(userDomain),
+			).Return(nil)
+			pftRepo := mock_prefecture.NewMockRepository(ctrl)
+			pftRepo.EXPECT().FindByName(
+				gomock.Any(),
+				prefectureName,
+			).Return(pftDomain, nil)
+			identities := mock_auth.NewMockIdentityRegistrar(ctrl)
+			identities.EXPECT().Register(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
+			couponRepo := mock_coupon.NewMockRepository(ctrl)
+			couponRepo.EXPECT().Create(gomock.Any(), gomock.Any()).Return(expectedErr)
+
+			uc := &usecase{
+				tracer:     lt,
+				txm:        mockTxManager,
+				clock:      clock,
+				userRepo:   userRepo,
+				pftRepo:    pftRepo,
+				couponRepo: couponRepo,
+				identities: identities,
 			}
 
 			actual, err := uc.CreateUser(ctx, createDTO)
@@ -502,18 +405,16 @@ func Test_usecase_ListUsersWithTotal(t *testing.T) {
 
 	prefectureID := uuidtestkit.NewTestFromSalt(t, "prefecture_domain")
 	userDomain, err := user.New(uuidtestkit.NewTestFromSalt(t, "user_domain"), user.Attributes{
-		Profile: user.Profile{
-			FirstName:    "first_name",
-			LastName:     "last_name",
-			Email:        "user@example.com",
-			Phone:        "phone_number",
-			PrefectureID: prefectureID,
-			City:         "city_name",
-			Street:       "town_address",
-			PostalCode:   "150-0001",
-		},
-		CreatedAt: now,
-		UpdatedAt: now,
+		FirstName:    "first_name",
+		LastName:     "last_name",
+		Email:        "user@example.com",
+		Phone:        "phone_number",
+		PrefectureID: prefectureID,
+		City:         "city_name",
+		Street:       "town_address",
+		PostalCode:   "150-0001",
+		CreatedAt:    now,
+		UpdatedAt:    now,
 	})
 	require.NoError(t, err)
 	prefectureDomain, err := prefecture.New(prefectureID, "prefecture_name", 1)
@@ -526,13 +427,33 @@ func Test_usecase_ListUsersWithTotal(t *testing.T) {
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
-		t.Run("一覧と総件数をまとめて取得できる", func(t *testing.T) {
+		t.Run("active の指定を一覧と総件数の両方へ渡し、まとめて取得できる", func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+			active := new(true)
+
+			userRepo := mock_user.NewMockRepository(ctrl)
+			userRepo.EXPECT().FindByActive(gomock.Any(), active, p.Limit32(), p.Offset32()).Return(user.Users{userDomain}, nil)
+			userRepo.EXPECT().CountByActive(gomock.Any(), active).Return(int64(10), nil)
+			pftRepo := mock_prefecture.NewMockRepository(ctrl)
+			pftRepo.EXPECT().FindByIDs(gomock.Any(), []uuid.UUID{prefectureID}).Return(prefecture.Prefectures{prefectureDomain}, nil)
+
+			uc := &usecase{tracer: lt, userRepo: userRepo, pftRepo: pftRepo, authorizer: newAllowAuthorizer(ctrl)}
+
+			actual, err := uc.ListUsersWithTotal(ctx, newTestAuthn(t), active, p)
+			require.NoError(t, err)
+			require.Len(t, actual.Items, 1)
+			assert.Equal(t, userDomain.ID(), actual.Items[0].ID)
+			assert.Equal(t, int64(10), actual.Total)
+		})
+
+		t.Run("総件数が一覧の件数を下回っても、補正もエラーもせずそのまま返す", func(t *testing.T) {
 			t.Parallel()
 			ctrl := gomock.NewController(t)
 
 			userRepo := mock_user.NewMockRepository(ctrl)
 			userRepo.EXPECT().FindByActive(gomock.Any(), nil, p.Limit32(), p.Offset32()).Return(user.Users{userDomain}, nil)
-			userRepo.EXPECT().CountByActive(gomock.Any(), nil).Return(int64(1), nil)
+			userRepo.EXPECT().CountByActive(gomock.Any(), nil).Return(int64(0), nil)
 			pftRepo := mock_prefecture.NewMockRepository(ctrl)
 			pftRepo.EXPECT().FindByIDs(gomock.Any(), []uuid.UUID{prefectureID}).Return(prefecture.Prefectures{prefectureDomain}, nil)
 
@@ -540,8 +461,27 @@ func Test_usecase_ListUsersWithTotal(t *testing.T) {
 
 			actual, err := uc.ListUsersWithTotal(ctx, newTestAuthn(t), nil, p)
 			require.NoError(t, err)
+			require.NotNil(t, actual)
 			assert.Len(t, actual.Items, 1)
-			assert.Equal(t, int64(1), actual.Total)
+			assert.Equal(t, int64(0), actual.Total)
+		})
+
+		t.Run("該当ユーザーが0件の場合、空リストと総件数0が返る", func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+
+			userRepo := mock_user.NewMockRepository(ctrl)
+			userRepo.EXPECT().FindByActive(gomock.Any(), nil, p.Limit32(), p.Offset32()).Return(user.Users{}, nil)
+			userRepo.EXPECT().CountByActive(gomock.Any(), nil).Return(int64(0), nil)
+			pftRepo := mock_prefecture.NewMockRepository(ctrl)
+			pftRepo.EXPECT().FindByIDs(gomock.Any(), []uuid.UUID{}).Return(prefecture.Prefectures{}, nil)
+
+			uc := &usecase{tracer: lt, userRepo: userRepo, pftRepo: pftRepo, authorizer: newAllowAuthorizer(ctrl)}
+
+			actual, err := uc.ListUsersWithTotal(ctx, newTestAuthn(t), nil, p)
+			require.NoError(t, err)
+			assert.Empty(t, actual.Items)
+			assert.Equal(t, int64(0), actual.Total)
 		})
 	})
 
@@ -556,6 +496,22 @@ func Test_usecase_ListUsersWithTotal(t *testing.T) {
 			userRepo := mock_user.NewMockRepository(ctrl)
 			userRepo.EXPECT().FindByActive(gomock.Any(), nil, p.Limit32(), p.Offset32()).Return(nil, expectedErr)
 			uc := &usecase{tracer: lt, userRepo: userRepo, authorizer: newAllowAuthorizer(ctrl)}
+
+			actual, err := uc.ListUsersWithTotal(ctx, newTestAuthn(t), nil, p)
+			require.ErrorIs(t, err, expectedErr)
+			require.Nil(t, actual)
+		})
+
+		t.Run("都道府県取得でエラーが発生した場合、エラーが返り総件数を取得しない", func(t *testing.T) {
+			t.Parallel()
+			expectedErr := testkit.ExpectedDBError()
+			ctrl := gomock.NewController(t)
+
+			userRepo := mock_user.NewMockRepository(ctrl)
+			userRepo.EXPECT().FindByActive(gomock.Any(), nil, p.Limit32(), p.Offset32()).Return(user.Users{userDomain}, nil)
+			pftRepo := mock_prefecture.NewMockRepository(ctrl)
+			pftRepo.EXPECT().FindByIDs(gomock.Any(), []uuid.UUID{prefectureID}).Return(nil, expectedErr)
+			uc := &usecase{tracer: lt, userRepo: userRepo, pftRepo: pftRepo, authorizer: newAllowAuthorizer(ctrl)}
 
 			actual, err := uc.ListUsersWithTotal(ctx, newTestAuthn(t), nil, p)
 			require.ErrorIs(t, err, expectedErr)
@@ -597,17 +553,17 @@ func Test_usecase_ListUsersWithTotal(t *testing.T) {
 			p, err := paging.NewPageFrom1Based(&page, &perPage)
 			require.NoError(t, err)
 
-			// userRepo は EXPECT を持たないため、認可より先にリポジトリを呼ぶ実装に戻ると失敗する。
+			authn := newTestAuthn(t)
 			uc := &usecase{
 				tracer:     lt,
-				authorizer: newDenyAuthorizer(ctrl),
+				authorizer: newDenyAuthorizer(ctrl, authn, authz.ActionUserList, nil),
 				userRepo:   mock_user.NewMockRepository(ctrl),
 				pftRepo:    mock_prefecture.NewMockRepository(ctrl),
 			}
 
-			actual, err := uc.ListUsersWithTotal(ctx, newTestAuthn(t), nil, p)
-			require.Nil(t, actual)
-			require.ErrorIs(t, err, authz.ErrForbidden)
+			actual, err := uc.ListUsersWithTotal(ctx, authn, nil, p)
+			require.ErrorIs(t, err, errDenied)
+			assert.Nil(t, actual)
 		})
 	})
 }
@@ -688,18 +644,16 @@ func Test_usecase_ListUsersFeed(t *testing.T) {
 	// newFeedUser は、作成日時違いのフィードユーザーを生成するヘルパーです。
 	newFeedUser := func(salt string, createdAt time.Time) *user.User {
 		u, uErr := user.New(uuidtestkit.NewTestFromSalt(t, salt), user.Attributes{
-			Profile: user.Profile{
-				FirstName:    "first_name",
-				LastName:     "last_name",
-				Email:        "user@example.com",
-				Phone:        "phone_number",
-				PrefectureID: prefectureID,
-				City:         "city_name",
-				Street:       "town_address",
-				PostalCode:   "150-0001",
-			},
-			CreatedAt: createdAt,
-			UpdatedAt: createdAt,
+			FirstName:    "first_name",
+			LastName:     "last_name",
+			Email:        "user@example.com",
+			Phone:        "phone_number",
+			PrefectureID: prefectureID,
+			City:         "city_name",
+			Street:       "town_address",
+			PostalCode:   "150-0001",
+			CreatedAt:    createdAt,
+			UpdatedAt:    createdAt,
 		})
 		require.NoError(t, uErr)
 		return u
@@ -899,16 +853,17 @@ func Test_usecase_ListUsersFeed(t *testing.T) {
 			require.NoError(t, err)
 
 			// userRepo は EXPECT を持たないため、認可より先にリポジトリを呼ぶ実装に戻ると失敗する。
+			authn := newTestAuthn(t)
 			uc := &usecase{
 				tracer:     lt,
-				authorizer: newDenyAuthorizer(ctrl),
+				authorizer: newDenyAuthorizer(ctrl, authn, authz.ActionUserList, nil),
 				userRepo:   mock_user.NewMockRepository(ctrl),
 				pftRepo:    mock_prefecture.NewMockRepository(ctrl),
 			}
 
-			actual, err := uc.ListUsersFeed(ctx, newTestAuthn(t), cursor)
-			require.Nil(t, actual)
-			require.ErrorIs(t, err, authz.ErrForbidden)
+			actual, err := uc.ListUsersFeed(ctx, authn, cursor)
+			require.ErrorIs(t, err, errDenied)
+			assert.Nil(t, actual)
 		})
 	})
 }
@@ -1110,18 +1065,16 @@ func Test_usecase_toUserViews(t *testing.T) {
 	prefectureID := uuidtestkit.NewTestFromSalt(t, "to_user_views_prefecture")
 
 	userDomain, err := user.New(uuidtestkit.NewTestFromSalt(t, "to_user_views_user"), user.Attributes{
-		Profile: user.Profile{
-			FirstName:    "first_name",
-			LastName:     "last_name",
-			Email:        "user@example.com",
-			Phone:        "phone_number",
-			PrefectureID: prefectureID,
-			City:         "city_name",
-			Street:       "town_address",
-			PostalCode:   "150-0001",
-		},
-		CreatedAt: now,
-		UpdatedAt: now,
+		FirstName:    "first_name",
+		LastName:     "last_name",
+		Email:        "user@example.com",
+		Phone:        "phone_number",
+		PrefectureID: prefectureID,
+		City:         "city_name",
+		Street:       "town_address",
+		PostalCode:   "150-0001",
+		CreatedAt:    now,
+		UpdatedAt:    now,
 	})
 	require.NoError(t, err)
 
@@ -1148,6 +1101,25 @@ func Test_usecase_toUserViews(t *testing.T) {
 			require.Len(t, actual, 1)
 			assert.Equal(t, prefectureDomain.Name(), actual[0].PrefectureName)
 			assert.Equal(t, userDomain.Email(), actual[0].Email)
+		})
+
+		t.Run("ユーザーが0件の場合、空リストが返り都道府県の解決も空で行われる", func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+
+			// 呼ばない最適化に変えると呼び出し回数が変わるため、ここで現在の契約を固定する。
+			pftRepo := mock_prefecture.NewMockRepository(ctrl)
+			pftRepo.EXPECT().FindByIDs(gomock.Any(), []uuid.UUID{}).Return(prefecture.Prefectures{}, nil)
+
+			uc := &usecase{
+				tracer:  observability.NewNoopTracerFactory(t).Usecase(),
+				pftRepo: pftRepo,
+			}
+
+			actual, err := uc.toUserViews(ctx, user.Users{})
+			require.NoError(t, err)
+			assert.Empty(t, actual)
+			assert.NotNil(t, actual)
 		})
 	})
 
@@ -1194,18 +1166,17 @@ func Test_usecase_toUserViews(t *testing.T) {
 // newCreateDTO は、テスト用のCreateParamsDTOを生成するヘルパー関数です。
 func newCreateDTO(u *user.User, pName string) *CreateParamsDTO {
 	return &CreateParamsDTO{
-		UserID: u.ID(),
-		UpdateProfileParams: UpdateProfileParams{
-			FirstName:      u.FirstName(),
-			LastName:       u.LastName(),
-			Email:          u.Email(),
-			Phone:          u.Phone(),
-			PostalCode:     u.PostalCode(),
-			PrefectureName: pName,
-			City:           u.City(),
-			Street:         u.Street(),
-			Building:       u.Building(),
-		},
+		Issuer:         "https://issuer.example.com",
+		Subject:        "subject-" + u.ID().String(),
+		FirstName:      u.FirstName(),
+		LastName:       u.LastName(),
+		Email:          u.Email(),
+		Phone:          u.Phone(),
+		PostalCode:     u.PostalCode(),
+		PrefectureName: pName,
+		City:           u.City(),
+		Street:         u.Street(),
+		Building:       u.Building(),
 	}
 }
 
@@ -1222,19 +1193,17 @@ func Test_toUserView(t *testing.T) {
 			t.Parallel()
 
 			u, err := user.New(uuidtestkit.NewTestFromSalt(t, "to_user_view_user"), user.Attributes{
-				Profile: user.Profile{
-					FirstName:    "first_name",
-					LastName:     "last_name",
-					Email:        "user@example.com",
-					Phone:        "phone_number",
-					PrefectureID: uuidtestkit.NewTestFromSalt(t, "to_user_view_prefecture"),
-					City:         "city_name",
-					Street:       "town_address",
-					Building:     &building,
-					PostalCode:   "150-0001",
-				},
-				CreatedAt: now,
-				UpdatedAt: now,
+				FirstName:    "first_name",
+				LastName:     "last_name",
+				Email:        "user@example.com",
+				Phone:        "phone_number",
+				PrefectureID: uuidtestkit.NewTestFromSalt(t, "to_user_view_prefecture"),
+				City:         "city_name",
+				Street:       "town_address",
+				Building:     &building,
+				PostalCode:   "150-0001",
+				CreatedAt:    now,
+				UpdatedAt:    now,
 			})
 			require.NoError(t, err)
 
@@ -1259,19 +1228,17 @@ func Test_toUserView(t *testing.T) {
 
 			deletedAt := now.Add(24 * time.Hour)
 			u, err := user.New(uuidtestkit.NewTestFromSalt(t, "to_user_view_deleted"), user.Attributes{
-				Profile: user.Profile{
-					FirstName:    "first_name",
-					LastName:     "last_name",
-					Email:        "deleted@example.com",
-					Phone:        "phone_number",
-					PrefectureID: uuidtestkit.NewTestFromSalt(t, "to_user_view_prefecture"),
-					City:         "city_name",
-					Street:       "town_address",
-					PostalCode:   "150-0001",
-				},
-				CreatedAt: now,
-				UpdatedAt: now,
-				DeletedAt: &deletedAt,
+				FirstName:    "first_name",
+				LastName:     "last_name",
+				Email:        "deleted@example.com",
+				Phone:        "phone_number",
+				PrefectureID: uuidtestkit.NewTestFromSalt(t, "to_user_view_prefecture"),
+				City:         "city_name",
+				Street:       "town_address",
+				PostalCode:   "150-0001",
+				CreatedAt:    now,
+				UpdatedAt:    now,
+				DeletedAt:    &deletedAt,
 			})
 			require.NoError(t, err)
 

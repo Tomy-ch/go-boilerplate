@@ -55,7 +55,8 @@ func Test_gateway_GetRate(t *testing.T) {
 					assert.Contains(t, req.URL(), "base=USD")
 					assert.Contains(t, req.URL(), "quote=JPY")
 					return &httpclient.Response{StatusCode: 200, Body: []byte(`{"rate":150.5,"date":"2026-07-21"}`)}, nil
-				})
+				},
+			)
 
 			gw := exchangerate.New(testEndpoint, client, observability.NewNoopTracerFactory(t))
 			rate, err := gw.GetRate(context.Background(), "USD", "JPY")
@@ -94,6 +95,7 @@ func Test_gateway_GetRate(t *testing.T) {
 			client := mock_httpclient.NewMockClient(ctrl)
 			client.EXPECT().Do(gomock.Any(), gomock.Any()).
 				Return(&httpclient.Response{StatusCode: 200, Body: []byte(`not-json`)}, nil)
+			client.EXPECT().RecordInvalidResponse(gomock.Any(), httpclient.Downstream("exchangerate")).Times(1)
 
 			gw := exchangerate.New(testEndpoint, client, observability.NewNoopTracerFactory(t))
 			rate, err := gw.GetRate(context.Background(), "USD", "JPY")
@@ -109,6 +111,7 @@ func Test_gateway_GetRate(t *testing.T) {
 			client := mock_httpclient.NewMockClient(ctrl)
 			client.EXPECT().Do(gomock.Any(), gomock.Any()).
 				Return(&httpclient.Response{StatusCode: 200, Body: []byte(`{"rate":0}`)}, nil)
+			client.EXPECT().RecordInvalidResponse(gomock.Any(), httpclient.Downstream("exchangerate")).Times(1)
 
 			gw := exchangerate.New(testEndpoint, client, observability.NewNoopTracerFactory(t))
 			rate, err := gw.GetRate(context.Background(), "USD", "JPY")
@@ -124,6 +127,7 @@ func Test_gateway_GetRate(t *testing.T) {
 			client := mock_httpclient.NewMockClient(ctrl)
 			client.EXPECT().Do(gomock.Any(), gomock.Any()).
 				Return(&httpclient.Response{StatusCode: 200, Body: []byte(`{"rate":-1}`)}, nil)
+			client.EXPECT().RecordInvalidResponse(gomock.Any(), httpclient.Downstream("exchangerate")).Times(1)
 
 			gw := exchangerate.New(testEndpoint, client, observability.NewNoopTracerFactory(t))
 			rate, err := gw.GetRate(context.Background(), "USD", "JPY")

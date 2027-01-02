@@ -1,10 +1,11 @@
 # clock/testkit
 
-English | [日本語](README.ja.md)
-
 Test doubles for the `clock` boundary (`Clock` / `Sleeper`), so time-dependent
 logic (TTL, deadlines, retry / backoff) can be verified **deterministically**
 without real time or real sleeping.
+
+None of them truncates the time it is given. Pass times without a sub-microsecond
+fraction, as `Clock.Now()` returns them, unless the fraction is what you test.
 
 ## Mock helpers
 

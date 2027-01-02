@@ -1,7 +1,5 @@
 # Troubleshooting
 
-English | [日本語](troubleshooting.ja.md)
-
 Failures you are likely to meet while setting the repository up and running it locally, indexed by
 **the symptom you actually see**. Each entry names the cause and hands off to the document that
 owns the mechanism — the explanations live there, not here.
@@ -72,10 +70,11 @@ The test suite assumes `make db-init` has run — it migrates **and seeds** both
 databases. A bare migration target brings the schema up without the seed data, which fails later and
 further away, in a test that looks unrelated to the DB.
 
-### `make gen-query` fails with `connection refused`
+### `make gen-query` fails because the database container is not running
 
-`gen-query` dumps the **live** schema with `pg_dump` before generating, so the database container has
-to be running. Start it (`docker compose up -d database`, or `make serve`) and re-run.
+`gen-query` reads neither your `local` nor your `test` database. It builds a throwaway database from the
+migrations inside the running `database` container, so the container has to be up. Start it
+(`make infra-start`) and re-run.
 
 ### `CREATE DATABASE` fails with a collation version mismatch
 
@@ -94,24 +93,24 @@ command, plus why the shared instance makes this bite twice, is in
 ### CI fails on a generated artifact, but the code compiles locally
 
 The generated artifacts are committed, and CI regenerates them and fails on any diff — so a change to
-the OpenAPI document or the SQL files that was not followed by `make gen` (or the narrower `make
+the OpenAPI document or the SQL migrations that was not followed by `make gen` (or the narrower `make
 gen-api` / `make gen-query`) is caught there rather than at build time. Regenerate, commit the
 result, and never hand-edit a generated file.
 
-### The editor's lint findings differ from `make lint`
+### The editor's lint findings differ from `make go-lint`
 
 By design. `golangci-lint` picks up `.golangci.yaml` implicitly, which is a deliberately minimal set
-tuned for editor responsiveness; the authoritative gate is `.golangci-full.yaml`, which `make lint`
-and `make fix` pass explicitly and which carries the depguard layer rules. An editor that stays quiet
+tuned for editor responsiveness; the authoritative gate is `.golangci.yaml`, which `make go-lint`
+and `make go-fix` pass explicitly and which carries the depguard layer rules. An editor that stays quiet
 is not evidence. Rationale:
-[ADR-0084 (two-layer-golangci-config)](../adr/0084-two-layer-golangci-config.md).
+[ADR-0092 (layered-golangci-config)](../adr/0092-layered-golangci-config.md).
 
 ### Local gates seem to have stopped running
 
-They were deferred, not lost. How much runs locally is sized from the number of open worktrees, and
-past a threshold the heavy gates are left to CI, which re-runs them identically. `make load-status`
-prints the resolved band and what each tool will receive; the bands themselves are documented in
-[.makefiles/README.md](../../.makefiles/README.md).
+By design. The git hooks hold only the checks that are too late to fix after a push, and CI runs the
+rest on the pull request
+([ADR-0093 (local-hooks-irreversible-only)](../adr/0093-local-hooks-irreversible-only.md)). To run a
+gate by hand, call its `make` target; `make load-status` prints how much of the CPU it will take.
 
 ### A `vendor/` inconsistency after switching branches
 

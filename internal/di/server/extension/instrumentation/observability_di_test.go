@@ -55,10 +55,13 @@ func TestObservabilityMiddleware(t *testing.T) {
 		t.Run("可観測が無効なら素通しミドルウェアを配線し素通しさせる", func(t *testing.T) {
 			t.Parallel()
 
-			cfg := config.MockConfigForTest(t)
+			cfg := config.MockConfigForTest(t, func(in *config.Loader) {
+				in.Observability.TracesExporter = ""
+				in.Observability.MetricsExporter = ""
+			})
 			obsCfg := config.NewObservabilityConfig(cfg)
-			obsCfg.SetObservabilityTracesExporter(t, "")
-			obsCfg.SetObservabilityMetricsExporter(t, "")
+			require.False(t, obsCfg.TracesEnabled())
+			require.False(t, obsCfg.MetricsEnabled())
 
 			requireObservabilityMiddleware(t, ObservabilityMiddleware(obsCfg))
 		})
