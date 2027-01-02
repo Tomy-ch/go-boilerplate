@@ -9,6 +9,11 @@ on:
       - release/**
       - hotfix/**
   workflow_dispatch:
+    inputs:
+      rebuild_structure:
+        description: Rebuild the structural graph without restoring the shared seed
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -111,6 +116,7 @@ jobs:
           echo "${PWD}/.venv/bin" >> "$GITHUB_PATH"
 
       - name: Restore the previous shared graph
+        if: ${{ !inputs.rebuild_structure }}
         env:
           GH_TOKEN: ${{ github.token }}
           GRAPHIFY_ALLOW_COLD_START: ${{ github.event_name == 'workflow_dispatch' }}
