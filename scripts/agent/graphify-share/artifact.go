@@ -45,6 +45,7 @@ var (
 	errArtifactVersion     = xerrors.New("この道具が知らない version の共有グラフです。base を取り込んでください")
 	errArtifactDestination = xerrors.New("共有グラフの保存先が空のディレクトリまたは以前の取得先ではありません")
 	errArtifactName        = xerrors.New("共有グラフの成果物名が不正です")
+	errSeedOwnerMismatch   = xerrors.New("seed の所有者が現在のリポジトリと一致しません")
 )
 
 type artifactResult struct {
@@ -91,7 +92,7 @@ func fetchArtifact(
 
 	for _, candidate := range runs {
 		result, err := fetchArtifactRun(run, candidate, repo, artifactName, destination, compatible)
-		if xerrors.Is(err, errNoArtifact) || xerrors.Is(err, errSeedIncompatible) {
+		if xerrors.Is(err, errNoArtifact) || xerrors.Is(err, errSeedIncompatible) || xerrors.Is(err, errSeedOwnerMismatch) {
 			if _, err := fmt.Fprintf(out, "飛ばした run %d (%s): %s\n", candidate.ID, candidate.Workflow, skipReason(err)); err != nil {
 				return artifactResult{}, err
 			}
@@ -220,10 +221,18 @@ func validateDownloadedArtifact(dir, artifactName, repo string, candidate artifa
 	if _, remainder, ok := strings.Cut(repo, "/"); ok && strings.Contains(remainder, "/") {
 		ownerRepo = remainder
 	}
-	if !validProvenanceFormat(provenance) || !strings.EqualFold(provenance.Repository, ownerRepo) || provenance.Branch != candidate.Branch ||
+	if !validProvenanceFormat(provenance) || provenance.Branch != candidate.Branch ||
 		provenance.RunID != candidate.ID || provenance.RunAttempt != candidate.Attempt || provenance.Workflow != candidate.Workflow ||
 		provenance.SourceCommit != candidate.Commit || !commitPattern.MatchString(provenance.GraphCommit) ||
 		!validSemanticProvenance(provenance) {
+		return shareProvenance{}, xerrors.Wrap(errArtifactInvalid, provenanceArtifactFile)
+	}
+	if !strings.EqualFold(provenance.Repository, ownerRepo) {
+		oldOwner, oldName, hasOwner := strings.Cut(provenance.Repository, "/")
+		_, name, _ := strings.Cut(ownerRepo, "/")
+		if artifactName == seedGraphArtifact && hasOwner && oldOwner != "" && strings.EqualFold(oldName, name) {
+			return shareProvenance{}, errSeedOwnerMismatch
+		}
 		return shareProvenance{}, xerrors.Wrap(errArtifactInvalid, provenanceArtifactFile)
 	}
 	if err := validateArtifactFiles(root, artifactName, provenance); err != nil {
